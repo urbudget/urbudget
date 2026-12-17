@@ -1149,5 +1149,156 @@ final class ShoppingRunTests: XCTestCase {
         earlier.month = Dates.addMonths(Dates.currentMonth, -1)
         XCTAssertNil(ShoppingRuns.state(groceries, store, earlier))
         XCTAssertNil(store.error)
+        // A store's run follows the widgets' switches too, whichever month gave its figures.
+        let plain = WidgetPrefs(hideWhileLocked: false, noAmounts: true)
+        XCTAssertNil(ShoppingRuns.state(groceries, store, snapshot, prefs: plain)?.left)
+        XCTAssertEqual(ShoppingRuns.state(groceries, store, snapshot, prefs: plain)?.over, now.over)
+    }
+
+    // MARK: Settings › Widgets' privacy switches
+
+    /// 86.17 left of 7,341.29 assigned, or 86.17 over.
+    private func run(over: Bool = false, hideLocked: Bool, noAmounts: Bool) -> ShoppingRunAttributes.ContentState {
+        let prefs = WidgetPrefs(hideWhileLocked: hideLocked, noAmounts: noAmounts)
+        return over ? ShoppingRuns.content(available: -8617, assigned: 734129, activity: -742746, currency: "USD", prefs: prefs)
+                    : ShoppingRuns.content(available: 8617, assigned: 734129, activity: -725512, currency: "USD", prefs: prefs)
+    }
+
+    private let combinations = [(hideLocked: false, noAmounts: false), (true, false), (false, true), (true, true)]
+
+    /// Each figure, however the budget writes it.
+    private var figures: [String] { [exactMoney(8617, "USD"), exactMoney(-8617, "USD"), exactMoney(734129, "USD"), "86.17", "86,17", "7,341.29", "7341.29", "7.341,29"] }
+
+    private func encoded(_ state: ShoppingRunAttributes.ContentState) throws -> String {
+        try XCTUnwrap(String(data: JSONEncoder().encode(state), encoding: .utf8))
+    }
+
+    func testTheStateFollowsBothSwitches() throws {
+        for (hideLocked, noAmounts) in combinations {
+            let name = "hide while locked \(hideLocked), no amounts \(noAmounts)"
+            for over in [false, true] {
+                let state = run(over: over, hideLocked: hideLocked, noAmounts: noAmounts)
+                let json = try encoded(state)
+                if noAmounts {
+                    // Not a figure leaves the app: the system never holds one.
+                    XCTAssertNil(state.left, name)
+                    XCTAssertNil(state.assigned, name)
+                    for figure in figures { XCTAssertFalse(json.contains(figure), "\(name): \(figure) in \(json)") }
+                } else {
+                    XCTAssertEqual(state.left, exactMoney(over ? -8617 : 8617, "USD"), name)
+                    XCTAssertEqual(state.assigned, exactMoney(734129, "USD"), name)
+                    XCTAssertTrue(json.contains("86"), name)
+                }
+                XCTAssertEqual(state.hideLocked, hideLocked, name)
+                // The bar and the over-budget state stay, whatever the switches.
+                XCTAssertEqual(state.over, over, name)
+                XCTAssertEqual(state.spent, over ? 1 : 725512.0 / 734129.0, accuracy: 0.000001, name)
+                XCTAssertEqual(state.standing, over ? .over : .left, name)
+            }
+        }
+        // Fully spent, and nothing at all, say so without figures.
+        let plain = WidgetPrefs(noAmounts: true)
+        XCTAssertEqual(ShoppingRuns.content(available: 0, assigned: 734129, activity: -734129, currency: "USD", prefs: plain).standing, .spent)
+        XCTAssertEqual(ShoppingRuns.content(available: 0, assigned: 0, activity: 0, currency: "USD", prefs: plain).standing, .empty)
+        // The app's own Hide amounts doesn't change a run: its figures are exact.
+        XCTAssertFalse(run(hideLocked: true, noAmounts: false).left!.contains("•"))
+    }
+
+    func testEachPresentationShowsWhatTheSwitchesAllow() {
+        let left = exactMoney(8617, "USD"), assigned = exactMoney(734129, "USD")
+        for (hideLocked, noAmounts) in combinations {
+            let name = "hide while locked \(hideLocked), no amounts \(noAmounts)"
+            let state = run(hideLocked: hideLocked, noAmounts: noAmounts)
+            // Figures shown are hidden while locked exactly when that switch is on.
+            XCTAssertEqual(state.sensitive, hideLocked && !noAmounts, name)
+            if noAmounts {
+                XCTAssertEqual(state.headline, .standing(.left), name)
+                XCTAssertEqual(state.caption(stale: false), .none, name)
+                XCTAssertEqual(state.compact, .ring(725512.0 / 734129.0), name)
+            } else {
+                XCTAssertEqual(state.headline, .amount(left), name)
+                XCTAssertEqual(state.caption(stale: false), .leftOf(assigned), name)
+                XCTAssertEqual(state.compact, .amount(left), name)
+            }
+            XCTAssertEqual(state.caption(stale: true), .ended, name)
+            let over = run(over: true, hideLocked: hideLocked, noAmounts: noAmounts)
+            XCTAssertEqual(over.headline, noAmounts ? .standing(.over) : .amount(exactMoney(-8617, "USD")), name)
+            XCTAssertEqual(over.compact, noAmounts ? .ring(1) : .amount(exactMoney(-8617, "USD")), name)
+        }
+        // In place of the figures, the widgets' own words for how a category stands.
+        let words = ShoppingRunWords(language: "en")
+        XCTAssertEqual(words.standing(.over), "Overspent")
+        XCTAssertEqual(words.standing(.left), "On track")
+        XCTAssertEqual(words.standing(.spent), "Fully spent")
+        XCTAssertEqual(words.standing(.empty), "Nothing assigned")
+    }
+
+    /// The system hides privacy-sensitive views on the Lock Screen and in StandBy by redacting them
+    /// for privacy: drawn that way, each view of a run's figures changes only when it has figures
+    /// and "Hide amounts while locked" is on. Everything else (words, the ring) stays as it was.
+    func testRedactionForPrivacyHidesTheFiguresOnly() throws {
+        func png(_ view: some View, redacted: Bool) throws -> Data {
+            let renderer = ImageRenderer(content: view
+                .redacted(reason: redacted ? .privacy : [])
+                .frame(width: 320, alignment: .leading).padding(12)
+                .background(Color.black).environment(\.colorScheme, .dark))
+            renderer.scale = 2
+            return try XCTUnwrap(renderer.uiImage?.pngData())
+        }
+        let words = ShoppingRunWords(language: "en")
+        for (hideLocked, noAmounts) in combinations {
+            for over in [false, true] {
+                let state = run(over: over, hideLocked: hideLocked, noAmounts: noAmounts)
+                let name = "hide while locked \(hideLocked), no amounts \(noAmounts), over \(over)"
+                let views: [(String, AnyView)] = [
+                    ("Lock Screen", AnyView(ShoppingRunFigures(state: state, stale: false, words: words))),
+                    ("expanded", AnyView(ShoppingRunIslandAmount(state: state, words: words))),
+                    ("expanded caption", AnyView(ShoppingRunIslandCaption(state: state, words: words))),
+                    ("compact", AnyView(ShoppingRunCompact(state: state))),
+                ]
+                for (place, view) in views {
+                    let hidden = try png(view, redacted: true) != png(view, redacted: false)
+                    XCTAssertEqual(hidden, hideLocked && !noAmounts, "\(name), \(place)")
+                }
+                // Once a run has ended, its words aren't hidden, only its figures.
+                let ended = AnyView(ShoppingRunFigures(state: state, stale: true, words: words))
+                XCTAssertEqual(try png(ended, redacted: true) != png(ended, redacted: false), hideLocked && !noAmounts, name)
+            }
+        }
+    }
+
+    /// Turned while another month is on screen, before the engine's figures come, a switch still
+    /// takes effect on the run at once: it needs no figures to take them away.
+    func testASwitchTakesEffectWithoutNewFigures() throws {
+        let shown = run(hideLocked: false, noAmounts: false)
+        let plain = ShoppingRuns.following(WidgetPrefs(hideWhileLocked: false, noAmounts: true), shown)
+        XCTAssertNil(plain.left)
+        XCTAssertNil(plain.assigned)
+        let json = try encoded(plain)
+        for figure in figures { XCTAssertFalse(json.contains(figure), "\(figure) in \(json)") }
+        XCTAssertEqual(plain.spent, shown.spent)
+        XCTAssertEqual(plain.over, shown.over)
+        let locked = ShoppingRuns.following(WidgetPrefs(hideWhileLocked: true, noAmounts: false), shown)
+        XCTAssertEqual(locked.left, shown.left)
+        XCTAssertTrue(locked.sensitive)
+        XCTAssertFalse(ShoppingRuns.following(WidgetPrefs(hideWhileLocked: false), locked).sensitive)
+        // Figures taken away come back with the next figures, not from nowhere.
+        XCTAssertNil(ShoppingRuns.following(WidgetPrefs(noAmounts: false), plain).left)
+        XCTAssertEqual(ShoppingRuns.following(WidgetPrefs(), shown), run(hideLocked: true, noAmounts: false))
+    }
+
+    /// A run an earlier app started carries no switches: its figures stay hidden while locked.
+    func testAnEarlierRunDecodesHiddenWhileLocked() throws {
+        let earlier = Data(#"{"left":"$86.17","assigned":"$7,341.29","spent":0.25,"over":false}"#.utf8)
+        let state = try JSONDecoder().decode(ShoppingRunAttributes.ContentState.self, from: earlier)
+        XCTAssertEqual(state.left, "$86.17")
+        XCTAssertTrue(state.hideLocked)
+        XCTAssertTrue(state.sensitive)
+        XCTAssertEqual(state.standing, .left)
+        let over = try JSONDecoder().decode(ShoppingRunAttributes.ContentState.self, from: Data(#"{"left":"-$86.17","assigned":"$0.00","spent":1,"over":true}"#.utf8))
+        XCTAssertEqual(over.standing, .over)
+        // And today's round-trips whole.
+        let now = run(over: true, hideLocked: false, noAmounts: true)
+        XCTAssertEqual(try JSONDecoder().decode(ShoppingRunAttributes.ContentState.self, from: JSONEncoder().encode(now)), now)
     }
 }

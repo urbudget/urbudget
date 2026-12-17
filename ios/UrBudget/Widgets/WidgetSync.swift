@@ -278,7 +278,8 @@ enum WeeklyNote {
 }
 
 /// A shopping run: what's left in a category on the Lock Screen and in the Dynamic Island while
-/// you shop, kept up to date as purchases are recorded, and ended after two hours.
+/// you shop, kept up to date as purchases are recorded and as Settings › Widgets' privacy
+/// switches change, and ended after two hours.
 @MainActor
 enum ShoppingRuns {
     static var supported: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
@@ -317,7 +318,8 @@ enum ShoppingRuns {
     /// They're the store's own while it shows this month, and otherwise `snapshot`'s, the
     /// engine's `widgetSnapshot` for today. With neither there's nothing to show, and a run
     /// keeps what it has: never another month's figures.
-    static func state(_ categoryId: String, _ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil) -> ShoppingRunAttributes.ContentState? {
+    static func state(_ categoryId: String, _ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil,
+                      prefs: WidgetPrefs = .load()) -> ShoppingRunAttributes.ContentState? {
         let figures: (available: Int64, assigned: Int64, activity: Int64)
         if store.month == Dates.currentMonth {
             guard let summary = store.summary?.rows("categories").first(where: { $0.text("id") == categoryId }) else { return nil }
@@ -326,26 +328,60 @@ enum ShoppingRuns {
             guard let snapshot, snapshot.month == Dates.currentMonth, let category = snapshot.category(categoryId) else { return nil }
             figures = (category.available, category.assigned, category.activity)
         }
-        let available = figures.available
-        let spent = max(0, -figures.activity)
-        let had = spent + max(0, available)
-        // The Live Activity's figures, as the widgets' own setting has them: hidden amounts in the app don't change it.
-        return .init(left: exactMoney(available, store.currency), assigned: exactMoney(figures.assigned, store.currency),
-                     spent: available < 0 ? 1 : had > 0 ? Double(spent) / Double(had) : 0, over: available < 0)
+        return content(available: figures.available, assigned: figures.assigned, activity: figures.activity, currency: store.currency, prefs: prefs)
     }
 
-    /// Brings every run up to date with the budget, and ends the ones that have run their time.
-    /// `snapshot` is this month's figures as the engine has just given them for the widgets,
-    /// which a run follows while another month is on screen.
+    /// A run's state from a category's figures, under Settings › Widgets' privacy switches, as the
+    /// widgets follow them:
+    /// - "Show colours without amounts" leaves both figures out: the run says how the category
+    ///   stands, beside its bar and colour, and the system never holds a figure.
+    /// - "Hide amounts while locked" marks them privacy-sensitive: the system hides them on the
+    ///   Lock Screen and in StandBy, and they come back by themselves once the device is unlocked.
+    ///
+    /// The app's own Hide amounts doesn't change a run, as it doesn't change the widgets: its
+    /// figures are exact.
+    static func content(available: Int64, assigned: Int64, activity: Int64, currency: String,
+                        prefs: WidgetPrefs) -> ShoppingRunAttributes.ContentState {
+        let spent = max(0, -activity)
+        let had = spent + max(0, available)
+        let standing: ShoppingRunAttributes.ContentState.Standing = available < 0 ? .over : available > 0 ? .left : spent > 0 ? .spent : .empty
+        let figures = !prefs.noAmounts
+        return .init(left: figures ? exactMoney(available, currency) : nil, assigned: figures ? exactMoney(assigned, currency) : nil,
+                     spent: available < 0 ? 1 : had > 0 ? Double(spent) / Double(had) : 0, over: available < 0,
+                     hideLocked: prefs.hideWhileLocked, standing: standing)
+    }
+
+    /// Brings every run up to date with the budget and the privacy switches, and ends the ones
+    /// that have run their time. `snapshot` is this month's figures as the engine has just given
+    /// them for the widgets, which a run follows while another month is on screen.
     static func update(_ store: BudgetStore, _ snapshot: WidgetSnapshot? = nil) {
+        let prefs = WidgetPrefs.load()
         for activity in Activity<ShoppingRunAttributes>.activities {
             let started = activity.attributes.startedAt
+            let shown = activity.content.state
             if Date().timeIntervalSince(started) > ShoppingRunAttributes.length {
                 Task { await activity.end(nil, dismissalPolicy: .immediate) }
-            } else if let state = state(activity.attributes.categoryId, store, snapshot), state != activity.content.state {
-                Task { await activity.update(ActivityContent(state: state, staleDate: started.addingTimeInterval(ShoppingRunAttributes.length))) }
+            } else {
+                let next = state(activity.attributes.categoryId, store, snapshot, prefs: prefs) ?? following(prefs, shown)
+                if next != shown {
+                    Task { await activity.update(ActivityContent(state: next, staleDate: started.addingTimeInterval(ShoppingRunAttributes.length))) }
+                }
             }
         }
+    }
+
+    /// What a run shows under the switches as they are now, when there are no figures this month to
+    /// make its state again from (another month on screen, and the engine not asked yet). Either
+    /// switch takes effect at once, except that figures "Show colours without amounts" took away
+    /// come back only with the next figures.
+    static func following(_ prefs: WidgetPrefs, _ state: ShoppingRunAttributes.ContentState) -> ShoppingRunAttributes.ContentState {
+        var state = state
+        state.hideLocked = prefs.hideWhileLocked
+        if prefs.noAmounts {
+            state.left = nil
+            state.assigned = nil
+        }
+        return state
     }
 
     static func end() {

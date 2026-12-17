@@ -98,14 +98,90 @@ enum LoanQuote {
         }
     }
 
-    /// A charge part's name, as a noun in a sentence ("Waive the interest").
-    static func part(_ component: String) -> String {
+    // The answers' words, one whole sentence for each charge part (Requests 35, 36): a part's name
+    // placed into a sentence can't agree with it in languages with case and gender. Each picks the
+    // sentence for a waiver's or a charge's `component`; "unclassified" is the other charges. The
+    // same sentences are on desktop (loanQuote.ts) and Android (LoanPayoff.kt).
+
+    /// A saved waiver: its amount and the installment's due date.
+    static func waived(_ component: String, amount: String, date: String) -> String {
         switch component {
-        case "interest": return String(localized: "interest")
-        case "fees": return String(localized: "fees")
-        case "escrow": return String(localized: "escrow")
-        case "installment": return String(localized: "installment")
-        default: return String(localized: "other charges")
+        case "interest": return String(localized: "Waived: \(amount) of interest for the installment due \(date).")
+        case "fees": return String(localized: "Waived: \(amount) of fees for the installment due \(date).")
+        case "escrow": return String(localized: "Waived: \(amount) of escrow for the installment due \(date).")
+        case "installment": return String(localized: "Waived: \(amount) of the installment due \(date).")
+        default: return String(localized: "Waived: \(amount) of other charges for the installment due \(date).")
+        }
+    }
+
+    /// After a waiver is restored: the installment's due date.
+    static func restored(_ component: String, date: String) -> String {
+        switch component {
+        case "interest": return String(localized: "Restored the interest for \(date).")
+        case "fees": return String(localized: "Restored the fees for \(date).")
+        case "escrow": return String(localized: "Restored the escrow for \(date).")
+        case "installment": return String(localized: "Restored the installment due \(date).")
+        default: return String(localized: "Restored the other charges for \(date).")
+        }
+    }
+
+    /// The button that waives one part of a missing charge: its amount.
+    static func waivePart(_ component: String, amount: String) -> String {
+        switch component {
+        case "interest": return String(localized: "Waive the interest (\(amount))")
+        case "fees": return String(localized: "Waive the fees (\(amount))")
+        case "escrow": return String(localized: "Waive the escrow (\(amount))")
+        default: return String(localized: "Waive the other charges (\(amount))")
+        }
+    }
+
+    /// After one part of a missing charge is waived: the installment's due date.
+    static func waivedPart(_ component: String, date: String) -> String {
+        switch component {
+        case "interest": return String(localized: "Waived the interest for \(date).")
+        case "fees": return String(localized: "Waived the fees for \(date).")
+        case "escrow": return String(localized: "Waived the escrow for \(date).")
+        default: return String(localized: "Waived the other charges for \(date).")
+        }
+    }
+
+    /// One of the charges recorded twice for an installment, the estimate or the lender's: its amount and date.
+    static func overlap(_ component: String, generated: Bool, amount: String, date: String) -> String {
+        switch component {
+        case "interest": return generated ? String(localized: "Estimated interest of \(amount) on \(date)") : String(localized: "Lender's interest of \(amount) on \(date)")
+        case "fees": return generated ? String(localized: "Estimated fees of \(amount) on \(date)") : String(localized: "Lender's fees of \(amount) on \(date)")
+        case "escrow": return generated ? String(localized: "Estimated escrow of \(amount) on \(date)") : String(localized: "Lender's escrow of \(amount) on \(date)")
+        default: return generated ? String(localized: "Estimated other charges of \(amount) on \(date)") : String(localized: "Lender's other charges of \(amount) on \(date)")
+        }
+    }
+
+    /// The estimate being removed: its amount and the installment's due date.
+    static func estimate(_ component: String, amount: String, date: String) -> String {
+        switch component {
+        case "interest": return String(localized: "The estimated interest of \(amount) for the installment due \(date).")
+        case "fees": return String(localized: "The estimated fees of \(amount) for the installment due \(date).")
+        case "escrow": return String(localized: "The estimated escrow of \(amount) for the installment due \(date).")
+        default: return String(localized: "The estimated other charges of \(amount) for the installment due \(date).")
+        }
+    }
+
+    /// Why removing a paid installment's estimate waives its part.
+    static func estimateWaives(_ component: String) -> String {
+        switch component {
+        case "interest": return String(localized: "That installment is paid, so removing its estimate waives the interest: the loan won't count it. Undo brings it back.")
+        case "fees": return String(localized: "That installment is paid, so removing its estimate waives the fees: the loan won't count them. Undo brings them back.")
+        case "escrow": return String(localized: "That installment is paid, so removing its estimate waives the escrow: the loan won't count it. Undo brings it back.")
+        default: return String(localized: "That installment is paid, so removing its estimate waives the other charges: the loan won't count them. Undo brings them back.")
+        }
+    }
+
+    /// After an estimate is removed and its part waived: the installment's due date.
+    static func removedWaived(_ component: String, date: String) -> String {
+        switch component {
+        case "interest": return String(localized: "Removed the estimate and waived the interest for \(date).")
+        case "fees": return String(localized: "Removed the estimate and waived the fees for \(date).")
+        case "escrow": return String(localized: "Removed the estimate and waived the escrow for \(date).")
+        default: return String(localized: "Removed the estimate and waived the other charges for \(date).")
         }
     }
 
@@ -258,11 +334,11 @@ struct LoanIssuesSection: View {
         if !waivers.isEmpty {
             Section {
                 ForEach(waivers.map { ($0.text("id"), $0) }, id: \.0) { _, w in
-                    let part = LoanQuote.part(w.text("component")), date = Money.date(w.text("dueDate"))
+                    let component = w.text("component"), date = Money.date(w.text("dueDate"))
                     HStack {
-                        Text(amounts: String(localized: "Waived: \(money(w.long("amount"), currency)) of \(part) for the installment due \(date).")).font(.subheadline)
+                        Text(amounts: LoanQuote.waived(component, amount: money(w.long("amount"), currency), date: date)).font(.subheadline)
                         Spacer(minLength: 8)
-                        Button("Restore") { answer([w["restore"]], String(localized: "Restored the \(part) for \(date).")) }
+                        Button("Restore") { answer([w["restore"]], LoanQuote.restored(component, date: date)) }
                     }
                     .buttonStyle(.borderless)
                 }
@@ -310,9 +386,8 @@ struct LoanIssuesSection: View {
             if let m = choices?.rows("missing").first(where: { $0.text("dueDate") == due }) {
                 let date = Money.date(due)
                 ForEach(m.rows("components").map { ($0.text("component"), $0) }, id: \.0) { component, c in
-                    let part = LoanQuote.part(component)
-                    Button(amounts: String(localized: "Waive the \(part) (\(money(c.long("amount"), currency)))")) {
-                        answer(c.rows("waive"), String(localized: "Waived the \(part) for \(date)."))
+                    Button(amounts: LoanQuote.waivePart(component, amount: money(c.long("amount"), currency))) {
+                        answer(c.rows("waive"), LoanQuote.waivedPart(component, date: date))
                     }
                 }
                 if !m.rows("waiveAll").isEmpty {
@@ -326,12 +401,12 @@ struct LoanIssuesSection: View {
             }
         case "chargeOverlap":
             if let o = choices?.rows("overlaps").first(where: { $0.text("dueDate") == due && $0.text("component") == r.text("component") }) {
-                let part = LoanQuote.part(o.text("component"))
+                let component = o.text("component")
                 ForEach(o.rows("charges").map { ($0.text("transactionId"), $0) }, id: \.0) { id, c in
                     let amount = money(c.long("amount"), currency), date = Money.date(c.text("date"))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(amounts: c.text("source") == "generated" ? String(localized: "Estimated \(part) of \(amount) on \(date)")
-                             : String(localized: "Lender's \(part) of \(amount) on \(date)")).font(.footnote).foregroundStyle(Color.secondary)
+                        Text(amounts: LoanQuote.overlap(component, generated: c.text("source") == "generated", amount: amount, date: date))
+                            .font(.footnote).foregroundStyle(Color.secondary)
                         if c["remove"].isObject {
                             Button("Remove estimate") { answer([c["remove"]], String(localized: "Removed the estimate.")) }
                         }
@@ -459,11 +534,11 @@ struct LoanEstimateSheet: View {
         NavigationStack {
             CompactForm {
                 if let e = estimate {
-                    let part = LoanQuote.part(e.text("component"))
+                    let component = e.text("component")
                     Section {
-                        Text(amounts: String(localized: "The estimated \(part) of \(money(e.long("amount"), currency)) for the installment due \(Money.date(e.text("dueDate")))."))
+                        Text(amounts: LoanQuote.estimate(component, amount: money(e.long("amount"), currency), date: Money.date(e.text("dueDate"))))
                         Text(e.flag("required")
-                             ? String(localized: "That installment is paid, so removing its estimate waives the \(part): the loan won't count it. Undo brings it back.")
+                             ? LoanQuote.estimateWaives(component)
                              : String(localized: "Another charge or a waiver already covers it, so it can go as it is."))
                             .foregroundStyle(Color.secondary)
                     }
@@ -497,7 +572,7 @@ struct LoanEstimateSheet: View {
     private func remove() {
         guard let e = estimate else { return }
         let done = e.flag("required")
-            ? String(localized: "Removed the estimate and waived the \(LoanQuote.part(e.text("component"))) for \(Money.date(e.text("dueDate"))).")
+            ? LoanQuote.removedWaived(e.text("component"), date: Money.date(e.text("dueDate")))
             : String(localized: "Removed the estimate.")
         attempt($error, saving: $saving) {
             try await store.committing(LoanQuote.commands([e["remove"]]))
@@ -889,7 +964,9 @@ struct LoanCompareView: View {
                 Section {
                     ValueRow(title: String(localized: "All paid off"),
                              value: total.text("payoffDate").isEmpty ? "—" : Dates.monthLabel(String(total.text("payoffDate").prefix(7))))
-                    ValueRow(title: String(localized: "Time"), value: LoanMath.span(Int(total.long("months"))))
+                    ValueRow(title: String(localized: "payoff.time", defaultValue: "Time",
+                                           comment: "How long paying off the debts takes, a duration (\"2 years 3 months\"), between All paid off and Interest. Not a time of day."),
+                             value: LoanMath.span(Int(total.long("months"))))
                     ValueRow(title: String(localized: "Interest"), value: money(total.long("interest"), currency))
                     if c["minimumsOnly"].isObject {
                         ValueRow(title: String(localized: "Interest saved"), value: money(c["minimumsOnly"].long("interest") - total.long("interest"), currency),

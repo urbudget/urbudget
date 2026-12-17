@@ -146,9 +146,10 @@ export const planOf = (b: Pick<Budget, "loans">, accountId: string) => loanEntry
 /**
  * The loan's quote for today, from the draft: the same for every screen that shows it. `scenario`
  * tries changes without saving them; `plan` previews a plan being set up. Kept per loan and
- * question (ui/page.tsx), and read again whenever the budget changes.
+ * question (ui/page.tsx), and read again whenever the budget changes. `typed`, what's typed for
+ * the scenario or plan, makes a changed one wait for typing to pause.
  */
-export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}) {
+export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, ask: { scenario?: Scenario; plan?: PayoffPlan | null } = {}, typed?: string) {
   const asOfDate = today();
   const key = JSON.stringify(ask);
   const page = usePageData<ScheduleRead>(
@@ -156,6 +157,7 @@ export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, 
     [accountId, key],
     on ? (signal) => api.loanRead<ScheduleRead>(budget, "loanSchedule", { accountId, asOfDate, ...ask }, signal) : null,
     [budget, asOfDate],
+    { typed },
   );
   return { read: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
 }
@@ -311,21 +313,24 @@ export const adjustmentId = () => `adj-${crypto.randomUUID()}`;
 
 /** One typed write an answer makes (loan_views.rs `Write`); `needsId` takes a fresh `adj-` ID. */
 export type LoanWrite = { method: string; params: Record<string, unknown>; needsId?: string };
-export type ChargePart = "interest" | "fees" | "escrow" | "unclassified" | "installment";
+/** A charge's part (loan_records.rs `ChargeComponent`): what a missing charge, an overlap and an estimate name. */
+export type ChargeComponent = "interest" | "fees" | "escrow" | "unclassified";
+/** What a waiver can cover (loan_records.rs `AdjustmentComponent`): a charge's part or the whole installment. */
+export type ChargePart = ChargeComponent | "installment";
 /** `loanRepairChoices`: what each repair and review can be answered with, as typed writes. */
 export type RepairChoices = {
   loanAccountId: string;
   asOfDate: string;
   waivers: { id: string; dueDate: string; component: ChargePart; amount: number; restore: LoanWrite }[];
-  missing: { dueDate: string; components: { component: ChargePart; amount: number; waive: LoanWrite[] }[]; waiveAll?: LoanWrite[] }[];
+  missing: { dueDate: string; components: { component: ChargeComponent; amount: number; waive: LoanWrite[] }[]; waiveAll?: LoanWrite[] }[];
   overlaps: {
     dueDate: string;
-    component: ChargePart;
+    component: ChargeComponent;
     charges: { transactionId: string; date: string; amount: number; source: "generated" | "statement" | "sibling"; remove?: LoanWrite; reassign: boolean }[];
   }[];
   coverage: { scheduleId: string; scheduledDate: string; amount: number; payments: { transactionId: string; date: string; amount: number; keep: LoanWrite }[] }[];
   lateExtras: { transactionId: string; dueDate: string; extra: number; principal: LoanWrite; nextDueDate?: string; next?: LoanWrite }[];
-  estimate?: { transactionId: string; dueDate: string; component: ChargePart; amount: number; required: boolean; remove: LoanWrite };
+  estimate?: { transactionId: string; dueDate: string; component: ChargeComponent; amount: number; required: boolean; remove: LoanWrite };
 };
 
 /** The answers to a planned loan's repairs and reviews, and its waivers (loanRepairChoices). */
@@ -344,18 +349,124 @@ export function useRepairChoices(budget: Budget, accountId: string, on: boolean,
 export const withIds = (writes: LoanWrite[]) =>
   writes.map((w) => (w.needsId ? { method: w.method, params: { ...w.params, [w.needsId]: adjustmentId() } } : { method: w.method, params: w.params }));
 
-/** A charge part's name, as a noun in a sentence ("Waive the interest"). */
-export function partName(c: ChargePart) {
-  switch (c) {
+/*
+ * The answers' words, one whole sentence for each charge part (Requests 35, 36): a part's name
+ * placed into a sentence can't agree with it in languages with case and gender. The same
+ * sentences are on the phones (LoanPayoffViews.swift, LoanPayoff.kt).
+ */
+
+/** A saved waiver, by its part and installment. */
+export function waivedText(part: ChargePart, values: { amount: string; date: string }) {
+  switch (part) {
     case "interest":
-      return t("interest");
+      return t("Waived: {amount} of interest for the installment due {date}.", values);
     case "fees":
-      return t("fees");
+      return t("Waived: {amount} of fees for the installment due {date}.", values);
     case "escrow":
-      return t("escrow");
+      return t("Waived: {amount} of escrow for the installment due {date}.", values);
     case "unclassified":
-      return t("other charges");
+      return t("Waived: {amount} of other charges for the installment due {date}.", values);
     case "installment":
-      return t("installment");
+      return t("Waived: {amount} of the installment due {date}.", values);
+  }
+}
+
+/** After a waiver is restored. */
+export function restoredText(part: ChargePart, values: { date: string }) {
+  switch (part) {
+    case "interest":
+      return t("Restored the interest for {date}.", values);
+    case "fees":
+      return t("Restored the fees for {date}.", values);
+    case "escrow":
+      return t("Restored the escrow for {date}.", values);
+    case "unclassified":
+      return t("Restored the other charges for {date}.", values);
+    case "installment":
+      return t("Restored the installment due {date}.", values);
+  }
+}
+
+/** The button that waives one part of a missing charge. */
+export function waivePartText(part: ChargeComponent, values: { amount: string }) {
+  switch (part) {
+    case "interest":
+      return t("Waive the interest ({amount})", values);
+    case "fees":
+      return t("Waive the fees ({amount})", values);
+    case "escrow":
+      return t("Waive the escrow ({amount})", values);
+    case "unclassified":
+      return t("Waive the other charges ({amount})", values);
+  }
+}
+
+/** After one part of a missing charge is waived. */
+export function waivedPartText(part: ChargeComponent, values: { date: string }) {
+  switch (part) {
+    case "interest":
+      return t("Waived the interest for {date}.", values);
+    case "fees":
+      return t("Waived the fees for {date}.", values);
+    case "escrow":
+      return t("Waived the escrow for {date}.", values);
+    case "unclassified":
+      return t("Waived the other charges for {date}.", values);
+  }
+}
+
+/** One of the charges recorded twice for an installment: the estimate, or the lender's. */
+export function overlapText(part: ChargeComponent, generated: boolean, values: { amount: string; date: string }) {
+  switch (part) {
+    case "interest":
+      return generated ? t("Estimated interest of {amount} on {date}", values) : t("Lender's interest of {amount} on {date}", values);
+    case "fees":
+      return generated ? t("Estimated fees of {amount} on {date}", values) : t("Lender's fees of {amount} on {date}", values);
+    case "escrow":
+      return generated ? t("Estimated escrow of {amount} on {date}", values) : t("Lender's escrow of {amount} on {date}", values);
+    case "unclassified":
+      return generated ? t("Estimated other charges of {amount} on {date}", values) : t("Lender's other charges of {amount} on {date}", values);
+  }
+}
+
+/** The estimate being removed, by its part and installment. */
+export function estimateText(part: ChargeComponent, values: { amount: string; date: string }) {
+  switch (part) {
+    case "interest":
+      return t("The estimated interest of {amount} for the installment due {date}.", values);
+    case "fees":
+      return t("The estimated fees of {amount} for the installment due {date}.", values);
+    case "escrow":
+      return t("The estimated escrow of {amount} for the installment due {date}.", values);
+    case "unclassified":
+      return t("The estimated other charges of {amount} for the installment due {date}.", values);
+  }
+}
+
+/** Why removing a paid installment's estimate waives its part. */
+export function estimateWaivesText(part: ChargeComponent) {
+  switch (part) {
+    case "interest":
+      return t("That installment is paid, so removing its estimate waives the interest: the loan won't count it. Undo brings it back.");
+    case "fees":
+      return t("That installment is paid, so removing its estimate waives the fees: the loan won't count them. Undo brings them back.");
+    case "escrow":
+      return t("That installment is paid, so removing its estimate waives the escrow: the loan won't count it. Undo brings it back.");
+    case "unclassified":
+      return t("That installment is paid, so removing its estimate waives the other charges: the loan won't count them. Undo brings them back.");
+  }
+}
+
+/** After an estimate is removed and its part waived. */
+export function removedWaivedText(part: ChargeComponent, values: { date: string }) {
+  switch (part) {
+    case "interest":
+      return t("Removed the estimate and waived the interest for {date}.", values);
+    case "fees":
+      return t("Removed the estimate and waived the fees for {date}.", values);
+    case "escrow":
+      return t("Removed the estimate and waived the escrow for {date}.", values);
+    case "unclassified":
+      return t("Removed the estimate and waived the other charges for {date}.", values);
   }
 }

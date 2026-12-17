@@ -25,7 +25,7 @@ import {
   type PageTour,
 } from "./guideState";
 import { SlowSpinner, useToast } from "./ui";
-import { msg, t } from "./i18n";
+import { msg, t, tn } from "./i18n";
 import { today, type Budget } from "./types";
 import { SearchEverywhere } from "./search/SearchHost";
 
@@ -231,7 +231,7 @@ export function LearnPage({ budget, focus, toBudget }: { budget?: Budget; focus?
         <ul className="guide-lessons">
           <LearnRow
             title={t("Practice budget")}
-            detail={`${t("A budget to try things in, with tasks that check themselves.")} · ${t("{done} of {total} tasks done", { done, total })}`}
+            detail={`${t("A budget to try things in, with tasks that check themselves.")} · ${tn(total, "{done} of {total} task done", "{done} of {total} tasks done", { done, total })}`}
             icon={<FlaskConical className="learn-icon" size={18} aria-hidden />}
             open={() => void practise()}
             busy={busy}

@@ -5,7 +5,7 @@ import { Modal } from "./forms";
 import { CategoryPicker, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { useLoanActions } from "./Planning";
-import { partName, useRepairChoices, withIds } from "./loanQuote";
+import { estimateText, estimateWaivesText, removedWaivedText, useRepairChoices, withIds } from "./loanQuote";
 import { ReviewDeclined } from "./EditReview";
 import { id, today, type Budget } from "./types";
 import { formatCount, t, tn } from "./i18n";
@@ -70,6 +70,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
     [transactionId, JSON.stringify(ask)],
     ask ? (signal) => api.loanRead<Setup>(budget, "loanReshapeSetup", ask, signal) : null,
     [budget],
+    { typed: lines.map((l) => l.amount).join("\n") },
   );
   const preview = previewPage.current && !previewPage.error ? previewPage.data?.preview : undefined;
   const save = async () => {
@@ -323,7 +324,7 @@ export function LoanEstimateRemove({ budget, transactionId, loanAccountId, close
     setError("");
     try {
       await actions.writes(withIds([e.remove]), e.required
-        ? t("Removed the estimate and waived the {part} for {date}.", { part: partName(e.component), date: formatDate(e.dueDate) })
+        ? removedWaivedText(e.component, { date: formatDate(e.dueDate) })
         : t("Removed the estimate."));
       close();
     } catch (err) {
@@ -336,10 +337,10 @@ export function LoanEstimateRemove({ budget, transactionId, loanAccountId, close
       {readError && <p className="form-error" role="alert">{readError}</p>}
       {e && (
         <>
-          <p className="help">{t("The estimated {part} of {amount} for the installment due {date}.", { part: partName(e.component), amount: money(e.amount), date: formatDate(e.dueDate) })}</p>
+          <p className="help">{estimateText(e.component, { amount: money(e.amount), date: formatDate(e.dueDate) })}</p>
           <p className="help">
             {e.required
-              ? t("That installment is paid, so removing its estimate waives the {part}: the loan won't count it. Undo brings it back.", { part: partName(e.component) })
+              ? estimateWaivesText(e.component)
               : t("Another charge or a waiver already covers it, so it can go as it is.")}
           </p>
         </>

@@ -268073,16 +268073,6 @@
     "Enter interest and fees as less than the payment.": {},
     "Enter the transfer": {},
     "Entered the scheduled transfer.": {},
-    "Estimated %@ of %@ on %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Estimated %1$@ of %2$@ on %3$@"
-          }
-        }
-      }
-    },
     "Estimated charges these lines replace": {},
     "Every subcategory spends from %@: its money, target and Available stay the category’s.": {},
     "Export": {},
@@ -268170,16 +268160,6 @@
       }
     },
     "Later": {},
-    "Lender's %@ of %@ on %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Lender's %1$@ of %2$@ on %3$@"
-          }
-        }
-      }
-    },
     "Less detail": {},
     "Loan details will be offered for this account type.": {},
     "Loan details won't be offered for this account type.": {},
@@ -268345,16 +268325,6 @@
     "Remove the estimate?": {},
     "Remove the payoff plan?": {},
     "Remove them and open": {},
-    "Removed the estimate and waived the %@ for %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Removed the estimate and waived the %1$@ for %2$@."
-          }
-        }
-      }
-    },
     "Removed the estimate.": {},
     "Removed the payoff plan for %@. Its loan details stay.": {},
     "Rename": {},
@@ -268371,16 +268341,6 @@
     "Reset to Automatic": {},
     "Restore %@": {},
     "Restored %@.": {},
-    "Restored the %@ for %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Restored the %1$@ for %2$@."
-          }
-        }
-      }
-    },
     "Restores %@'s archived subcategory %@.": {
       "localizations": {
         "en": {
@@ -268449,7 +268409,6 @@
     "Suggested: same transfer": {},
     "Suggested: scheduled transaction": {},
     "Suggested: your payee rule": {},
-    "That installment is paid, so removing its estimate waives the %@: the loan won't count it. Undo brings it back.": {},
     "That takes %@ a month.": {},
     "The %@ installment has its charges recorded more than once.": {},
     "The %@ of interest and fees is its own line, spending the category; the rest goes to the loan.": {},
@@ -268477,16 +268436,6 @@
     "The amounts differ a little: choose the matching transaction, or add it as new": {},
     "The category is for this payment only; the plan keeps its own.": {},
     "The category or its history changed since you checked. Check the figures again and confirm.": {},
-    "The estimated %@ of %@ for the installment due %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "The estimated %1$@ of %2$@ for the installment due %3$@."
-          }
-        }
-      }
-    },
     "The expense or the deposit changed since you checked. Check what will be recorded and confirm again.": {},
     "The first transfer is after the first due date: that installment would be late.": {},
     "The installment due %@ is paid.": {},
@@ -268530,7 +268479,9 @@
     "This loan was set up in a newer version of UrBudget. Update the app to see its plan.": {},
     "This loan's details need repair before anything is worked out from them.": {},
     "This payment doesn't cover the interest, so the loan is never paid off.": {},
-    "Time": {},
+    "Time": {
+      "comment": "The weekly check-in reminder's time of day, beside the picker that chooses it."
+    },
     "Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.": {},
     "Unpaid from earlier months": {},
     "Unsaved changes. The plan and the planner below use the saved details until you save.": {},
@@ -268554,38 +268505,8 @@
     "View name": {},
     "Waive all": {},
     "Waive and remove": {},
-    "Waive the %@ (%@)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Waive the %1$@ (%2$@)"
-          }
-        }
-      }
-    },
     "Waived": {},
-    "Waived the %@ for %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Waived the %1$@ for %2$@."
-          }
-        }
-      }
-    },
     "Waived the charges for %@.": {},
-    "Waived: %@ of %@ for the installment due %@.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "new",
-            "value": "Waived: %1$@ of %2$@ for the installment due %3$@."
-          }
-        }
-      }
-    },
     "Weekly on %@ at %@, on this phone.": {
       "localizations": {
         "en": {
@@ -268622,12 +268543,7 @@
       }
     },
     "due %@": {},
-    "escrow": {},
-    "fees": {},
-    "installment": {},
-    "interest": {},
     "its assigned money": {},
-    "other charges": {},
     "planned loan payment": {},
     "%@ available in %@": {
       "comment": "Search answer: what's available in a category.",
@@ -269375,6 +269291,223 @@
     "syncs to review": {},
     "to review": {},
     "underfunded": {},
+    "Estimated escrow of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Estimated escrow of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Estimated fees of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Estimated fees of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Estimated interest of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Estimated interest of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Estimated other charges of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Estimated other charges of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "From Net worth": {
+      "comment": "Over the Performance page opened from the Net worth report: where it came from, before its months."
+    },
+    "Lender's escrow of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lender's escrow of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Lender's fees of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lender's fees of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Lender's interest of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lender's interest of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Lender's other charges of %@ on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Lender's other charges of %1$@ on %2$@"
+          }
+        }
+      }
+    },
+    "Removed the estimate and waived the escrow for %@.": {},
+    "Removed the estimate and waived the fees for %@.": {},
+    "Removed the estimate and waived the interest for %@.": {},
+    "Removed the estimate and waived the other charges for %@.": {},
+    "Restored the escrow for %@.": {},
+    "Restored the fees for %@.": {},
+    "Restored the installment due %@.": {},
+    "Restored the interest for %@.": {},
+    "Restored the other charges for %@.": {},
+    "Subcategories aren't kept: YNAB has none.": {},
+    "That installment is paid, so removing its estimate waives the escrow: the loan won't count it. Undo brings it back.": {},
+    "That installment is paid, so removing its estimate waives the fees: the loan won't count them. Undo brings them back.": {},
+    "That installment is paid, so removing its estimate waives the interest: the loan won't count it. Undo brings it back.": {},
+    "That installment is paid, so removing its estimate waives the other charges: the loan won't count them. Undo brings them back.": {},
+    "The estimated escrow of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The estimated escrow of %1$@ for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "The estimated fees of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The estimated fees of %1$@ for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "The estimated interest of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The estimated interest of %1$@ for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "The estimated other charges of %@ for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The estimated other charges of %1$@ for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Waive the escrow (%@)": {},
+    "Waive the fees (%@)": {},
+    "Waive the interest (%@)": {},
+    "Waive the other charges (%@)": {},
+    "Waived the escrow for %@.": {},
+    "Waived the fees for %@.": {},
+    "Waived the interest for %@.": {},
+    "Waived the other charges for %@.": {},
+    "Waived: %@ of escrow for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of escrow for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Waived: %@ of fees for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of fees for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Waived: %@ of interest for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of interest for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Waived: %@ of other charges for the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of other charges for the installment due %2$@."
+          }
+        }
+      }
+    },
+    "Waived: %@ of the installment due %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Waived: %1$@ of the installment due %2$@."
+          }
+        }
+      }
+    },
+    "payoff.time": {
+      "comment": "How long paying off the debts takes, a duration (\"2 years 3 months\"), between All paid off and Interest. Not a time of day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Time"
+          }
+        }
+      }
+    },
+    "reminder.day": {
+      "comment": "The weekly check-in reminder's day of the week, beside the picker that chooses it.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Day"
+          }
+        }
+      }
+    },
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {

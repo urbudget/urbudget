@@ -20,6 +20,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.AppLanguage
@@ -134,7 +135,7 @@ private fun SchedulesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String
                     ListCard(pageItem().padding(bottom = 8.dp)) {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row {
-                                Figure(stringResource(R.string.page_scheduled), if (model.summary.paused > 0) stringResource(R.string.schedules_active_paused, "${model.summary.active}", "${model.summary.paused}")
+                                Figure(stringResource(R.string.page_scheduled), if (model.summary.paused > 0) pluralStringResource(R.plurals.schedules_active_paused_count, model.summary.paused, "${model.summary.paused}", "${model.summary.active}")
                                     else "${model.summary.active}", Modifier.weight(1f))
                                 Figure(stringResource(R.string.schedules_due_soon), "${model.summary.dueSoon}", Modifier.weight(1f))
                             }

@@ -107,6 +107,7 @@ export function LoanPaymentForm({
     [loan.id, JSON.stringify(ask)],
     planned && shown > 0 && date && from && !cost && !retrySave ? (signal) => api.loanRead<LoanRead>(budget, "loanPaymentPreview", ask, signal) : null,
     [budget],
+    { typed: amount },
   );
   const applied = preview.current && !preview.error ? preview.data : undefined;
   const charges = !terms.monthlyFees
