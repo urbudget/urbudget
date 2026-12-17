@@ -576,6 +576,32 @@ class AssistantControllerTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
+    @Test fun aRefusalIsSaidWithoutTheEnginesCode() = runTest {
+        // A2-F5 (Requests 35, 36): the dialog and the panel's line say the sentence after the code.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val sentence = "A newer UrBudget changed this budget on another device. Update UrBudget on this device to edit it."
+            var down = false
+            val controller = controller(store) { method, _ ->
+                when (method) {
+                    "assistant_status" -> if (down) error("CONFLICT: The budget changed since it was read.") else JSONObject().put("provider", "chatgpt").put("ready", true)
+                    "assistant_notes_commit" -> error("UPDATE_REQUIRED: $sentence")
+                    else -> JSONArray()
+                }
+            }
+            runCurrent()
+            controller.saveNotes(listOf("Rent is due on the 1st"), {}); runCurrent()
+            assertEquals(sentence, controller.state.value.error)
+            down = true
+            controller.refresh(); runCurrent()
+            assertEquals("The budget changed since it was read.", controller.state.value.quiet)
+            // A message that only has a colon is the person's own words.
+            controller.showError("Note: rent")
+            assertEquals("Note: rent", controller.state.value.error)
+        } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
     /** A card as the conversation's view gives it, offering [actions]. */
     private fun card(id: String, status: String, vararg actions: String) = JSONObject().put("id", id).put("kind", "budget").put("status", status).put("title", "Cover Dining out")
         .put("made", false).put("actions", JSONArray(actions.toList())).put("card", JSONObject().put("kicker", "Proposal").put("rows", JSONArray()))
