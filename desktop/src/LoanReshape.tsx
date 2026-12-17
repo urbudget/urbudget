@@ -5,6 +5,7 @@ import { Modal } from "./forms";
 import { CategoryPicker, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { useLoanActions } from "./Planning";
+import { partName, useRepairChoices, withIds } from "./loanQuote";
 import { ReviewDeclined } from "./EditReview";
 import { id, today, type Budget } from "./types";
 import { t } from "./i18n";
@@ -298,6 +299,56 @@ export function LoanStatement({ budget, transactionId, loanAccountId, close }: {
       <div className="modal-actions">
         <button type="button" className="secondary" onClick={close}>{t("Cancel")}</button>
         <button className="primary" disabled={busy || !preview || !actions?.change} onClick={() => void save()}>{t("Save")}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Removing a planned loan's estimated charge from the register (loan-records.md, "Deleting an
+ * estimate"): an estimate still needed for a paid installment is removed only with its part
+ * waived in the same change (`loanRepairCharge` delete with `waive`); one another saved charge
+ * or a waiver already covers goes as it is. Cancel leaves the debit as it was.
+ */
+export function LoanEstimateRemove({ budget, transactionId, loanAccountId, close }: { budget: Budget; transactionId: string; loanAccountId: string; close: () => void }) {
+  const actions = useLoanActions();
+  const { choices, error: readError } = useRepairChoices(budget, loanAccountId, true, transactionId);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const e = choices?.estimate;
+  const remove = async () => {
+    if (!e || !actions?.writes || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await actions.writes(withIds([e.remove]), e.required
+        ? t("Removed the estimate and waived the {part} for {date}.", { part: partName(e.component), date: formatDate(e.dueDate) })
+        : t("Removed the estimate."));
+      close();
+    } catch (err) {
+      if (!(err instanceof ReviewDeclined)) setError(errorText(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={t("Remove the estimate?")} close={close}>
+      {readError && <p className="form-error" role="alert">{readError}</p>}
+      {e && (
+        <>
+          <p className="help">{t("The estimated {part} of {amount} for the installment due {date}.", { part: partName(e.component), amount: money(e.amount), date: formatDate(e.dueDate) })}</p>
+          <p className="help">
+            {e.required
+              ? t("That installment is paid, so removing its estimate waives the {part}: the loan won't count it. Undo brings it back.", { part: partName(e.component) })
+              : t("Another charge or a waiver already covers it, so it can go as it is.")}
+          </p>
+        </>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={close}>{t("Cancel")}</button>
+        <button className="primary danger" disabled={busy || !e || !actions?.writes} onClick={() => void remove()}>
+          {e?.required ? t("Waive and remove") : t("Remove estimate")}
+        </button>
       </div>
     </Modal>
   );
