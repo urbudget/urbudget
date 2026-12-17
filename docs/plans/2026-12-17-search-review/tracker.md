@@ -24,6 +24,8 @@
 
 | Date | What | Conflicts and fixes | Tests |
 | --- | --- | --- | --- |
+| 2026-12-17 | December `6948e746` (storage and sync integration, review 4 fixes) into `lead/search` at `1538d8f3` | None | Same tree as the December run at `6948e746`: Rust 1,381, desktop 1,373, Tauri tests, Android 714 run, iOS 519 (expected translation failures only); sync checks X13, X03, A29, X21 PASS. Search agents merge it at their next sync. |
+| 2026-12-17 | December `9381601d` (help and guide) into `lead/search` at `944d1f83` | None | Same tree as the December run at `14a097da`: Rust 1,388, desktop 1,374, Tauri check, Android 714 run, iOS 519 (expected translation failures only). The guide's Learn catalog grew; the engine's Learn source reads it. |
 
 ## Decisions
 
