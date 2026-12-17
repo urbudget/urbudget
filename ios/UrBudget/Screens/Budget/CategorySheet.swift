@@ -1008,9 +1008,11 @@ func forecastTreatmentHelp(_ read: JSON, choice: String, currency: String) -> St
     let saved = read.text("saved")
     if !saved.isEmpty, !read.text("suppressed").isEmpty {
         let name = forecastTreatmentName(saved)
-        return read.text("suppressed") == "schedule"
-            ? String(localized: "Kept as \(name), but not used now: a repeating schedule in this category already counts in the Forecast.")
-            : String(localized: "Kept as \(name), but not used now: the Forecast leaves out hidden categories.")
+        switch read.text("suppressed") {
+        case "schedule": return String(localized: "Kept as \(name), but not used now: a repeating schedule in this category already counts in the Forecast.")
+        case "loan": return String(localized: "Kept as \(name), but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.")
+        default: return String(localized: "Kept as \(name), but not used now: the Forecast leaves out hidden categories.")
+        }
     }
     let why: String
     switch read.text("automaticReason") {
