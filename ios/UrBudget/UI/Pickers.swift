@@ -272,7 +272,7 @@ struct AccountPicker: View {
                         Text(AccountTypes.typeLabel(account)).font(.footnote).foregroundStyle(Color.secondary)
                     }
                     Spacer()
-                    Text(money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    Text(amounts: money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         .foregroundStyle((balances[id] ?? 0) < 0 ? Color.urNegative : .primary)
                     if id == selected { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
                 }

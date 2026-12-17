@@ -40,7 +40,7 @@ struct AvailablePill: View {
         let colors = StatusColors(status)
         HStack(spacing: 4) {
             mark.font(.system(size: 13, weight: .semibold)).accessibilityHidden(true)
-            Text(text).font(.sized(size, weight: .bold)).monospacedDigit().lineLimit(1)
+            Text(amounts: text).font(.sized(size, weight: .bold)).monospacedDigit().lineLimit(1)
         }
         .foregroundStyle(colors.content)
         .padding(.horizontal, 10)
@@ -115,7 +115,7 @@ struct TagChip: View {
     var positive = false
 
     var body: some View {
-        Text(text)
+        Text(amounts: text)
             .font(.subheadline.weight(.semibold))
             .lineLimit(1)
             .foregroundStyle(attention ? Color.urOnAttention : positive ? Color.urPositive : .primary)
@@ -162,7 +162,7 @@ struct Notice: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: below ? .top : .center, spacing: 10) {
                 Image(systemName: icon).foregroundStyle(ink).font(.body.weight(.semibold))
-                Text(text).font(.subheadline.weight(secondary == nil ? .regular : .semibold)).foregroundStyle(Color.primary)
+                Text(amounts: text).font(.subheadline.weight(secondary == nil ? .regular : .semibold)).foregroundStyle(Color.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if !below, let action, let onAction {
                     Button(action, action: onAction).font(.subheadline.weight(.bold)).foregroundStyle(ink).buttonStyle(.borderless)
@@ -210,7 +210,7 @@ struct Figure: View {
     var body: some View {
         VStack(alignment: alignment, spacing: 2) {
             Text(label).font(.footnote).foregroundStyle(Color.secondary)
-            Text(value).figure(17, weight: .semibold).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
+            Text(amounts: value).figure(17, weight: .semibold).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.7)
         }
     }
 }
@@ -226,11 +226,11 @@ struct ValueRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                if let subtitle { Text(subtitle).font(.footnote).foregroundStyle(Color.secondary) }
+                if let subtitle { Text(amounts: subtitle).font(.footnote).foregroundStyle(Color.secondary) }
             }
             Spacer(minLength: 12)
             // A figure is never broken over two lines; its title gives way.
-            Text(value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
+            Text(amounts: value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
         }
     }
 }
@@ -273,16 +273,22 @@ struct AmountField: View {
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 // Room for the amount, at least a few digits' worth; the label keeps the rest of the row.
+                // Hidden amounts (AmountPrivacy): a figure it opens with shows as the mask until tapped.
                 TextField(title, text: $text, prompt: Text(Money.editable(0)))
                     .decimalKeyboard().monospacedDigit().multilineTextAlignment(Self.endAlignment)
+                    .privateAmount(text, title: title, alignment: Self.edge(Self.endAlignment))
                     .amountDirection()
                     .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
-                .multilineTextAlignment(Self.startAlignment).amountDirection()
+                .multilineTextAlignment(Self.startAlignment)
+                .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment))
+                .amountDirection()
         }
     }
+
+    private static func edge(_ alignment: TextAlignment) -> Alignment { alignment == .leading ? .leading : .trailing }
 
     // A typed amount reads left to right in every language ("-12.50", never "12.50-"), so in Arabic
     // the field is laid out left to right and its alignment swapped to stay at the row's end or start.
