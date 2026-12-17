@@ -233,6 +233,15 @@ fn subset(b: &Budget, loans: &HashSet<String>) -> Budget {
     }
 }
 
+/// The loan subset of a budget with a payoff plan saved, read without walking unrelated rows.
+fn planned_subset(b: &Budget) -> Option<Budget> {
+    let loans: HashSet<String> = b.extra.get(keys::LOANS).and_then(Value::as_array).into_iter().flatten()
+        .filter(|raw| raw.get(keys::PAYOFF_PLAN).is_some_and(|p| !p.is_null()))
+        .filter_map(|raw| raw.get("accountId").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    (!loans.is_empty()).then(|| subset(b, &loans))
+}
+
 /// `YYYY-MM-DD` of the last day of `month`.
 fn month_end(month: &str) -> Option<String> {
     calendar::parse_month(month).ok().map(|d| calendar::month_end(d).to_string())
@@ -739,13 +748,9 @@ pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<Lo
     let mut incomplete = false;
     let Ok(day) = calendar::parse_date(today) else { return (out, true) };
     let Ok(tomorrow) = calendar::next_day(day).map(|d| d.to_string()) else { return (out, true) };
-    let entries: Vec<_> = loan_records::read_loans(b).into_iter().filter(|e| e.plan().is_some()).collect();
-    if entries.is_empty() {
-        return (out, false);
-    }
-    let loans: HashSet<String> = entries.iter().filter_map(|e| e.account_id.clone()).collect();
-    let small = subset(b, &loans);
-    let schedules = crate::schedules::read(b).unwrap_or_default();
+    let Some(small) = planned_subset(b) else { return (out, false) };
+    let entries: Vec<_> = loan_records::read_loans(&small).into_iter().filter(|e| e.plan().is_some()).collect();
+    let schedules = crate::schedules::read(&small).unwrap_or_default();
     for entry in entries {
         let (Some(record), Some(plan)) = (entry.record.as_ref(), entry.plan()) else { continue };
         let Ok(t) = loan_timeline::build(&small, record, plan, through) else {
@@ -805,7 +810,8 @@ pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<Lo
 pub(crate) fn loan_categories_and_schedules(b: &Budget) -> (HashSet<String>, HashSet<String>) {
     let mut categories: HashSet<String> = b.categories.iter().filter(|c| is_linked(c)).map(|c| c.id.clone()).collect();
     let mut schedules = HashSet::new();
-    for entry in loan_records::read_loans(b) {
+    let Some(small) = planned_subset(b) else { return (categories, schedules) };
+    for entry in loan_records::read_loans(&small) {
         let Some(record) = entry.record.as_ref() else { continue };
         let Some(plan) = record.payoff_plan.as_ref() else { continue };
         if entry.state != LoanState::Ready {

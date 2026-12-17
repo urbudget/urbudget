@@ -302,6 +302,8 @@ fn underfunded_plan(
     for (index, c) in chosen.iter().enumerate().filter(|(_, c)| c.payment_account().is_none()) {
         plan.push((c.id.clone(), row(&first, &c.id)?.assigned + increases[index]));
     }
+    // What can still be assigned safely, for linked loans' voluntary extras at the end.
+    let mut room = (capacity - given).max(0);
     if !payment_requests.is_empty() {
         let mut working = b.clone();
         for (id, n) in &plan {
@@ -322,7 +324,11 @@ fn underfunded_plan(
                 }).max(-r.available).max(0),
                 _ => r.needed.max(-r.available).max(0),
             };
-            if limit { n = n.min(engine::assignment_capacity(&working, month, &current)); }
+            if limit {
+                let now = engine::assignment_capacity(&working, month, &current);
+                n = n.min(now);
+                room = (now - n).max(0);
+            }
             assign(&mut working, month, &c.id, r.assigned + n);
         }
         // Each category appears once in previews and money-movement records even if
@@ -333,21 +339,14 @@ fn underfunded_plan(
             plan.push((c.id.clone(), amount));
         }
     }
-    if !extras.is_empty() {
-        let mut working = b.clone();
-        for (id, n) in &plan {
-            assign(&mut working, month, id, *n);
-        }
-        let current = engine::calculate(&working, month)?;
-        let mut room = engine::assignment_capacity(&working, month, &current);
-        for (index, whole) in extras {
-            let id = &chosen[index].id;
-            let start = row(&first, id)?.assigned;
-            let Some(entry) = plan.iter_mut().find(|(c, _)| c == id) else { continue };
-            let n = (whole - (entry.1 - start)).max(0).min(room.max(0));
-            room -= n;
-            entry.1 += n;
-        }
+    // Linked loans' voluntary extras come last, after card payments, from what is left.
+    for (index, whole) in extras {
+        let id = &chosen[index].id;
+        let start = row(&first, id)?.assigned;
+        let Some(entry) = plan.iter_mut().find(|(c, _)| c == id) else { continue };
+        let n = (whole - (entry.1 - start)).max(0).min(room);
+        room -= n;
+        entry.1 += n;
     }
     Ok(plan)
 }
