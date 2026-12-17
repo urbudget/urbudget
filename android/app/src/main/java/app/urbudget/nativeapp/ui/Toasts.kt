@@ -423,7 +423,7 @@ private fun ToastCard(toast: Toast, toasts: Toasts, tucked: Boolean, depth: Int,
             .padding(start = 18.dp, end = if (toast.action != null) 6.dp else 18.dp, top = 2.dp, bottom = 2.dp)
             .heightIn(min = 48.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(toast.message, Modifier.weight(1f).padding(top = 14.dp, bottom = if (toast.offer != null) 6.dp else 14.dp),
+                Text(toast.message, Modifier.weight(1f).padding(top = 14.dp, bottom = if (toast.offer != null) 6.dp else 14.dp).spokenAmounts(toast.message),
                     color = ur.text, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium, maxLines = 5, overflow = TextOverflow.Ellipsis)
                 toast.action?.let { action ->
                     Spacer(Modifier.width(10.dp))
