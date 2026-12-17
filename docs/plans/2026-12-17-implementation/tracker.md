@@ -60,8 +60,12 @@ When a PR exists, add its link to each request's details.
 | 06 payoff screens | 3 | whole brief on all clients, mobile Balance Sheet loan rows, loan-payment reshape sheet (L07) | running from `1c45906d`; merges 07 wave 2 when told | — | |
 | 07 funding and Forecast | 1, 2 | wave 1: F11/B06 and F08 on all platforms. Wave 2: context threading, effective target, reservations, Quick assign loan stages, B02 | waves 1 and 2 merged; widgets switch to reservations in 09 wave 2 | 4fb86624, bf4ea282 | Day-aware totals after an edit assigned to 01 integration. |
 | 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | waves 1 and 2 merged; open: Activity by child (needs 03a sheets), phone pinned-month detail; mobile loan rows moved to 06 | 1dc77e4c, fbf2d483 | |
-| 09 widgets and reminders | 1 | wave-1 agent: F18, snapshot contract (F19, B08), phones | wave 1 merged; wave 2 after 07 wave 2 (funding) and 03a/03b (usual pair) | 7f6faf8b | |
+| 09 widgets and reminders | 1, 3 | wave-1 agent: F18, snapshot contract (F19, B08), phones. Wave 2 (in wave 3): reservations, occurrences, The usual pair, X17 | wave 1 merged; wave 2 after 07 wave 2 (funding) and 03a/03b (usual pair) | 7f6faf8b | |
 | 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | wave 1 merged; sweep of new surfaces in wave 3 | b8201034 | |
+| Integration: imports | 3 | 03a picker in imports, 03b evidence for additions, X05 with 05, classifier fix, F05 in import flows | running from `bad50ec6` | — | |
+| Integration: subcategory editors and reports | 3 | keepCategory, one selector, Activity by child, pinned month on phones, conflict paths, joined-piece tests (upgrade, stale preview), A10/A14 paths | running from `bad50ec6` | — | |
+| Integration: storage and sync | 3 | payees/rules in sync merge, day-aware totals, coverage conflicts, YNAB repair, Later consistency, F05 transfer side, X18/A28 tests | running from `bad50ec6` | — | |
+| QA tooling | 3 | accounting invariant, performance before/after, labeled QA budget, sync harness with old release builds | running from `87f144c1` | — | |
 | UI references | 1 | baseline captures and reference map | merged (`ui-references.md`; 196 captures in `reports/release-2026-12/reference/`, git-ignored) | 02e5e81e | |
 
 ## Integration log

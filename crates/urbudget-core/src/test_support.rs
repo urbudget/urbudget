@@ -2,6 +2,8 @@
 use crate::domain::*;
 use serde_json::Map;
 
+pub mod invariant;
+
 pub fn sample() -> Budget {
     Budget {
         accounts: vec![

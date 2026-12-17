@@ -1,18 +1,27 @@
 // Generates a large, realistic budget database (about 2,500 transactions over three
 // years, with a YNAB-style source export) for UI and performance checks.
-// Usage: node scripts/qa/make-qa-budget.mjs [data-dir]   (default: ../migration-qa, git-ignored)
+// Usage: node scripts/qa/make-qa-budget.mjs [data-dir] [--labeled]   (default: ../migration-qa, git-ignored)
 // Needs Node 22.5+ (node:sqlite). Replaces any existing budget in that folder.
+// --labeled: the same budget, then given this release's records through the real store
+// (crates/urbudget-core/examples/qa_labeled.rs, so it needs cargo): subcategories, labeled splits,
+// refunds, payee defaults, rules and a schedule, a planned loan, F05 and F11. It saves at budget
+// schema 3 / storage protocol 4. Its default folder is ../migration-qa-labeled, so the plain
+// control in ../migration-qa stays as it is.
 import { DatabaseSync } from "node:sqlite";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const defaultDir = resolve(fileURLToPath(import.meta.url), "../../../../migration-qa");
-const out = process.argv[2] ? resolve(process.argv[2]) : defaultDir;
+const labeled = process.argv.slice(2).includes("--labeled");
+const folder = process.argv.slice(2).find((a) => !a.startsWith("--"));
+const out = folder ? resolve(folder) : labeled ? `${defaultDir}-labeled` : defaultDir;
 mkdirSync(out, { recursive: true });
 const dbPath = join(out, "budget.sqlite3");
 for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`, join(out, "recovery.json")])
   if (existsSync(f)) rmSync(f);
+if (labeled) rmSync(join(out, "backups"), { recursive: true, force: true });
 
 let seed = 20261015;
 const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0), seed / 2 ** 32);
@@ -296,3 +305,15 @@ db.close();
 
 const size = JSON.stringify({ accounts, categories, transactions, assignments, ...extras }).length;
 console.log(JSON.stringify({ accounts: accounts.length, categories: categories.length, transactions: transactions.length, assignments: assignments.length, budgetJsonMB: +(size / 1e6).toFixed(2), dbPath }));
+
+if (labeled) {
+  const crates = resolve(fileURLToPath(import.meta.url), "../../../../crates/Cargo.toml");
+  const args = ["run", "--quiet", "--locked", "--manifest-path", crates, "-p", "urbudget-core", "--example", "qa_labeled", "--", "label", dbPath];
+  const run = spawnSync("cargo", args, { stdio: ["ignore", "inherit", "inherit"] });
+  if (run.status !== 0) {
+    // Leave no plain budget where the labeled one belongs.
+    for (const f of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) rmSync(f, { force: true });
+    console.error(`Labeling failed (${run.error?.message ?? `exit ${run.status}`}); nothing was left in ${out}.`);
+    process.exit(1);
+  }
+}
