@@ -2115,6 +2115,64 @@ mod tests {
         assert_eq!((widget_auto.needed, widget_auto.target_required), (auto.needed, auto.target_period.map_or(0, |p| p.total)));
     }
 
+    /// The Forecast's B02 fixture (shared/fixtures/forecast-due-now.json, which the iOS widget
+    /// tests read through the engine too) with December's money: 100 for Phone, 1,000 for Rent and
+    /// 200 for Auto, seen on 17 December.
+    fn forecast_fixture(assigned: bool) -> Budget {
+        let fixture: Value = serde_json::from_str(include_str!("../../../shared/fixtures/forecast-due-now.json")).unwrap();
+        let mut value = fixture["budget"].clone();
+        if assigned {
+            value["assignments"] = json!([{"month":"2026-12","categoryId":"phone","amount":10000},
+                {"month":"2026-12","categoryId":"rent","amount":100000},{"month":"2026-12","categoryId":"auto","amount":20000}]);
+        }
+        budget(value)
+    }
+
+    #[test]
+    fn x06_the_shared_forecast_fixture_on_the_widgets() {
+        let s = snapshot_with(&forecast_fixture(true), "2026-12-17", Options { bill_nudge_days: 7 }).unwrap();
+        type Row<'a> = (Option<&'a str>, Option<&'a str>, &'a str, Option<&'a str>, i64, &'a str, &'a str, Option<i64>);
+        let rows: Vec<Row> = s.upcoming.iter().map(|b| (b.schedule_id.as_deref(), b.loan_account_id.as_deref(), b.date.as_str(),
+            b.due_date.as_deref(), b.amount, b.status.as_str(), b.funding_status.as_str(), b.shortfall)).collect();
+        assert_eq!(rows, vec![
+            // Three missed phone bills on today, each with its own due date: 100 covers the two oldest.
+            (Some("phone"), None, "2026-12-17", Some("2026-10-10"), 5000, "funded", "funded", Some(0)),
+            (Some("phone"), None, "2026-12-17", Some("2026-11-10"), 5000, "funded", "funded", Some(0)),
+            (Some("phone"), None, "2026-12-17", Some("2026-12-10"), 5000, "short", "short", Some(5000)),
+            (Some("rent"), None, "2026-12-17", Some("2026-12-17"), 100000, "funded", "funded", Some(0)),
+            // The linked 350 schedule pays the loan, and the plan's 100 extra is one bill of its own.
+            (Some("car-transfer"), Some("car"), "2026-12-20", Some("2026-12-20"), 35000, "short", "short", Some(15000)),
+            (None, Some("car"), "2026-12-20", Some("2026-12-20"), 10000, "short", "short", Some(10000)),
+        ]);
+        assert!(s.upcoming.iter().all(|b| b.payee != "" && b.payee != "Employer"));
+        // The salary is money in and the move to savings a direct transfer: neither is a bill.
+        let nudges: Vec<(Option<&str>, Option<&str>, Option<i64>)> = s.nudges.iter().filter(|n| n.kind == "billShort")
+            .map(|n| (n.schedule_id.as_deref(), n.due_date.as_deref(), n.amount)).collect();
+        // The extra short of all of itself never warns.
+        assert_eq!(nudges, vec![(Some("phone"), Some("2026-12-10"), Some(5000)), (Some("car-transfer"), Some("2026-12-20"), Some(15000))]);
+        let calendar: Vec<(&str, &str, i64, bool, bool)> = s.agenda.iter().map(|d| (d.date.as_str(), d.payee.as_str(), d.amount, d.income, d.short)).collect();
+        assert_eq!(calendar, vec![
+            ("2026-12-17", "Employer", 300000, true, false), ("2026-12-17", "Landlord", 100000, false, false),
+            ("2026-12-17", "Phone Co", 5000, false, false), ("2026-12-17", "Phone Co", 5000, false, false),
+            ("2026-12-17", "Phone Co", 5000, false, true),
+            ("2026-12-20", "Car loan", 35000, false, true), ("2026-12-20", "Car loan", 10000, false, true),
+            ("2027-01-10", "Phone Co", 5000, false, false), ("2027-01-15", "Employer", 300000, true, false),
+            ("2027-01-17", "Landlord", 100000, false, false),
+            ("2027-01-20", "Car loan", 35000, false, false), ("2027-01-20", "Car loan", 10000, false, false),
+        ]);
+        // The Forecast lists the same missed phone bills from 10 October and the same loan payments.
+        let forecast = crate::reports::forecast_for_accounts(&forecast_fixture(true), "2026-12-17", "2027-01-31", &[]).unwrap();
+        let phone = forecast.due_now.iter().find(|d| d.schedule_id.as_deref() == Some("phone")).unwrap();
+        assert_eq!((phone.count, phone.due_date.as_str(), phone.latest.as_str(), phone.amount), (3, "2026-10-10", "2026-12-10", -15000));
+        // With no money anywhere yet (no assignments or transactions at all), December's bills are
+        // known to be short, as before the shared reservations: not unknown.
+        let bare = snapshot_with(&forecast_fixture(false), "2026-12-17", Options { bill_nudge_days: 7 }).unwrap();
+        assert!(bare.upcoming.iter().all(|b| b.funding_status == "short" && b.shortfall == Some(b.amount)));
+        // Three phone bills, the rent and the loan's 350: five warnings, three shown and two more.
+        assert_eq!(bare.nudges.iter().filter(|n| n.kind == "billShort").count(), 3);
+        assert_eq!(bare.more_bill_warnings, 2);
+    }
+
     #[test]
     fn the_usual_takes_only_the_explicit_active_pair_and_a_tap_checks_it_again() {
         let fixture: Value = serde_json::from_str(include_str!("../../../shared/fixtures/subcategories.json")).unwrap();

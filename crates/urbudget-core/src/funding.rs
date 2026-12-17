@@ -622,8 +622,14 @@ pub fn reserve(b: &Budget, context: &CalculationContext, occ: &occurrences::Occu
     let as_of = context.as_of_month.clone();
     let last = through.get(..7).filter(|m| *m > as_of.as_str()).unwrap_or(&as_of).to_owned();
     let history = crate::engine::calculate_history_in(b, &last, context)?;
-    let available = |month: &str, category: &str| history.get(month)
-        .and_then(|s| s.categories.iter().find(|c| c.id == category)).map(|c| c.available);
+    // The history starts at the budget's first assignment or transaction: a month before that (a
+    // new budget with only schedules) has 0 in every category, not an unknown amount.
+    let first = history.keys().next().cloned();
+    let available = |month: &str, category: &str| match history.get(month) {
+        Some(s) => s.categories.iter().find(|c| c.id == category).map(|c| c.available),
+        None if first.as_deref().is_none_or(|f| month < f) => b.categories.iter().any(|c| c.id == category).then_some(0),
+        None => None,
+    };
     let mut evidence: HashMap<(String, String), Evidence> = HashMap::new();
     for a in b.assignments.iter().filter(|a| a.month > as_of && a.amount != 0) {
         evidence.entry((a.category_id.clone(), a.month.clone())).or_insert(Evidence::Assignment);
