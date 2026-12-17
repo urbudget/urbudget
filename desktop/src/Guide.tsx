@@ -4,7 +4,7 @@
 // weekly check-in are in GuideLearn.tsx and GuideHabit.tsx. Every piece is optional: nothing
 // opens by itself, and each closes in one click.
 import { Fragment, useEffect, useRef, useState } from "react";
-import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, X } from "lucide-react";
+import { ArrowRight, BookOpen, Check, CircleHelp, GraduationCap, Lightbulb, Map as MapIcon, Search as SearchIcon, X } from "lucide-react";
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { errorText, money, monthName, monthOnly, type NumberFormat } from "./format";
@@ -43,6 +43,7 @@ import { SlowSpinner, useToast } from "./ui";
 import { msg, t, useLanguage } from "./i18n";
 import { today, type Budget } from "./types";
 import "./guide.css";
+import { requestSearch } from "./search/requests";
 
 /** What the lesson's last button does: create a budget, start the tour, or just close. */
 export type LessonFinish = { label: string; run: () => void };
@@ -281,7 +282,12 @@ export function HowItWorksLink({ finish, currency, numberFormat }: { finish: Les
 }
 
 // Budget's own actions (cover, assign, fund, target) wait for Budget when another page asks for them.
-export type BudgetAction = { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string };
+export type BudgetAction =
+  | { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string }
+  // Search's (Request 57): select a category, open its Activity or moves, or show a view of the list.
+  | { kind: "select" | "activity" | "moves"; categoryId: string }
+  // A view, or exactly an attention group's categories (the shared read's members) for its month.
+  | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */
@@ -609,6 +615,16 @@ function PageHelp({ page, close, toLearn }: { page: PageTour; close: () => void;
               </div>
             ))}
           </dl>
+          {/* Search Learn (Request 57): this page's lessons and words come first. */}
+          <button
+            className="link-button guide-help-more"
+            onClick={() => {
+              close();
+              requestSearch({ scope: "learn", helpPage: page });
+            }}
+          >
+            <SearchIcon size={14} aria-hidden /> {t("Search Learn")}
+          </button>
           {toLearn && (
             <button
               className="link-button guide-help-more"

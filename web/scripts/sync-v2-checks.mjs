@@ -7,6 +7,10 @@
 // Each check gets its own synthetic @example.test account and fresh devices; protocol 2 unless the
 // check says otherwise. Every check prints what it proved; what needs a person on a device is in
 // docs/plans/2026-12-17-implementation/reports/qa-tooling.md.
+// A check whose whole scenario needs an older build prints `NOT RUN <id> (needs --old)` without
+// one, and never counts as passed; the last line sums up what passed, failed and didn't run.
+// Exit status: 1 when a check failed; else 2 when a check named in --only didn't run (needs --old,
+// or no check has that ID); else 0, also when a full run left out the --old checks.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
@@ -165,11 +169,16 @@ async function check(id, { protocol = "2", versions = "current", proves }, run) 
   for (const d of live.splice(0)) d.stop();
   row.seconds = +((Date.now() - start) / 1000).toFixed(1);
   results.push(row);
+  if (row.result === "not run") return console.log(`NOT RUN ${id} (${row.reason})`);
   console.log(`${row.result === "passed" ? "PASS" : "FAIL"} ${id} (${row.seconds}s) ${proves}${row.notRun.length ? `\n  not run: ${row.notRun.join("; ")}` : ""}${row.error ? `\n  ${row.error}` : ""}`);
 }
+/** A check that runs nothing it set out to prove: never a pass (agent rules, Report 5). */
+const notRun = (row, reason) => { row.result = "not run"; row.reason = reason; };
 /** The older build named for a platform (`--old .../sync_qa-ios-v1.0.10`), else the first given. */
 const older = (tag) => old.find((p) => basename(p).includes(tag)) ?? old[0];
 const needOld = (row, what) => { if (old.length) return true; row.notRun.push(`${what}: no --old build given`); return false; };
+/** For a check whose whole scenario needs an older build: without one, the check isn't run. */
+const requireOld = (row) => { if (old.length) return true; notRun(row, "needs --old"); return false; };
 
 // ---------- the checks ----------
 async function runAll() {
@@ -256,7 +265,7 @@ async function runAll() {
   });
 
   await check("X23", { versions: "current + old", proves: "a budget with F11 alone stays editable by an older build without migration and keeps F11 through its edits; Later on F05 for another budget changes nothing; confirmed F05 adopts 3/4 and the older build no longer writes that budget" }, async (row) => {
-    if (!needOld(row, "older build")) return;
+    if (!requireOld(row)) return;
     const [a, o] = await fleet("X23", [["desktop"], ["older", older("android")]]);
     const f11 = await share(a, [a, o], budget("X23 F11 only"));
     await steps(a, [action({ type: "setForecastTreatment", categoryId: "vacation", treatment: "setAside" })]); await settle([a, o]);
@@ -596,7 +605,7 @@ async function runAll() {
   const refused = (report) => (report.budgets ?? []).filter((e) => /UPDATE_REQUIRED/.test(e.message ?? ""));
 
   await check("A19", { versions: "current phones and desktop + old desktop", proves: "schema-2 control: the older desktop's rule rewrite without the child is accepted and loses it everywhere; upgraded: the older desktop is refused and its write never arrives; an updated desktop keeps a compatible child and unknown fields; explicit clears on two phones both survive" }, async (row) => {
-    if (!needOld(row, "older desktop")) return;
+    if (!requireOld(row)) return;
     const [p1, p2, desk, o] = await fleet("A19", [["phone1"], ["phone2"], ["desktop"], ["older", older("desktop")]]);
     const all = [p1, p2, desk, o];
     const rules = [{ id: "r1", match: "MKT", payee: "Market", categoryId: "food" }, { id: "r2", match: "BAKE", payee: "Bakery", categoryId: "food" }, { id: "r3", match: "CAFE", payee: "Cafe", categoryId: "food" }];
@@ -639,7 +648,7 @@ async function runAll() {
   });
 
   await check("A15", { versions: "current + old", proves: "schema-2 control: an older build's parent change and delete leave a child pointing at another parent (the old loss); with the upgrade, in both orders, the older build is refused for that budget, keeps its queued work and keeps syncing others; after its update the queued work merges; Fresh Start of an upgraded budget is refused to it too" }, async (row) => {
-    if (!needOld(row, "older build")) return;
+    if (!requireOld(row)) return;
     const [n, o, o2] = await fleet("A15", [["updated"], ["older", older("ios")], ["older-stays", older("desktop")]]);
     const other = await share(n, [n, o], budget("A15 other"));
     // Control: a schema-2 budget whose lines carry children the older build doesn't know.
@@ -744,6 +753,11 @@ try {
 } finally {
   for (const d of live) d.stop();
   await local.stop();
+  // A name in --only that no check has ran nothing either.
+  for (const id of only) if (!results.some((r) => r.id === id)) { results.push({ id, result: "not run", reason: "no such check" }); console.log(`NOT RUN ${id} (no such check)`); }
   console.log(JSON.stringify({ host: `${process.platform} ${process.arch}`, old: old.map((p) => basename(p)), results: results.map(({ error, ...r }) => ({ ...r, ...(error ? { error: error.split("\n")[0] } : {}) })) }, null, 1));
-  process.exitCode = results.some((r) => r.result !== "passed") ? 1 : 0;
+  const count = (result) => results.filter((r) => r.result === result);
+  const skipped = count("not run");
+  console.log(`SUMMARY ${count("passed").length} passed, ${count("failed").length} failed, ${skipped.length} not run${skipped.length ? `: ${skipped.map((r) => `${r.id} (${r.reason})`).join(", ")}` : ""}`);
+  process.exitCode = count("failed").length ? 1 : skipped.some((r) => only.has(r.id)) ? 2 : 0;
 }

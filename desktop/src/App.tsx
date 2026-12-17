@@ -14,7 +14,11 @@ import {
 } from "lucide-react";
 import { AppliedChangeError, useBudget, type SyncState } from "./useBudget";
 import { api, desktop } from "./bridge";
-import { forgetRemovedBudgets, profileKey } from "./savedViews";
+import { forgetRemovedBudgets, loadViews, problemsOf, profileKey, stateOf } from "./savedViews";
+import { SearchHost, SearchLauncher, type SearchBranch } from "./search/SearchHost";
+import { desktopCapabilities, HANDLERS, type ReportOpen, type SearchNav } from "./search/routes";
+import { holdingAccounts } from "./reports/portfolio";
+import type { Names } from "./search/answers";
 import { apply as applyPatch, type Patch } from "./patch";
 import { AssistantBoundary, AssistantPanel, useAssistantWidth, type Request as AssistantRequest } from "./assistant/Assistant";
 import { assistant, type Card, type Proposal } from "./assistant/api";
@@ -45,7 +49,7 @@ import { Sidebar, useSidebarLayout, type Page } from "./Sidebar";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
-import { accountChange, purchaseAccount, type AccountUpdateRequest } from "./accounts";
+import { accountChange, isLoanType, purchaseAccount, type AccountUpdateRequest } from "./accounts";
 import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined, useNotSavedMessage } from "./EditReview";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
@@ -57,14 +61,14 @@ import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
-import { GuideHost } from "./Guide";
+import { GuideHost, requestBudgetAction } from "./Guide";
 import { LearnPage } from "./GuideLearn";
 import { PracticeBar } from "./GuideHabit";
-import { checkinReturn, GuideActionsContext, usePracticeId, type GuideActions, type PageTour } from "./guideState";
+import { checkinReturn, GuideActionsContext, openLesson, usePracticeId, type GuideActions, type PageTour } from "./guideState";
 import { useNeedsCategory } from "./needsCategory";
 import { getPref, resetLayout, usePref } from "./prefs";
 import { TitleBar, customTitleBar } from "./WindowControls";
-import { keyLabel } from "./platform";
+import { keyLabel, os } from "./platform";
 import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
@@ -82,6 +86,8 @@ type Dialog =
   | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
   | { type: "planner"; account: Account; initial?: "plan" }
+  // A loan's planner asked for while the month's totals are worked out, opened once they're in.
+  | { type: "loanWaiting"; account: Account; action: "plan" | "setup" }
   | { type: "loanCompare" }
   | { type: "loanReshape"; transactionId: string; loanAccountId: string }
   | { type: "loanStatement"; transactionId: string; loanAccountId: string }
@@ -120,6 +126,15 @@ const titles: Record<Page, string> = {
   learn: msg("Learn"),
   settings: msg("Settings & data"),
   import: msg("Import a bank file"),
+};
+/** A register filter's identity, for search to tell a new one from the one it opened (Request 57). */
+const filterIds = new WeakMap<object, number>();
+let filterCount = 0;
+const filterKey = (filter: object | undefined) => {
+  if (!filter) return 0;
+  let n = filterIds.get(filter);
+  if (n === undefined) filterIds.set(filter, (n = ++filterCount));
+  return n;
 };
 const kindLabel = (a: Account) =>
   a.kind === "credit" ? t("Credit card") : a.kind === "tracking" ? t("Tracking account") : t("Cash account");
@@ -160,6 +175,17 @@ function CalculationRecovery({ month, currentMonth, changeMonth, model, exportDr
       {budgets && <ManageBudgetsDialog close={() => setBudgets(false)} open={openBudget} />}
     </section>
   );
+}
+
+/** Runs `run` once, as it's shown: for a request kept until what it decides from is in. */
+function RunOnce({ run }: { run: () => void }) {
+  const ran = useRef(false);
+  useEffect(() => {
+    if (ran.current) return;
+    ran.current = true;
+    run();
+  });
+  return null;
 }
 
 /** A dialog the user cannot dismiss: it waits for an operation or a decision. */
@@ -231,7 +257,7 @@ export default function App() {
   const model = useBudget(
     month,
     !!importing?.session || planningEditor ||
-      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner"].includes(dialog.type)),
+      (!!dialog && !["confirm", "newBudget", "manageBudgets", "planner", "loanWaiting"].includes(dialog.type)),
   );
   const { budget, summary: currentSummary, edit, sync, metadata, budgetId } = model;
   // What pages keep of what they showed is of the budget open: opening another forgets it, here,
@@ -333,9 +359,12 @@ export default function App() {
    */
   const [fromReport, setFromReport] = useState<{ accountId: string; back: string; budget: Budget } | null>(null);
   const childOfReport = fromReport && page === "transactions" && accountId === fromReport.accountId ? fromReport : null;
+  // A trip from search to a result (Request 57): what was open stays as it was, to go back to.
+  const [searchTrip, setSearchTrip] = useState<{ reports: boolean } | null>(null);
+  const [reportOpen, setReportOpen] = useState<(ReportOpen & { key: number }) | undefined>();
   useEffect(() => {
-    if (fromReport && !childOfReport) setFromReport(null);
-  }, [fromReport, childOfReport]);
+    if (fromReport && !childOfReport && !searchTrip) setFromReport(null);
+  }, [fromReport, childOfReport, searchTrip]);
   const backToReport = () => {
     // Keep handling Back while editing so the webview can't navigate away from the draft.
     if (planningEditor) return;
@@ -613,7 +642,8 @@ export default function App() {
     },
     reconcile: (id) => {
       const account = budget?.accounts.find((a) => a.id === id);
-      if (account && currentSummary) setDialog({ type: "reconcile", account });
+      // Kept while the month's totals are worked out: the form shows once they're in (below).
+      if (account) setDialog({ type: "reconcile", account });
     },
     add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
     import: () => {
@@ -704,9 +734,61 @@ export default function App() {
     );
   }
   const syncSettings = <SyncSettings cloud={cloud} budgetId="" isClean={() => true} openBudget={switchBudget} manageBudgets={() => setDialog({ type: "manageBudgets" })} />;
+  // Search without a budget (Request 57): the library, setup and guidance only.
+  const searchCapabilities = desktopCapabilities({
+    cloud: desktop, billing: desktop && !!cloud.status?.email, updates: desktop, assistant: desktop, bankSync: desktop, ibkr: desktop,
+  });
+  const searchNames: Names = {
+    category: (id) => budget?.categories.find((c) => c.id === id)?.name,
+    account: (id) => budget?.accounts.find((a) => a.id === id)?.name,
+    crumb: (key) => HANDLERS[key]?.breadcrumb?.map((b) => t(b)).join(" › "),
+  };
+  const searchProps = (branch: SearchBranch, nav: SearchNav, origin: () => unknown, restore: (o: unknown) => void, location: string) => ({
+    branch, nav, budget, budgetId, token: metadata?.token ?? "", practice: !!practiceId && budgetId === practiceId,
+    profile: viewsProfile ?? "local", views: budgetId && viewsProfile ? { profile: viewsProfile, budget: budgetId } : null,
+    page, accountId, categoryId: page === "budget" ? (selectedCategory ?? undefined) : undefined, month, today: today(),
+    capabilities: searchCapabilities, guard: searchGuard, location, origin, restore,
+    onTrip: (active: boolean) => setSearchTrip(active ? { reports: page === "reports" } : null), names: searchNames,
+  });
+  const searchGuard = () => {
+    if (planningEditor || (dialog && ["account", "category", "transaction", "reconcile", "payment", "loanPayment", "planner"].includes(dialog.type)))
+      return t("Save or cancel the edit first, then search.");
+    if (dialog?.type === "confirm" || model.reviewing) return t("Answer the question on screen first, then search.");
+    if (document.querySelector(".guide-tour")) return t("Finish or close the tour first, then search.");
+    if (document.querySelector(".bulk-bar") || document.querySelectorAll(".budget-row.selected").length > 1) return t("Clear the selection first, then search.");
+    if ([...document.querySelectorAll(".modal, [aria-modal='true']")].some((m) => !m.closest("[hidden]"))) return t("Close the open dialog first, then search.");
+    return null;
+  };
+  /** Where there's no sidebar: the launcher in the macOS title bar, else a row of its own at the top. */
+  const searchTopRow = (bar: ReactNode) => (
+    <>
+      {customTitleBar && <div className="empty-library-titlebar"><TitleBar>{os === "macos" && <SearchLauncher variant="top" />}</TitleBar></div>}
+      {!(customTitleBar && os === "macos") && <div className="search-top-row">{bar}<SearchLauncher variant="top" /></div>}
+    </>
+  );
+  const libraryNav: SearchNav = {
+    hasBudget: false,
+    page: () => {},
+    budget: () => {},
+    register: () => {},
+    settings: () => {},
+    report: () => {},
+    dialog: (d) => {
+      if (d.kind === "newBudget") setDialog({ type: "newBudget" });
+      else if (d.kind === "manageBudgets") setDialog({ type: "manageBudgets" });
+    },
+    learnPage: () => openLesson(),
+    importFile: () => {},
+    assistant: () => {},
+    accounts: () => [],
+    savedView: () => false,
+    attention: () => false,
+    helpPage: () => "budget",
+  };
   if (model.ready && !budget) return (
+    <SearchHost {...searchProps(cloud.status?.library?.firstRun ? "firstRun" : "library", libraryNav, () => null, () => {}, `library|${dialog?.type ?? ""}`)}>
     <div className="empty-library-page">
-      {customTitleBar && <div className="empty-library-titlebar"><TitleBar /></div>}
+      {searchTopRow(null)}
       {cloud.status?.library?.firstRun ? <FirstRunWelcome openBudget={switchBudget} onSetup={() => setSetup({ mode: "draft" })} sync={syncSettings} /> : <><div className="settings-page">
       <h1>{t("Budget library")}</h1>
       <p>{t("Create a budget or open one from your account library.")}</p>
@@ -716,7 +798,9 @@ export default function App() {
       <div className="settings-page">{syncSettings}</div></>}
       {dialog?.type === "newBudget" && <NewBudgetDialog close={close} open={switchBudget} />}
       {dialog?.type === "manageBudgets" && <ManageBudgetsDialog close={close} open={switchBudget} changed={model.refreshDatabase} review={async (id) => { await flushAllEditorDrafts(); await model.switchBudget(id, true); }} onNew={() => setDialog({ type: "newBudget" })} />}
+      <GuideHost toPage={() => {}} />
     </div>
+    </SearchHost>
   );
   if (!budget || !summary)
     return (
@@ -767,10 +851,12 @@ export default function App() {
     ? model.transform(work) : Promise.reject(new Error(t("Wait for the budget calculation to finish before changing these amounts.")));
   // A loan's actions, from its register, its payment category and its account menus. Without
   // details saved, each opens the account form at them.
+  // A press while the month's totals are worked out is never lost (V-record-wait): the payment
+  // form opens at once, busy until they're in (below); the planner, which decides from them, waits.
   const loanActions: LoanActions = {
-    record: (a) => { if (currentSummary) setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }); },
+    record: (a) => setDialog(loanTerms(budget, a.id) ? { type: "loanPayment", account: a } : { type: "account", account: a, focusLoan: true }),
     plan: (a) => {
-      if (!currentSummary) return;
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "plan" });
       // Nothing to plan without details, or once it's paid off.
       const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
       if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
@@ -781,7 +867,7 @@ export default function App() {
     // Brief 06: the plan, typed loan writes with brief 01's review, the comparison and the
     // payment-lines review.
     setup: (a) => {
-      if (!currentSummary) return;
+      if (!currentSummary) return setDialog({ type: "loanWaiting", account: a, action: "setup" });
       const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
       if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
       setDialog({ type: "planner", account: a, initial: "plan" });
@@ -807,6 +893,88 @@ export default function App() {
       toast({ message: t("Skipped the scheduled transfer due {date}.", { date: formatDate(scheduledDate) }), action: { label: t("Undo"), onClick: model.undo } });
     },
   };
+  // Where search's results go (Request 57, search/routes.ts): pages, dialogs and controls, never a change.
+  const searchNav: SearchNav = {
+    hasBudget: true,
+    page: (next) => setPage(next),
+    budget: ({ month: m, action }) => {
+      if (m) setMonth(m);
+      setPage("budget");
+      if (action) requestBudgetAction(action);
+    },
+    register: (account, filter) => {
+      setAccountId(account);
+      setRegisterFilter(filter);
+      setPage("transactions");
+    },
+    settings: (tab) => openSettings(tab),
+    report: (open) => {
+      setReportOpen({ ...open, key: Date.now() });
+      setPage("reports");
+    },
+    dialog: (d) => {
+      const account = "accountId" in d && d.accountId ? budget.accounts.find((a) => a.id === d.accountId) : undefined;
+      if (d.kind === "account") setDialog(account ? { type: "account", account, focusLoan: d.loan } : { type: "account" });
+      else if (d.kind === "transaction") setDialog({ type: "transaction", isNew: true });
+      else if (d.kind === "reconcile" && account) setDialog({ type: "reconcile", account });
+      else if (d.kind === "payment" && account) setDialog({ type: "payment", account });
+      else if (d.kind === "loan" && account) {
+        if (d.action === "record") loanActions.record(account);
+        else if (d.action === "setup") (loanActions.setup ?? loanActions.plan)(account);
+        else if (d.action === "plan") loanActions.plan(account);
+        else loanActions.details(account);
+      } else if (d.kind === "loanCompare") setDialog({ type: "loanCompare" });
+      else if (d.kind === "newBudget") setDialog({ type: "newBudget" });
+      else if (d.kind === "manageBudgets") setDialog({ type: "manageBudgets" });
+      else if (d.kind === "bankSync") setDialog({ type: "bankSync" });
+    },
+    learnPage: (anchor) => toLearnPage(!!anchor?.startsWith("term:")),
+    importFile: (account) => {
+      const target = account ?? purchaseAccount(budget.accounts);
+      if (target) openImport({ account: target });
+      else openSettings("import");
+    },
+    assistant: (settings) => (settings ? openSettings("assistant") : showAssistant(true)),
+    accounts: (need) =>
+      budget.accounts
+        .filter((a) => !a.archived)
+        .filter((a) =>
+          need === "loan" ? !!loanTerms(budget, a.id) || isLoanType(a.accountType ?? "")
+          : need === "card" ? a.kind === "credit"
+          : need === "budget" ? a.kind !== "tracking"
+          : need === "investment" ? holdingAccounts(budget).some((h) => h.id === a.id)
+          : true,
+        )
+        .map((a) => ({ id: a.id, name: a.name })),
+    savedView: (viewId, repair) => {
+      const views = budgetId && viewsProfile ? loadViews({ profile: viewsProfile, budget: budgetId }) : [];
+      const view = views.find((v) => v.id === viewId);
+      if (!view) return false;
+      const account = view.account && budget.accounts.some((a) => a.id === view.account) ? view.account : "all";
+      setAccountId(account);
+      // A view with a problem opens its register, where the saved views button offers the repair.
+      setRegisterFilter(repair || problemsOf(view, budget).length ? undefined : { view: { id: view.id, state: stateOf(view, budget) } });
+      setPage("transactions");
+      return true;
+    },
+    attention: (key, handle) => {
+      if (key === "imports.review" && handle === "import" && importing) return void setPage("import"), true;
+      if (key === "savedViews.repair" && handle === "saved-views") return void setPage("transactions"), true;
+      return false;
+    },
+    helpPage: () => (page === "transactions" ? "transactions" : page === "reports" ? "reports" : "budget"),
+  };
+  const searchOrigin = () => ({ page, accountId, registerFilter, month, fromReport });
+  const searchRestore = (o: unknown) => {
+    const at = o as ReturnType<typeof searchOrigin> | null;
+    if (!at) return;
+    setMonth(at.month);
+    setAccountId(at.accountId);
+    setRegisterFilter(at.registerFilter);
+    setFromReport(at.fromReport);
+    setPage(at.page);
+  };
+  const searchLocation = `${page}|${accountId}|${month}|${filterKey(registerFilter)}|${settingsTab?.key ?? ""}`;
   // An investment account's header syncs it and opens where its connection is set up.
   const investmentActions: InvestmentActions = { transform: model.transform, settings: () => openSettings("import"), ask: (request) => ask(request) };
   const dialogLoan = dialog && (dialog.type === "planner" || dialog.type === "loanPayment") ? loanTerms(budget, dialog.account.id) : undefined;
@@ -1056,6 +1224,18 @@ export default function App() {
   );
 
   return (
+    <SearchHost
+      {...searchProps("app", searchNav, searchOrigin, searchRestore, searchLocation)}
+      readAttention={() => api.attention(budget, today(), { budgetId: budgetId ?? undefined })}
+      attention={() => {
+        // This window's own attention groups: an unfinished import, saved views that can't run as saved.
+        const brokenViews = budgetId && viewsProfile ? loadViews({ profile: viewsProfile, budget: budgetId }).filter((v) => problemsOf(v, budget).length).length : 0;
+        return [
+        ...(importing?.session ? [{ kind: "importReview" as const, availability: "complete" as const, destination: "imports.review", handle: "import" }] : []),
+        ...(brokenViews ? [{ kind: "savedViewRepair" as const, availability: "complete" as const, count: brokenViews, destination: "savedViews.repair", handle: "saved-views" }] : []),
+        ];
+      }}
+    >
     <HeaderSlotElements.Provider value={headerSlots}>
     <GuideActionsContext.Provider value={guideActions}>
     <LoanActionsContext.Provider value={loanActions}>
@@ -1086,7 +1266,8 @@ export default function App() {
         onAccount={navigateAccount}
         onAddAccount={() => setDialog({ type: "account" })}
         onEditAccount={(account) => setDialog({ type: "account", account })}
-        onReconcile={(account) => { if (currentSummary) setDialog({ type: "reconcile", account }); }}
+        // Kept while the month's totals are worked out, as the register's: the form shows once they're in.
+        onReconcile={(account) => setDialog({ type: "reconcile", account })}
         onExportAccount={exportAccount}
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
@@ -1108,6 +1289,7 @@ export default function App() {
             <HideAmountsButton />
             <button
               className="icon-button"
+              data-search-anchor="undo"
               aria-label={t("Undo")}
               title={keyLabel(t("Undo (Ctrl+Z)"))}
               disabled={!model.canUndo || !!operation || sync === "conflict"}
@@ -1117,6 +1299,7 @@ export default function App() {
             </button>
             <button
               className="icon-button"
+              data-search-anchor="redo"
               aria-label={t("Redo")}
               title={keyLabel(t("Redo (Ctrl+Shift+Z)"))}
               disabled={!model.canRedo || !!operation || sync === "conflict"}
@@ -1244,8 +1427,9 @@ export default function App() {
               onAddDialog={(transaction, repeat) => setDialog({ type: "transaction", transaction, isNew: true, repeat })}
             />
           )}
-          {(page === "reports" || fromReport) && (
+          {(page === "reports" || fromReport || searchTrip?.reports) && (
             <Reports
+              open={reportOpen}
               budget={page !== "reports" && fromReport ? fromReport.budget : budget}
               budgetId={budgetId}
               month={month}
@@ -1630,6 +1814,14 @@ export default function App() {
         />
         </div>
       )}
+      {/* The planner asked for before the totals were in: decided now, from them (loanActions). */}
+      {currentSummary && dialog?.type === "loanWaiting" && (
+        <RunOnce run={() => {
+          const account = budget.accounts.find((a) => a.id === dialog.account.id);
+          if (account) loanActions[dialog.action]?.(account);
+          else close();
+        }} />
+      )}
       {currentSummary && dialog?.type === "planner" && dialogLoan && (
         <LoanPlanner
           budget={budget}
@@ -1706,5 +1898,6 @@ export default function App() {
     </LoanActionsContext.Provider>
     </GuideActionsContext.Provider>
     </HeaderSlotElements.Provider>
+    </SearchHost>
   );
 }

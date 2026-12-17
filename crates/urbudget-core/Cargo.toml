@@ -25,5 +25,10 @@ calamine = { version = "0.36.1", features = ["dates"] }
 [dev-dependencies]
 tempfile = "3"
 
+# The shared search workload (Request 57): `--features test-support --example search_workload`.
+[[example]]
+name = "search_workload"
+required-features = ["test-support"]
+
 [target.'cfg(target_os = "android")'.dependencies]
 libc = "0.2"

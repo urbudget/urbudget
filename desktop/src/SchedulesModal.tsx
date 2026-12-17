@@ -7,6 +7,7 @@ import type { Schedule } from "./types";
 import type { Upcoming } from "./Register";
 import { t, tn } from "./i18n";
 import { useFlip } from "./ui";
+import { takeScheduleFocus } from "./search/requests";
 
 /**
  * A register's scheduled transactions in one list (its Scheduled button): what's due in the next
@@ -54,6 +55,16 @@ export function SchedulesModal({
   useLayoutEffect(() => {
     shown.current = items;
   });
+  useLayoutEffect(() => {
+    // Search's way to a schedule (Request 57): at it, highlighted a moment, nothing selected.
+    const request = takeScheduleFocus();
+    if (!request) return;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-schedule="${CSS.escape(request.scheduleId)}"]`);
+    row?.scrollIntoView?.({ block: "center" });
+    row?.classList.add("search-highlight");
+    const timer = setTimeout(() => row?.classList.remove("search-highlight"), 2400);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <Modal title={title} close={close} wide className="schedules-modal">
       <div className="schedules-intro">
@@ -95,7 +106,7 @@ export function SchedulesModal({
           {list.map((u) => {
             const often = t(frequencies[u.s.frequency] ?? u.s.frequency);
             return (
-              <li key={u.s.id} data-flip={u.s.id} className={u.s.paused ? "paused" : undefined}>
+              <li key={u.s.id} data-flip={u.s.id} data-schedule={u.s.id} data-due={u.date} className={u.s.paused ? "paused" : undefined}>
                 <button className="schedule-main" onClick={() => onEdit(u.s)} title={t("Edit")}>
                   <span className="schedule-date">{formatDate(u.date)}</span>
                   <span className="schedule-name">{u.transfer?.label ?? u.payee}</span>

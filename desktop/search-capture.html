@@ -1,0 +1,12 @@
+<!doctype html>
+<!-- Search UrBudget's capture harness (Request 57): development only, never in a build (Vite builds index.html alone). -->
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><title>Search capture</title>
+<script>
+  // The language before the catalog loads: ?lang=ar for Arabic. Nothing else is stored.
+  const lang = new URLSearchParams(location.search).get("lang") || "en";
+  const prefs = JSON.parse(localStorage.getItem("lb:prefs") || "{}");
+  prefs.language = lang;
+  prefs.hideAmounts = new URLSearchParams(location.search).get("hidden") === "1";
+  localStorage.setItem("lb:prefs", JSON.stringify(prefs));
+</script>
+</head><body><div id="root"></div><script type="module" src="/src/search/capture.tsx"></script></body></html>

@@ -35,7 +35,7 @@ import { Overview, warmOverviewCards } from "./reports/Overview";
 import { holdingAccounts } from "./reports/portfolio";
 import { chosen, hiddenIn, useHidden, type Hidden } from "./reports/filters";
 import { MonthStrip, PeriodBar } from "./reports/PeriodBar";
-import { defaultPeriod, groupSpending, period as periodOf, showsStrip, stepPeriod, stripWindow, type Period } from "./reports/period";
+import { customPeriod, defaultPeriod, groupSpending, period as periodOf, showsStrip, stepPeriod, stripWindow, type Period } from "./reports/period";
 import { msg, t, tn, tnc, useLanguage } from "./i18n";
 import "./reports.css";
 
@@ -511,6 +511,7 @@ export function Reports({
   onOpenAccount,
   edit,
   away = false,
+  open,
 }: {
   budget: Budget;
   /** Keys what the reports leave out, which each budget remembers. */
@@ -527,6 +528,8 @@ export function Reports({
    * open in it and any dialog), to come back to with its scroll positions and focus.
    */
   away?: boolean;
+  /** Search's way in (Request 57): a report, its view and a period, applied each time `key` changes. */
+  open?: { key: number; place: string; view?: string; from?: string; to?: string; month?: string };
 }) {
   const toast = useToast();
   const language = useLanguage();
@@ -581,6 +584,13 @@ export function Reports({
     if (scroller) scroller.scrollTop = scrolled.current.get(at.place) ?? 0;
   }, [at.place]);
   useBack(!away && report && cameFrom ? () => go(cameFrom) : null);
+  useEffect(() => {
+    if (!open) return;
+    const to = REPORTS.find((r) => r.id === open.place);
+    go(to ? (to.id as Place) : "overview", to?.views.find((v) => v.id === open.view)?.id);
+    if (open.from && open.to) setPeriod(customPeriod(open.from.slice(0, 7), open.to.slice(0, 7)));
+    else if (open.month) setPeriod(customPeriod(open.month, open.month));
+  }, [open?.key]);
 
   // What was in view when a page was opened from here (the scroll of the report, a dialog and a
   // wide table, and the control the keyboard was on), put back when Back returns.
