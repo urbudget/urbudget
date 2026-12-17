@@ -188,3 +188,274 @@ fn synthetic_engine_and_report_performance() {
     })).unwrap();
     assert_eq!(hashes, expected, "synthetic accounting outputs changed");
 }
+
+// ---------- This release: labels, receipts, schedules and loans (Requests 35 and 36) ----------
+// The plain fixture above and its hashes stay as they were; these budgets are built from it.
+
+use std::path::PathBuf;
+use urbudget_core::test_support::invariant;
+use urbudget_core::{commands, loan_reads, loan_records, payee_choice, quick_assign, spending, store::Store, subcategories};
+
+/// The months a fixture covers, oldest first.
+fn months_between(from: &str, to: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut d = NaiveDate::parse_from_str(&format!("{from}-01"), "%Y-%m-%d").unwrap();
+    while d.format("%Y-%m").to_string().as_str() <= to {
+        out.push(d.format("%Y-%m").to_string());
+        d = d.checked_add_months(Months::new(1)).unwrap();
+    }
+    out
+}
+
+fn ordinary(b: &Budget) -> Vec<String> {
+    b.categories.iter().filter(|c| c.payment_account().is_none()).map(|c| c.id.clone()).collect()
+}
+
+/// What this release adds to a generated budget, without labels: split-heavy receipts (2 to 12
+/// lines, and one of 100 lines), monthly schedules of one to three lines, and `loans` tracked
+/// loans with payoff plans whose payments go through the loan writes (`loanRecordPayment`), so
+/// each brings its planned interest charge.
+fn extended(plain: &Budget, from: &str, to: &str, receipts: usize, schedules: usize, loans: usize) -> Budget {
+    let mut b = plain.clone();
+    let months = months_between(from, to);
+    let categories = ordinary(&b);
+    let receipt = |id: String, date: String, account: &str, lines: usize, seed: usize| -> Transaction {
+        let splits: Vec<serde_json::Value> = (0..lines).map(|i| json!({"categoryId": categories[(seed + i * 7) % categories.len()],
+            "amount": -(100 + ((seed * 31 + i * 17) % 900) as i64), "memo": format!("Item {i}")})).collect();
+        let amount: i64 = splits.iter().map(|s| s["amount"].as_i64().unwrap()).sum();
+        serde_json::from_value(json!({"id": id, "date": date, "accountId": account, "payee": format!("Store {}", seed % 13), "memo": "Receipt",
+            "amount": amount, "status": "cleared", "splits": splits, "transferAccountId": null, "transferStatus": null})).unwrap()
+    };
+    for n in 0..receipts {
+        let date = format!("{}-{:02}", months[n % months.len()], 1 + (n * 5) % 28);
+        b.transactions.push(receipt(format!("receipt-{n:05}"), date, if n % 3 == 0 { "cash" } else { "card" }, 2 + n % 11, n));
+    }
+    b.transactions.push(receipt("receipt-100-lines".into(), format!("{to}-02"), "card", 100, 1));
+    let mut list = b.extra.get("schedules").cloned().unwrap_or(json!([]));
+    for n in 0..schedules {
+        let lines = 1 + n % 3;
+        let mut template = serde_json::to_value(receipt(format!("monthly-{n}-template"), "2027-01-01".into(), "cash", lines, n * 3)).unwrap();
+        let day = 1 + n % 28;
+        template["date"] = json!(format!("2027-01-{day:02}"));
+        list.as_array_mut().unwrap().push(json!({"id": format!("monthly-{n}"), "nextDate": format!("2027-01-{day:02}"),
+            "anchorDate": format!("2026-01-{day:02}"), "frequency": "monthly", "paused": false, "transaction": template}));
+    }
+    b.extra.insert("schedules".into(), list);
+    // Loans with payoff plans from January 2026, each paid monthly from cash on the 18th.
+    let mut records = vec![];
+    for k in 0..loans {
+        let (account, category) = (format!("loan-{k}"), format!("loan-category-{k}"));
+        b.accounts.push(Account { id: account.clone(), name: format!("Loan {k}"), kind: AccountKind::Tracking,
+            opening_balance: -(1_200_000 + 400_000 * k as i64), archived: false, extra: Default::default() });
+        b.categories.push(Category { id: category.clone(), name: format!("Loan payment {k}"), group: "Debt".into(), target: 0,
+            extra: json!({"goal": {"goal_type": "LOAN", "loanAccountIds": [account]}}).as_object().unwrap().clone() });
+        records.push(json!({"accountId": account, "categoryId": category, "annualRateBasisPoints": 450 + 75 * k as i64,
+            "monthlyPayment": 30_000 + 5_000 * k as i64, "monthlyFees": 0, "rateHistory": [],
+            "payoffPlan": {"version": 1, "effectiveMonth": "2026-01", "firstDueDate": "2026-01-20", "dueDay": 20, "mode": "monthly",
+                "acceptedMonthly": 40_000 + 5_000 * k as i64, "fundFromCategory": true, "sourceAccountId": "cash"}}));
+    }
+    if loans > 0 {
+        b.extra.insert("loans".into(), json!(records));
+    }
+    validate(&b).unwrap();
+    for k in 0..loans {
+        for month in months_between("2026-01", "2026-11") {
+            let date = format!("{month}-18");
+            let params = json!({"id": format!("loan-{k}-paid-{month}"), "loanAccountId": format!("loan-{k}"), "fromAccountId": "cash",
+                "amount": 40_000 + 5_000 * k as i64, "date": date, "asOfDate": date});
+            b = commands::apply(b, "loanRecordPayment", &params).unwrap_or_else(|e| panic!("loan {k} {month}: {e}")).budget;
+        }
+    }
+    assert_eq!(loan_records::inspect(&b), vec![], "the loans read as valid records");
+    b
+}
+
+/// Median of `rounds` timed runs after one warm-up, without a determinism check (for runs that
+/// write or return what isn't serializable).
+fn time<T>(scenario: &str, operation: &str, rounds: usize, mut run: impl FnMut(usize) -> T) -> f64 {
+    black_box(run(0));
+    let mut elapsed: Vec<f64> = (1..=rounds).map(|i| {
+        let start = Instant::now();
+        black_box(run(i));
+        start.elapsed().as_secs_f64() * 1000.0
+    }).collect();
+    elapsed.sort_by(f64::total_cmp);
+    let median = elapsed[elapsed.len() / 2];
+    println!("{scenario}/{operation}: median {median:.3} ms (max {:.3} ms, {rounds} runs)", elapsed[elapsed.len() - 1]);
+    median
+}
+
+/// The budget in a real SQLite file through the store, as the apps keep it.
+fn stored(b: &Budget) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("budget.sqlite3");
+    let mut store = Store::open(&path).unwrap();
+    let token = store.load().unwrap().token;
+    store.save(b, &token).unwrap();
+    (dir, path)
+}
+
+/// Saves one line through the store as the register does: its amount moved by a cent, down then
+/// back up, so every save is a real change. `current` is the saved record, kept in step.
+fn save_line(store: &mut Store, token: &mut String, current: &mut serde_json::Value, to: &str, n: usize) {
+    let delta = if n % 2 == 0 { 1 } else { -1 };
+    current["amount"] = json!(current["amount"].as_i64().unwrap() - delta);
+    current["splits"][0]["amount"] = json!(current["splits"][0]["amount"].as_i64().unwrap() - delta);
+    let step = serde_json::from_value(json!({"method": "saveTransaction", "params": {"transaction": current}})).unwrap();
+    let (edit, _) = store.edit_steps(token, vec![step], to, Some(to)).unwrap();
+    *token = edit.status.token;
+}
+fn record(b: &Budget, id: &str) -> serde_json::Value {
+    serde_json::to_value(b.transactions.iter().find(|t| t.id == id).unwrap()).unwrap()
+}
+
+/// Times what a person waits for on one budget: opening the file, the picker's subcategory
+/// index and search, saving a line, a report with and without the breakdown, the Forecast range
+/// and a sync merge. Returns each median by operation.
+fn operations(scenario: &str, b: &Budget, to: &str) -> BTreeMap<String, f64> {
+    let mut out = BTreeMap::new();
+    let (_dir, path) = stored(b);
+    out.insert("load".into(), time(scenario, "load", 5, |_| {
+        let mut store = Store::open(&path).unwrap();
+        store.load().unwrap().budget.transactions.len()
+    }));
+    out.insert("index".into(), time(scenario, "index", 5, |_| {
+        let index = subcategories::Index::new(b);
+        let lines = subcategories::Lines::new(b);
+        (index.len(), lines.ordinary("c0"))
+    }));
+    let index = subcategories::Index::new(b);
+    let lines = subcategories::Lines::new(b);
+    let parents = ordinary(b);
+    out.insert("search".into(), time(scenario, "search", 5, |_| {
+        // Typing in the picker: every definition by name, then each parent's children with paths.
+        let query = subcategories::name_key("detail a");
+        let found = index.list().iter().filter(|d| subcategories::name_key(&d.name).contains(&query)).count();
+        let children: usize = parents.iter().take(20).map(|p| index.children(p).count()).sum();
+        (found, children)
+    }));
+    out.insert("resolve-lines".into(), time(scenario, "resolve-lines", 5, |_| {
+        b.transactions.iter().flat_map(|t| t.splits.iter().map(move |s| (t, s))).filter(|(t, s)| index.line_child(&lines, t, s).is_some()).count()
+    }));
+    out.insert("payee-projection".into(), time(scenario, "payee-projection", 5, |_| payee_choice::projection(b).contexts.len()));
+    // Saving a line through the store: the receipt's first line, then back, on a real file.
+    let target = if b.transactions.iter().any(|t| t.id == "receipt-00001") { "receipt-00001" } else { "tx-000001" };
+    let mut store = Store::open(&path).unwrap();
+    let loaded = store.load().unwrap();
+    let (mut token, mut current) = (loaded.token, record(&loaded.budget, target));
+    out.insert("save-line".into(), time(scenario, "save-line", 5, |n| save_line(&mut store, &mut token, &mut current, to, n)));
+    let from = months_between("2026-01", to).first().cloned().unwrap();
+    let filter = reports::Filter { from: from.clone(), to: to.into(), account_ids: vec![], category_ids: vec![] };
+    out.insert("report".into(), time(scenario, "report", 5, |_| reports::calculate(b, &filter).unwrap().months.len()));
+    let request = spending::Request::read(&json!({"from": from, "to": to, "parentCategoryId": "c1"})).unwrap();
+    out.insert("breakdown".into(), time(scenario, "breakdown", 5, |_| spending::breakdown(b, &request).unwrap().rows.len()));
+    out.insert("report+breakdown".into(), time(scenario, "report+breakdown", 5, |_| {
+        (reports::calculate(b, &filter).unwrap().months.len(), spending::breakdown(b, &request).unwrap().rows.len())
+    }));
+    out.insert("forecast".into(), time(scenario, "forecast", 5, |_| reports::forecast(b, "2026-12-15", "2027-12-31").unwrap()));
+    // A sync merge with an edit on each side; on a labeled budget the cloud also relabels a line.
+    let (mut local, mut remote) = (b.clone(), b.clone());
+    local.transactions.iter_mut().find(|t| t.id == "tx-000100").unwrap().memo = "Edited here".into();
+    let t = remote.transactions.iter_mut().find(|t| t.id == "tx-000203").unwrap();
+    t.amount -= 1;
+    t.splits[0].amount -= 1;
+    if let Some(t) = remote.transactions.iter_mut().find(|t| t.id == "receipt-00002") {
+        t.splits[1].extra.insert(subcategories::REFERENCE.into(), json!(format!("{}0-b", invariant::SYNTHETIC)));
+    }
+    let choices = urbudget_core::sync_merge::Choices::new();
+    out.insert("sync-merge".into(), time(scenario, "sync-merge", 5, |_| {
+        let merged = urbudget_core::sync_merge::merge(Some(b), &local, &remote, &choices).unwrap();
+        assert!(merged.conflicts.is_empty(), "{scenario}: the merge asked {:?}", merged.conflicts);
+        merged.budget.transactions.len()
+    }));
+    out
+}
+
+/// Small generated budgets, plain-extended and labeled, keep every figure: run with the
+/// ordinary suite.
+#[test]
+fn generated_budgets_keep_the_accounting_invariant() {
+    let (plain, from, to) = fixture(2_000, 24, 30, 12);
+    let extended = extended(&plain, &from, &to, 40, 12, 3);
+    let labeled = invariant::label(&extended);
+    assert!(invariant::has_labels(&labeled) && !invariant::has_labels(&extended));
+    assert!(labeled.transactions.iter().any(|t| t.splits.len() == 100));
+    invariant::check("generated, labeled", &labeled);
+    invariant::check("generated, plain", &plain);
+}
+
+#[test]
+#[ignore = "labeled budget timings and invariant; run explicitly with --ignored --nocapture"]
+fn labeled_budget_performance() {
+    let mut table: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
+    for (name, count, months, categories, scheduled, receipts, schedules, loans) in [
+        ("representative", 10_000, 60, 60, 0, 200, 24, 3),
+        ("long-history", 30_000, 120, 100, 0, 600, 24, 3),
+    ] {
+        let (plain, from, to) = fixture(count, months, categories, scheduled);
+        let started = Instant::now();
+        let content = extended(&plain, &from, &to, receipts, schedules, loans);
+        let labeled = invariant::label(&content);
+        println!("fixture {name}: {count} transactions plus {receipts} receipts, one of 100 lines, {schedules} monthly schedules, {loans} planned loans; built in {:.1} s; {} definitions",
+            started.elapsed().as_secs_f64(), labeled.extra["subcategories"].as_array().unwrap().len());
+        let started = Instant::now();
+        invariant::check(&format!("{name}, labeled"), &labeled);
+        println!("{name}: accounting invariant held in {:.1} s", started.elapsed().as_secs_f64());
+        table.insert(format!("{name}/plain"), operations(&format!("{name}-plain"), &plain, &to));
+        table.insert(format!("{name}/extended"), operations(&format!("{name}-extended"), &content, &to));
+        table.insert(format!("{name}/labeled"), operations(&format!("{name}-labeled"), &labeled, &to));
+    }
+    println!("timings: {}", serde_json::to_string(&table).unwrap());
+    // Labels on the same content: flag anything 20% slower (noisy machines: reported, not failed).
+    for name in ["representative", "long-history"] {
+        let (plain, labeled) = (&table[&format!("{name}/extended")], &table[&format!("{name}/labeled")]);
+        for (op, ms) in labeled {
+            let base = plain[op];
+            if *ms > base * 1.2 && *ms - base > 1.0 {
+                println!("SLOWER {name}/{op}: labeled {ms:.3} ms against {base:.3} ms unlabeled ({:+.0}%)", (ms / base - 1.0) * 100.0);
+            }
+        }
+    }
+}
+
+/// L11: 50,000 transactions with several planned loans. Month navigation, Quick assign, a loan
+/// read and register edits (a status tap and a full line save) each stay within a bound.
+#[test]
+#[ignore = "L11 scale benchmark; run explicitly with --ignored --nocapture"]
+fn l11_fifty_thousand_transactions_with_loans() {
+    let (plain, from, to) = fixture(50_000, 60, 100, 24);
+    let started = Instant::now();
+    let b = invariant::label(&extended(&plain, &from, &to, 500, 24, 5));
+    println!("fixture l11: {} transactions, {} loans, built in {:.1} s", b.transactions.len(), 5, started.elapsed().as_secs_f64());
+    let scenario = "l11";
+    let mut worst = BTreeMap::new();
+    for month in months_between("2026-07", "2027-01") {
+        let ms = time(scenario, &format!("month {month}"), 3, |_| engine::calculate_at(&b, &month, &to).unwrap().categories.len());
+        worst.insert("month navigation", ms.max(*worst.get("month navigation").unwrap_or(&0.0)));
+    }
+    let categories = ordinary(&b);
+    worst.insert("quick assign", time(scenario, "quick-assign", 3, |_| quick_assign::underfunded_preview(&b, &to, &categories, true, Some(&to)).unwrap().assigned));
+    let mut loan = 0.0f64;
+    for k in 0..5 {
+        let params = json!({"accountId": format!("loan-{k}"), "asOfDate": "2026-12-15"});
+        loan = loan.max(time(scenario, &format!("loan-{k} read"), 3, |_| loan_reads::summary(&b, &params).unwrap().owed));
+    }
+    worst.insert("loan read", loan);
+    let (_dir, path) = stored(&b);
+    let mut store = Store::open(&path).unwrap();
+    let mut token = store.load().unwrap().token;
+    worst.insert("status tap", time(scenario, "status-tap", 3, |n| {
+        let value = if n % 2 == 0 { "uncleared" } else { "cleared" };
+        let step = serde_json::from_value(json!({"method": "workflow", "params": {"action": {"type": "bulk", "ids": ["tx-000123"],
+            "operation": "status", "value": value, "accountId": "all"}}})).unwrap();
+        let (edit, _) = store.edit_steps(&token, vec![step], &to, Some(&to)).unwrap();
+        token = edit.status.token;
+    }));
+    let mut current = record(&store.load().unwrap().budget, "receipt-00001");
+    worst.insert("register edit", time(scenario, "register-edit", 3, |n| save_line(&mut store, &mut token, &mut current, &to, n)));
+    println!("l11 worst medians: {}", serde_json::to_string(&worst).unwrap());
+    // Bounds with room for a loaded machine; a status tap stays the fast path.
+    for (what, bound) in [("month navigation", 1_500.0), ("quick assign", 3_000.0), ("loan read", 1_000.0), ("status tap", 2_500.0), ("register edit", 5_000.0)] {
+        assert!(worst[what] < bound, "L11 {what}: {:.1} ms is over {bound} ms", worst[what]);
+    }
+}
