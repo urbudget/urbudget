@@ -7,7 +7,7 @@ Branch `worktree-agent-ae884c0ba553ddbf1`, worktree `.claude/worktrees/agent-ae8
 | Commit | Summary |
 | --- | --- |
 | `433817db` | Typed loan writes, planned charges and loan effects of account changes (Request 36; schedules for Requests 46 and 48) |
-| *(final commit, see the lead message)* | This report, the text inventory and one doc-comment fix |
+| `87ac10fd` | This report, the text inventory and one doc-comment fix |
 
 ## 2. Delivered
 
