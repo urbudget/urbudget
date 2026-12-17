@@ -51,7 +51,7 @@ const reference = [
   { name: 'report-balance-sheet', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }] },
   { name: 'report-forecast', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }] },
   { name: 'report-spending', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }], conditions: ['light', 'dark', 'ar'] },
-  { name: 'report-spending-drill', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', index: -1, after: 1.5 }] },
+  { name: 'report-spending-drill', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', index: -1, after: 1.5 }, { tap: 'See transactions', optional: true, after: 2 }] },
   { name: 'report-spending-group-selected', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }] },
   { name: 'reports-index', route: link('reports') },
   { name: 'schedule-editor', route: link('scheduled'), steps: [{ tap: 'Metro Fiber', after: 1.5 }] },
@@ -75,8 +75,10 @@ const WIDE = ['light', 'dark', 'ar', 'large', 'large2', 'hidden', 'wide'];
 const release = [
   // Budget and categories
   { name: 'budget-overview', conditions: WIDE },
-  { name: 'subcategory-manager', route: groceries, steps: [{ scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }] },
-  { name: 'subcategory-archived', route: groceries, steps: [{ scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }, { scrollTo: 'archived', contains: true }, { tap: 'archived', contains: true, after: 1.2 }], conditions: ['light', 'ar'] },
+  // In Arabic, strings the translation pass hasn't reached show in English, wrapped in isolates: `*Ar` keeps them
+  // in English, `contains` looks past the isolates. Bank payee patterns are the Arabic seed's names.
+  { name: 'subcategory-manager', route: groceries, steps: [{ scrollTo: 'Subcategories', scrollToAr: 'Subcategories', contains: true }, { tap: 'Subcategories', tapAr: 'Subcategories', contains: true, after: 1.5 }] },
+  { name: 'subcategory-archived', route: groceries, steps: [{ scrollTo: 'Subcategories', scrollToAr: 'Subcategories', contains: true }, { tap: 'Subcategories', tapAr: 'Subcategories', contains: true, after: 1.5 }, { scrollTo: 'archived', contains: true }, { tap: 'archived', contains: true, after: 1.2 }], conditions: ['light', 'ar'] },
   { name: 'activity-by-child', route: groceries, conditions: WIDE },
   { name: 'register-child-filter', route: groceries, steps: [{ tap: 'Produce', after: 2 }] },
   { name: 'loan-category-section', route: link('category?id=cat-car-loan'), stable: false },
@@ -93,7 +95,7 @@ const release = [
   { name: 'editor-child', route: roasters },
   { name: 'editor-split-children', route: potluck, conditions: WIDE },
   { name: 'reimburse-by-child', route: potluck, steps: [{ scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 2 }] },
-  { name: 'saved-views', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Views', contains: true, after: 1.5 }] },
+  { name: 'saved-views', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Views', tapAr: 'Views', contains: true, after: 1.5 }] },
   { name: 'sms-row-subcategory-chips', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }] },
   { name: 'sms-editor-subcategory-picker', route: link('banktexts'), steps: [{ tap: 'Review', after: 2 }, { tap: 'Corner Coffee', after: 1.5 }, { scrollTo: 'Subcategory', contains: true, optional: true }] },
 
@@ -101,11 +103,15 @@ const release = [
   { name: 'payee-default-pair', route: page('Payees & rules'), steps: [{ tap: 'Neighborhood Market', after: 1.5 }] },
   { name: 'payee-needs-updating', route: page('Payees & rules'), steps: [{ scrollTo: 'Warehouse Club' }, { tap: 'Warehouse Club', after: 1.5 }] },
   { name: 'payee-rules-apply', route: page('Payees & rules'), steps: [{ scrollTo: 'Import rules' }, { swipe: 'up' }] },
-  { name: 'payee-rule-child', route: page('Payees & rules'), steps: [{ scrollTo: 'corner coffee', contains: true }, { tap: 'corner coffee', contains: true, after: 1.5 }] },
+  { name: 'payee-rule-child', route: page('Payees & rules'), steps: [{ scrollTo: 'corner coffee', scrollToAr: 'مقهى الصباح\u2069»', contains: true, max: 16 }, { tap: 'corner coffee', tapAr: 'مقهى الصباح\u2069»', contains: true, after: 1.5 }] },
 
   // Reports
-  { name: 'report-subcategory-rows', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', index: -1, after: 2 }], conditions: WIDE },
-  { name: 'pinned-month-categories', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { tap: 'Over time', after: 1.5 }, { tap: 'Spending by month, stacked by category group', fx: 0.81, fy: 0.6, after: 1.5 }, { scrollTo: 'Spending by category', contains: true, optional: true }] },
+  // A category row selects it in the ring; See transactions opens its drill. The first Groceries is the Biggest
+  // category tile: at font scale 2.0 the ring's rows are further down, so it scrolls on to Dining Out, the row below.
+  { name: 'report-subcategory-rows', route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { scrollTo: 'Everyday Spending' }, { tap: 'Everyday Spending', after: 1.5 }, { tap: 'See categories', optional: true, after: 1.5 }, { scrollTo: 'Groceries' }, { scrollTo: 'Dining Out', optional: true, max: 4 }, { tap: 'Groceries', index: -1, after: 2 }, { tap: 'See transactions', optional: true, after: 2 }], conditions: WIDE },
+  // The month rows don't pin; the stepper under the chart does: from Whole range, Previous pins December, then November,
+  // then October. The card it fills comes in at the foot of the screen, so one swipe brings it up whole.
+  { name: 'pinned-month-categories', conditions: ['light', 'dark', 'ar', 'large', 'large2'], route: link('reports'), steps: [{ tap: 'Spending', after: 2 }, { tap: 'Over time', after: 1.5 }, { scrollTo: 'Previous', scrollToAr: 'السابق' }, { tap: 'Previous', tapAr: 'السابق', after: 1.2 }, { tap: 'Previous', tapAr: 'السابق', after: 1.2 }, { tap: 'Previous', tapAr: 'السابق', after: 2 }, { scrollTo: 'Spending by category', contains: true }, { swipe: 'up', after: 1.2 }] },
   { name: 'forecast-planned-loan-row', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }, { scrollTo: 'planned loan payment', contains: true, max: 14 }, { swipe: 'up' }], stable: false },
   { name: 'forecast-due-now', route: link('reports'), steps: [{ scrollTo: 'Forecast' }, { tap: 'Forecast', after: 2 }, { scrollTo: 'Due now' }, { swipe: 'up' }], stable: false },
   { name: 'balance-sheet-loans', route: link('reports'), steps: [{ scrollTo: 'Balance sheet' }, { tap: 'Balance sheet', after: 2 }, { scrollTo: 'Loans' }, { tap: 'Loans', after: 1.5 }, { scrollTo: 'Auto Loan' }], stable: false },
@@ -124,7 +130,7 @@ const release = [
   // Accounts and reviews
   { name: 'accounts-list-rules', route: link('accounts'), conditions: WIDE },
   { name: 'account-menu', route: link('accounts'), steps: [{ press: 'Rewards Card', after: 1.5 }] },
-  { name: 'account-protection-switch', route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change' }] },
+  { name: 'account-protection-switch', route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change', scrollToAr: 'Ask before reconciled entries change', contains: true }] },
   { name: 'account-impact-confirm', route: link('accounts'), steps: [{ press: 'Everyday Checking', after: 1.5 }, { tap: 'Close account', after: 1.5 }] },
   { name: 'card-payment-sources', route: link('account?id=acc-card'), steps: [{ tap: 'Make a payment', after: 1.5 }] },
   { name: 'edit-review-upgrade', seed: 'reference', isolate: true, route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change' }, { tap: 'Ask before reconciled entries change', after: 1 }, { tap: 'Save', after: 2.5 }], stable: false },
