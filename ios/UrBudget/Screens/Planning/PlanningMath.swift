@@ -461,30 +461,24 @@ func planningPayeeRecord(_ budget: JSON, name: String) -> JSON? {
     }
 }
 
-/// What the payee rules would change, worked out by running them in the shared engine on a copy of
-/// the budget (workflows.rs's reapplyPayeeRules), so the preview is exactly what Apply does.
+/// What the payee rules would change, as the engine's `payeeRulePreview` reads it (payee_rules.rs,
+/// brief 03b): the same run that Apply makes, so the count is what Apply changes. Its key goes with
+/// Apply, which the engine refuses (`STALE_PREVIEW:`) when the transactions moved on meanwhile.
 enum PayeeRulePreview {
-    /// How many transactions running `rules` (default: the budget's) again would rename or
-    /// categorize; with `only`, just where a transaction's best rule is one of those ids.
-    static func changes(budget: JSON, rules: [JSON]? = nil, only: [String]? = nil) throws -> Int {
-        var candidate = budget
-        if let rules { candidate["payeeRules"] = .array(rules) }
-        if candidate.rows("payeeRules").allSatisfy({ $0.text("match").trimmingCharacters(in: .whitespaces).isEmpty }) { return 0 }
-        var action: JSON = ["type": "reapplyPayeeRules"]
-        if let only { action["ruleIds"] = JSON(only) }
-        let changed = try NativeCore.engine("workflow", budget: candidate, params: ["action": action])
-        return differences(before: candidate["transactions"].array, after: changed["transactions"].array)
+    struct Result: Equatable, Sendable {
+        var count: Int
+        var transactionIds: [String]
+        var key: String
     }
 
-    /// Transactions whose payee or categories differ, matched by id.
-    static func differences(before: [JSON], after: [JSON]) -> Int {
-        func key(_ t: JSON) -> [String] { [t.text("payee")] + t.rows("splits").map { $0.text("categoryId") } }
-        if before.count == after.count && zip(before, after).allSatisfy({ $0.text("id") == $1.text("id") }) {
-            return zip(before, after).count { key($0) != key($1) }
-        }
-        var earlier: [String: [String]] = [:]
-        for t in before { earlier[t.text("id")] = key(t) }
-        return after.count { t in earlier[t.text("id")].map { $0 != key(t) } ?? false }
+    /// Running the rules again, with `rule` saved first when given (a rule being edited); with
+    /// `only`, just where a transaction's best rule is one of those ids. Call off the main thread.
+    static func read(budget: JSON, rule: JSON? = nil, only: [String]? = nil) throws -> Result {
+        var params: JSON = [:]
+        if let rule { params["rule"] = rule }
+        if let only { params["ruleIds"] = JSON(only) }
+        let found = try NativeCore.engine("payeeRulePreview", budget: budget, params: params)
+        return Result(count: Int(found.long("count")), transactionIds: found["transactionIds"].array.map(\.string), key: found.text("previewKey"))
     }
 }
 
