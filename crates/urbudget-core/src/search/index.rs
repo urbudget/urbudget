@@ -545,6 +545,6 @@ mod tests {
         for t in &next.transactions {
             assert_eq!(next.tx(t).id, after.transactions[t.pos as usize].id);
         }
-        assert_eq!(next.payees.iter().find(|p| p.name == "Maple Market Express"), None);
+        assert!(!next.payees.iter().any(|p| p.name == "Maple Market Express"));
     }
 }

@@ -338,6 +338,28 @@
       }
      ]
     }
+   },
+   {
+    "id": "insurance-car",
+    "nextDate": "2027-01-03",
+    "anchorDate": "2026-01-03",
+    "frequency": "monthly",
+    "paused": false,
+    "transaction": {
+     "id": "insurance-car-template",
+     "date": "2027-01-03",
+     "accountId": "checking",
+     "payee": "Insurance",
+     "memo": "",
+     "amount": -5000,
+     "status": "uncleared",
+     "splits": [
+      {
+       "categoryId": "fuel",
+       "amount": -5000
+      }
+     ]
+    }
    }
   ],
   "loans": [

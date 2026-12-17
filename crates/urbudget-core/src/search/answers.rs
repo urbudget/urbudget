@@ -790,6 +790,15 @@ fn loan_read(ask: &Ask, account: &str) -> Result<crate::loan_reads::LoanRead, St
     crate::loan_reads::summary(&ask.index.budget, &json!({ "accountId": account, "context": ask.calc() }))
 }
 
+/// What is owed on a loan: the loan read's balance, or for an account with no loan record the
+/// account's own balance as an amount owed.
+fn owed(ask: &Ask, account: &str, read: Option<&crate::loan_reads::LoanRead>) -> i64 {
+    match read.filter(|r| r.unavailable.is_none()) {
+        Some(r) => r.balance,
+        None => ask.caches.accounts(&ask.index.budget).ok().and_then(|v| v.accounts.iter().find(|a| a.id == account).map(|a| (-a.balance).max(0))).unwrap_or(0),
+    }
+}
+
 fn loan_payoff(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, String> {
     let SubjectRef::Loan { account_id } = subject else { return Ok(None) };
     if !ask.calc().has_day() {
@@ -815,7 +824,7 @@ fn loan_payoff(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, Str
             // No saved plan: the balance, any terms-based estimate, and Set up a plan. The
             // monthly requirement is unavailable.
             let mut a = base(ask, IntentKey::LoanPayoff, Some(subject), None, "planlessLoan");
-            a.figures = vec![amount("balance", read.balance)];
+            a.figures = vec![amount("balance", owed(ask, account_id, Some(&read)))];
             if let Some(p) = read.current.as_ref().filter(|_| read.unavailable.is_none()) {
                 a.figures.push(Figure { date: Some(p.payoff_date.clone()), detail: Some("estimate".into()), ..figure("payoff") });
             }
@@ -862,8 +871,8 @@ fn loan_owed(ask: &Ask, subject: Option<&SubjectRef>, period: Option<Period>) ->
                 (required, arrears, extra) = (required + r, arrears + o, extra + x);
             }
             Err(_) => {
-                let balance = loan_read(ask, id).map(|r| r.balance).ok();
-                a.figures.push(Figure { amount: balance, subject: s, detail: Some("noPlan".into()), ..figure("planless") });
+                let read = loan_read(ask, id).ok();
+                a.figures.push(Figure { amount: Some(owed(ask, id, read.as_ref())), subject: s, detail: Some("noPlan".into()), ..figure("planless") });
             }
         }
     }
@@ -882,7 +891,7 @@ fn extra_payment(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, S
     }
     let read = loan_read(ask, account_id)?;
     let mut a = base(ask, IntentKey::ExtraPayment, Some(subject), None, "extraPayment");
-    a.figures.push(amount("balance", read.balance));
+    a.figures.push(amount("balance", owed(ask, account_id, Some(&read))));
     if let Some(p) = read.current.as_ref().filter(|_| read.basis == crate::loan_reads::Basis::Plan) {
         a.figures.push(amount("regularMonthly", p.regular_monthly));
     }

@@ -262,15 +262,38 @@ fn s09_bills_and_loans() {
     assert_eq!(count(s, "count"), Some(widget.len() as u32));
     // A paused bill stays searchable, marked inactive.
     let page = env.ask("insurance");
-    let row = page.best.as_ref().unwrap();
-    assert_eq!((row.kind, row.fields.inactive), (HitKind::Schedule, true));
+    let rows: Vec<&SearchHit> = page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).collect();
+    let paused = rows.iter().find(|h| h.key == "schedule:insurance").unwrap();
+    assert_eq!((paused.kind, paused.fields.inactive), (HitKind::Schedule, true));
+    // Two bills with one payee: which one.
+    assert_eq!(env.ask("Did I pay insurance?").best.unwrap().kind, HitKind::Choices);
     // A loan without a plan: balance and Set up a plan, no monthly requirement.
     let car = env.ask("When will I finish my car loan?");
     let c = answer(&car);
     assert_eq!(c.summary, "planlessLoan");
-    assert!(figure(c, "balance").is_some(), "{:?}", c.figures);
+    assert_eq!(figure(c, "balance"), Some(1_500_000), "{:?}", c.figures);
     assert!(c.figures.iter().all(|f| f.role != "regularMonthly"), "no monthly requirement without a plan");
     assert!(car.best.as_ref().unwrap().related.iter().any(|r| r.role == "setUpPlan"));
+    // A loan with a plan: the payoff from the loan read the details page shows.
+    let mortgage = env.ask("When will I finish my mortgage?");
+    let m = answer(&mortgage);
+    let read = crate::loan_reads::summary(&env.index.budget, &serde_json::json!({"accountId": "mortgage", "context": env.ctx.calculation})).unwrap();
+    let current = read.current.unwrap();
+    assert_eq!(m.summary, "loanPayoff");
+    assert_eq!(m.figures.iter().find(|f| f.role == "payoff").and_then(|f| f.date.clone()), Some(current.payoff_date));
+    assert_eq!(count(m, "paymentsLeft"), Some(current.payments_left as u32));
+    assert_eq!(figure(m, "regularMonthly"), Some(150_000));
+    assert_eq!(mortgage.best.as_ref().unwrap().destination.as_ref().unwrap().key.as_str(), "loans.details");
+    // What is owed this month: the plan's December installment, nothing overdue, no extras; the
+    // planless car loan listed apart with its balance.
+    let owe = env.ask("What do I owe this month?");
+    let o = answer(&owe);
+    assert_eq!((figure(o, "totalRequired"), figure(o, "totalArrears"), figure(o, "totalExtra")), (Some(150_000), Some(0), Some(0)));
+    let planless = o.figures.iter().find(|f| f.role == "planless").unwrap();
+    assert_eq!((planless.amount, planless.subject.clone()), (Some(1_500_000), Some(SubjectRef::Loan { account_id: "car".into() })));
+    // An extra payment opens the one-off payment form, never records anything.
+    let extra = env.ask("Extra payment on my mortgage");
+    assert_eq!(extra.best.as_ref().unwrap().destination.as_ref().unwrap().key.as_str(), "loans.scenario");
 }
 
 /// S13 (engine parts): privacy, access and scripts.
@@ -278,12 +301,13 @@ fn s09_bills_and_loans() {
 fn s13_private_rows_need_access_and_hidden_amounts_hide_excerpts() {
     let mut env = Env::new(sample(), "2026-12", "2026-12-17");
     env.ctx.privacy.hide_amounts = true;
-    let page = env.ask("apples");
-    let row = &page.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap().hits[0];
+    let transaction = |page: &SearchPage| -> SearchHit {
+        page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).find(|h| h.kind == HitKind::Transaction).cloned().unwrap()
+    };
+    let row = transaction(&env.ask("apples"));
     assert_eq!((row.fields.matched, row.fields.excerpt.clone()), (Some(MatchedField::Memo), None));
     env.ctx.privacy.hide_amounts = false;
-    let page = env.ask("apples");
-    let row = &page.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap().hits[0];
+    let row = transaction(&env.ask("apples"));
     assert_eq!(row.fields.excerpt.as_deref(), Some("apples"));
     // Update required: app and Learn only.
     env.ctx.access = Access::UpdateRequired;
@@ -344,3 +368,4 @@ fn every_english_positive_example_is_recognized_and_every_ambiguous_one_gives_no
         }
     }
 }
+
