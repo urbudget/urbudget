@@ -15,11 +15,12 @@ import {
 import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
-import { errorText, formatDate, money, tone } from "./format";
+import { errorText, exactMoney, formatDate, money, tone } from "./format";
 import { Menu, READY_TO_ASSIGN, Tabs, startEdge, useExit, useFlip, usePinned, useToast, type MenuItem } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 import { useCategoryCreator } from "./NewCategory";
 import { textWidth, useColumns } from "./ui/columns";
+import { useAmountsHidden } from "./ui/privacy";
 import { compile, type Term } from "./search";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
@@ -533,6 +534,8 @@ export function Register({
   const toast = useToast();
   // Rows' labels (Transfer, Split, No payee) are worked out ahead, in the language in use.
   const language = useLanguage();
+  // Hide amounts: columns fit what they show, the mask or the figures.
+  const hidden = useAmountsHidden();
   const learn = useLearnPayee(transform, undo);
   const categories = useCategoryCreator(budget, edit);
   const [filters, setFilters] = useState(() => fromInitial(initialFilter, budget));
@@ -646,7 +649,7 @@ export function Register({
     [budget.transactions, budget.accounts, accountId],
   );
   // Display text and a lowercase search string, computed once per budget change.
-  const sampleMoney = money(-123456789);
+  const sampleMoney = exactMoney(-123456789);
   const indexed = useMemo(
     () =>
       entries.map((r) => {
@@ -697,7 +700,7 @@ export function Register({
           categories: lines.map((s) => categoryNames.get(s.categoryId ?? "") ?? (unassignedLine(tx, s, onBudget) ? "unassigned" : "")).join(" ").toLowerCase(),
           accountIds: new Set<string | null>([tx.accountId, tx.transferAccountId, ...tx.splits.map((s) => s.transferAccountId ?? null)]),
           searchAccount: `${account} ${peer ? (accountNames.get(peer) ?? "") : ""}`.toLowerCase(),
-          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${money(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
+          text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${exactMoney(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
     [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
@@ -813,7 +816,7 @@ export function Register({
       balance: Math.max(figures(high), figures(low), headingWidth(t("Balance"))),
     };
     // Samples change with the date and currency display formats, headings with the language.
-  }, [entries, upcoming, all, accountId, accountsById, sampleDate, sampleMoney, language]);
+  }, [entries, upcoming, all, accountId, accountsById, sampleDate, sampleMoney, language, hidden]);
   // Its padding and the 1px line on its left.
   const fittedWidth = (k: Fitted, compact = false) => Math.ceil(fitted[k]) + 2 * pad(compact) + 1;
   const columns = useColumns(
@@ -846,7 +849,7 @@ export function Register({
         (!to || u.date <= to) &&
         (!from || u.date >= from) &&
         match({
-          text: `${u.payee} ${u.memo} ${u.category} ${u.date} ${money(Math.abs(u.amount))}`.toLowerCase(),
+          text: `${u.payee} ${u.memo} ${u.category} ${u.date} ${exactMoney(Math.abs(u.amount))}`.toLowerCase(),
           payee: u.payee.toLowerCase(),
           memo: u.memo.toLowerCase(),
           categoryIds: new Set(lines.map((s) => s.categoryId ?? (unassignedLine(t, s, onBudget) ? READY_TO_ASSIGN : null))),

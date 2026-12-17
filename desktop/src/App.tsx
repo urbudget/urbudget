@@ -64,6 +64,9 @@ import { keyLabel } from "./platform";
 import { getDirection, list, msg, t, tn, useLanguage } from "./i18n";
 import { id, today, type Account, type Budget, type Category, type Transaction } from "./types";
 import type { RegisterFilter } from "./Register";
+import { HideAmountsButton, useAmountsHidden } from "./ui/privacy";
+import { remaskForBudget } from "./privacy";
+import { PrivacyPrompt } from "./PrivacyPrompt";
 import "./shell.css";
 
 /** How long after the last change the window counts as quiet, for work done ahead. */
@@ -226,6 +229,9 @@ export default function App() {
   // What pages keep of what they showed is of the budget open: opening another forgets it, here,
   // before any page renders, so none can show the last budget's figures even for a frame.
   keepPagesFor(budgetId);
+  // Hide amounts (F16): the window renders again when it changes, and another budget ends every reveal.
+  useAmountsHidden();
+  remaskForBudget(budgetId);
   // The budget's Interactive Brokers accounts sync once a day, shortly after the app opens.
   useDailyIbkrSync(budget, model.transform);
   const summary = currentSummary ?? model.displaySummary;
@@ -1013,6 +1019,7 @@ export default function App() {
             {!customTitleBar && cloudChips}
             {!customTitleBar && saveStatus}
             <div className="header-page-actions" ref={setHeaderActions} />
+            <HideAmountsButton />
             <button
               className="icon-button"
               aria-label={t("Undo")}
@@ -1496,6 +1503,7 @@ export default function App() {
           close={close}
         />
       )}
+      <PrivacyPrompt />
       {dialog?.type === "confirm" && (
         <Modal title={dialog.title} close={close}>
           <p>{dialog.text}</p>

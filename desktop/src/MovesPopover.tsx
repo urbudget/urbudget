@@ -2,6 +2,8 @@ import { useMemo } from "react";
 import { ArrowLeftRight } from "lucide-react";
 import { Popover, type Anchor } from "./ui";
 import { money, monthName } from "./format";
+import { MASK } from "./privacy";
+import { Masked } from "./ui/privacy";
 import { categoryMoves, type CategoryMove } from "./moves";
 import type { Budget } from "./types";
 import { localDateTime, monthNames, t, useLanguage } from "./i18n";
@@ -16,7 +18,11 @@ export const moveDay = (at: string) => {
 };
 /** When exactly, for a tooltip. */
 const when = (at: string) => localDateTime(new Date(at), { dateStyle: "medium", timeStyle: "short" });
-const signed = (n: number) => `${n < 0 ? "−" : "+"}${money(Math.abs(n))}`;
+const signed = (n: number) => {
+  const text = money(Math.abs(n));
+  // Hidden, the sign goes with the figure.
+  return text === MASK ? text : `${n < 0 ? "−" : "+"}${text}`;
+};
 
 /** A category's moves: when, what (where the money came from or went), and the change. */
 export function MoveList({ lines, label }: { lines: CategoryMove[]; label: string }) {
@@ -32,7 +38,7 @@ export function MoveList({ lines, label }: { lines: CategoryMove[]; label: strin
             <span />
           )}
           <span>
-            {l.what}
+            {l.raw ? <Masked label={t("Change hidden while amounts are hidden")}>{l.what}</Masked> : l.what}
             {l.detail && <small>{l.detail}</small>}
           </span>
           <span className="move-amount">{signed(l.amount)}</span>

@@ -11,6 +11,7 @@ import { today, type Account, type Budget, type LoanProjection, type LoanTerms }
 import { t, tn } from "./i18n";
 import "./reports.css";
 import "./loans.css";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /** "2 years 3 months" */
 export function span(months: number) {
@@ -203,7 +204,7 @@ export function LoanPlanner({
       <div className="form-grid loan-try">
         <label>
           {t("Extra each month")}
-          <input
+          <PrivateAmountInput
             aria-label={t("Extra each month")}
             inputMode="decimal"
             placeholder={editableAmount(0)}
@@ -213,7 +214,7 @@ export function LoanPlanner({
         </label>
         <label>
           {t("One-off payment now")}
-          <input
+          <PrivateAmountInput
             aria-label={t("One-off payment")}
             inputMode="decimal"
             placeholder={editableAmount(0)}

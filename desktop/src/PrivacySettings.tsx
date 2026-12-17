@@ -7,9 +7,18 @@ import { t } from "./i18n";
 export function PrivacySettings() {
   const toast = useToast();
   const [usageCounts, setUsageCounts] = usePref("usageCounts");
+  // On this computer only, like every setting here: never in a budget, a backup or sync (privacy.ts).
+  const [hideAmounts, setHideAmounts] = usePref("hideAmounts");
   return <section className="panel">
     <h2>{t("Privacy & data")}</h2>
     <p>{t("Learn what stays on your device and what optional sync, bank connections, purchases and the assistant share. To delete your account and cloud budgets, open Account & sync and choose Delete account.")}</p>
+    <label className="setting-row toggle">
+      <span>
+        <strong>{t("Hide amounts in the app")}</strong>
+        <small>{t("Shows ••• in place of amounts on this computer, for sharing your screen or working in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and downloaded files keep the real figures.")}</small>
+      </span>
+      <input type="checkbox" role="switch" checked={hideAmounts} onChange={(e) => setHideAmounts(e.target.checked)} />
+    </label>
     <label className="setting-row toggle">
       <span>
         <strong>{t("Count this copy as in use")}</strong>

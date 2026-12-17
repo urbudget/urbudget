@@ -9,6 +9,8 @@ export type CategoryMove = {
   at: string | null;
   what: string;
   detail?: string;
+  /** `what` is the engine's own record, figures and all (hidden whole while amounts are). */
+  raw?: boolean;
   /** The change to the category's Assigned. */
   amount: number;
 };
@@ -37,7 +39,7 @@ function describe(m: MoneyMove, categoryId: string, amount: number, names: Map<s
   // Typed amounts, and moves to or from Unassigned.
   if (m.kind === "move" || m.kind === "assign") return { what: amount > 0 ? t("Assigned") : t("Returned to Unassigned") };
   // The engine's own record, kept as it was written.
-  return { what: m.description };
+  return { what: m.description, raw: true };
 }
 
 /**

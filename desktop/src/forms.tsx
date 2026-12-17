@@ -39,6 +39,7 @@ import {
   type Split,
 } from "./types";
 import { msg, t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /** A text field that saves after a pause in typing, on Enter, or on blur — not per keystroke. */
 export function CommitInput({
@@ -317,7 +318,7 @@ export function AccountForm({
           </label>
           <label data-form-stop="balance">
             {t("Opening balance")}
-            <input
+            <PrivateAmountInput
               required
               inputMode="decimal"
               value={balance}
@@ -327,7 +328,7 @@ export function AccountForm({
           {kind === "credit" && (
             <label>
               {t("Credit limit")}
-              <input
+              <PrivateAmountInput
                 inputMode="decimal"
                 placeholder={t("Optional")}
                 value={limit}
@@ -513,7 +514,7 @@ export function CategoryForm({
           </label>
           <label>
             {t("Target amount")}
-            <input
+            <PrivateAmountInput
               inputMode="decimal"
               value={target}
               onChange={(e) => setTarget(e.target.value)}
@@ -891,7 +892,7 @@ export function TransactionForm({
   const amountField = (
     <label data-form-stop="amount">
       {t("Amount ({currency})", { currency: budget.currency })}
-      <input required inputMode="decimal" placeholder={editableAmount(0)} value={amount} onChange={(e) => setAmount(e.target.value)} />
+      <PrivateAmountInput required inputMode="decimal" placeholder={editableAmount(0)} value={amount} onChange={(e) => setAmount(e.target.value)} />
     </label>
   );
   // The tour lights the whole of it for the category, then the Split button in it.
@@ -973,7 +974,7 @@ export function TransactionForm({
           )}
           {splits.length > 1 && (
             <>
-              <input
+              <PrivateAmountInput
                 aria-label={t("Split amount {number}", { number: index + 1 })}
                 inputMode="decimal"
                 placeholder={editableAmount(0)}
@@ -1267,7 +1268,7 @@ export function ReconcileForm({
         </p>
         <label>
           {t("Bank balance")}
-          <input
+          <PrivateAmountInput
             required
             inputMode="decimal"
             value={balance}

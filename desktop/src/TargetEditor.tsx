@@ -5,6 +5,7 @@ import { FormHelpButton } from "./GuideTour";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { today, type Budget, type Category } from "./types";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 type Edit = (fn: (b: Budget) => void) => void;
 const newGoal = (): Record<string, unknown> => ({
@@ -87,7 +88,7 @@ export function TargetEditor({
       </div>
       <label data-form-stop="amount">
         {t("Amount")}
-        <input
+        <PrivateAmountInput
           autoFocus
           inputMode="decimal"
           placeholder={editableAmount(0)}

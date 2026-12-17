@@ -9,6 +9,7 @@ import { AppliedChangeError } from "./useBudget";
 import { id, today, type Budget, type Transaction } from "./types";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /**
  * Money that came back for an expense: a friend's share of a dinner, a work trip paid back. All of
@@ -286,7 +287,7 @@ export function ReimburseForm({
                     </small>
                   )}
                 </span>
-                <input
+                <PrivateAmountInput
                   aria-label={t("Amount that came back")}
                   className="num-input"
                   inputMode="decimal"
