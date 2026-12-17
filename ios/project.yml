@@ -140,6 +140,7 @@ targets:
     sources:
       - path: UrBudgetWidgets
       - path: UrBudget/Core/CurrencyText.swift
+      - path: UrBudget/Core/SubcategoryPath.swift
       - path: UrBudget/Widgets/WidgetModel.swift
       - path: UrBudget/Widgets/WidgetViews.swift
       - path: UrBudget/Widgets/WidgetIntents.swift

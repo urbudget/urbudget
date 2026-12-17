@@ -219,14 +219,7 @@ struct SubcategoryIndex: Sendable {
     }
 }
 
-/// Text isolated for right-to-left display: a name keeps its own direction inside a path.
-func isolate(_ text: String) -> String { "\u{2068}\(text)\u{2069}" }
-
-/// A path as the app shows it, "Food & Drinks › Coffee", each name isolated.
-func subcategoryPath(_ category: String, _ subcategory: String) -> String {
-    let parent = isolate(category), child = isolate(subcategory)
-    return String(localized: "\(parent) › \(child)", comment: "A line's category with its subcategory: \"Food & Drinks › Coffee\". Each name arrives already isolated for right-to-left text.")
-}
+// `isolate` and `subcategoryPath` are in SubcategoryPath.swift, which the widgets compile too.
 
 /// Which lines under a category a filter means: all, the category's own spending (a child that
 /// doesn't hold counts as its own) or one child.
