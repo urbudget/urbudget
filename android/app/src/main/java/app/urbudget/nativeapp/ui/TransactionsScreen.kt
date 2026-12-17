@@ -78,6 +78,12 @@ import app.urbudget.nativeapp.formTarget
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.refundLine
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.SavedViews
+import app.urbudget.nativeapp.GuideMemory
+import app.urbudget.nativeapp.NativeServices
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -87,7 +93,6 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
@@ -280,21 +285,8 @@ private fun backChip(entry: RegisterIndex.Entry, currency: String): TxChip? {
     }
 }
 
-/** Date range presets, as the desktop's register offers them. */
-private fun datePreset(id: String): Pair<String, String> {
-    val now = YearMonth.now()
-    fun months(back: Long) = now.minusMonths(back).atDay(1).toString() to now.atEndOfMonth().toString()
-    return when (id) {
-        "thisMonth" -> months(0)
-        "lastMonth" -> now.minusMonths(1).let { it.atDay(1).toString() to it.atEndOfMonth().toString() }
-        "last3" -> months(2)
-        "last6" -> months(5)
-        "last12" -> months(11)
-        "ytd" -> now.withMonth(1).atDay(1).toString() to now.atEndOfMonth().toString()
-        "lastYear" -> YearMonth.of(now.year - 1, 1).atDay(1).toString() to YearMonth.of(now.year - 1, 12).atEndOfMonth().toString()
-        else -> "" to ""
-    }
-}
+/** Date range presets, as the desktop's register offers them, worked out for today (SavedViews.range). */
+private fun datePreset(id: String): Pair<String, String> = SavedViews.range(id)
 private val datePresets = listOf("thisMonth" to R.string.range_this_month, "lastMonth" to R.string.range_last_month, "last3" to R.string.range_last_3_months,
     "last6" to R.string.range_last_6_months, "last12" to R.string.range_last_12_months, "ytd" to R.string.range_year_to_date, "lastYear" to R.string.range_last_year)
 
@@ -314,19 +306,29 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                                 openId: String? = null, showing: Showing? = null, addAccount: () -> Unit = {}) {
     val currency = budget.text("currency")
     val monthFirst = budget.text("dateFormat") == "mdy"
-    var searching by rememberSaveable { mutableStateOf(initialSearch.isNotEmpty()) }
-    var search by rememberSaveable { mutableStateOf(initialSearch) }
-    var status by rememberSaveable { mutableStateOf("") }
+    // Saved views are this budget's for the signed-in profile; one opened from another account's register starts this one on it.
+    val budgetKey = remember(vm) { GuideMemory.budgetKey(vm.state.value.budgetIdentity) }
+    val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val savedViews = rememberSavedViews(SavedViews.profileOf(syncStatus)?.let { SavedViews.Scope(it, budgetKey) })
+    val opening = remember { SavedViews.take(budgetKey, accountFilter) }
+    val opened = opening?.second
+    var currentView by rememberSaveable { mutableStateOf(opening?.first) }
+    var viewsOpen by remember { mutableStateOf(false) }
+    var searching by rememberSaveable { mutableStateOf(initialSearch.isNotEmpty() || opened != null) }
+    var search by rememberSaveable { mutableStateOf(opened?.search ?: initialSearch) }
+    var status by rememberSaveable { mutableStateOf(opened?.status ?: "") }
     // The category shown: the one the register was opened on ([categoryFilter], which names it to the
     // rest of the app), until another is chosen here ("Needs a category", the Filters sheet), as any
     // other filter is.
-    var category by rememberSaveable { mutableStateOf(categoryFilter) }
-    var flagFilter by rememberSaveable { mutableStateOf("") }
-    var from by rememberSaveable { mutableStateOf(initialFrom) }
-    var through by rememberSaveable { mutableStateOf(initialThrough) }
-    var minimum by rememberSaveable { mutableStateOf("") }
-    var maximum by rememberSaveable { mutableStateOf("") }
-    var order by rememberSaveable { mutableStateOf("newest") }
+    var category by rememberSaveable { mutableStateOf(opened?.category ?: categoryFilter) }
+    var flagFilter by rememberSaveable { mutableStateOf(opened?.flag ?: "") }
+    var from by rememberSaveable { mutableStateOf(opened?.from ?: initialFrom) }
+    var through by rememberSaveable { mutableStateOf(opened?.through ?: initialThrough) }
+    // The dates' rule, kept as chosen (a preset's key, "custom" or "all"), never guessed from the dates.
+    var datePreset by rememberSaveable { mutableStateOf(opened?.preset ?: if (initialFrom.isNotEmpty() || initialThrough.isNotEmpty()) "custom" else "all") }
+    var minimum by rememberSaveable { mutableStateOf(opened?.minimum?.let(::amountText) ?: "") }
+    var maximum by rememberSaveable { mutableStateOf(opened?.maximum?.let(::amountText) ?: "") }
+    var order by rememberSaveable { mutableStateOf(opened?.order ?: "newest") }
     var filtersOpen by remember { mutableStateOf(false) }
     var datesOpen by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(setOf<String>()) }
@@ -370,6 +372,29 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             minimum.isNotBlank() && minimumAmount == null || maximum.isNotBlank() && maximumAmount == null, query, order)
     }
     val today = LocalDate.now().toString()
+    // A preset (this month, the last 3 months) moves on with the date: on coming back to the app, and as the month turns while it's open.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(datePreset) {
+        if (!SavedViews.relative(datePreset)) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            SavedViews.days().collect { day ->
+                val (a, b) = SavedViews.range(datePreset, day)
+                if (a != from || b != through) { from = a; through = b }
+            }
+        }
+    }
+    fun viewState() = SavedViews.State(accountFilter, search, status, flagFilter, category, datePreset, from, through, minimumAmount, maximumAmount, order)
+    fun applyView(id: String, view: SavedViews.State) {
+        if (view.account != accountFilter) {
+            SavedViews.hand(budgetKey, view.account, id, view)
+            openAccount(view.account)
+            return
+        }
+        currentView = id
+        searching = true; search = view.search; status = view.status; flagFilter = view.flag; category = view.category
+        datePreset = view.preset; from = view.from; through = view.through
+        minimum = view.minimum?.let(::amountText).orEmpty(); maximum = view.maximum?.let(::amountText).orEmpty(); order = view.order
+    }
     // One visit to this register: what's on it (the holdings card's broker answer) is asked for again each time it opens.
     val visit = remember { Fresh.of(Any()) }
     // An investment account's Sync is held here, above the list: its card leaves as the list is scrolled, and the sync carries on.
@@ -430,7 +455,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         val target = showing?.takeIf { it.key != shownKey && it.what.transactions.isNotEmpty() } ?: return@LaunchedEffect
         shownKey = target.key
         val wanted = target.what.transactions.toSet()
-        searching = false; search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""
+        searching = false; search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; datePreset = "all"; minimum = ""; maximum = ""
         // The whole register's lines as the budget is now, once they're worked out: the ones kept from
         // before a change (the assistant's own, which the card is about) or standing in for the last
         // filter's don't have what was just added. The order isn't a filter: it stays as chosen.
@@ -520,6 +545,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Gutter), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterPill(if (sheetFilters > 0) stringResource(R.string.filters_count, "$sheetFilters") else stringResource(R.string.filters_title), sheetFilters > 0, { filtersOpen = true }, Icons.Outlined.Tune)
                         FilterPill(if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through) else stringResource(R.string.dates_title), from.isNotBlank() || through.isNotBlank(), { datesOpen = true }, Icons.Outlined.DateRange)
+                        SavedViewsPill(savedViews, currentView) { viewsOpen = true }
                         FilterPill(stringResource(R.string.status_needs_approval), status == "approval", { status = if (status == "approval") "" else "approval" })
                         FilterPill(stringResource(R.string.status_uncleared), status == "uncleared", { status = if (status == "uncleared") "" else "uncleared" })
                         if (accountFilter.isBlank()) FilterPill(stringResource(R.string.category_needed), category == "__none", { category = if (category == "__none") "" else "__none" })
@@ -609,7 +635,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                             "approved" -> EmptyState(stringResource(R.string.transactions_all_approved), stringResource(R.string.transactions_all_approved_detail),
                                 stringResource(R.string.transactions_show_all)) { status = ""; searching = false }
                             "matches" -> EmptyState(stringResource(R.string.register_no_matches), stringResource(R.string.register_no_matches_detail), stringResource(R.string.filters_clear)) {
-                                search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; minimum = ""; maximum = ""; order = "newest"
+                                search = ""; status = ""; category = categoryFilter; flagFilter = ""; from = ""; through = ""; datePreset = "all"; minimum = ""; maximum = ""; order = "newest"
                             }
                             "accounts" -> EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), addAccount)
                             else -> EmptyState(stringResource(R.string.register_empty_title), stringResource(R.string.register_empty_detail), stringResource(R.string.transaction_add), add)
@@ -676,7 +702,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     } })
     if (filtersOpen) FiltersSheet(budget, status, { status = it }, flagFilter, { flagFilter = it }, minimum, { minimum = it }, maximum, { maximum = it },
         order, { order = it }, category, { category = it }, categoryFilter, accountFilter.isBlank()) { filtersOpen = false }
-    if (datesOpen) DatesSheet(from, through, { f, t -> from = f; through = t }) { datesOpen = false }
+    if (datesOpen) DatesSheet(datePreset, from, through, { p, f, t -> datePreset = p; from = f; through = t }) { datesOpen = false }
+    if (viewsOpen) SavedViewsSheet(savedViews, budget, viewState(), currentView, { currentView = it }, savable = (minimum.isBlank() || minimumAmount != null) && (maximum.isBlank() || maximumAmount != null),
+        apply = ::applyView) { viewsOpen = false }
     bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
         reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
@@ -934,22 +962,23 @@ private fun FiltersSheet(budget: JSONObject, status: String, setStatus: (String)
 
 /** Dates: the desktop's presets, or a range of your own. */
 @Composable
-private fun DatesSheet(from: String, through: String, set: (String, String) -> Unit, close: () -> Unit) {
+private fun DatesSheet(preset: String, from: String, through: String, set: (String, String, String) -> Unit, close: () -> Unit) {
     var custom by remember { mutableStateOf(false) }
     var start by remember { mutableStateOf(from.ifBlank { LocalDate.now().minusMonths(1).toString() }) }
     var end by remember { mutableStateOf(through.ifBlank { LocalDate.now().toString() }) }
     UrSheet(close) {
-        SheetHeader(stringResource(R.string.dates_title), close, if (custom) stringResource(R.string.common_apply) else null, if (custom) ({ val (a, b) = if (start <= end) start to end else end to start; set(a, b); close() }) else null)
+        SheetHeader(stringResource(R.string.dates_title), close, if (custom) stringResource(R.string.common_apply) else null, if (custom) ({ val (a, b) = if (start <= end) start to end else end to start; set("custom", a, b); close() }) else null)
         Column(Modifier.padding(horizontal = Gutter).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ListCard {
-                ListRow(stringResource(R.string.date_any), onClick = { set("", ""); close() }, chevron = false, divider = true,
-                    trailing = if (from.isBlank() && through.isBlank()) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
+                // The one chosen is marked by its rule, never by dates that happen to match a preset.
+                ListRow(stringResource(R.string.date_any), onClick = { set("all", "", ""); close() }, chevron = false, divider = true,
+                    trailing = if (preset == "all") ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
                 datePresets.forEach { (id, label) ->
-                    val (a, b) = datePreset(id)
-                    ListRow(stringResource(label), onClick = { set(a, b); close() }, chevron = false, divider = true,
-                        trailing = if (from == a && through == b) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
+                    ListRow(stringResource(label), onClick = { val (a, b) = datePreset(id); set(id, a, b); close() }, chevron = false, divider = true,
+                        trailing = if (preset == id) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
                 }
-                ListRow(stringResource(R.string.range_custom), titleColor = ur.accent, onClick = { custom = true }, chevron = false)
+                ListRow(stringResource(R.string.range_custom), titleColor = ur.accent, onClick = { custom = true }, chevron = false,
+                    trailing = if (preset == "custom") ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null)
             }
             if (custom) {
                 DateField(start, { start = it }, stringResource(R.string.date_from))

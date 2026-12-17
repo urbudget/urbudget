@@ -3577,4 +3577,26 @@
     <string name="report_costs_only">Trade costs only</string>
     <string name="report_share_of_group">%1$s of %2$s</string>
     <string name="section_balance_only">Balance only</string>
+    <!-- Brief 08 -->
+    <string name="views_title">Views</string>
+    <string name="views_saved">Saved views</string>
+    <string name="views_none">No saved views yet. Save the filters you use often to open them again in one tap.</string>
+    <string name="views_save">Save view</string>
+    <string name="views_save_title">Save view</string>
+    <string name="views_name">View name</string>
+    <string name="views_update">Update “%1$s”</string>
+    <string name="views_rename">Rename “%1$s”</string>
+    <string name="views_rename_title">Rename view</string>
+    <string name="views_rename_confirm">Rename</string>
+    <string name="views_delete">Delete “%1$s”</string>
+    <string name="views_delete_title">Delete the view “%1$s”?</string>
+    <string name="views_delete_message">Only the view goes. The budget and its transactions stay as they are.</string>
+    <string name="views_repair_title">Repair “%1$s”</string>
+    <string name="views_repair_message">Opening it without them would list more transactions than the view did.</string>
+    <string name="views_problem_account">An account it uses was deleted or merged.</string>
+    <string name="views_problem_category">A category it uses was deleted or merged.</string>
+    <string name="views_problem_subcategory">A subcategory it uses is gone.</string>
+    <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
+    <string name="views_repair_open">Remove them and open</string>
+    <string name="views_repair_delete">Delete view</string>
 </resources>
