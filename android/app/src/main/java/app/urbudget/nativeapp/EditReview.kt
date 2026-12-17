@@ -21,6 +21,27 @@ class PendingReview(val review: JSONObject, val budgetName: String, val currency
 /** The person chose not to save a change that needed approval: nothing was saved, and nothing moved. */
 class ReviewDeclined(val answer: ReviewAnswer) : RuntimeException(Words[R.string.review_not_saved])
 
+/**
+ * Brief 01 wave 3: the change Later (or Cancel, or the move to the new sync) at its review left
+ * unsaved, kept for its message's Try again, as the desktop keeps one in Redo and the iPhone's
+ * sheet stays open with it. Each declined change gets a number; Try again sends the newest once
+ * and is reviewed again. Another budget, or this one's content replaced, forgets it.
+ */
+internal class DeclinedChanges {
+    private var kept: (suspend () -> Unit)? = null
+    /** The newest declined change's number. */
+    var newest = 0L
+        private set
+
+    /** Keeps [change], in place of any older one: the number its message's Try again gives back. */
+    fun decline(change: suspend () -> Unit): Long { kept = change; return ++newest }
+
+    /** The change to send again for the message numbered [number], once: none for an older message, or once tried or forgotten. */
+    fun take(number: Long): (suspend () -> Unit)? = if (number == newest) kept.also { kept = null } else null
+
+    fun forget() { kept = null }
+}
+
 object EditReview {
     /** Bank connection and brokerage imports: they answer with `{review}`, nothing saved, when they need approval. */
     val reviewedImports = setOf("simplefin_import", "ibkr_apply", "ibkr_import")

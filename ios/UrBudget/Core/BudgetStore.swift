@@ -39,8 +39,9 @@ actor BudgetRepository {
     /// saved. `review` is what they see; the repository keeps the edit as it was planned, to be
     /// made with the review's key (`approve`) or let go (`release`).
     struct ReviewNeeded: Error { var review: JSON }
-    /// The edit waiting on its review: what it was planned on, its steps and as-of month, or the
-    /// history method of an Undo or Redo, or the import service and its request (`importService`).
+    /// The edit waiting on its review: what it was planned on, its steps and as-of day (its month
+    /// binds the review), or the history method of an Undo or Redo, or the import service and its
+    /// request (`importService`).
     private struct Held {
         var base: JSON
         var plan: [JSON]
@@ -60,6 +61,7 @@ actor BudgetRepository {
     private var redoAvailable = false
     private var month = Dates.currentMonth
     private var version = 0
+    /// The shown month's totals, of a version, as seen on the day `asOf`.
     private var figures: (version: Int, month: String, asOf: String, value: JSON)?
     private var started = false
     private let folder: URL?
@@ -219,7 +221,7 @@ actor BudgetRepository {
         guard let base = current else { throw AppError(Self.noBudget) }
         let plan = try steps(base)
         if plan.isEmpty { return snapshot() }
-        let asOf = Dates.currentMonth
+        let asOf = Dates.today
         let first: JSON
         do {
             first = try run(plan, asOf: asOf)
@@ -247,9 +249,11 @@ actor BudgetRepository {
         return applied(base, first, asOf: asOf)
     }
 
+    /// `asOf` is the day: the reply's totals are seen on it, as `snapshot`'s are, so day rules
+    /// (a loan minimum past due) are right at once. Its month binds a review.
     private func run(_ steps: [JSON], asOf: String, approval: String? = nil) throws -> JSON {
-        var request: JSON = ["steps": .array(steps), "expectedToken": .string(token),
-                             "month": .string(month), "asOfMonth": .string(asOf), "light": true]
+        var request: JSON = ["steps": .array(steps), "expectedToken": .string(token), "month": .string(month),
+                             "asOfMonth": .string(String(asOf.prefix(7))), "asOfDate": .string(asOf), "light": true]
         if let approval { request["approval"] = ["previewKey": .string(approval)] }
         return try NativeCore.service("edit_budget", request)
     }
@@ -262,7 +266,7 @@ actor BudgetRepository {
             review = try NativeCore.service("history_peek", ["redo": .bool(method == "redo_budget"), "expectedToken": .string(token)])
         } else {
             review = try NativeCore.service("edit_preview", ["steps": .array(edit.plan), "expectedToken": .string(token),
-                                                             "asOfMonth": .string(edit.asOf)])
+                                                             "asOfMonth": .string(String(edit.asOf.prefix(7)))])
         }
         held = edit
         return ReviewNeeded(review: review)
@@ -283,7 +287,8 @@ actor BudgetRepository {
         do {
             if let method = edit.history {
                 reply = try NativeCore.service(method, ["patchOnly": true, "expectedToken": .string(token), "month": .string(month),
-                                                        "asOfMonth": .string(edit.asOf), "light": true,
+                                                        "asOfMonth": .string(String(edit.asOf.prefix(7))),
+                                                        "asOfDate": .string(edit.asOf), "light": true,
                                                         "approval": ["previewKey": .string(key)]])
             } else {
                 reply = try run(edit.plan, asOf: edit.asOf, approval: key)
@@ -345,11 +350,12 @@ actor BudgetRepository {
     private func history(_ method: String) throws -> BudgetSnapshot {
         held = nil
         guard let base = current else { return snapshot() }
-        let asOf = Dates.currentMonth
+        let asOf = Dates.today
         let reply: JSON
         do {
             reply = try NativeCore.service(method, ["patchOnly": true, "expectedToken": .string(token), "month": .string(month),
-                                                    "asOfMonth": .string(asOf), "light": true])
+                                                    "asOfMonth": .string(String(asOf.prefix(7))), "asOfDate": .string(asOf),
+                                                    "light": true])
         } catch where EditReview.needsReview(error) {
             // A protected change (F05): its review first; nothing moved.
             throw try hold(Held(base: base, plan: [], asOf: asOf, history: method))
@@ -389,7 +395,7 @@ actor BudgetRepository {
     private func imported(_ method: String, _ request: JSON, base: JSON) throws -> BudgetSnapshot {
         let (reply, snapshot) = try commitService(method, request)
         if reply["review"].isObject {
-            held = Held(base: base, plan: [], asOf: Dates.currentMonth, service: (method, request))
+            held = Held(base: base, plan: [], asOf: Dates.today, service: (method, request))
             throw ReviewNeeded(review: reply["review"])
         }
         return snapshot
@@ -439,10 +445,11 @@ actor BudgetRepository {
                                       identity: identity, revision: token, undoAvailable: undoAvailable, redoAvailable: redoAvailable)
         guard current != nil else { return snapshot }
         // One clock read for the day and its month. The day lets day rules apply, such as a loan
-        // minimum past due (funding.rs); totals after an edit come by month, with the same amounts.
+        // minimum past due (funding.rs); totals after an edit are seen on the edit's day too, so
+        // they're kept for that day only.
         let today = Dates.today
         let asOf = String(today.prefix(7))
-        if let figures, figures.version == version, figures.month == month, figures.asOf == asOf {
+        if let figures, figures.version == version, figures.month == month, figures.asOf == today {
             snapshot.summary = figures.value
             return snapshot
         }
@@ -451,7 +458,7 @@ actor BudgetRepository {
             let value = try NativeCore.service("query_budget", ["method": "calculate", "params": ["month": .string(month), "asOfMonth": .string(asOf),
                                                                                                     "asOfDate": .string(today)],
                                                                 "expectedToken": .string(token)])
-            figures = (version, month, asOf, value)
+            figures = (version, month, today, value)
             snapshot.summary = value
         } catch where Self.isConflict(error) && catchingUp {
             guard let reply = try? NativeCore.service("load_budget", ["light": true]) else {
