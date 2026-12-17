@@ -181,10 +181,14 @@ final class LoanPayoffTests: XCTestCase {
         XCTAssertEqual(LoanQuote.plannedLoanPaid(b, paid), "car")
         XCTAssertNil(LoanQuote.plannedLoanPaid(b, paid.with("transferAccountId", "bike")), "the bike has no plan")
 
-        // Its lines, as the payment-lines sheet asks for them.
-        let sheet = try NativeCore.engine("loanReshapeSetup", budget: b, params: ["loanAccountId": "car", "transactionId": "pay-1", "asOfDate": "2026-12-17"])
+        // A payment for an installment: its lines, as the payment-lines sheet asks for them. (Extra
+        // principal only has no installment, so the engine refuses its lines.)
+        b = try NativeCore.engine("loanRecordPayment", budget: b, params: LoanPayment.params(id: "pay-3", loan: "car", from: "cash", amount: 35_000,
+                                                                                             date: "2027-01-20", today: "2027-01-20", category: "auto"))
+        let sheet = try NativeCore.engine("loanReshapeSetup", budget: b, params: ["loanAccountId": "car", "transactionId": "pay-3", "asOfDate": "2027-01-20"])
         XCTAssertEqual(sheet.text("shape"), "split")
-        XCTAssertEqual(sheet.long("gross"), 40_000)
+        XCTAssertEqual(sheet.long("gross"), 35_000)
+        XCTAssertThrowsError(try NativeCore.engine("loanReshapeSetup", budget: b, params: ["loanAccountId": "car", "transactionId": "pay-1", "asOfDate": "2027-01-20"]))
 
         // Costs paid with it are their own line.
         let costs = LoanPayment.params(id: "pay-2", loan: "car", from: "cash", amount: 35_000, date: "2026-12-17", today: "2026-12-17",
@@ -211,5 +215,32 @@ private extension JSON {
         var copy = self
         copy[key] = value
         return copy
+    }
+}
+
+/// The questions imports raise, answered on the phone through 05's typed writes: a lender's row that
+/// says no month becomes one installment's statement, split by the person.
+final class LoanStatementTests: XCTestCase {
+    func testALendersChargeBecomesOneInstallmentsStatement() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "loan-payoff", withExtension: "json"))
+        var b = try JSON.parse(Data(contentsOf: url))["budget"]
+        b = try NativeCore.engine("loanRecordPayment", budget: b, params: ["id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35_000,
+                                                                          "date": "2027-01-20", "asOfDate": "2027-01-20"])
+        var rows = b["transactions"].array
+        rows.append(["id": "lender", "date": "2027-01-22", "accountId": "car", "payee": "Lender", "memo": "", "amount": -6_500, "status": "uncleared",
+                     "splits": [["amount": -6_500]]])
+        b["transactions"] = .array(rows)
+        let ask: JSON = ["loanAccountId": "car", "transactionId": "lender", "asOfDate": "2027-01-25"]
+        let setup = try NativeCore.engine("loanStatementSetup", budget: b, params: ask)
+        XCTAssertEqual(setup.text("dueDate"), "2027-01-20")
+        XCTAssertEqual(setup.long("amount"), 6_500)
+        let estimate = setup.rows("estimates")[0].text("transactionId")
+        var answered = ask
+        answered["interest"] = 6_000; answered["fees"] = 500; answered["replaces"] = [.string(estimate)]
+        let preview = try NativeCore.engine("loanStatementSetup", budget: b, params: answered)["preview"]
+        XCTAssertEqual(preview.long("owedBefore") - preview.long("owedAfter"), 6_000)
+        let saved = try NativeCore.engine("loanRepairCharge", budget: b, params: ["loanAccountId": "car", "dueDate": "2027-01-20", "action": "useStatement",
+            "transactionId": "lender", "interest": 6_000, "fees": 500, "replaces": [.string(estimate)]])
+        XCTAssertNil(saved.row("transactions", id: estimate))
     }
 }

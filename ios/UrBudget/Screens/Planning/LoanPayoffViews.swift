@@ -199,6 +199,7 @@ struct LoanIssuesSection: View {
     var quote: JSON
     @State private var busy = false
     @State private var error: String?
+    @State private var splitting: LoanReshapeRequest?
 
     var body: some View {
         let repairs = quote.rows("repairs"), reviews = quote.rows("reviews")
@@ -236,6 +237,24 @@ struct LoanIssuesSection: View {
                                         String(localized: "Counted it as extra principal."))
                                 }
                             }
+                        } else if r.text("kind") == "unknownCharge" {
+                            // 04's lender's row and 05's charge that says no month: the person splits it.
+                            Button("Split into a statement…") {
+                                splitting = LoanReshapeRequest(transactionId: r.text("transactionId"), loanAccountId: loan)
+                            }
+                        } else if r.text("kind") == "openOccurrence" {
+                            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
+                            HStack(spacing: 16) {
+                                Button("Enter the transfer") {
+                                    run("loanPostResidual", ["scheduleId": r["scheduleId"], "scheduledDate": r["scheduledDate"],
+                                                             "date": .string(Dates.today), "asOfDate": .string(Dates.today)],
+                                        String(localized: "Entered the scheduled transfer."))
+                                }
+                                Button("Skip it: a payment stood in for it") {
+                                    run("applySchedules", ["through": r["scheduledDate"], "selected": r["scheduleId"], "skip": true],
+                                        String(localized: "Skipped the scheduled transfer due \(Money.date(r.text("scheduledDate")))."))
+                                }
+                            }
                         }
                     }
                     .buttonStyle(.borderless)
@@ -245,6 +264,7 @@ struct LoanIssuesSection: View {
                 Text("Needs a look")
             }
             .disabled(busy)
+            .sheet(item: $splitting) { LoanStatementSheet(request: $0) }
         }
     }
 
@@ -898,6 +918,146 @@ struct LoanReshapeSheet: View {
             : String(localized: "Combined the payment's lines into one transfer.")
         attempt($error, saving: $saving) {
             try await store.committing("loanReshapePayment", .object(params))
+            store.showToast(done, undo: true)
+            dismiss()
+        }
+    }
+}
+
+// MARK: A lender's charge
+
+/// A lender's charge on a planned loan that says no month (05's UnknownCharge review, 04's lender's
+/// row with fees or escrow and no estimate to split from): the installment it's the statement of,
+/// its parts adding up to it, and the estimates it replaces, previewed by loanStatementSetup and
+/// saved through loanRepairCharge's useStatement with brief 01's review (LoanReshape.tsx's LoanStatement).
+struct LoanStatementSheet: View {
+    @Environment(BudgetStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    var request: LoanReshapeRequest
+
+    @State private var due = ""
+    @State private var setup: JSON?
+    @State private var preview: JSON?
+    @State private var parts: [String: String] = ["interest": "", "fees": "", "escrow": "", "unclassified": ""]
+    @State private var replaces: Set<String>?
+    @State private var error: String?
+    @State private var saving = false
+
+    private static let components: [(String, LocalizedStringKey)] = [("interest", "Interest"), ("fees", "Fees"), ("escrow", "Escrow"), ("unclassified", "Other charges")]
+
+    private var base: [String: JSON] {
+        var p: [String: JSON] = ["loanAccountId": .string(request.loanAccountId), "transactionId": .string(request.transactionId), "asOfDate": .string(Dates.today)]
+        if !due.isEmpty { p["dueDate"] = .string(due) }
+        return p
+    }
+    /// The typed parts, or nil when one doesn't read.
+    private var values: [String: Int64]? {
+        var out: [String: Int64] = [:]
+        for (key, _) in Self.components {
+            guard let value = LoanMath.plannerAmount(parts[key] ?? "") else { return nil }
+            out[key] = value
+        }
+        return out
+    }
+    private var chosen: Set<String> { replaces ?? Set(setup?.rows("estimates").map { $0.text("transactionId") } ?? []) }
+    private var answers: [String: JSON]? {
+        guard let setup, let values, values.values.reduce(0, +) == setup.long("amount") else { return nil }
+        var out = values.mapValues { JSON.int($0) }
+        out["replaces"] = JSON(chosen.sorted())
+        return out
+    }
+
+    var body: some View {
+        let currency = store.currency
+        NavigationStack {
+            CompactForm {
+                if let setup {
+                    Section {
+                        Text("A \(money(setup.long("amount"), currency)) charge on \(Money.date(setup.text("date"))). Choose the installment it's the statement of and what it's made of.")
+                            .font(.subheadline)
+                        Picker("Installment", selection: Binding(get: { setup.text("dueDate") }, set: { due = $0; replaces = nil })) {
+                            ForEach(setup["dueDates"].array.map(\.string), id: \.self) { Text("Due \(Money.date($0))").tag($0) }
+                        }
+                    }
+                    Section {
+                        ForEach(Self.components, id: \.0) { key, label in
+                            LabeledContent(label) {
+                                TextField(Money.editable(0), text: Binding(get: { parts[key] ?? "" }, set: { parts[key] = $0 }))
+                                    .decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                            }
+                        }
+                        if let values {
+                            let total = values.values.reduce(0, +)
+                            if total != setup.long("amount") {
+                                Text("The parts add up to \(money(total, currency)) of the \(money(setup.long("amount"), currency)) charge.").font(.footnote)
+                            }
+                        } else {
+                            FormErrorView(message: String(localized: "Enter amounts like 50 or 25.50."))
+                        }
+                    }
+                    if !setup.rows("estimates").isEmpty {
+                        Section {
+                            ForEach(setup.rows("estimates").map { ($0.text("transactionId"), $0) }, id: \.0) { id, e in
+                                let amount = money(e.long("interest") + e.long("fees") + e.long("escrow") + e.long("unclassified"), currency)
+                                Toggle(isOn: Binding(get: { chosen.contains(id) }, set: { on in
+                                    var next = chosen
+                                    if on { next.insert(id) } else { next.remove(id) }
+                                    replaces = next
+                                })) { Text("\(amount) estimated on \(Money.date(e.text("date")))") }
+                            }
+                        } header: {
+                            Text("Estimated charges these lines replace")
+                        }
+                    }
+                    if let p = preview?["preview"], p.isObject {
+                        Section {
+                            Text("Owed now: \(money(max(0, p.long("owedBefore")), currency)); after this change: \(money(max(0, p.long("owedAfter")), currency))")
+                        } header: {
+                            Text("What changes")
+                        }
+                    }
+                } else if error == nil {
+                    Section { ProgressRow() }
+                }
+                if let error { FormErrorView(message: error) }
+            }
+            .disabled(saving)
+            .navigationTitle("Split the lender's charge")
+            .inlineTitle()
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    SlowSpinner(busy: saving) { Button("Save", action: save).fontWeight(.semibold).disabled(preview == nil || answers == nil) }
+                }
+            }
+        }
+        .sheetDetents([.large])
+        .interactiveDismissDisabled(saving)
+        .task(id: "\(store.version):\(due)") {
+            do {
+                let read = try await store.query("loanStatementSetup", .object(base))
+                if !Task.isCancelled { setup = read; error = nil }
+            } catch {
+                if !Task.isCancelled { self.error = BudgetStore.readable(error) }
+            }
+        }
+        .task(id: answers.map { JSON.object($0.merging(base) { a, _ in a }).serialized() } ?? "") {
+            guard let answers else { preview = nil; return }
+            try? await Task.sleep(for: .milliseconds(150))
+            if Task.isCancelled { return }
+            let read = try? await store.query("loanStatementSetup", .object(base.merging(answers) { _, b in b }))
+            if !Task.isCancelled { preview = read }
+        }
+    }
+
+    private func save() {
+        guard let setup, let answers else { return }
+        var params: [String: JSON] = ["loanAccountId": .string(request.loanAccountId), "dueDate": setup["dueDate"], "action": "useStatement",
+                                      "transactionId": .string(request.transactionId)]
+        for (key, value) in answers { params[key] = value }
+        let done = String(localized: "Saved the lender's charge as the \(Money.date(setup.text("dueDate"))) statement.")
+        attempt($error, saving: $saving) {
+            try await store.committing("loanRepairCharge", .object(params))
             store.showToast(done, undo: true)
             dismiss()
         }
