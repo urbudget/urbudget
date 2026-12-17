@@ -321,8 +321,10 @@ fn absorb(
     }
     // Labels or names settled for this device: the cloud's version is kept, verified, as the
     // newest backup before the merge is saved. A failure leaves both as they were for a retry.
+    // A review answered for this device (X19: one loan link over another) keeps the cloud's
+    // coherent version the same way.
     let recovery = merged.needs_recovery_copy().then(|| merged.recovery_note()).flatten();
-    if recovery.is_some() {
+    if recovery.is_some() || choices.values().any(|side| side == "local") {
         store.sync_recovery_copy(remote)?;
     }
     let acknowledged = store.save_synced(&merged.budget, &status.token, revision, remote)?;
@@ -1541,6 +1543,71 @@ mod tests {
         assert_eq!(server.revision, uploaded);
         assert_eq!(copies(&folder), 1);
         assert_eq!(copies(&two.store.folder().join("backups")), 0);
+    }
+
+    /// X19 through the sync engine: the conflict stops the save; answered `local`, the result
+    /// has the exact chosen membership and the cloud's version is kept once in Backups; the
+    /// next syncs are clean.
+    #[test]
+    fn two_offline_loan_links_are_one_choice_and_keep_the_other_version() {
+        // As loan_records' car_budget, with a second loan: synthetic.
+        let mut base = sample();
+        base.accounts[0].opening_balance = 5_000_000;
+        for (id, name) in [("car", "Car loan"), ("boat", "Boat loan")] {
+            base.accounts.push(crate::domain::Account { extra: Default::default(), id: id.into(), name: name.into(), kind: crate::domain::AccountKind::Tracking, opening_balance: -500_000, archived: false });
+        }
+        for (id, name) in [("auto", "Auto"), ("boatpay", "Boat")] {
+            base.categories.push(crate::domain::Category { extra: Default::default(), id: id.into(), name: name.into(), group: "Bills".into(), target: 0 });
+        }
+        let loan = |id: &str| {
+            let plan = json!({"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20,
+                "mode": "monthly", "acceptedMonthly": 45000, "fundFromCategory": false, "sourceAccountId": "cash"});
+            json!({"accountId": id, "categoryId": "boatpay", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [], "payoffPlan": plan})
+        };
+        base.extra.insert("loans".into(), json!([loan("car"), loan("boat")]));
+        base.schema_version = 3;
+        let link = |b: &mut Budget, id: &str| {
+            let entry = b.extra["loans"].as_array_mut().unwrap().iter_mut().find(|l| l["accountId"] == id).unwrap();
+            entry["categoryId"] = json!("auto");
+            entry["payoffPlan"]["fundFromCategory"] = json!(true);
+            let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+            auto.extra.insert("goal".into(), json!({"goal_type":"LOAN","loanAccountIds":[id]}));
+            auto.target = 0;
+        };
+        let mut server = Server::default();
+        server.put(0, &base).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        let save = |device: &mut Device, b: &Budget| { let token = device.store.status().unwrap().token; device.store.save(b, &token).unwrap(); };
+        let mut there = two.budget();
+        link(&mut there, "boat");
+        save(&mut two, &there);
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        let mut here = one.budget();
+        link(&mut here, "car");
+        save(&mut one, &here);
+        let revision = one.store.revision().unwrap();
+        let (state, conflicts) = one.sync(&mut server, &Choices::default());
+        assert_eq!((state, conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>()), ("conflict", vec!["funding/auto"]));
+        assert_eq!(one.store.revision().unwrap(), revision, "nothing saved before an answer");
+        let folder = one.store.folder().join("backups");
+        let copies = || std::fs::read_dir(&folder).map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()).unwrap_or(0);
+        assert_eq!(copies(), 0);
+        let answer: Choices = [("funding/auto".to_string(), "local".to_string())].into();
+        assert_eq!(one.sync(&mut server, &answer).0, "merged");
+        let merged = one.budget();
+        let funded = |b: &Budget, id: &str| { let l = b.extra["loans"].as_array().unwrap().iter().find(|l| l["accountId"] == id).unwrap().clone(); (l["categoryId"].clone(), l["payoffPlan"]["fundFromCategory"].clone()) };
+        assert_eq!(funded(&merged, "car"), (json!("auto"), json!(true)));
+        assert_eq!(funded(&merged, "boat"), (json!("boatpay"), json!(false)));
+        assert_eq!(merged.categories.iter().find(|c| c.id == "auto").unwrap().extra["goal"]["loanAccountIds"], json!(["car"]));
+        assert_eq!(urbudget_core::loan_records::inspect(&merged), vec![]);
+        assert_eq!(copies(), 1, "the cloud's version is kept");
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "downloaded");
+        let head = server.revision;
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!((server.revision, copies()), (head, 1));
     }
 
     /// Brief 01 wave 2a's case table (protocol 1): file versions on the device
