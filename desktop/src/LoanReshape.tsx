@@ -5,9 +5,10 @@ import { Modal } from "./forms";
 import { CategoryPicker, usePageData } from "./ui";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { useLoanActions } from "./Planning";
+import { partName, useRepairChoices, withIds } from "./loanQuote";
 import { ReviewDeclined } from "./EditReview";
 import { id, today, type Budget } from "./types";
-import { t } from "./i18n";
+import { formatCount, t, tn } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 import "./loans.css";
 
@@ -160,8 +161,9 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
             </>
           ) : (
             <p className="help">
-              {t("Its {count} cost lines ({amount}) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", {
-                count: String(setup.costLines.length),
+              {tn(setup.costLines.length, "Its {count} cost line ({amount}) will become one charge on the loan, kept as the statement's record; the payment will become one transfer.",
+                "Its {count} cost lines ({amount}) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", {
+                count: formatCount(setup.costLines.length),
                 amount: money(setup.costLines.reduce((n, l) => n + l.amount, 0)),
               })}
             </p>
@@ -169,7 +171,7 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
           {preview && (
             <ul className="loan-applied" role="status" aria-label={t("What changes")}>
               <li>{t("Owed now: {before}; after this change: {after}", { before: money(Math.max(0, preview.owedBefore)), after: money(Math.max(0, preview.owedAfter)) })}</li>
-              {removed > 0 && <li>{t("{count} estimated charges are removed.", { count: String(removed) })}</li>}
+              {removed > 0 && <li>{tn(removed, "{count} estimated charge is removed.", "{count} estimated charges are removed.", { count: formatCount(removed) })}</li>}
             </ul>
           )}
           {previewPage.error && <p className="form-error" role="alert">{previewPage.error}</p>}
@@ -298,6 +300,56 @@ export function LoanStatement({ budget, transactionId, loanAccountId, close }: {
       <div className="modal-actions">
         <button type="button" className="secondary" onClick={close}>{t("Cancel")}</button>
         <button className="primary" disabled={busy || !preview || !actions?.change} onClick={() => void save()}>{t("Save")}</button>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Removing a planned loan's estimated charge from the register (loan-records.md, "Deleting an
+ * estimate"): an estimate still needed for a paid installment is removed only with its part
+ * waived in the same change (`loanRepairCharge` delete with `waive`); one another saved charge
+ * or a waiver already covers goes as it is. Cancel leaves the debit as it was.
+ */
+export function LoanEstimateRemove({ budget, transactionId, loanAccountId, close }: { budget: Budget; transactionId: string; loanAccountId: string; close: () => void }) {
+  const actions = useLoanActions();
+  const { choices, error: readError } = useRepairChoices(budget, loanAccountId, true, transactionId);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const e = choices?.estimate;
+  const remove = async () => {
+    if (!e || !actions?.writes || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await actions.writes(withIds([e.remove]), e.required
+        ? t("Removed the estimate and waived the {part} for {date}.", { part: partName(e.component), date: formatDate(e.dueDate) })
+        : t("Removed the estimate."));
+      close();
+    } catch (err) {
+      if (!(err instanceof ReviewDeclined)) setError(errorText(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={t("Remove the estimate?")} close={close}>
+      {readError && <p className="form-error" role="alert">{readError}</p>}
+      {e && (
+        <>
+          <p className="help">{t("The estimated {part} of {amount} for the installment due {date}.", { part: partName(e.component), amount: money(e.amount), date: formatDate(e.dueDate) })}</p>
+          <p className="help">
+            {e.required
+              ? t("That installment is paid, so removing its estimate waives the {part}: the loan won't count it. Undo brings it back.", { part: partName(e.component) })
+              : t("Another charge or a waiver already covers it, so it can go as it is.")}
+          </p>
+        </>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={close}>{t("Cancel")}</button>
+        <button className="primary danger" disabled={busy || !e || !actions?.writes} onClick={() => void remove()}>
+          {e?.required ? t("Waive and remove") : t("Remove estimate")}
+        </button>
       </div>
     </Modal>
   );

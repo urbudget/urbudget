@@ -217,8 +217,12 @@ impl LoanRead {
     fn fill(&mut self, t: &Timeline) {
         self.balance = t.balance;
         self.owed = t.owed();
-        self.first_open = t.first_open().cloned();
-        self.suggested_payment = Some(t.suggested_payment());
+        // A loan with nothing owed is paid off: no installment is open and nothing is suggested,
+        // so no screen can show a payment beside "Paid off".
+        if t.owed() > 0 {
+            self.first_open = t.first_open().cloned();
+            self.suggested_payment = Some(t.suggested_payment());
+        }
         self.reviews = t.reviews.clone();
         self.repairs = t.repairs.clone();
         self.incomplete = t.incomplete;
