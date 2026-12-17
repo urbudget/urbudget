@@ -1,11 +1,11 @@
 import type { Budget, Transaction } from "./types";
-import { leftUnassigned } from "./accounting";
 
 /**
  * Payee rules are the bank names a payee goes by: each says that a bank payee containing
  * `match` is the payee `payee` (or, with no payee, keeps the bank's name and only sets a
- * category). The rules run in Rust (workflows.rs); these mirror them, to say what a change
- * would do before making it.
+ * category). The rules run in Rust (payee_rules.rs), which also says what running them again
+ * would change (`api.payeeRulePreview`); these match bank text the same way, for the bank-name
+ * flows to suggest and check a rule before it's made.
  */
 export type PayeeRule = NonNullable<Budget["payeeRules"]>[number];
 
@@ -47,41 +47,6 @@ export const payeeRule = (b: Pick<Budget, "payeeRules">, text: string) => best(p
 export const placeholder = (b: Pick<Budget, "categories">, id: string) =>
   id === "local-uncategorized" ||
   b.categories.some((c) => c.id === id && (c.name === "Uncategorized" || c.name === "Uncategorized Transactions"));
-
-/**
- * What running the rules again would do to a transaction already in the budget, or null for
- * nothing. With `only`, just where its best rule is one of these. The app counts and applies
- * through the engine's one logic (`api.payeeRulePreview`, payee_rules.rs; brief 03b); this
- * mirror (parent only) stays for tests of the bank-name flows.
- */
-export function reapplied(b: Budget, t: Transaction, only?: Set<string>, list = patterns(b.payeeRules)) {
-  if (t.transferAccountId) return null;
-  const rule = best(list, bankText(t));
-  if (only && !(rule && only.has(rule.id))) return null;
-  const name = rule?.payee.trim() || null;
-  const payee = name ?? t.payee;
-  const [split, ...rest] = t.splits;
-  const before = split?.categoryId ?? null;
-  let categoryId = before;
-  const account = b.accounts.find((a) => a.id === t.accountId);
-  const onBudget = !!account && account.kind !== "tracking" && account.onBudget !== false;
-  if (split && !rest.length && onBudget && !split.transferAccountId) {
-    // An inflow without a category is in Ready to Assign, and so is money out taken from it on
-    // purpose: neither is a gap for a rule to fill (workflows::fill_category).
-    const empty = before === null ? t.amount < 0 && !leftUnassigned(t, split) : placeholder(b, before);
-    const fallback =
-      name || t.importedPayee !== undefined ? b.payees?.find((p) => p.name === payee)?.categoryId : null;
-    const pick = rule?.categoryId ?? fallback;
-    if (empty && pick && !placeholder(b, pick) && b.categories.some((c) => c.id === pick)) categoryId = pick;
-  }
-  return payee !== t.payee || categoryId !== before ? { payee, categoryId } : null;
-}
-
-/** How many transactions running the rules again would change. */
-export function ruleChanges(b: Budget, only?: Set<string>) {
-  const list = patterns(b.payeeRules);
-  return b.transactions.reduce((n, t) => n + (reapplied(b, t, only, list) ? 1 : 0), 0);
-}
 
 /** Words card processors and banks put before the merchant's name. */
 const PREFIXES = new Set([

@@ -4,8 +4,7 @@ import { Modal } from "../forms";
 import { errorText, formatDate, money } from "../format";
 import { api, read } from "../bridge";
 import { usePageData, useToast } from "../ui";
-import { subcategoryIndex, subcategoryName, subcategoryPath } from "../categories";
-import type { SubcategorySelector } from "../search";
+import { selectorHolds, subcategoryIndex, subcategoryName, subcategoryPath, type SubcategorySelector } from "../categories";
 import { SubcategoryRows, type SubcategoryBreakdown, type SubcategoryRequest } from "./subcategoryBreakdown";
 import { onBudget } from "../ActivityPopover";
 import { TransactionLines, type ActivityLine } from "../TransactionLines";
@@ -94,7 +93,7 @@ function reportEntries(b: Budget, q: LineQuery) {
       // The child the line counts under (archived too); a reference that doesn't hold is plain.
       const resolved = index.resolve(tx, s);
       const child = resolved.kind === "valid" ? resolved.subcategory : undefined;
-      if (q.subcategory && (q.subcategory.mode === "none" ? child : child?.id !== q.subcategory.id)) return;
+      if (!selectorHolds(q.subcategory, child?.id)) return;
       lines.push({
         t: tx,
         line: {

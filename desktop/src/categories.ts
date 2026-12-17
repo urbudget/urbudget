@@ -241,23 +241,23 @@ export function lineCategoryName(
 }
 
 /**
- * Which lines a filter, a report or a saved view means under a category, as Rust's
- * `subcategories::Selector` reads it: every line (`all`), the parent's own spending (`plain`,
- * which includes a child that doesn't hold here) or one child.
+ * Which of a category's lines a filter, a report, a saved view or the register means, as Rust's
+ * `subcategories::Selector` reads them: left out for every line, the category's own spending
+ * (`none`, which includes a child that doesn't hold here) or one child's (`id`). The desktop's
+ * one selector: search chips, saved views, reports and the budget's activity share it.
  */
-export type SubcategorySelector = { categoryId: string; detail?: "all" | "plain" | "child"; subcategoryId?: string };
-export function subcategoryMatches(b: IndexedBudget, owner: LineOwner, line: Line, selector: SubcategorySelector) {
-  if (line.categoryId !== selector.categoryId) return false;
+export type SubcategorySelector = { mode: "none" } | { mode: "id"; id: string };
+/** Whether a line that counts under `child` (null for the category's own) is one `selector` means. */
+export const selectorHolds = (selector: SubcategorySelector | undefined, child: string | null | undefined) =>
+  !selector || (selector.mode === "none" ? !child : child === selector.id);
+/** The child a line counts under (archived too), or null: a reference that doesn't hold is the category's own. */
+export function lineChild(b: IndexedBudget, owner: LineOwner, line: Line): string | null {
   const found = subcategoryIndex(b).resolve(owner, line);
-  const child = found.kind === "valid" ? found.subcategory.id : null;
-  switch (selector.detail ?? "all") {
-    case "plain":
-      return child === null;
-    case "child":
-      return child !== null && child === selector.subcategoryId;
-    default:
-      return true;
-  }
+  return found.kind === "valid" ? found.subcategory.id : null;
+}
+/** Whether a line is one of `categoryId`'s that `selector` means. */
+export function subcategoryMatches(b: IndexedBudget, owner: LineOwner, line: Line, categoryId: string, selector?: SubcategorySelector) {
+  return line.categoryId === categoryId && selectorHolds(selector, lineChild(b, owner, line));
 }
 
 /**

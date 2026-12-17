@@ -605,6 +605,20 @@ it("saving with Repeat enters this occurrence and schedules the next", async () 
   expect(later.schedules?.[0].frequency).toBe("yearly");
 });
 
+it("a category cleared on purpose is said for the save, never kept in a schedule's template (brief 03b)", async () => {
+  const b = demoBudget();
+  const t = { ...b.transactions[0], id: "kept-clear", date: "2020-01-15", splits: [{ categoryId: null, amount: b.transactions[0].amount }], keepCategory: true } as Transaction;
+  await saveTransaction(b, t, "monthly");
+  const [scheduled, entered] = vi.mocked(api.upsertTransaction).mock.calls[0];
+  // The entered occurrence carries the hint to the engine, which reads it once.
+  expect(entered).toHaveProperty("keepCategory", true);
+  expect(scheduled.schedules![0].transaction).not.toHaveProperty("keepCategory");
+  vi.clearAllMocks();
+  const ahead = await saveTransaction(b, { ...t, id: "kept-ahead", status: "uncleared", date: "2999-01-01" });
+  expect(api.upsertTransaction).not.toHaveBeenCalled();
+  expect(ahead.schedules!.at(-1)!.transaction).not.toHaveProperty("keepCategory");
+});
+
 it("retrying a recurring transaction reuses its schedule without skipping another occurrence", async () => {
   const b = demoBudget();
   const t = { ...b.transactions[0], id: "stable-draft", date: "2020-01-15" };
@@ -1007,6 +1021,22 @@ it("says which spending needs a category, and lists just those", () => {
   cleanup();
   setup("checking", b, { initialFilter: { uncategorized: true } });
   expect(payees()).toEqual(["Mystery shop"]);
+});
+
+it("opens on a category's child chosen in the budget's Activity (Request 35)", () => {
+  const b = produce(demoBudget(), (d) => {
+    d.subcategories = [{ id: "sc-market", categoryId: "groceries", name: "Market", archived: false }];
+    const bought = d.transactions.find((t) => t.splits.some((s) => s.categoryId === "groceries"))!;
+    (bought.splits.find((s) => s.categoryId === "groceries") as { subcategoryId?: string }).subcategoryId = "sc-market";
+  });
+  const bought = b.transactions.find((t) => t.splits.some((s) => (s as { subcategoryId?: string }).subcategoryId === "sc-market"))!;
+  setup("all", b, { initialFilter: { category: "groceries", subcategory: { mode: "id", id: "sc-market" } } });
+  expect(screen.getByText(/Category: .*Groceries.* › .*Market/)).toBeTruthy();
+  expect(dataRows().map((r) => r.getAttribute("data-id") ?? r.textContent)).toHaveLength(1);
+  expect(dataRows()[0].textContent).toContain(bought.payee);
+  cleanup();
+  setup("all", b, { initialFilter: { category: "groceries", subcategory: { mode: "none" } } });
+  expect(dataRows().some((r) => r.textContent?.includes(bought.payee) && r.textContent.includes("Market"))).toBe(false);
 });
 
 it("includes uncategorized spending posted after midnight without remounting the register", () => {

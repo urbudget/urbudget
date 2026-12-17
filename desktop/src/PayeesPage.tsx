@@ -11,6 +11,7 @@ import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { newestFirst } from "./order";
 import { CategoryPicker, Combobox, PayeeInput, READY_TO_ASSIGN, Reveal, Tabs, useToast, useVirtualRows } from "./ui";
 import { errorText, formatDate, money, tone } from "./format";
+import { STALE_PREVIEW, engineCode } from "./engineCodes";
 import { Cols, tableWidth, useColumns } from "./ui/columns";
 import { id, type Budget, type Transaction } from "./types";
 import { formatCount, list as listOf, t, tn } from "./i18n";
@@ -47,10 +48,12 @@ const transactions = (n: number) => tn(n, "{count} transaction", "{count} transa
 
 /**
  * What running the rules again (only `ruleIds`, if given) would change, from the engine's one
- * logic (payee_rules.rs), read again as the budget changes. Null until read, and for no rules.
+ * logic (payee_rules.rs), read again as the budget changes, or when asked (`reread`, after the
+ * engine refused a count gone stale). Null until read, and for no rules.
  */
 function useRulePreview(budget: Budget, ruleIds?: string[]) {
   const [shown, setShown] = useState<PayeeRulePreview | null>(null);
+  const [asked, setAsked] = useState(0);
   const ids = ruleIds?.join("\n");
   useEffect(() => {
     if (ruleIds && !ruleIds.length) return setShown(null);
@@ -60,16 +63,16 @@ function useRulePreview(budget: Budget, ruleIds?: string[]) {
       () => !controller.signal.aborted && setShown(null),
     );
     return () => controller.abort();
-  }, [budget.transactions, budget.payeeRules, budget.payees, budget.subcategories, budget.categories, ids]);
-  return shown;
+  }, [budget.transactions, budget.payeeRules, budget.payees, budget.subcategories, budget.categories, ids, asked]);
+  return [shown, () => setAsked((n) => n + 1)] as const;
 }
 
 /** Runs the payee rules again over earlier transactions (only `ruleIds`, if given), as the
- * preview the person saw said: a preview the budget has moved past is refused, and the new
- * count shows for them to try again. */
+ * preview the person saw said: a preview the budget has moved past is refused (STALE_PREVIEW,
+ * never a review), the count is read again (`reread`) and the engine's words say to check it. */
 function useReapply({ transform, undo }: Pick<Props, "transform" | "undo">) {
   const toast = useToast();
-  return async (shown: PayeeRulePreview, ruleIds?: string[]) => {
+  return async (shown: PayeeRulePreview, ruleIds?: string[], reread?: () => void) => {
     const count = shown.count;
     try {
       await transform((b) =>
@@ -80,6 +83,7 @@ function useReapply({ transform, undo }: Pick<Props, "transform" | "undo">) {
         action: undo ? { label: t("Undo"), onClick: undo } : undefined,
       });
     } catch (e) {
+      if (engineCode(e) === STALE_PREVIEW) reread?.();
       toast({ message: errorText(e), tone: "error" });
     }
   };
@@ -428,7 +432,7 @@ function BankNames({ budgetId = "", budget, transform, undo, payee }: Omit<Props
     return [...found.values()].slice(0, 5);
   }, [budget.transactions, budget.payeeRules, payee]);
   const ruleIds = useMemo(() => rules.map((r) => r.id), [rules]);
-  const shown = useRulePreview(budget, ruleIds);
+  const [shown, reread] = useRulePreview(budget, ruleIds);
   const pending = shown?.count ?? 0;
   const add = async (match: string) => {
     const taken = (budget.payeeRules ?? []).find((r) => normalizePayee(r.match) === normalizePayee(match));
@@ -520,7 +524,7 @@ function BankNames({ budgetId = "", budget, transform, undo, payee }: Omit<Props
       )}
       <Reveal open={pending > 0}>
         {pending > 0 && shown && (
-          <button className="secondary bank-apply" onClick={() => void reapply(shown, ruleIds)}>
+          <button className="secondary bank-apply" onClick={() => void reapply(shown, ruleIds, reread)}>
             {tn(pending, "Apply to {count} earlier transaction", "Apply to {count} earlier transactions", { count: num(pending) })}
           </button>
         )}
@@ -636,7 +640,7 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
   const reapply = useReapply({ transform, undo });
   const [editing, setEditing] = useState<string | null>(null);
   const rules = budget.payeeRules ?? [];
-  const shown = useRulePreview(budget);
+  const [shown, reread] = useRulePreview(budget);
   const pending = shown?.count ?? 0;
   const save = (rule: Rule) => transform((b) => api.action(b, { type: "savePayeeRule", rule }));
   const columns = useColumns("rules", { match: 240, payee: 240, category: 220 });
@@ -661,7 +665,7 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
               { count: num(pending) },
             )}
           </span>
-          <button className="secondary" onClick={() => shown && void reapply(shown)}>
+          <button className="secondary" onClick={() => shown && void reapply(shown, undefined, reread)}>
             {tn(pending, "Apply to {count} transaction", "Apply to {count} transactions", { count: num(pending) })}
           </button>
         </div>

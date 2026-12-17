@@ -28,7 +28,7 @@ import { frequencies } from "./Planning";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
-import { lineCategoryName, subcategoryIndex } from "./categories";
+import { lineCategoryName, subcategoryIndex, subcategoryName, type SubcategorySelector } from "./categories";
 import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import { SavedViewsButton, useToday } from "./SavedViewsButton";
@@ -48,6 +48,7 @@ import { FlagNamesDialog, setFlagNames } from "./FlagNames";
 import { ScheduleDialog } from "./forms";
 import { SchedulesModal } from "./SchedulesModal";
 import { scheduleId as resolveScheduleId } from "./scheduleId";
+import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { lineBudgetAmount, unassignedLine } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
@@ -71,6 +72,8 @@ export type RegisterFilter = {
   reportQuery?: LineQuery;
   accountIds?: string[];
   category?: string;
+  /** With `category`: only its lines with this detail (the budget's Activity by subcategory). */
+  subcategory?: SubcategorySelector;
   payee?: string;
   from?: string;
   to?: string;
@@ -171,7 +174,8 @@ export async function saveTransaction(b: Budget, t: Transaction, repeat?: string
   const schedule: Schedule = {
     ...previous,
     id: scheduleId,
-    transaction: { ...t },
+    // The save-time hint (`keepCategory`) is for this save only, never a schedule's template.
+    transaction: withoutHint({ ...t }),
     nextDate: advanced ? previous.nextDate : t.date,
     anchorDate: t.date,
     paused: previous?.paused ?? false,
@@ -313,6 +317,12 @@ const filterRange = (filters: Filters) => {
   // Month-granularity bounds never reach the register, but accept them anyway.
   return { from: r.from.length === 7 ? `${r.from}-01` : r.from, to: r.to.length === 7 ? `${r.to}-31` : r.to };
 };
+/** A child's name as lists show it (archived ones too), or its id when it's gone. */
+const childName = (b: Budget, id: string) => {
+  const index = subcategoryIndex(b);
+  const child = index.get(id);
+  return child ? subcategoryName(index, child) : id;
+};
 const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => initial?.view ? {
   ...emptyFilters(), text: initial.view.state.text, terms: initial.view.state.terms, range: initial.view.state.range,
 } : ({
@@ -326,6 +336,10 @@ const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters =>
             field: "category" as const,
             id: initial.category,
             value: b.categories.find((c) => c.id === initial.category)?.name ?? "Unassigned",
+            // A child chosen in the budget's Activity: the chip names it, as search's does.
+            ...(initial.subcategory
+              ? { subcategory: initial.subcategory, ...(initial.subcategory.mode === "id" ? { detail: childName(b, initial.subcategory.id) } : {}) }
+              : {}),
           },
         ]
       : []),
