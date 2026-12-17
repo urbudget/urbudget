@@ -14,6 +14,22 @@ struct RegisterTarget: Hashable {
     var view: SavedViews.Opening?
     /// Which of `category`'s lines a report's drill was on (`SubcategoryChoice.key`): all, plain or one child's.
     var subcategory = ""
+    /// Search's exact focus (Request 57): the receipt scrolled to and highlighted, with its lines
+    /// expanded and these line keys (`{id}:{ordinal}`) marked. Inspection only: never a selection,
+    /// an editor or an approval.
+    var focus = ""
+    var focusLines: [String] = []
+    /// Search's temporary view: exactly these transactions (`[]` an empty view), separate from the
+    /// assistant's `only`. Never restored, and never saved as a view.
+    var scope: [String]?
+    /// A view of search's: its words and ids aren't kept with the scene.
+    var transient = false
+    /// A status (`RegisterIndex.Filter.status`) or flag (`__any`) the register starts on.
+    var status = ""
+    var flag = ""
+    /// Search's saved view to repair (Request 57): the register opens with its Repair alert; empty
+    /// for the first one this build can repair (the Saved views to repair count).
+    var repair: String?
 
     /// Exactly what a Needs-a-category count counts on `day` (the engine's set): the chip, dated
     /// through the day. Searching for it without a date still finds what's dated later.
@@ -124,6 +140,8 @@ struct BudgetView: View {
     @State private var addShrink = AddButtonShrink()
     /// A phone's search field, opened from the Views menu.
     @State private var searching = false
+    /// The page's help, opened from Views on a phone.
+    @State private var pageHelp = false
     /// The assistant, opened from the overspent notice with its request ready.
     @State private var asking: AssistantRequest?
     @State private var span = WindowSpan()
@@ -337,20 +355,19 @@ struct BudgetView: View {
                 .navigationTitle(Dates.shortMonthLabel(store.month))
                 .inlineTitle()
                 .toolbar {
-                    // A phone's bar is Android's: the views and the page's help on the start side,
-                    // the month in the middle, the assistant and ⋯ on the end side, each its own
-                    // button.
+                    // A phone's bar is one row (Request 57): Views (with the page's help) on the
+                    // start side, the month in the middle, ⋯ (with the assistant) and Search UrBudget
+                    // on the end side, Search outermost. Search is never the one to go.
                     ToolbarItem(placement: .leadingBar) { viewsMenu }
-                    if phone {
-                        BarGap(placement: .leadingBar)
-                        ToolbarItem(placement: .leadingBar) { GuidePageHelpButton(page: "budget") }
-                    }
                     ToolbarItem(placement: .principal) { monthSwitcher }
                     if !phone { ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "budget") } }
-                    ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "budget") }
-                    if phone { BarGap(placement: .trailingBar) }
+                    if !phone { ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "budget") } }
                     ToolbarItem(placement: .trailingBar) { BudgetActionsMenu(checkin: openCheckin) }
+                    if phone { BarGap(placement: .trailingBar) }
+                    SearchBarButton(page: "budget")
                 }
+                .searchResults(.budget)
+                .sheet(isPresented: $pageHelp) { GuidePageHelp(page: "budget") }
                 .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
                 .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink, guide: .add) }
                 .startPaneContent()
@@ -887,6 +904,8 @@ struct BudgetView: View {
         return Menu {
             if phone {
                 Button { searching = true } label: { Label("Find a category", systemImage: "magnifyingglass") }
+                // The page's help, here where the bar has no room for its own ? (Request 57).
+                Button { pageHelp = true } label: { Label("Help with this page", systemImage: "questionmark.circle") }
                 Divider()
             }
             // Another view's rows go and come in place, as an edit's do.

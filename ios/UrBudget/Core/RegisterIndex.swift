@@ -51,9 +51,15 @@ struct RegisterIndex: Sendable {
         var order = "newest"
         /// Only these transactions, by id; empty for any.
         var only: Set<String> = []
+        /// Search's temporary view (Request 57): when set, exactly these transactions and no
+        /// others, an empty set an empty view. The other filters only narrow within it.
+        var scope: Set<String>?
         /// With `category`, which of its lines (`SubcategoryChoice.key`): all of them, the plain ones,
         /// or one child's, on a single line.
         var subcategory = ""
+        /// The shared matcher's answer for the filters above (Request 57, RegisterMatching.swift):
+        /// when set, it is what matches, and only the ids and the account narrow it here.
+        var matched: RegisterMatched?
     }
 
     /// A line's category and subcategory as `Entry.pairs` keeps them.
@@ -91,9 +97,31 @@ struct RegisterIndex: Sendable {
 
     func matching(_ filter: Filter) -> [Entry] {
         if filter.invalidAmount { return [] }
+        if let scope = filter.scope, scope.isEmpty { return [] }
+        var found = filter.matched.map { matched in
+            entries.filter { row in
+                matched.receipts.contains(row.id)
+                    && (filter.only.isEmpty || filter.only.contains(row.id))
+                    && (filter.scope?.contains(row.id) ?? true)
+                    && (filter.account.isEmpty || row.accountAmounts[filter.account] != nil)
+            }
+        } ?? ownMatches(filter)
+        switch filter.order {
+        case "oldest": found.sort { $0.date < $1.date }
+        case "amount": found.sort { $0.amount(for: filter.account) < $1.amount(for: filter.account) }
+        case "payee": found.sort { $0.payeeOrder < $1.payeeOrder }
+        default: found.sort { $0.date != $1.date ? $0.date > $1.date : $0.created > $1.created }
+        }
+        return found
+    }
+
+    /// The register's own filter, where the shared matcher isn't asked (no filters, or an engine
+    /// without it).
+    private func ownMatches(_ filter: Filter) -> [Entry] {
         let terms = filter.search.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
-        var found = entries.filter { row in
+        return entries.filter { row in
             if !filter.only.isEmpty && !filter.only.contains(row.id) { return false }
+            if let scope = filter.scope, !scope.contains(row.id) { return false }
             if !filter.account.isEmpty && row.accountAmounts[filter.account] == nil { return false }
             let statuses = filter.account.isEmpty ? [row.status] : row.accountStatuses[filter.account] ?? []
             switch filter.status {
@@ -127,13 +155,6 @@ struct RegisterIndex: Sendable {
             let text = row.receivingSearch[filter.account] ?? row.search
             return terms.allSatisfy { text.contains($0) }
         }
-        switch filter.order {
-        case "oldest": found.sort { $0.date < $1.date }
-        case "amount": found.sort { $0.amount(for: filter.account) < $1.amount(for: filter.account) }
-        case "payee": found.sort { $0.payeeOrder < $1.payeeOrder }
-        default: found.sort { $0.date != $1.date ? $0.date > $1.date : $0.created > $1.created }
-        }
-        return found
     }
 
     init(budget: JSON) {

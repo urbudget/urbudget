@@ -267149,6 +267149,752 @@
         }
       }
     },
+    "%@ available in %@": {
+      "comment": "Search answer: what's available in a category.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ available in %2$@"
+          }
+        }
+      }
+    },
+    "%@ carried, %@ assigned, %@ activity: %@ available": {
+      "comment": "Search answer: how a category's available money adds up this month.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ carried, %2$@ assigned, %3$@ activity: %4$@ available"
+          }
+        }
+      }
+    },
+    "%@ due this month, %@ overdue, %@ optional extra": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ due this month, %2$@ overdue, %3$@ optional extra"
+          }
+        }
+      }
+    },
+    "%@ gets %@ (its saved default).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ gets %2$@ (its saved default)."
+          }
+        }
+      }
+    },
+    "%@ has no category yet.": {},
+    "%@ on %@: linked entry": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ on %2$@: linked entry"
+          }
+        }
+      }
+    },
+    "%@ set aside for %@ owed, %@ short": {
+      "comment": "Search answer: a card's payment: what's set aside, what's owed, and what's missing.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ set aside for %2$@ owed, %3$@ short"
+          }
+        }
+      }
+    },
+    "%@ spent across %lld transactions": {
+      "comment": "Search answer: an amount and a count of transactions.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ spent across %2$#@transactions@"
+          },
+          "substitutions": {
+            "transactions": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg transaction"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg transactions"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%@ – %@": {
+      "comment": "A period from its first to its last day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@ – %2$@"
+          }
+        }
+      }
+    },
+    "%@'s receipts were saved in %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@'s receipts were saved in %2$@."
+          }
+        }
+      }
+    },
+    "%@: %@ left to pay": {
+      "comment": "Search answer: a loan's balance, before an extra payment.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@ left to pay"
+          }
+        }
+      }
+    },
+    "%@: %@ on %@": {
+      "comment": "Search answer: a holding's value on its valuation day.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "%1$@: %2$@ on %3$@"
+          }
+        }
+      }
+    },
+    "%lld bills are short": {
+      "comment": "Search answer: bills not yet covered.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bill is short"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bills are short"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld bills due %@": {
+      "comment": "Search answer: bills due in a period.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@bills@ due %2$@"
+          },
+          "substitutions": {
+            "bills": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg bill"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg bills"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld bills to fund": {
+      "comment": "Search answer, attention: how many bills still need money.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bill to fund"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld bills to fund"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld filters on": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld filter on"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld filters on"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld flagged": {
+      "comment": "Search answer, attention: how many transactions are flagged.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld flagged"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld flagged"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld forecast gaps": {
+      "comment": "Search answer, attention: how many gaps the forecast shows.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld forecast gap"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld forecast gaps"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld loans to review": {
+      "comment": "Search answer, attention: how many loans need a look.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loan to review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loans to review"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld need approval": {
+      "comment": "Search answer, attention: how many transactions need approval.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld needs approval"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld need approval"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld of these transactions are no longer in the budget.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of these transactions is no longer in the budget."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld of these transactions are no longer in the budget."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld overdue bills": {
+      "comment": "Search answer, attention: how many bills are overdue.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld overdue bill"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld overdue bills"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld overspent": {
+      "comment": "Search answer, attention: how many categories are overspent.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld overspent"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld overspent"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld refunds in %@": {
+      "comment": "Search answer: a count of refunds in a period.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@refunds@ in %2$@"
+          },
+          "substitutions": {
+            "refunds": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg refund"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg refunds"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld saved views to repair": {
+      "comment": "Search answer, attention: how many saved views need repair.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld saved view to repair"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld saved views to repair"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld syncs to review": {
+      "comment": "Search answer, attention: how many synced changes wait for review.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld sync to review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld syncs to review"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld to review": {
+      "comment": "Search answer, attention: how many other things need a look.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to review"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld to review"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld underfunded": {
+      "comment": "Search answer, attention: how many categories are underfunded.",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld underfunded"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld underfunded"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A newer version of UrBudget saved this view. Update UrBudget on this device to open it.": {},
+    "Account note": {},
+    "Add income": {},
+    "Answer": {},
+    "Answer for this one": {},
+    "Any category": {},
+    "Backup retention": {},
+    "Based on part of your budget": {},
+    "Best match": {},
+    "Bills": {},
+    "Bills to fund": {},
+    "Can't be searched right now": {},
+    "Card payment": {},
+    "Category note": {},
+    "Change the monthly payment": {},
+    "Check-in reminder": {},
+    "Clear search": {},
+    "Close or reopen an account": {},
+    "Closes help and searches lessons, words and tours": {},
+    "Compare loans": {},
+    "Confirm changes to reconciled entries": {},
+    "Counting matches…": {},
+    "Currency balances": {},
+    "Custom dates…": {},
+    "Export a report": {},
+    "Export for YNAB": {},
+    "Export the plan for YNAB": {},
+    "Export transactions": {},
+    "Filter": {},
+    "Finding matching transactions…": {},
+    "First month": {},
+    "Forecast balances": {},
+    "Forecast gaps": {},
+    "Full backup file": {},
+    "Go to": {},
+    "How this category adds up": {},
+    "Imports to review": {},
+    "Inactive": {},
+    "Income sources": {},
+    "Investment allocation": {},
+    "Investment income and costs": {},
+    "Investment performance": {},
+    "Lesson": {},
+    "Loan": {},
+    "Loans to review": {},
+    "Matched memo": {},
+    "Matching transactions": {},
+    "Missed payments": {},
+    "Movement history": {},
+    "Net worth by account": {},
+    "Net worth over time": {},
+    "No linked entry found": {},
+    "No matches so far": {},
+    "No payoff plan: monthly requirement unavailable": {},
+    "No short bills %@": {},
+    "Nothing here matches. Other groups might.": {},
+    "Nothing matches with these filters.": {},
+    "Nothing needs attention": {},
+    "Number format": {},
+    "On %@": {
+      "comment": "A suggested day."
+    },
+    "Only %@": {
+      "comment": "A suggested period filter."
+    },
+    "Only available money": {},
+    "Open Accounts": {},
+    "Open Learn": {},
+    "Open Loans": {},
+    "Open Settings & data": {},
+    "Open Transactions": {},
+    "Open the budget library": {},
+    "Open the loan": {},
+    "Overspent categories": {},
+    "Paid off in %@, %lld payments": {
+      "comment": "Search answer: when a loan is paid off.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paid off in %1$@, %2$#@payments@"
+          },
+          "substitutions": {
+            "payments": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payment"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payments"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Pay a card": {},
+    "Payee history": {},
+    "Payee rules": {},
+    "Pending investment activity": {},
+    "Record a loan payment": {},
+    "Recovery": {},
+    "Reimbursed by": {},
+    "Reimburses": {},
+    "Related": {},
+    "Remove filter %@": {},
+    "Remove filters": {},
+    "Repair saved view": {},
+    "Saved view": {},
+    "Saved views": {},
+    "Saved views to repair": {},
+    "Scheduled date": {},
+    "Search Learn": {},
+    "Search UrBudget": {},
+    "Search all groups": {},
+    "Search all of UrBudget": {},
+    "Search and filter transactions": {},
+    "Search for %@": {
+      "comment": "A suggested spelling."
+    },
+    "Search is hidden": {},
+    "Search isn't available": {},
+    "Searching your budget…": {},
+    "Searching…": {},
+    "See all %lld matching transactions": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "See all %lld matching transaction"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "See all %lld matching transactions"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "See all matching transactions": {},
+    "See the bills": {},
+    "See these transactions": {},
+    "Set up a payoff plan": {},
+    "Short bills": {},
+    "Show more": {},
+    "Snooze a target": {},
+    "Some bills %@ couldn't be checked": {
+      "comment": "Search answer: the short-bills read was incomplete."
+    },
+    "Some of your budget couldn't be searched.": {},
+    "Some results may be missing.": {},
+    "Something went wrong while searching. Try again.": {},
+    "Spending this month": {},
+    "Split transactions": {},
+    "Sync conflicts": {},
+    "Sync to review": {},
+    "This opens where it's done. Nothing changes until you confirm there.": {},
+    "This transaction is no longer in this register.": {},
+    "This version of UrBudget can't search yet.": {},
+    "Transfers": {},
+    "Try a one-off payment": {},
+    "Try other words, or fewer of them.": {},
+    "Type a word to find lessons, words from the glossary and tours.": {},
+    "Underfunded categories": {},
+    "What it means": {},
+    "What needs attention": {},
+    "Which one?": {},
+    "Your budget can't be searched right now. Other results are shown.": {},
+    "bills to fund": {},
+    "flagged": {},
+    "forecast gaps": {},
+    "loans to review": {},
+    "need a category": {},
+    "need approval": {},
+    "overdue bills": {},
+    "overspent": {},
+    "saved views to repair": {},
+    "search.scope.all": {
+      "comment": "Search scope: everything.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "All"
+          }
+        }
+      }
+    },
+    "search.scope.goTo": {
+      "comment": "Search scope: reports, settings and actions.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Go to"
+          }
+        }
+      }
+    },
+    "syncs to review": {},
+    "to review": {},
+    "underfunded": {},
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {

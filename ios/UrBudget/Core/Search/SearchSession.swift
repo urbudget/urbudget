@@ -1,0 +1,438 @@
+import Foundation
+import Observation
+
+/// What the scene is when search is asked for: the context every request carries, read from the
+/// store, sync and the device by the host (`SearchHost`), so the session never reads them itself.
+struct SearchEnvironment: Hashable, Sendable {
+    var scene: String
+    var profile = ""
+    /// The library id and committed save token of the open budget; nil with none.
+    var budgetId: String?
+    var token = ""
+    var access: SearchAccess = .noBudget
+    var language = "en"
+    var hideAmounts = false
+    var viewMonth: String
+    var today: String
+    var dateFormat: String?
+    var decimal: String?
+    var page = SearchPageContext()
+    var capabilities: [String] = SearchRoutes.capabilities(signedIn: false)
+
+    /// The wire context, with this app's handler list and titles.
+    func context(handlers: [SearchHandlerInfo]) -> SearchContextWire {
+        SearchContextWire(scene: scene, profile: profile,
+                          budget: budgetId.map { SearchBudgetIdentity(id: $0, token: token) },
+                          access: access, platform: .ios, capabilities: capabilities, handlers: handlers, language: language,
+                          formatting: SearchFormatting(dateFormat: dateFormat, decimal: decimal),
+                          privacy: SearchPrivacy(hideAmounts: hideAmounts),
+                          calculation: SearchCalculation(viewMonth: viewMonth, asOfMonth: String(today.prefix(7)), asOfDate: today),
+                          page: page)
+    }
+
+    /// The same budget, profile and access: what a session may resume or refresh in place.
+    func sameIdentity(as other: SearchEnvironment) -> Bool {
+        budgetId == other.budgetId && profile == other.profile && access == other.access && scene == other.scene
+    }
+}
+
+/// Where search was opened: restored by Close, kept while results are opened (plan section 3,
+/// "Protect the original task").
+struct SearchOrigin: Hashable, Sendable {
+    var tab: AppTab
+    var page: String
+    var accountId: String?
+    var categoryId: String?
+}
+
+/// One window's search: its words, scope and choices, the engine's session and the last page it
+/// accepted. Every reply is bound to the session, request number, context key and language epoch
+/// of the latest request, and anything else is dropped (contract section 1, "Binding").
+///
+/// Private text and ids live only here, in memory: never in scene restoration, saved state or
+/// logs. Closing (lock, another budget or profile, a minute in the background) clears them.
+@MainActor @Observable
+final class SearchSession {
+    enum Phase: Equatable {
+        /// No search: nothing private held.
+        case closed
+        /// The sheet is up.
+        case open
+        /// A result is open; Back (or the magnifier) brings the same search back.
+        case showingResult
+    }
+
+    enum Status: Equatable {
+        case idle
+        case opening
+        case ready
+        /// The engine couldn't open a session: its `Failure`.
+        case unavailable(SearchContract.Failure)
+    }
+
+    private(set) var phase: Phase = .closed
+    private(set) var status: Status = .idle
+    /// The words in the field. Changing them asks again.
+    var text = "" { didSet { if text != oldValue { link = nil; expanded = nil; ask() } } }
+    var scope: SearchScope = .all { didSet { if scope != oldValue { expanded = nil; ask() } } }
+    /// Chips the person chose (a suggestion's period, a filter); never applied without a choice.
+    private(set) var chips: [SearchChip] = []
+    /// A follow-up chosen under a row ("Spending this month").
+    private(set) var link: SearchQueryLink?
+    /// The group expanded in place.
+    private(set) var expanded: SearchGroupKind?
+    /// The last page accepted for the latest request.
+    private(set) var page: SearchPageWire?
+    /// Rows whose Related links are open.
+    var relatedOpen: Set<String> = []
+    /// The row at the top of the results when a result was opened, to scroll back to.
+    var anchor: String?
+    /// Per-field reveals while amounts are hidden: each ends on close, background and another budget.
+    private(set) var revealed: Set<String> = []
+    /// Covered while the app isn't in front; uncovered only once the session is checked again.
+    private(set) var covered = false
+    private(set) var origin: SearchOrigin?
+    /// The engine's session and the binding of every reply.
+    private(set) var opened: SearchOpened?
+    private(set) var request: UInt64 = 0
+
+    /// How long a covered session is kept in the background (plan section 6, "App switching").
+    static let backgroundLimit: TimeInterval = 60
+
+    @ObservationIgnored private let service: SearchService
+    @ObservationIgnored private var environment: SearchEnvironment?
+    @ObservationIgnored private var handlers: [SearchHandlerInfo]
+    @ObservationIgnored private var inFlight = false
+    @ObservationIgnored private var pending = false
+    @ObservationIgnored private var backgroundSince: Date?
+    @ObservationIgnored private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
+    /// This app's own sources (saved views, its attention groups), read fresh at each open and
+    /// refresh; sent again only when they've changed (`search_sources`).
+    @ObservationIgnored var sources: (() -> SearchClientSources?)?
+    @ObservationIgnored private var sentSources: String?
+
+    /// `run` does the engine's blocking calls (off the main thread in the app; inline in tests).
+    init(service: SearchService, handlers: [SearchHandlerInfo] = SearchRoutes.handlerInfo,
+         run: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { work in DispatchQueue.global(qos: .userInitiated).async(execute: work) }) {
+        self.service = service
+        self.handlers = handlers
+        self.run = run
+    }
+
+    var context: SearchContextWire? { environment.map { $0.context(handlers: handlers) } }
+    /// The engine, for revalidating a destination at selection.
+    var serviceForResolve: SearchService { service }
+    var hideAmounts: Bool { environment?.hideAmounts ?? false }
+
+    // MARK: Opening and closing
+
+    /// The magnifier: a fresh search in All, unless a result is open from one (then it comes back).
+    func start(origin: SearchOrigin, environment: SearchEnvironment) {
+        if phase == .showingResult, let current = self.environment, current.sameIdentity(as: environment) {
+            resume(environment)
+            return
+        }
+        if phase != .closed { close() }
+        self.origin = origin
+        self.environment = environment
+        phase = .open
+        status = .opening
+        let context = environment.context(handlers: handlers)
+        let token = environment.token
+        let service = service
+        let sources = self.sources?()
+        sentSources = sources.map(SearchClientSourcesReader.revision)
+        run { [weak self] in
+            let result = Result { try service.open(context: context, sources: sources, expectedToken: token) }
+            Task { @MainActor in self?.didOpen(result, for: context) }
+        }
+    }
+
+    private func didOpen(_ result: Result<SearchOpened, Error>, for context: SearchContextWire) {
+        guard phase != .closed, self.context == context else { return }
+        switch result {
+        case .success(let opened):
+            self.opened = opened
+            status = .ready
+            ask()
+        case .failure(let error):
+            status = .unavailable(SearchContract.Failure(error))
+        }
+    }
+
+    /// Back from a result, or the magnifier on a result's page: the same words, scope, group and place.
+    func resume(_ environment: SearchEnvironment? = nil) {
+        guard phase == .showingResult else { return }
+        phase = .open
+        if let environment, let current = self.environment, environment != current {
+            // The budget moved on (an edit, the day): refresh against the current revision before showing it.
+            self.environment = environment
+            refresh()
+        } else {
+            // A view saved or repaired, a sync reported, while the result was open.
+            sendSources()
+        }
+    }
+
+    /// A result was opened: the sheet goes, the search stays for Back.
+    func openedResult() {
+        guard phase == .open else { return }
+        phase = .showingResult
+    }
+
+    /// Close, or navigation elsewhere: the engine's session and everything private go.
+    func close() {
+        if let session = opened?.session {
+            let service = service
+            run { try? service.close(session: session) }
+        }
+        phase = .closed
+        status = .idle
+        opened = nil
+        page = nil
+        chips = []
+        link = nil
+        expanded = nil
+        relatedOpen = []
+        anchor = nil
+        revealed = []
+        covered = false
+        backgroundSince = nil
+        environment = nil
+        origin = nil
+        sentSources = nil
+        withoutAsking { text = ""; scope = .all }
+    }
+
+    // MARK: Asking
+
+    /// Sends the latest words, at most one request at a time: the newest waits for the one in
+    /// flight and then goes, so the engine never queues keystrokes it would drop anyway.
+    func ask() {
+        guard !suppressed, phase != .closed, opened != nil, let context else { return }
+        if inFlight { pending = true; return }
+        // While a refresh is on its way the old key is gone: the refreshed session asks again.
+        guard let opened, !opened.contextKey.isEmpty else { return }
+        request += 1
+        var wire = SearchRequestWire(session: opened.session, request: request, text: text)
+        wire.link = link
+        wire.scope = scope
+        wire.filters = chips
+        wire.group = expanded
+        if expanded != nil { wire.pageSize = 50 }
+        inFlight = true
+        let service = service
+        run { [weak self] in
+            let result = Result { try service.query(context: context, request: wire) }
+            Task { @MainActor in self?.answered(result) }
+        }
+    }
+
+    private func answered(_ result: Result<SearchPageWire, Error>) {
+        inFlight = false
+        switch result {
+        case .success(let page): accept(page)
+        case .failure(let error):
+            switch SearchContract.Failure(error) {
+            case .staleRequest: break
+            case .noSession, .staleContext: refresh()
+            default: status = .unavailable(SearchContract.Failure(error))
+            }
+        }
+        if pending {
+            pending = false
+            ask()
+        }
+    }
+
+    /// Shows `page` only when it answers the latest request of this session, context and language.
+    @discardableResult
+    func accept(_ page: SearchPageWire) -> Bool {
+        guard bound(page) else { return false }
+        self.page = page
+        status = .ready
+        return true
+    }
+
+    /// Whether a reply is the latest request's: session, request number, context key and language epoch.
+    func bound(_ page: SearchPageWire) -> Bool {
+        guard let opened, !page.superseded else { return false }
+        return page.session == opened.session && page.request == request && page.contextKey == opened.contextKey
+            && page.languageEpoch == opened.languageEpoch
+    }
+
+    /// The budget, the language, the day or the privacy setting changed: the engine refreshes the
+    /// prepared session (rebuilding once without a patch), a new context key comes back, and the
+    /// search asks again. Replies for the old key are dropped meanwhile.
+    func update(_ environment: SearchEnvironment) {
+        guard phase != .closed, let current = self.environment else { return }
+        guard environment.sameIdentity(as: current) else { close(); return }
+        guard environment != current else { return }
+        // Hiding amounts changes what a page may carry (no memo excerpts): the old page goes now.
+        if environment.hideAmounts && !current.hideAmounts { page = nil }
+        if environment.language != current.language { page = nil }
+        self.environment = environment
+        revealed = []
+        refresh()
+    }
+
+    private func refresh() {
+        guard let opened, let context else { return }
+        let token = environment?.token
+        let service = service
+        // Until the refreshed key arrives, nothing from the old one is shown.
+        self.opened = SearchOpened(session: opened.session, contextKey: "", languageEpoch: opened.languageEpoch, budget: .loading)
+        run { [weak self] in
+            let result = Result { try service.refresh(session: opened.session, context: context, expectedToken: token) }
+            Task { @MainActor in self?.refreshed(result, for: context) }
+        }
+    }
+
+    private func refreshed(_ result: Result<SearchOpened, Error>, for context: SearchContextWire) {
+        guard phase != .closed, self.context == context else { return }
+        switch result {
+        case .success(let opened):
+            self.opened = opened
+            if !sendSources() { ask() }
+        case .failure(let error):
+            if SearchContract.Failure(error) == .noSession, let environment, let origin {
+                // The engine let it go: a new session, the same words.
+                let words = text, chosen = scope
+                close()
+                start(origin: origin, environment: environment)
+                withoutAsking { text = words; scope = chosen }
+                return
+            }
+            status = .unavailable(SearchContract.Failure(error))
+        }
+    }
+
+    /// Sends this app's sources when they've changed since they were last sent: the engine answers
+    /// with a new context key, and the search asks again under it. Whether it sent.
+    @discardableResult
+    func sendSources() -> Bool {
+        guard phase != .closed, let opened, !opened.contextKey.isEmpty, let context, let sources = self.sources?() else { return false }
+        let revision = SearchClientSourcesReader.revision(of: sources)
+        guard revision != sentSources else { return false }
+        sentSources = revision
+        let service = service
+        // Until the new key arrives, nothing from the old one is shown.
+        self.opened = SearchOpened(session: opened.session, contextKey: "", languageEpoch: opened.languageEpoch, budget: opened.budget)
+        run { [weak self] in
+            let result = Result { try service.sources(session: opened.session, sources: sources) }
+            Task { @MainActor in self?.sourcesSent(result, opened: opened, for: context) }
+        }
+        return true
+    }
+
+    private func sourcesSent(_ result: Result<String, Error>, opened: SearchOpened, for context: SearchContextWire) {
+        guard phase != .closed, self.opened?.session == opened.session, self.context == context else { return }
+        switch result {
+        case .success(let key):
+            self.opened = SearchOpened(session: opened.session, contextKey: key, languageEpoch: opened.languageEpoch, budget: opened.budget)
+            ask()
+        case .failure(let error) where SearchContract.Failure(error) == .noSession:
+            refreshed(.failure(error), for: context)
+        case .failure:
+            // The engine keeps the sources it had; the search goes on under the key it had.
+            sentSources = nil
+            self.opened = opened
+            ask()
+        }
+    }
+
+    // MARK: Choices
+
+    func choose(_ suggestion: SearchSuggestion) {
+        switch suggestion {
+        case .correction(let corrected, _): text = corrected
+        case .period(let period, _): add(.dateRange(from: period.from, to: period.to))
+        case .filter(let chip, _): add(chip)
+        case .date, .other: break
+        }
+    }
+
+    func add(_ chip: SearchChip) {
+        guard !chips.contains(chip) else { return }
+        chips.append(chip)
+        ask()
+    }
+
+    func remove(_ chip: SearchChip) {
+        chips.removeAll { $0 == chip }
+        ask()
+    }
+
+    func follow(_ link: SearchQueryLink) {
+        self.link = link
+        expanded = nil
+        ask()
+    }
+
+    func expand(_ group: SearchGroupKind?) {
+        expanded = group
+        ask()
+    }
+
+    func toggleRelated(_ key: String) {
+        if relatedOpen.contains(key) { relatedOpen.remove(key) } else { relatedOpen.insert(key) }
+    }
+
+    // MARK: Privacy
+
+    func isRevealed(_ field: String) -> Bool { revealed.contains(field) }
+
+    func toggleReveal(_ field: String) {
+        if revealed.contains(field) { revealed.remove(field) } else { revealed.insert(field) }
+    }
+
+    /// The app is leaving the front (inactive, the app switcher): covered whatever the masking.
+    func cover(at now: Date = Date()) {
+        guard phase != .closed else { return }
+        covered = true
+        revealed = []
+        if backgroundSince == nil { backgroundSince = now }
+    }
+
+    /// Back in front. Within the limit the session is checked against the scene as it is now and
+    /// refreshed before the cover comes off; past it, or for another budget or profile, it ends.
+    /// Returns whether the session is still there.
+    @discardableResult
+    func uncover(at now: Date = Date(), environment: SearchEnvironment?) -> Bool {
+        guard phase != .closed else { return false }
+        let since = backgroundSince
+        backgroundSince = nil
+        guard let since, now.timeIntervalSince(since) <= Self.backgroundLimit,
+              let environment, let current = self.environment, environment.sameIdentity(as: current) else {
+            close()
+            return false
+        }
+        if environment != current {
+            self.environment = environment
+            refresh()
+        }
+        covered = false
+        return true
+    }
+
+    /// Whether a background stay has gone past the limit (checked by a timer while away).
+    func expired(at now: Date = Date()) -> Bool {
+        guard let backgroundSince else { return false }
+        return now.timeIntervalSince(backgroundSince) > Self.backgroundLimit
+    }
+
+    // MARK: Helpers
+
+    @ObservationIgnored private var suppressed = false
+    private func withoutAsking(_ change: () -> Void) {
+        suppressed = true
+        change()
+        suppressed = false
+    }
+
+    /// Restores words and scope as they were (a new session after the engine let one go).
+    func restore(text: String, scope: SearchScope) {
+        withoutAsking { self.text = text; self.scope = scope }
+        ask()
+    }
+}

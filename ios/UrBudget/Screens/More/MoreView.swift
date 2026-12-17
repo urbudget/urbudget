@@ -36,9 +36,11 @@ private struct MorePageBar: ViewModifier {
                     if !(ownButton && widthClass == .compact) { AssistantBarButton(page: place) }
                     BudgetActionsMenu(place: place)
                 }
+                // Search UrBudget on every page of More (Request 57).
+                SearchBarButton(page: place)
             }
         } else {
-            content
+            content.toolbar { SearchBarButton(page: "assistantSettings") }
         }
     }
 }
@@ -69,6 +71,9 @@ struct MoreView: View {
             // The page open, for the assistant beside the app.
             .onChange(of: path) { _, _ in notePlace() }
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
+            // More's own bar gets Search UrBudget (Request 57), and results push here.
+            .toolbar { SearchBarButton(page: "more") }
+            .searchResults(.more)
             .sheet(item: $sheet) { sheet in
                 switch sheet {
                 case .assistant: AssistantView()
@@ -329,10 +334,13 @@ enum LaunchRoute {
     /// A JSON backup in the app's Documents folder that an empty library starts on, with no
     /// questions (`-seed budget.json`): a real-sized budget on a device, for profiling.
     static let seed: String? = value(after: "-seed")
+    /// Words an account's register opens searching for (`-open register:savings -registerSearch Reserve`).
+    static let registerSearch: String? = value(after: "-registerSearch")
     #else
     static var tab: AppTab? { nil }
     nonisolated(unsafe) static var open: String? = nil
     nonisolated(unsafe) static var file: String? = nil
+    static var registerSearch: String? { nil }
     #endif
 
     private static func value(after flag: String) -> String? {

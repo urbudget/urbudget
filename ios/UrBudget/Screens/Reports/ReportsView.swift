@@ -236,6 +236,7 @@ struct ReportsView: View {
     @State private var cache = ReportBudgetCache()
     @State private var span = WindowSpan()
     @Environment(\.fold) private var fold
+    @Environment(\.searchHost) private var search
 
     init() {}
 
@@ -267,7 +268,10 @@ struct ReportsView: View {
                         ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "reports") }
                         ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "reports") }
                         ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
+                        // Search UrBudget, the bar's outermost item (Request 57).
+                        SearchBarButton(page: "reports")
                     }
+                    .searchResults(.reports)
                     // The page's tour starts on the Overview, where its stops are.
                     .startsGuideTour("reports") { path = [] }
                     .navigationDestination(for: ReportNav.self) { nav in
@@ -284,6 +288,8 @@ struct ReportsView: View {
                         }
                     }
             }
+            // A report search found, with its period (Request 57).
+            .onChange(of: search?.reportRequest?.id, initial: true) { _, _ in openSearched() }
         }
         .measuringSpan($span)
         .onAppear {
@@ -293,6 +299,14 @@ struct ReportsView: View {
             path = [.report(String(route.dropFirst(7)), group: nil)]
         }
         .belowTopTabs(wide && split?.hinge != true)
+    }
+
+    /// Opens the report search asked for, over the period the destination names.
+    private func openSearched() {
+        guard let request = search?.reportRequest, case .report(let id) = request.target else { return }
+        search?.reportRequest = nil
+        if let from = request.args.from, let to = request.args.to { filters.range = ReportRange(preset: .custom, from: from, to: to) }
+        path = [.report(id, group: nil)]
     }
 
     /// The report the pane is on (whatever was opened from it since), or nil on the Overview.
@@ -1210,6 +1224,8 @@ private struct ReportPage: View {
         ToolbarItemGroup(placement: .trailingBar) {
             BudgetActionsMenu()
         }
+        // Search UrBudget on a pushed report too (Request 57).
+        SearchBarButton(page: "reports")
     }
 
     /// The switch between the report's views; the period, with the arrows that step it and, over

@@ -24,11 +24,28 @@ struct GuideLearnView: View {
     /// Notifications aren't allowed, so the reminder stayed off: said under its switch.
     @State private var reminderBlocked = false
     @State private var error: String?
+    /// Where search opened Learn (Request 57): an item scrolled to, a term found in the glossary.
+    /// Nothing starts: no lesson, practice or progress.
+    var opening: GuideLearnOpening?
+
+    init(opening: GuideLearnOpening? = nil) { self.opening = opening }
 
     var body: some View {
+        ScrollViewReader { proxy in
+            page
+                .task(id: learn == nil) {
+                    guard let opening, let learn else { return }
+                    if opening.kind == "term", let term = learn.term(opening.id) { query = term.term }
+                    try? await Task.sleep(for: .milliseconds(200))
+                    proxy.scrollTo(opening.id, anchor: .top)
+                }
+        }
+    }
+
+    private var page: some View {
         let done = Guide.seen(lessonsDone)
         let currency = store.budget == nil ? (Locale.current.currency?.identifier ?? "SAR") : store.currency
-        AppList {
+        return AppList {
             if let minute = learn?.lesson("minute") { startSection(minute, done: done.contains("minute")) }
             ForEach(learn?.tracks ?? []) { track in
                 let lessons = track.lessons.filter { $0.id != "minute" }
@@ -360,6 +377,9 @@ struct GuidePageHelp: View {
     @State private var lesson: GuideLessonRequest?
     /// Whether the tour has a stop to show, read as the help opens, over the page as it is.
     @State private var tours = false
+    @Environment(\.searchHost) private var searchHost
+    /// "Search Learn" was chosen: search opens on Learn once this sheet has gone (Request 57).
+    @State private var searchingLearn = false
 
     var body: some View {
         let done = Guide.seen(lessonsDone)
@@ -368,6 +388,17 @@ struct GuidePageHelp: View {
         let currency = store.currency
         NavigationStack {
             AppList {
+                if searchHost != nil {
+                    Section {
+                        Button {
+                            searchingLearn = true
+                            dismiss()
+                        } label: {
+                            Label { Text("Search Learn").foregroundStyle(Color.primary) } icon: { Image(systemName: "magnifyingglass") }
+                        }
+                        .accessibilityHint("Closes help and searches lessons, words and tours")
+                    }
+                }
                 if tours {
                     Section {
                         Button {
@@ -403,6 +434,7 @@ struct GuidePageHelp: View {
             tours = GuideTour.shared.canTour(learn?.stops(page).map(\.stop) ?? [])
         }
         .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, currency) }) }
+        .onDisappear { if searchingLearn { searchHost?.open(page: page, scope: .learn) } }
         // A lesson's Show me around, or Try it: the page takes over.
         .onChange(of: GuideTour.shared.request) { _, request in if request != nil { dismiss() } }
     }

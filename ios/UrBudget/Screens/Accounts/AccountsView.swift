@@ -204,13 +204,16 @@ struct AccountsView: View {
                 ToolbarItem(placement: .trailingBar) { GuidePageHelpButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { AssistantBarButton(page: "accounts") }
                 ToolbarItem(placement: .trailingBar) { BudgetActionsMenu() }
+                // Search UrBudget, the bar's outermost item (Request 57).
+                SearchBarButton(page: "accounts")
             }
+            .searchResults(.accounts)
             .navigationDestination(for: RegisterTarget.self) { TransactionsList(target: $0) }
             .navigationDestination(for: AccountsPage.self) { _ in StandaloneReport(id: "networth") }
             .startsGuideTour("accounts")
             .navigationDestination(item: $launchPage) { page in
                 switch page {
-                case .register(let id): TransactionsList(target: RegisterTarget(account: id))
+                case .register(let id): TransactionsList(target: RegisterTarget(account: id, search: LaunchRoute.registerSearch ?? ""))
                 case .netWorth: StandaloneReport(id: "networth")
                 }
             }
@@ -227,6 +230,7 @@ struct AccountsView: View {
                 case "reconcile": reconciling = sections.first?.lines.first?.account
                 case "pay": paying = store.budget?.rows("accounts").first { $0.text("kind") == "credit" }?.text("id")
                 case "loanDetails": loanFor = store.budget?.rows("accounts").first { $0.text("kind") == "tracking" }?.text("id")
+                case let route? where route.hasPrefix("register:"): launchPage = .register(String(route.dropFirst("register:".count)))
                 default: return
                 }
                 LaunchRoute.open = nil
