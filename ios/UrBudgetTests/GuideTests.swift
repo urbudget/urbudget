@@ -390,6 +390,95 @@ final class GuideTests: XCTestCase {
         XCTAssertNil(trigger.dateComponents.day)
     }
 
+    /// F18: ISO weekdays (Monday 1 to Sunday 7) to Apple's (Sunday 1 to Saturday 7) and back.
+    func testTheReminderDayMapsBetweenISOAndApple() {
+        XCTAssertEqual((1...7).map(GuideReminder.Time.apple(iso:)), [2, 3, 4, 5, 6, 7, 1])
+        XCTAssertEqual((1...7).map { GuideReminder.Time.iso(apple: GuideReminder.Time.apple(iso: $0)) }, Array(1...7))
+        XCTAssertEqual((1...7).map(GuideReminder.Time.iso(apple:)), [7, 1, 2, 3, 4, 5, 6])
+        // The default is Sunday at 18:00, which is the trigger it always had.
+        XCTAssertEqual(GuideReminder.Time.standard.components, GuideReminder.trigger().dateComponents)
+        // A day and time chosen: Friday at 07:30.
+        let friday = GuideReminder.trigger(GuideReminder.Time(weekday: 5, hour: 7, minute: 30))
+        XCTAssertTrue(friday.repeats)
+        XCTAssertEqual([friday.dateComponents.weekday, friday.dateComponents.hour, friday.dateComponents.minute], [6, 7, 30])
+        XCTAssertNil(friday.dateComponents.day)
+        // The days in the order the region's week runs.
+        XCTAssertEqual(GuideReminder.weekdays(firstWeekday: 1), [7, 1, 2, 3, 4, 5, 6])
+        XCTAssertEqual(GuideReminder.weekdays(firstWeekday: 2), [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(GuideReminder.weekdays(firstWeekday: 7), [6, 7, 1, 2, 3, 4, 5])
+    }
+
+    /// The day and time are kept on this phone; anything missing or out of range is Sunday at 18:00.
+    func testTheReminderTimeIsKeptOnThePhone() {
+        let defaults = UserDefaults(suiteName: "GuideTests.reminderTime")!
+        defaults.removePersistentDomain(forName: "GuideTests.reminderTime")
+        XCTAssertEqual(GuideReminder.Time.load(defaults), .standard)
+        let chosen = GuideReminder.Time(weekday: 5, hour: 7, minute: 30)
+        chosen.save(defaults)
+        XCTAssertEqual(GuideReminder.Time.load(defaults), chosen)
+        // Switched off and on again, the choice is still there: turning it off touches only the request.
+        defaults.set("off", forKey: Guide.reminderKey)
+        XCTAssertEqual(GuideReminder.Time.load(defaults), chosen)
+        defaults.set(9, forKey: GuideReminder.Time.weekdayKey)
+        defaults.set(24, forKey: GuideReminder.Time.hourKey)
+        XCTAssertEqual(GuideReminder.Time.load(defaults), GuideReminder.Time(weekday: 7, hour: 18, minute: 30))
+        XCTAssertEqual([GuideReminder.Time.weekdayKey, GuideReminder.Time.hourKey, GuideReminder.Time.minuteKey],
+                       ["guide.reminder.weekday", "guide.reminder.hour", "guide.reminder.minute"])
+        defaults.removePersistentDomain(forName: "GuideTests.reminderTime")
+    }
+
+    /// The next time it's planned for, on the phone's clock, through a change of day, both clock
+    /// changes and a move to another time zone.
+    func testTheReminderNextTimeFollowsThePhonesClock() throws {
+        func calendar(_ zone: String) -> Calendar {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(identifier: zone)!
+            return calendar
+        }
+        func at(_ text: String) -> Date { ISO8601DateFormatter().date(from: text)! }
+        let riyadh = calendar("Asia/Riyadh")
+        // Sunday at 18:00, then changed to Friday at 07:30 that Sunday evening: next is that Friday.
+        let sunday = at("2026-12-20T16:00:00Z") // 19:00 in Riyadh, after this Sunday's
+        XCTAssertEqual(GuideReminder.next(after: sunday, .standard, calendar: riyadh), at("2026-12-27T15:00:00Z"))
+        let friday = GuideReminder.Time(weekday: 5, hour: 7, minute: 30)
+        XCTAssertEqual(GuideReminder.next(after: sunday, friday, calendar: riyadh), at("2026-12-25T04:30:00Z"))
+        // Just before it, it's that same day; at it, the next week's.
+        XCTAssertEqual(GuideReminder.next(after: at("2026-12-25T04:29:00Z"), friday, calendar: riyadh), at("2026-12-25T04:30:00Z"))
+        XCTAssertEqual(GuideReminder.next(after: at("2026-12-25T04:30:00Z"), friday, calendar: riyadh), at("2027-01-01T04:30:00Z"))
+        // Clocks forward (New York, 14 March 2027, 02:00 to 03:00): 02:30 that Sunday doesn't
+        // exist, so it's the first time after the gap.
+        let newYork = calendar("America/New_York")
+        let skipped = GuideReminder.Time(weekday: 7, hour: 2, minute: 30)
+        let forward = try XCTUnwrap(GuideReminder.next(after: at("2027-03-13T12:00:00Z"), skipped, calendar: newYork))
+        XCTAssertEqual(newYork.dateComponents([.day, .hour], from: forward), DateComponents(day: 14, hour: 3))
+        XCTAssertEqual(forward, at("2027-03-14T07:00:00Z"))
+        // Clocks back (7 November 2027, 02:00 to 01:00): 01:30 comes twice, and it's the first.
+        let repeated = GuideReminder.Time(weekday: 7, hour: 1, minute: 30)
+        let back = try XCTUnwrap(GuideReminder.next(after: at("2027-11-06T12:00:00Z"), repeated, calendar: newYork))
+        XCTAssertEqual(back, at("2027-11-07T05:30:00Z"))
+        // Once, not twice: from the first, the next is a week on.
+        XCTAssertEqual(GuideReminder.next(after: back, repeated, calendar: newYork), at("2027-11-14T06:30:00Z"))
+        // Moved to another time zone: 18:00 on that zone's clock, which in London is still to come that Sunday.
+        let london = calendar("Europe/London")
+        XCTAssertEqual(GuideReminder.next(after: sunday, .standard, calendar: london), at("2026-12-20T18:00:00Z"))
+    }
+
+    /// Exactly one request waits, for the time chosen: none, two, another time or a one-off isn't it.
+    func testOnlyOneReminderRequestWaits() {
+        let time = GuideReminder.Time(weekday: 5, hour: 7, minute: 30)
+        let content = UNMutableNotificationContent()
+        func request(_ trigger: UNNotificationTrigger, id: String = GuideReminder.id) -> UNNotificationRequest {
+            UNNotificationRequest(identifier: id, content: content, trigger: trigger)
+        }
+        let ours = request(GuideReminder.trigger(time))
+        XCTAssertTrue(GuideReminder.matches([ours], time))
+        XCTAssertTrue(GuideReminder.matches([ours, request(GuideReminder.trigger(.standard), id: "other")], time))
+        XCTAssertFalse(GuideReminder.matches([], time))
+        XCTAssertFalse(GuideReminder.matches([ours, ours], time))
+        XCTAssertFalse(GuideReminder.matches([request(GuideReminder.trigger(.standard))], time))
+        XCTAssertFalse(GuideReminder.matches([request(UNCalendarNotificationTrigger(dateMatching: time.components, repeats: false))], time))
+    }
+
     /// Other pages' tours keep their stops in the engine's order, as Budget's do.
     func testAPagesTourKeepsItsStopsOnScreen() {
         let screen = CGRect(x: 0, y: 59, width: 402, height: 815)
