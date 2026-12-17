@@ -16,7 +16,7 @@ use crate::calendar::{self, CalculationContext};
 use crate::domain::Budget;
 use crate::loan_timeline::{self, Status, Timeline};
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const MAX_PER_SCHEDULE: usize = 10_000;
 pub const MAX_OCCURRENCES: usize = 1_000_000;
@@ -166,6 +166,9 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
             vec![]
         }
     };
+    // The entries a schedule posted, looked up once per read rather than per occurrence: a long
+    // gap of missed dates in a large budget made this read take seconds.
+    let posted_ids: HashSet<&str> = b.transactions.iter().map(|t| t.id.as_str()).filter(|id| id.starts_with("scheduled:")).collect();
     let mut total = 0usize;
     let mut arrears: BTreeMap<(String, bool), Arrears> = BTreeMap::new();
     for s in schedules.iter().filter(|s| !s.paused) {
@@ -204,7 +207,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         Some(Key::Loan { loan_account_id: l.clone(), due_date: inst.due_date.clone() }), inst.overdue)
                 }
                 None => {
-                    let posted = b.transactions.iter().any(|t| t.id == format!("scheduled:{}:{date}", s.id));
+                    let posted = posted_ids.contains(format!("scheduled:{}:{date}", s.id).as_str());
                     (if posted { magnitude } else { 0 }, 0, if posted { Status::Covered } else { Status::Open }, None, false)
                 }
             };
