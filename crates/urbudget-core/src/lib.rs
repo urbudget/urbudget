@@ -46,6 +46,7 @@ pub mod quick_assign;
 pub mod reimburse;
 pub mod reports;
 pub mod schedules;
+pub mod search;
 pub mod setup;
 pub mod sms_import;
 pub mod sms_templates;

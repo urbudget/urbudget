@@ -1,0 +1,230 @@
+{
+  "version": 1,
+  "language": "en",
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": ["reports", "report", "overview", "charts"],
+    "report.spending.categories": ["where did my money go", "spending", "spending report", "spending by category", "category report"],
+    "report.spending.payees": ["spending by payee", "who do i pay most", "top payees"],
+    "report.spending.trends": ["spending over time", "spending trend", "monthly spending"],
+    "report.spending.calendar": ["spending calendar", "daily spending"],
+    "report.income.incomeExpense": ["income vs spending", "income versus spending", "am i spending less than i earn", "income and expenses"],
+    "report.income.sources": ["income sources", "where does my income come from"],
+    "report.income.cashflow": ["in and out", "cash flow", "cashflow"],
+    "report.networth.networth": ["net worth", "net worth over time", "what am i worth"],
+    "report.networth.balances": ["net worth by account", "balances by account", "account balances over time"],
+    "report.balance.balance": ["balance sheet", "assets and liabilities", "what do i own and owe"],
+    "report.investments.performance": ["investment performance", "how are my investments doing", "returns"],
+    "report.investments.allocation": ["allocation", "asset allocation"],
+    "report.investments.earnings": ["dividends", "interest earned", "investment income"],
+    "report.forecast.forecast": ["forecast", "whats coming up", "future balances"],
+    "report.forecast.age": ["cash age", "age of money"],
+    "budget.month": ["budget", "go to month"],
+    "budget.unassigned": ["ready to assign", "unassigned", "to be budgeted"],
+    "budget.moves": ["movement history", "money moves", "recent changes"],
+    "budget.moveMoney": ["move money", "move funds", "cover overspending"],
+    "budget.undo": ["undo"],
+    "budget.redo": ["redo"],
+    "budget.quickAssign": ["quick assign", "auto assign", "fund targets"],
+    "budget.reduceOverfunding": ["reduce overfunding", "overfunded"],
+    "budget.onlyAvailable": ["only use available money", "only available money"],
+    "budget.snooze": ["snooze", "snooze target"],
+    "budget.newGroup": ["new group", "add group"],
+    "budget.newCategory": ["new category", "add category"],
+    "budget.subcategories": ["subcategories", "manage subcategories", "add subcategory"],
+    "budget.forecastTreatment": ["forecast treatment"],
+    "budget.hiddenGroup": ["hidden categories", "hidden group"],
+    "accounts.add": ["add account", "new account"],
+    "accounts.closeReopen": ["close account", "reopen account", "archive account"],
+    "accounts.edit": ["edit account", "rename account"],
+    "accounts.reconciledConfirm": ["confirm changes to reconciled entries", "protect reconciled entries"],
+    "accounts.cardPayment": ["card payment", "credit card payment"],
+    "accounts.payCard": ["pay card", "pay credit card", "pay off card"],
+    "accounts.reconcile": ["reconcile", "check against bank", "checking against your bank"],
+    "transactions.add": ["add transaction", "add expense", "new transaction", "add purchase", "record expense"],
+    "transactions.addIncome": ["add income", "record income", "paycheck"],
+    "transactions.transfer": ["transfer", "move between accounts"],
+    "transactions.all": ["transactions", "register", "all transactions"],
+    "transactions.needsCategory": ["needs a category", "uncategorized", "uncategorised", "no category"],
+    "transactions.unapproved": ["unapproved", "needs approval"],
+    "transactions.flagged": ["flagged", "flags"],
+    "transactions.splits": ["splits", "split transactions"],
+    "transactions.inflow": ["inflow", "money in"],
+    "transactions.outflow": ["outflow", "money out"],
+    "transactions.transfers": ["transfers"],
+    "schedules.list": ["scheduled", "scheduled transactions", "schedules", "recurring", "bills"],
+    "loans.setup": ["set up a plan", "payoff plan", "loan plan", "plan"],
+    "loans.editPlan": ["edit plan", "change payoff plan"],
+    "loans.recordPayment": ["record payment", "loan payment"],
+    "loans.changePayment": ["change monthly payment"],
+    "loans.scenario": ["one off payment", "what if i pay more"],
+    "loans.compare": ["compare loans", "debt payoff", "avalanche", "snowball"],
+    "payees.rules": ["payees", "payee rules", "rules", "payees and rules"],
+    "payees.bankNames": ["bank names", "bank descriptors", "imported payee"],
+    "settings.flagNames": ["flag names", "rename flags"],
+    "imports.bankFile": ["import bank file", "import statement", "import csv", "import ofx", "import"],
+    "imports.bankSync": ["bank sync", "bank connections", "connect bank", "linked accounts"],
+    "imports.simplefin": ["simplefin"],
+    "imports.ibkr": ["interactive brokers", "ibkr", "investments", "broker"],
+    "imports.ynab": ["ynab", "import from ynab", "ynab import"],
+    "imports.syncConflicts": ["sync conflicts", "conflicts"],
+    "imports.bankMessages": ["bank messages", "bank texts", "sms"],
+    "account.settings": ["account", "my account", "sign in", "sign out"],
+    "account.devices": ["devices", "new phone", "add device", "pair device", "several devices"],
+    "account.recovery": ["recovery", "recovery key", "lost device"],
+    "account.moveSync": ["move to the new sync", "new sync"],
+    "account.sync": ["sync", "syncing", "sync settings"],
+    "account.billing": ["plan", "manage account", "manage subscription", "subscription", "billing"],
+    "account.delete": ["delete account", "close my account"],
+    "library.open": ["budgets", "switch budget", "budget library", "open budget"],
+    "library.create": ["new budget", "create budget"],
+    "library.practice": ["practice", "practice budget"],
+    "library.freshStart": ["start over", "make a fresh start", "fresh start"],
+    "library.trash": ["trash", "restore budget", "deleted budgets"],
+    "data.backups": ["backups", "backup history", "restore backup"],
+    "data.backupRetention": ["backup retention", "keep backups", "how many backups"],
+    "export.register": ["export transactions", "export csv", "export register"],
+    "export.report": ["export report"],
+    "export.ynabPlan": ["export plan", "plan csv", "plan"],
+    "export.ynab": ["export for ynab", "ynab export"],
+    "export.budget": ["export budget", "full backup", "backup file", "export everything"],
+    "settings.theme": ["theme", "dark mode", "light mode", "appearance"],
+    "settings.language": ["language", "change language"],
+    "settings.currency": ["currency", "change currency"],
+    "settings.numberFormat": ["number format", "decimal separator"],
+    "settings.dateFormat": ["date format"],
+    "settings.hideAmounts": ["hide amounts", "privacy", "privacy and data"],
+    "settings.feedback": ["feedback", "send feedback", "contact support", "report a problem"],
+    "settings.shortcuts": ["keyboard shortcuts", "shortcuts", "hotkeys"],
+    "settings.resetLayout": ["reset layout"],
+    "settings.updates": ["updates", "check for updates"],
+    "settings.aiConnectors": ["ai connectors", "mcp", "connectors"],
+    "settings.widgets": ["widgets", "home screen widget"],
+    "settings.dueWithin": ["due within", "bill warnings", "short bill warnings"],
+    "assistant.open": ["assistant", "ask the assistant", "chat"],
+    "assistant.settings": ["assistant settings", "api key"],
+    "learn.home": ["learn", "lessons", "tutorial"],
+    "learn.startHere": ["start here", "getting started", "get started"],
+    "learn.milestones": ["first month", "milestones"],
+    "learn.checkin": ["weekly check in", "check in", "checkin", "weekly review"],
+    "learn.checkinReminder": ["check in reminder", "checkin reminder"],
+    "help.contextual": ["help", "help on this page"],
+    "attention.overview": ["what needs attention", "needs attention"],
+    "budget.overspent": ["overspent", "overspent categories", "overspending"],
+    "budget.underfunded": ["underfunded", "underfunded categories"],
+    "schedules.missed": ["missed payments", "overdue bills", "missed bills", "overdue"],
+    "loans.repairs": ["loans to review", "loan repairs", "fix loan"],
+    "bills.funding": ["bills to fund", "unfunded bills"],
+    "reports.forecast": ["forecast gaps", "incomplete forecast"],
+    "sync.review": ["sync to review", "sync problems"],
+    "imports.review": ["imports to review", "import problems"],
+    "savedViews.repair": ["saved views to repair", "broken saved views"],
+    "bankMessages.pending": ["bank messages to review", "pending bank messages"]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "how much did i spend on {subject} {period}", "how much did i spend on {subject}", "how much did i spend at {subject} {period}", "how much did i spend at {subject}", "how much did i spend {period}",
+        "how much have i spent on {subject} {period}", "how much have i spent on {subject}", "how much on {subject} {period}", "how much on {subject}",
+        "what did i spend on {subject} {period}", "what did i spend on {subject}", "spending on {subject} {period}", "spent on {subject} {period}", "{subject} spending {period}"
+      ],
+      "examples": {"positive": ["How much did I spend on groceries last month?", "How much did I spend on Groceries in December 2026?"], "ambiguous": ["How much did I spend on fuel last month?"]}
+    },
+    "available": {
+      "patterns": ["how much is left in {subject}", "how much is left for {subject}", "how much do i have left in {subject}", "how much do i have left for {subject}", "whats left in {subject}", "whats left for {subject}", "how much can i spend on {subject}", "{subject} available", "available in {subject}"],
+      "examples": {"positive": ["How much is left in groceries?"], "ambiguous": ["How much is left in fuel?"]}
+    },
+    "explain": {
+      "patterns": ["how does {subject} add up", "explain {subject}", "why is {subject} overspent", "why is {subject} negative", "how did {subject} get to {any}"],
+      "examples": {"positive": ["How does groceries add up?"], "ambiguous": ["How does fuel add up?"]}
+    },
+    "define": {
+      "patterns": ["what does {subject} mean", "what is {subject}", "whats {subject}", "what is a {subject}", "define {subject}", "meaning of {subject}", "{subject} meaning"],
+      "examples": {"positive": ["What does available mean?"], "ambiguous": ["What does maple mean?"]}
+    },
+    "howTo": {
+      "patterns": ["how do i {subject}", "how to {subject}", "how can i {subject}"],
+      "examples": {"positive": ["How do I split a transaction?"], "ambiguous": ["How do I xyzzy?"]}
+    },
+    "open": {
+      "patterns": ["open {subject}", "go to {subject}", "show me {subject}", "take me to {subject}"],
+      "examples": {"positive": ["Open reports"], "ambiguous": ["Open plan"]}
+    },
+    "payeeCategory": {
+      "patterns": ["what would {subject} get today and why", "what would {subject} get today", "what category would {subject} get", "what would {subject} get", "why was {subject} put in {any}", "why is {subject} in {any}", "why did {subject} go to {any}"],
+      "examples": {"positive": ["What would Maple Market get today and why?", "Why was Maple Market put in Groceries?"], "ambiguous": ["What would Maple get today?"]}
+    },
+    "refunds": {
+      "patterns": ["where did that refund go", "where did my refund go", "where did the refund go", "where did refunds go", "where did my refunds go"],
+      "examples": {"positive": ["Where did that refund go?"], "ambiguous": ["Where did that money go?"]}
+    },
+    "cardPayment": {
+      "patterns": ["why is my {subject} payment short", "why is the {subject} payment short", "why is {subject} payment short", "{subject} payment short"],
+      "examples": {"positive": ["Why is my Visa payment short?"], "ambiguous": ["Why is my card payment short?"]}
+    },
+    "billsDue": {
+      "patterns": ["whats due {period}", "what is due {period}", "what bills are due {period}", "bills due {period}", "due {period}", "whats due", "what bills are due", "upcoming bills"],
+      "examples": {"positive": ["What's due in the next 7 days?", "due next 7 days"], "ambiguous": ["What's due on 03/04?"]}
+    },
+    "shortBills": {
+      "patterns": ["which bills are short", "what bills are short", "short bills", "bills i cant cover", "which bills cant i pay"],
+      "examples": {"positive": ["Which bills are short?"], "ambiguous": ["short"]}
+    },
+    "billPaid": {
+      "patterns": ["did i pay {subject}", "have i paid {subject}", "is {subject} paid"],
+      "examples": {"positive": ["Did I pay rent?"], "ambiguous": ["Did I pay insurance?"]}
+    },
+    "loanPayoff": {
+      "patterns": ["when will i finish {subject}", "when will i pay off {subject}", "when will {subject} be paid off", "when is {subject} paid off", "payoff date for {subject}"],
+      "examples": {"positive": ["When will I finish my mortgage?"], "ambiguous": ["When will I finish my loan?"]}
+    },
+    "loanOwed": {
+      "patterns": ["what do i owe {period}", "how much do i owe {period}", "what do i owe on {subject} {period}", "what do i owe on {subject}", "how much do i owe on {subject}"],
+      "examples": {"positive": ["What do I owe this month?"], "ambiguous": ["What do I owe on my loan?"]}
+    },
+    "extraPayment": {
+      "patterns": ["extra payment on {subject}", "make an extra payment on {subject}", "pay extra on {subject}", "extra payment", "make an extra payment"],
+      "examples": {"positive": ["Extra payment on my mortgage"], "ambiguous": ["Extra payment on my loan"]}
+    },
+    "holding": {
+      "patterns": ["what is {subject} worth", "how much is {subject} worth", "value of {subject}", "{subject} value"],
+      "examples": {"positive": ["What is AAPL worth?"], "ambiguous": ["What is VTI worth?"]}
+    },
+    "attention": {
+      "patterns": ["what needs attention", "what needs my attention", "what needs attention today", "anything to review", "what should i review"],
+      "examples": {"positive": ["What needs attention?"], "ambiguous": ["attention"]}
+    },
+    "balance": {
+      "patterns": ["how much is in {subject}", "how much do i have in {subject}", "whats in {subject}", "{subject} balance", "balance of {subject}", "balance in {subject}"],
+      "examples": {"positive": ["How much is in checking?"], "ambiguous": ["How much is in brokerage?"]}
+    }
+  },
+  "periods": {
+    "today": ["today"],
+    "yesterday": ["yesterday"],
+    "thisWeek": ["this week"],
+    "lastWeek": ["last week"],
+    "thisMonth": ["this month"],
+    "lastMonth": ["last month"],
+    "next7Days": ["next 7 days", "the next 7 days", "next seven days", "the next seven days", "next week", "the next week"],
+    "next3Days": ["next 3 days", "the next 3 days", "next three days"],
+    "next14Days": ["next 14 days", "the next 14 days", "next two weeks", "the next two weeks"],
+    "last30Days": ["last 30 days", "the last 30 days", "past 30 days"],
+    "thisYear": ["this year"],
+    "lastYear": ["last year"]
+  },
+  "periodPrefixes": ["in", "during", "for", "over", "this", "within"],
+  "months": ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"],
+  "monthsShort": ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
+  "monthTemplates": ["{month}", "{month} {year}", "{year} {month}"],
+  "fillers": ["the", "my", "a", "an", "our", "that", "this", "on", "for", "at"],
+  "slots": {
+    "loan": ["loan", "loans", "debt", "debts"],
+    "card": ["card", "credit card", "cards", "credit cards"]
+  },
+  "cues": {
+    "learn": ["how do i", "how to", "how can i", "what does", "what is", "whats", "mean", "meaning", "explain"],
+    "open": ["open", "go to", "show me", "take me to"]
+  }
+}
