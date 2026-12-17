@@ -42,8 +42,11 @@
   background: var(--accent-soft);
   outline: none;
 }
+/* A danger item is a menu item in red, not the danger button: at the start, at the menu's weight (A6-F82). */
 .menu-item.danger {
+  justify-content: flex-start;
   color: var(--negative);
+  font-weight: inherit;
 }
 .menu-item kbd {
   margin-inline-start: auto;
