@@ -60,12 +60,13 @@ When a PR exists, add its link to each request's details.
 | 06 payoff screens | 3 | whole brief on all clients, mobile Balance Sheet loan rows, loan-payment reshape sheet (L07) | running from `1c45906d`; merges 07 wave 2 when told | — | |
 | 07 funding and Forecast | 1, 2 | wave 1: F11/B06 and F08 on all platforms. Wave 2: context threading, effective target, reservations, Quick assign loan stages, B02 | waves 1 and 2 merged; widgets switch to reservations in 09 wave 2 | 4fb86624, bf4ea282 | Day-aware totals after an edit assigned to 01 integration. |
 | 08 reports, views, read tools | 1, 2 | wave 1: spending visitor and F07 saved views. Wave 2: breakdown, selector, CSV, report origin, assistant/MCP reads, `project_loan` | waves 1 and 2 merged; open: Activity by child (needs 03a sheets), phone pinned-month detail; mobile loan rows moved to 06 | 1dc77e4c, fbf2d483 | |
-| 09 widgets and reminders | 1, 3 | wave-1 agent: F18, snapshot contract (F19, B08), phones. Wave 2 (in wave 3): reservations, occurrences, The usual pair, X17 | wave 1 merged; wave 2 after 07 wave 2 (funding) and 03a/03b (usual pair) | 7f6faf8b | |
+| 09 widgets and reminders | 1, 3 | wave-1 agent: F18, snapshot contract (F19, B08), phones. Wave 2 (in wave 3): reservations, occurrences, The usual pair, X17 | waves 1 and 2 merged | 7f6faf8b, b22788d6 | Missed loan installment's open extra shown inside the same bill (plan 8.5 silent): lead accepted. |
 | 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | wave 1 merged; sweep of new surfaces in wave 3 | b8201034 | |
-| Integration: imports | 3 | 03a picker in imports, 03b evidence for additions, X05 with 05, classifier fix, F05 in import flows | running from `bad50ec6` | — | |
+| Integration: imports | 3 | 03a picker in imports, 03b evidence for additions, X05 with 05, classifier fix, F05 in import flows | merged | 051f3a42 | |
 | Integration: subcategory editors and reports | 3 | keepCategory, one selector, Activity by child, pinned month on phones, conflict paths, joined-piece tests (upgrade, stale preview), A10/A14 paths | running from `bad50ec6` | — | |
 | Integration: storage and sync | 3 | payees/rules in sync merge, day-aware totals, coverage conflicts, YNAB repair, Later consistency, F05 transfer side, X18/A28 tests | running from `bad50ec6` | — | |
-| QA tooling | 3 | accounting invariant, performance before/after, labeled QA budget, sync harness with old release builds | running from `87f144c1` | — | |
+| QA tooling | 3 | accounting invariant, performance before/after, labeled QA budget, sync harness with old release builds | merged | 35506086 | X13 defect and merge speed with storage integration. |
+| Help and guide | 3 | subcategory help and links, assistant guide, Explain this number and check-in for loans, getting started; loan lesson after 06 | running from `20b58fc9` | — | |
 | UI references | 1 | baseline captures and reference map | merged (`ui-references.md`; 196 captures in `reports/release-2026-12/reference/`, git-ignored) | 02e5e81e | |
 
 ## Integration log
@@ -88,6 +89,9 @@ When a PR exists, add its link to each request's details.
 | 2026-12-17 | 03a wave 2 (`worktree-agent-a59c92da36484045d`, 8 commits) at `e0ce64f1` | `payee_choice.rs`: 03b's shared resolver with 03a's line eligibility; Android `BudgetSheets.kt` (delete and subcategories sections both). |
 | 2026-12-17 | 07 wave 2 (`worktree-agent-aaec665abb8c19d71`, 9 commits) at `bf4ea282` | `useBudget.ts` imports (01's review and 07's calculation day). |
 | 2026-12-17 | 04 wave 2 (`worktree-agent-a62ff25d97ae5e2c1`, 11 commits) at `13468853` | `assistant/sms.rs`: 08's payees-only spec and call with 04's refusal of extra keys and child stripping; 04's duplicate spec removed. Android `subcategory_none`/`subcategory_name` defined twice (03a and 03b), fixed in `76ed94db`. Rust 1,325 (1 expected), desktop 1,355 (13 expected), Tauri clean, Android 692 run (1 expected), iOS 492 passed. |
+| 2026-12-17 | QA tooling (`worktree-agent-ad6a5a3953da57366`, 4 commits) at `35506086` | Clean. Its reimbursement invariant predated 03b's split by child; compared by outcome between labeled and plain as the plan says (`337ba749`). Harness on macOS, local Worker only: 13 checks passed, X13 failed (assigned). Sync merge 28–44% slower than baseline (assigned). |
+| 2026-12-17 | 09 wave 2 (`worktree-agent-a33c7e3e74f31bc20`, 6 commits) at `b22788d6` | Clean. `project.yml` widget sources fixed (`20b58fc9`). Rust 1,341, desktop 1,355, Tauri clean, Android 696 run, iOS 498 passed (expected translation failures only). Help agent started here. |
+| 2026-12-17 | Imports integration (`worktree-agent-abd2c2484958fb2d2`, 12 commits) at `051f3a42` | Clean. Import loan questions and fee/escrow statement split handed to 06. |
 | 2026-12-17 | 02 wave 1 (`worktree-agent-a6bbaa63f059725b8`, 6 commits) at `b68210d6` | Conflict only in Android default strings (kept both blocks). Agent: Rust 1,067 (1 expected i18n), desktop 1,205 (13 expected catalog), Android 622 (1 expected), iOS 423. Report `reports/02-wave1.md`. |
 | 2026-12-17 | 09 wave 1 (`worktree-agent-aa032231a450a3e41`, 8 commits) at `7f6faf8b` | Clean merge. Agent: Rust 1,064, iOS 423, Android 622 with 1 expected missing-translation failure (13 Brief 09 keys). Report `reports/09-wave1.md`. |
 
@@ -130,31 +134,31 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | A8 | 03a | passed | e0ce64f1 (agent) | Rust, desktop UI, Android and iOS helpers | Rename/archive/restore keep the ID; no new pick of an archived child. |
 | A9 | 08 | passed | fbf2d483 (agent) | Rust, desktop | Refund-only month −2000 / `-20.00`; net-zero rows kept; excluded parent gives header only. |
 | A10 | 03b/03a | unexecuted | 574db9b2 (agent) | Rust | Delete with undo passed; clear, change parent and hide are wave-3 integration. |
-| A11 | 01 | passed | ebe1ed2f (agent) | Rust, services (protocol-1 engine) | Keyed definitions merge by ID with parent; labels reattach by `legId` or proven structure. |
+| A11 | 01 | passed | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Engine and protocol 1 (01); harness adds protocol 2 with a third device. Note display on each app: visual review. |
 | A12 | 01 | unexecuted | ebe1ed2f (agent) | Rust | Merge side passed; import match parts with 04. |
 | A13 | 03b | unexecuted | 574db9b2 (agent) | Rust, desktop, iOS | Preview count equals what Apply changes; Android compiled, not run against the engine. |
 | A14 | 03b | unexecuted | 574db9b2 (agent) | Rust, desktop setup | Use by plans, definitions and defaults counts; hiding not re-tested. |
-| A15 | 01 | blocked | ebe1ed2f (agent) | — | Needs the published older builds. |
+| A15 | 01 | unexecuted | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS), release-tag build 6353eee2 | Older build refused the upgraded budget in both orders. Orphan repair has no action yet. |
 | A16 | 03a | unexecuted | e0ce64f1 (agent) | Rust, desktop UI, phone helpers | Label-only change and split identity after collapse passed; resizing unexecuted. |
-| A17 | 04 | unexecuted | 13468853 (agent) | Rust, Android | Rule suggestion in SMS review and reviewed choice saving passed; file/SimpleFIN/manual gap fill pending. |
-| A18 | 04 | unexecuted | 13468853 (agent) | Rust | Refund takes its purchases' child only when they agree; client parts pending. |
-| A19 | 01 | blocked | 511d31d2 (agent) | Rust, services | Needs payee rules with subcategories (03b) and phone UIs; old-writer refusal covered. |
+| A17 | 04 | passed | 051f3a42 (agent) | Rust, Android unit | An explicit rule's child fills only an added row's empty line (file, SimpleFIN, IBKR, manual); reviewed choices saved exactly. |
+| A18 | 04 | passed | 051f3a42 (agent) | Rust, client unit | Bank categories never become a category or child (Danske, Boursorama); refunds by agreed child only. |
+| A19 | 01 | unexecuted | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Schema-2 control reproduces the old loss; upgraded budget refused to the older build. Clearing an incompatible child when a rule moves (each app's rule form) not run. |
 | A20 | 03a | passed | e0ce64f1 (agent) | Rust, desktop, Android, iOS | Label-only schedule edit persists after restart and posts once; proposals. |
 | A21 | 08 | unexecuted | fbf2d483 (agent) | desktop | Report → register → edit → Back keeps child and scope (desktop test). Phone and visual parts pending. |
-| A22 | 09 | unexecuted | — | — | Old-snapshot part passed; The usual/Quick add wait on 03a/03b. |
+| A22 | 09 | passed | b22788d6 (agent) | Rust, iOS (store and engine), Android (stand-in engine) | The usual uses only the explicit active pair; archived falls back to the parent; Quick add stays category-only. |
 | A23 | 03b | passed | 574db9b2 (agent) | Rust, iOS (FFI), desktop (mock) | 98 → 100 lines with both children; 99 → reduced-detail preview; refusal without consent. |
 | A24 | 08 | passed | fbf2d483 (agent) | Rust, desktop | Zero split, equal purchase/refund, excluded accounts/parent; no read for a category without children. |
 | A25 | 08 | passed | fbf2d483 (agent) | Rust | JPY, formula-like names protected, duplicate names numbered, `-50.00`. |
 | A26 | 03a | passed | e0ce64f1 (agent) | Rust, desktop, Android, iOS | Crossed pair refused, stale choice cleared, proposals can't set a label. |
-| A27 | 03b | passed | 574db9b2 (agent) | Rust, desktop (mock), iOS (FFI) | Both replacements give $500 assigned, $460 available, $40 reserve change as allowed. |
+| A27 | 03b | passed | 35506086 | Rust, desktop (mock), iOS (FFI), sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Same figures after sync on the other device. Opt-in conversion in the harness not run (03b merged after it was written). |
 | A28 | 03b | unexecuted | 574db9b2 (agent) | Rust | Conversion reuse/restore/rename/refusals passed; sync, cancel and redo unexecuted. |
-| A29 | 01 | passed | ebe1ed2f (agent) | Rust, services | Payee category and child merge as one pair; crossed pair never saved. |
+| A29 | 01 | passed | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | One review with complete pairs per side, never a crossed pair. Payees/rules merge by pair assigned to storage integration. |
 | A30 | 03b | unexecuted | 574db9b2 (agent) | Rust, desktop, iOS | Stale and missing consent refused; Android and Tauri compiled, not driven. |
-| A31 | 04 | unexecuted | 13468853 (agent) | Android | Restore, sort, regroup, partial submit passed; picker wiring pending. |
+| A31 | 04 | unexecuted | 051f3a42 (agent) | Android unit | Restore, sort, regroup, partial submit and the picker choice passed; device run pending. |
 | A32 | 08 | passed | fbf2d483 (agent) | Rust, desktop, Android, iOS (code level) | Category/payee/day details carry the path on all three clients. |
 | A33 | 08 | passed | fbf2d483 (agent) | services, MCP | Setup, report search and payee history give the A4 figures; MCP over JSON-RPC. |
 | A34 | 08 | passed | fbf2d483 (agent) | services, MCP | Malformed and denied scopes refused without naming a label. |
-| A35 | 01 | unexecuted | ebe1ed2f (agent) | Rust, services (protocol 1) | Automatic resolution with typed recovery list passed; restore through Backups and protocol 2 unexecuted. |
+| A35 | 01 | unexecuted | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Restorable copy first; unwritable backup fails safely and retries. Whole-version fallback with competing labels and opening the copy from Backups unexecuted. |
 | A36 | 03a | passed | 62c6b80b (agent) | Rust | IDs allocated, checked and retried without duplicates; readable older IDs load. |
 | C01 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Shared fixture `shared/fixtures/accounts.json` c01 on all four. |
 | C02 | 02 | unexecuted | b68210d6 (agent) | Rust, desktop, iOS; Android helper only | Rust, desktop and iOS parts passed (300/−300/0/credit on create and setup). Android form tests and sign-preview capture unexecuted. |
@@ -172,38 +176,38 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | L08 | 01 | unexecuted | 1c45906d (agent) | Rust, services | Engine passed; clients hide Open for `updateRequired` (code); no newer file opened on a client. |
 | L09 | 01 | unexecuted | 1c45906d (agent) | Rust, services | Engine and protocol-1 parts passed; client adopt/undo/restore/second device unexecuted. |
 | L10 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed (damaged terms, repairs list). Screens: 06. |
-| L11 | 07 | unexecuted | — | — | Not started |
+| L11 | 05/07 | unexecuted | 35506086 | Tauri performance tests | 50,611 transactions, 5 loans: month 45–48 ms, Quick assign 248–272 ms, loan read 42–44 ms, register edit 151–168 ms (all within bounds). Screen readers, RTL money, plurals, hidden balances pending. |
 | L12 | 06 | unexecuted | — | — | Not started |
-| X01 | 01 | unexecuted | 1c45906d (agent) | Rust, services, iOS | Engine parts and one-prompt client part passed; two-budget sequence on clients unexecuted. |
-| X02 | 01 | unexecuted | 1c45906d (agent) | Rust, iOS, Android unit | Old-sync rule unit-tested; two-device case needs devices and a sync server. |
-| X03 | 01 | unexecuted | ebe1ed2f (agent) | Rust | Loan and subcategory merge units passed; third-device purchase/import case not run. |
+| X01 | 01 | passed | 35506086 | Rust, services, iOS, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | One upgrade and one verified backup in three orders; refusal or failed backup leaves 2/3; undo keeps the format. Dialog wording: visual review. |
+| X02 | 01 | unexecuted | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS), release-tag build | Protocol 2 refusals and protocol 1 move passed; older-build Keep local, joining later, open SQLite connection and pending receipt not run. |
+| X03 | 01 | passed | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Loan plan, subcategories and a bank clearing on three devices survive; one charge; bank ID kept; converge on second sync. |
 | X04 | 03b | unexecuted | 574db9b2 (agent) | Rust | Loan disposition choice passed; saved-view repair and F05 prompt unexecuted. |
-| X05 | 04/05 | unexecuted | 13468853 (agent) | Rust | Charges only for added payments passed; whole-batch coverage, seven-day review, statement repair pending. |
-| X06 | 07 | unexecuted | bf4ea282 (agent) | Rust | Original due dates kept; prior cash protected once. Widget part (09) and GUI step pending. |
+| X05 | 04/05 | unexecuted | 051f3a42 (agent) | Rust | $300 due (200 required + 100 voluntary), one charge, weak match waits. The SMS review is modelled as a second import source; no SMS-specific run. |
+| X06 | 07/09 | unexecuted | b22788d6 (agent) | Rust, iOS (engine) | Widget, reservations, Forecast due now and effective target agree. "Opens the correct occurrence" GUI step pending. |
 | X07 | 10 | unexecuted | b8201034 (agent) | desktop, Android, iOS (code/unit) | Launch, resume, register drill, sync recovery, exports, loan chart passed in tests; new screens from other briefs and real VoiceOver/TalkBack pending. |
 | X08 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine part passed; client and sync parts with 03a/01. |
 | X09 | 09/08 | unexecuted | 1dc77e4c (agent) | desktop, Android, iOS unit | Saved-view part passed (08); travel, check-in and widget parts pending (09). |
 | X10 | 01 | unexecuted | ebe1ed2f (agent) | Rust, desktop, Android, iOS suites | Existing suites unchanged on every merge; older published builds not run. |
 | X11 | 08 | unexecuted | fbf2d483 (agent) | desktop | Select child → register → edit → Back keeps it with fresh figures (desktop). Phones and visual pending. |
 | X12 | 08 | unexecuted | fbf2d483 (agent) | desktop | Loan row opens its register; cards and Holdings unchanged. Mobile rows: 06. |
-| X13 | 05 | unexecuted | b7d12107 (agent) | Rust | Residual posting passed (`loanPostResidual`, schedules post only what is owed). |
+| X13 | 01 | failed | 35506086 | sync-v2-checks.mjs (protocol 2, local Worker, macOS) | A 150 partial on one device and a full offline posting on another for the same due date: sync keeps one and drops the other (plan: keep both). `sync_merge/funding.rs::coverage`. Assigned to storage integration. |
 | X14 | 05/07 | passed | bf4ea282 (agent) | Rust fixture; Android and iOS read it | 600 / 600 / 700 / 600 across variants (engine less the 200 carry). |
 | X15 | 07 | unexecuted | bf4ea282 (agent) | Rust | Today equals the ledger; each open item once. Automatic posting and bank-link confirmation not driven. |
 | X16 | 04 | passed | 13468853 (agent) | Rust, desktop, Android, iOS unit | Suggestions need evidence, never amount alone; untouched choice resent only. |
-| X17 | 09 | unexecuted | — | — | Nine bills, fifth occurrence, window, old cache passed; funding parts wait on 07. |
-| X18 | 01 | unexecuted | 1c45906d (agent) | services, desktop, Android, iOS | Decline, stale and approve passed on every client; Redo after a protected Undo not exercised on phones. |
-| X19 | 01 | unexecuted | ebe1ed2f (agent) | Rust, services (protocol 1) | Engine and protocol-1 outcomes passed (exact chosen member set, local/cloud choice). Protocol 2 end to end unexecuted. |
+| X17 | 09 | passed | b22788d6 (agent) | Rust, iOS (engine), Android (snapshot keys) | Funding, counts and 3/7/14 warnings on Dec 30; unknown never crowds out a shortfall; wave-1 cache parts still pass. |
+| X18 | 01 | unexecuted | 35506086 | services, desktop, Android, iOS, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Delete, Undo and Redo each need approval; stale approval refused. Redo after a protected Undo on the phones: storage integration. |
+| X19 | 01 | unexecuted | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Protocols 1 and 2 passed (one choice, base links restored, confirmed member kept). Cancel in the review and the follow-up share edit wait on 06 screens. |
 | X20 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Type survives Fresh Start; screen capture unexecuted. |
-| X21 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed (planned charges, retries, deletion without evidence suppresses). Import paths with 04. |
+| X21 | 05 | passed | 35506086 | Rust, services, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Engine (05), imports in both orders (04), waiver through retry and sync, two Fresh Starts keep 1,166,000 owed; planless fix stays 2/3. |
 | X22 | 05 | unexecuted | b7d12107 (agent) | Rust | Engine passed; screens 06. |
-| X23 | 01 | passed | 1c45906d (agent) | Rust, services, desktop, Android, iOS | Later leaves revision, schema and data unchanged on every client. |
+| X23 | 01 | passed | 35506086 | Rust, services, desktop, Android, iOS, sync-v2-checks.mjs (protocol 2, local Worker, macOS) | Older build keeps F11-only budget editable; Later changes nothing; adopted budget refused to the older build with UPDATE_REQUIRED. |
 | B01 | 03a | passed | a34aead3 (agent) | Rust, desktop (incl. UI tests), Android, iOS (shared scenarios) | 24 shared payee-choice scenarios on every client; desktop pointer/keyboard/blur/Save & add another. Phone screens not driven. |
 | B02 | 07 | passed | bf4ea282 (agent) | Rust, desktop, Android, iOS (shared fixture) | Due now counted once on the first future day; today equals the ledger. |
 | B03 | 04 | passed | 13468853 (agent) | Rust, desktop, Android, iOS unit | 210/120 balance example, no second debit on retry, single-candidate assertions. Visual pending. |
 | B04 | 03a | passed | a34aead3 (agent) | Rust, desktop (incl. UI tests), Android, iOS (shared scenarios) | Same scenarios; row-to-form hand-off on desktop. Phone screens not driven. |
 | B05 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | 17 fixture contexts. |
 | B06 | 07 | passed | 4fb86624 (agent) | Rust, desktop, iOS, Android unit | `forecast_treatment::tests` rename/choices/deltas/reset; Automatic keeps the savings-group heuristic; reason text tests on three clients. Device capture unexecuted. |
-| B07 | 09 | unexecuted | — | — | Unknown case passed; known/partial wait on 07 reservations. |
+| B07 | 09 | passed | b22788d6 (agent) | Rust, iOS (engine), Android (same keys) | Dec 30 → Jan 1 known, partial and unknown cases on the shared reservations. |
 | B08 | 09 | passed | 7f6faf8b (agent) | Rust, iOS, Android unit | Rust 90 SAR Dec 18 case; iOS/Android decoding tests. Device rendering not checked. |
 | F05 | 01 | passed | 1c45906d (agent) | Rust, services, desktop, Android, iOS (automated) | Engine (300/90 → 112) and clients: switch asks to upgrade, Later keeps schema 2, review approves/declines. Device and visual unexecuted. |
 | F07 | 08 | passed | 1dc77e4c (agent) | desktop, Android JVM, iOS XCTest | `savedViews.test.tsx` 12/12, `SavedViewsTest` 13/13, `SavedViewsTests` 13/13. Device runs unexecuted. |
