@@ -3920,4 +3920,22 @@
     <string name="subcategory_renamed">Renamed to %1$s.</string>
     <string name="subcategory_archived_done">Archived %1$s.</string>
     <string name="subcategory_restored_done">Restored %1$s.</string>
+    <!-- Brief 04 -->
+    <!-- Under a bank row's chooser when the review won't match it for the person: why it waits. -->
+    <string name="bank_wait_other_payee">Same amount, another payee: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_days_apart">Same amount, days apart: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_several">Several transactions could be this one: choose one, or add it as new</string>
+    <string name="bank_wait_shared">Another row may be the same transaction: choose for each</string>
+    <string name="bank_wait_matched_before">Already matched to another bank row: choose it again, or add it as new</string>
+    <string name="bank_wait_near_amount">The amounts differ a little: choose the matching transaction, or add it as new</string>
+    <string name="bank_wait_structural">Matching would make the transaction a transfer: choose, or add it as new</string>
+    <!-- Under a bank row the review matched for the person: what backs the match. -->
+    <string name="bank_suggested_same_payee">Suggested: same payee</string>
+    <string name="bank_suggested_rule">Suggested: your payee rule</string>
+    <string name="bank_suggested_scheduled">Suggested: scheduled transaction</string>
+    <string name="bank_suggested_transfer">Suggested: same transfer</string>
+    <!-- A chip on a bank text's row: the subcategory beside its category comes from one of the person's payee rules. -->
+    <string name="sms_label_from_rule">From rule</string>
+    <!-- A button chip on a bank text's row that adds it under its category alone, without the subcategory shown. -->
+    <string name="sms_label_none">No subcategory</string>
 </resources>

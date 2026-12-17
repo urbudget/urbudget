@@ -1082,6 +1082,8 @@ impl Change {
                     // One brought in since (in the app's own review, say) is simply done.
                     let Some(row) = rows.iter().find(|r| r.id == p.row) else { continue };
                     let mut row = row.clone();
+                    // The assistant's pick, read against the review as it is now: a choice, not a suggestion taken.
+                    row.suggested_action.clear();
                     if row.transfer_account_id.is_none() && p.matching.is_none() {
                         row.transfer_account_id = p.other.clone();
                     }

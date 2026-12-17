@@ -561,7 +561,8 @@ export type BankRow = {
   duplicate: boolean;
   candidates: string[];
   previouslyMatchedCandidates?: string[];
-  candidateDetails?: { id: string; transactionId: string; splitIndex: number }[];
+  /** A split leg's place when reviewed (good for that revision only) and its saved `legId`. */
+  candidateDetails?: { id: string; transactionId: string; splitIndex: number; legId?: string }[];
   /** Candidates in another account that matching makes into a transfer with this one. */
   transferCandidates?: string[];
   /** The bank text backs the transfer up, so it's chosen; otherwise it's only suggested. */
@@ -585,7 +586,34 @@ export type BankRow = {
   refundOf?: RefundOf;
   /** How far from `amount` the same money may be recorded elsewhere: a broker's deposit in another currency. */
   near?: number;
+  /**
+   * What the review suggests until the user chooses (bank_import.rs). Sent back with a choice only
+   * when the choice is this suggestion, left to the review: the engine then works it out again.
+   */
+  suggestedAction?: "skip" | "new" | "review" | "match" | "";
+  suggestedMatchId?: string;
+  /** Why (`bank_import::reason`). */
+  matchReason?: MatchReason;
 };
+/** Why the review suggests what it does for a row (`bank_import::reason`). */
+export type MatchReason =
+  | "known"
+  | "possibleDuplicate"
+  | "noCandidates"
+  | "sameMerchant"
+  | "payeeRule"
+  | "scheduled"
+  | "sameTransfer"
+  | "transferSure"
+  | "transferSuggested"
+  | "previouslyMatched"
+  | "ambiguous"
+  | "sharedCandidate"
+  | "nearAmount"
+  | "structural"
+  | "noMerchantEvidence"
+  | "dateGap"
+  | "";
 export type RefundOf = {
   id: string;
   date: string;
@@ -594,6 +622,8 @@ export type RefundOf = {
   amount: number;
   /** The purchases' category, when they agree on one. */
   categoryId?: string;
+  /** Their active subcategory of it, when every one has the same one. */
+  subcategoryId?: string;
   /** How many purchases it may be a refund of. */
   purchases: number;
 };

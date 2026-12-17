@@ -103,7 +103,8 @@ class EditorPreparationTest {
         val budget = JSONObject("""{"accounts":[{"id":"checking","name":"Everyday"},{"id":"savings","name":"Savings"}],
             "transactions":[{"id":"move","accountId":"savings","date":"2026-10-02","payee":"TO EVERYDAY","amount":-20000}]}""")
         val sure = JSONObject("""{"candidates":["move"],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":["move"],"transferSure":true}""")
-        val rows = listOf(JSONObject("""{"id":"bank:in","candidateSet":0,"amount":20000}"""), JSONObject("""{"id":"bank:two","candidateSet":1,"amount":20000}"""))
+        val rows = listOf(JSONObject("""{"id":"bank:in","candidateSet":0,"amount":20000,"suggestedAction":"match","suggestedMatchId":"move","matchReason":"transferSure"}"""),
+            JSONObject("""{"id":"bank:two","candidateSet":1,"amount":20000,"suggestedAction":"review","matchReason":"transferSuggested"}"""))
         val prepared = prepareBankReview(rows, budget, true, JSONArray().put(sure).put(JSONObject(sure.toString()).put("transferSure", false)))
         // Backed up by the bank text, it's chosen; on amount and date alone it's only suggested.
         assertEquals(listOf("match:move", "review"), prepared.map { it.initial })

@@ -190,14 +190,17 @@ enum BankStatementText {
     }
 
     /// What money in may be: a refund of a purchase, with its category when the purchases agree on one.
-    static func refund(_ refund: JSON, categories: [String: String], currency: String) -> String {
+    static func refund(_ refund: JSON, categories: [String: String], currency: String,
+                       subcategories: [String: (category: String, name: String)] = [:]) -> String {
         let payee = refund.text("payee")
         let category = refund.text("categoryId")
         let purchases = refund.long("purchases")
         if purchases > 1 && category.isEmpty { return String(localized: "Possible refund · \(purchases) purchases from \(payee) match", locale: .app) }
         let amount = Money.format(-refund.long("amount"), currency: currency)
         let date = Money.date(refund.text("date"))
-        guard let name = categories[category] else { return String(localized: "Refund of \(payee) · \(amount) on \(date)") }
+        guard var name = categories[category] else { return String(localized: "Refund of \(payee) · \(amount) on \(date)") }
+        // The subcategory its purchases all have, under the same parent.
+        if let child = subcategories[refund.text("subcategoryId")], child.category == category { name += " › \(child.name)" }
         return String(localized: "Refund of \(payee) · \(amount) on \(date) · \(name)")
     }
 

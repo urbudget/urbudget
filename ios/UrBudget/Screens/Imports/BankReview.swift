@@ -33,6 +33,9 @@ struct BankReviewRow: Identifiable, Sendable {
     var transferSure = false
     /// Money in that may be a refund of a purchase: what it's of ("Refund of Shop · 23.99 on 7 Oct 2026 · Shopping").
     var refund: String?
+    /// Why the engine suggests what it does (`bank_import::reason`), and the suggestion itself.
+    var reason = ""
+    var suggested = ""
 
     /// The row's decision, given the choices made so far. An account chosen for it that it can
     /// no longer be a transfer with is forgotten.
@@ -57,18 +60,44 @@ struct BankReviewSummary: Equatable, Sendable {
 /// The bank review the desktop's BankImport.tsx and Android's EditorPreparation.kt build: each
 /// row's choices and default, and the choices `bankApply` and `simplefin_import` take.
 enum BankReview {
-    /// Desktop's defaultChoice: skip known bank IDs; take a single match only when that account
-    /// side was not imported before, and not a transfer the bank text doesn't back up
-    /// (`suggestedTransfer`), which amount and date alone can't tell from a card payment.
-    static func defaultChoice(duplicate: Bool, possibleDuplicate: Bool, candidates: [String], previouslyMatched: Set<String>,
-                              suggestedTransfer: String? = nil) -> String {
-        if duplicate { return "skip" }
-        if possibleDuplicate { return "review" }
-        if candidates.isEmpty { return "new" }
-        if candidates.count == 1 && !previouslyMatched.contains(candidates[0]) && candidates[0] != suggestedTransfer {
-            return "match:\(candidates[0])"
+    /// Desktop's defaultChoice: the engine's suggestion for the row (`suggestedAction`, B03), a
+    /// match only to a candidate the row still has. A row without one (an older engine's) is never
+    /// matched on its amount alone: with candidates, the user chooses.
+    static func defaultChoice(duplicate: Bool, possibleDuplicate: Bool, candidates: [String],
+                              suggestedAction: String = "", suggestedMatch: String = "") -> String {
+        switch suggestedAction {
+        case "skip", "new", "review": return suggestedAction
+        case "match": return candidates.contains(suggestedMatch) ? "match:\(suggestedMatch)" : "review"
+        default:
+            if duplicate { return "skip" }
+            return possibleDuplicate || !candidates.isEmpty ? "review" : "new"
         }
-        return "review"
+    }
+
+    /// Why a row waits for a choice, under its chooser (`bank_import::reason`).
+    static func waiting(_ reason: String, possibleDuplicate: Bool) -> String {
+        if possibleDuplicate { return String(localized: "May already be imported: compare the memo and amount, then choose") }
+        switch reason {
+        case "noMerchantEvidence": return String(localized: "Same amount, another payee: choose the matching transaction, or add it as new")
+        case "dateGap": return String(localized: "Same amount, days apart: choose the matching transaction, or add it as new")
+        case "ambiguous": return String(localized: "Several transactions could be this one: choose one, or add it as new")
+        case "sharedCandidate": return String(localized: "Another row may be the same transaction: choose for each")
+        case "previouslyMatched": return String(localized: "Already matched to another bank row: choose it again, or add it as new")
+        case "nearAmount": return String(localized: "The amounts differ a little: choose the matching transaction, or add it as new")
+        case "structural": return String(localized: "Matching would make the transaction a transfer: choose, or add it as new")
+        default: return String(localized: "Choose the matching transaction, or add it as new")
+        }
+    }
+
+    /// What backs a suggested match, or nil.
+    static func because(_ reason: String) -> String? {
+        switch reason {
+        case "sameMerchant": return String(localized: "Suggested: same payee")
+        case "payeeRule": return String(localized: "Suggested: your payee rule")
+        case "scheduled": return String(localized: "Suggested: scheduled transaction")
+        case "sameTransfer": return String(localized: "Suggested: same transfer")
+        default: return nil
+        }
     }
 
     /// How many rows a review imports or matches, and how many still need a choice.
@@ -142,6 +171,9 @@ enum BankReview {
         for account in budget.rows("accounts") { accountNames[account.text("id")] = account.text("name") }
         var categoryNames: [String: String] = [:]
         for category in budget.rows("categories") { categoryNames[category.text("id")] = category.text("name") }
+        // Each subcategory's parent and name, for a refund that takes one.
+        var subcategoryNames: [String: (category: String, name: String)] = [:]
+        for child in budget.rows("subcategories") { subcategoryNames[child.text("id")] = (child.text("categoryId"), child.text("name")) }
         var pools: [Int: Pool] = [:]
 
         func pool(_ source: JSON) -> Pool {
@@ -224,8 +256,8 @@ enum BankReview {
             let memo = row.text("memo")
             prepared.append(BankReviewRow(
                 id: "\(index):\(row.text("id"))", source: small(row), options: options,
-                initial: defaultChoice(duplicate: duplicate, possibleDuplicate: possible, candidates: set.candidates, previouslyMatched: set.previouslyMatched,
-                                       suggestedTransfer: set.transferSure ? nil : set.transfer),
+                initial: defaultChoice(duplicate: duplicate, possibleDuplicate: possible, candidates: set.candidates,
+                                       suggestedAction: row.text("suggestedAction"), suggestedMatch: row.text("suggestedMatchId")),
                 manualImportId: "bank:manual:\(UUID().uuidString.lowercased())", previouslyMatched: set.previouslyMatched,
                 locked: duplicate && !separate, date: date,
                 payee: shownPayee.trimmingCharacters(in: .whitespaces).isEmpty ? noPayee : shownPayee,
@@ -233,7 +265,9 @@ enum BankReview {
                 amountText: Money.format(amount, currency: currency), duplicate: duplicate, possibleDuplicate: possible, idless: idless,
                 detail: ImportsText.line([date, memo].filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
                 transfer: duplicate ? nil : set.transfer, transferSure: set.transferSure,
-                refund: duplicate || !row["refundOf"].isObject ? nil : BankStatementText.refund(row["refundOf"], categories: categoryNames, currency: currency)))
+                refund: duplicate || !row["refundOf"].isObject ? nil : BankStatementText.refund(row["refundOf"], categories: categoryNames, currency: currency,
+                                                                                               subcategories: subcategoryNames),
+                reason: row.text("matchReason"), suggested: row.text("suggestedAction")))
         }
         return prepared
     }
@@ -291,6 +325,8 @@ enum BankReview {
             let other: String? = decision.hasPrefix("transfer:") ? String(decision.dropFirst("transfer:".count)) : nil
             if let other { row["transferAccountId"] = .string(other) }
             let action = matchId != nil ? "match" : other != nil ? "new" : decision
+            // The engine's suggestion goes back only with a choice left to it, to be checked again.
+            if overrides[index] != nil && row.has("suggestedAction") { row["suggestedAction"] = .string("") }
             choices.append(["row": row, "action": .string(action), "matchId": matchId.map(JSON.string) ?? .null])
         }
         return .array(choices)
@@ -330,8 +366,10 @@ struct BankReviewItem: View {
                     .font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
             } else {
                 if decision == "review" {
-                    Text(row.possibleDuplicate ? "May already be imported: compare the memo and amount, then choose" : "Choose the matching transaction, or add it as new")
+                    Text(BankReview.waiting(row.reason, possibleDuplicate: row.possibleDuplicate))
                         .font(.footnote.weight(.semibold)).foregroundStyle(Color.urWarning)
+                } else if decision == row.initial, row.suggested == "match", let because = BankReview.because(row.reason) {
+                    Label(because, systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Color.secondary)
                 }
                 chooser.padding(.top, 4)
             }
