@@ -165,9 +165,11 @@ export const headingWidth = (text: string) => Math.ceil(textWidth(text.toUpperCa
 
 /**
  * Fixed widths for a report table: a label column, value columns sharing one width, and spare
- * room. `value` is the least a value column is wide, for headings longer than the amounts.
+ * room. `value` is the least a value column is wide, for headings longer than the amounts. With
+ * `grow`, that value column (0 the first) takes the spare room instead, never narrower than the
+ * others: a text column whose rows say more than a name (the Forecast's payee and its notes).
  */
-export function useReportColumns(id: string, values: number, label = 170, value = 112) {
+export function useReportColumns(id: string, values: number, label = 170, value = 112, grow?: number) {
   const group = useRef<HTMLTableColElement>(null);
   const [contentWidth, setContentWidth] = useState(value);
   useLayoutEffect(() => {
@@ -200,11 +202,13 @@ export function useReportColumns(id: string, values: number, label = 170, value 
     if (next !== contentWidth) setContentWidth(next);
   });
   const columns = useColumns(`report-${id}`, { label, value: contentWidth }, { value: contentWidth });
-  const widths = [columns.widths.label, ...Array<number>(values).fill(columns.widths.value), null];
+  const widths: (number | null)[] = [columns.widths.label, ...Array<number>(values).fill(columns.widths.value)];
+  if (grow === undefined) widths.push(null);
+  else widths[grow + 1] = null;
   return {
     grip: columns.grip,
     cols: <colgroup ref={group}>{widths.map((width, index) => <col key={index} style={width === null ? undefined : { width }} />)}</colgroup>,
-    style: { minWidth: tableWidth(widths) },
+    style: { minWidth: tableWidth(widths) + (grow === undefined ? 0 : columns.widths.value) },
   };
 }
 

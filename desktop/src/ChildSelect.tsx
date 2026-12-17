@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { subcategoryIndex } from "./categories";
+import { subcategoryIndex, subcategoryPath } from "./categories";
 import type { Budget } from "./types";
 import { t } from "./i18n";
 
@@ -15,13 +15,18 @@ export function ChildSelect({
   value,
   onChange,
   label,
+  name,
   disabled,
 }: {
   budget: Budget;
   parent: string | null | undefined;
   value: string | null | undefined;
   onChange: (child: string | null) => void;
+  /** The visible label. */
   label: string;
+  /** The field's name for assistive technology, where the visible label leans on its form's
+   * other fields ("Subcategory" beside a rule's Category is "Rule subcategory"). */
+  name?: string;
   disabled?: boolean;
 }) {
   const help = useId();
@@ -38,12 +43,20 @@ export function ChildSelect({
       <label>
         <span>{label}</span>
         <select
-          value={unavailable ? "" : (value ?? "")}
+          // A child that can't be chosen any more shows as chosen, with the note, as on the phones;
+          // choosing No subcategory (or another) then settles it (A6-F24).
+          value={value ?? ""}
           disabled={disabled}
+          aria-label={name}
           aria-describedby={unavailable ? help : undefined}
           onChange={(e) => onChange(e.target.value || null)}
         >
           <option value="">{t("No subcategory")}</option>
+          {unavailable && (
+            <option value={value!} disabled>
+              {stale ? stale.name : t("Subcategory unavailable")}
+            </option>
+          )}
           {active.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}
@@ -67,5 +80,5 @@ export function pairLabel(budget: Budget, categoryId: string | null | undefined,
   const parent = categoryId ? (budget.categories.find((c) => c.id === categoryId)?.name ?? t("Deleted category")) : null;
   if (!parent || !child) return parent;
   const resolution = subcategoryIndex(budget).resolveDefault({ categoryId, subcategoryId: child });
-  return resolution.kind === "valid" && !resolution.subcategory.archived ? `${parent} › ${resolution.subcategory.name}` : parent;
+  return resolution.kind === "valid" && !resolution.subcategory.archived ? subcategoryPath(parent, resolution.subcategory.name) : parent;
 }

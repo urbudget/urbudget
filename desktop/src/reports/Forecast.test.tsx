@@ -226,3 +226,34 @@ it("lists what is due now with its original due date and where it's counted", as
   const row = screen.getAllByRole("row").map((r) => r.textContent ?? "").find((r) => r.includes("Landlord") && r.includes("due "));
   expect(row).toBeTruthy();
 });
+
+// A6-F4, A6-F51: a scheduled transfer with no payee has the register's name for it in Due now
+// and Coming up alike, and the payee column takes the table's spare width, with the whole line
+// (what the row is and when it was due) in the cell's tooltip.
+it("names a scheduled transfer as the register does, and gives the payee the spare width", async () => {
+  const base = demoBudget();
+  const loan = { ...base.accounts[0], id: "auto", name: "Auto Loan", kind: "tracking" as const, onBudget: false };
+  const tx = { id: "t", accountId: "checking", date: "2026-12-05", payee: "", memo: "", amount: -32000, status: "uncleared", splits: [], transferAccountId: "auto", transferStatus: null };
+  const budget = {
+    ...base,
+    currency: "USD",
+    accounts: [...base.accounts, loan],
+    schedules: [{ id: "car", nextDate: "2026-12-05", anchorDate: "2026-12-05", frequency: "monthly", paused: false, transaction: tx }],
+  } as typeof base;
+  configureFormat(budget);
+  read.mockResolvedValue({
+    balances: { checking: 1000000 }, recentSpending: 0, ahead: ahead(),
+    events: [{ date: "2026-12-20", amount: -32000, payee: "", accountId: "checking", peerId: null, categoryId: null, scheduleId: "car", spending: 0, dueDate: "2026-12-05", count: 1 }],
+    dueNow: [{ kind: "schedule", scheduleId: "car", payee: "", accountId: "checking", amount: -32000, dueDate: "2026-12-05", latest: "2026-12-05", count: 1, date: "2026-12-20" }],
+  });
+  const { container } = render(<Forecast budget={budget} accounts={new Set(["checking"])} inspect={vi.fn()} />);
+  expect(await screen.findByText("To: Auto Loan", { selector: ".due-now-list strong" })).toBeTruthy();
+  const cell = screen.getByText("To: Auto Loan", { selector: "td" });
+  expect(cell.getAttribute("title")).toMatch(/^To: Auto Loan · due /);
+  expect(screen.queryByText("No payee")).toBeNull();
+  // Date, then the payee with no width of its own, then four value columns; no spare column after.
+  const cols = [...container.querySelectorAll(".forecast-table col")].map((c) => (c as HTMLElement).style.width);
+  expect(cols).toHaveLength(6);
+  expect(cols[1]).toBe("");
+  expect(cols.filter((w) => !w)).toHaveLength(1);
+});

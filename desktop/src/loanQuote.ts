@@ -199,20 +199,53 @@ export type Reservation = {
   shortfall?: number;
   overdue: boolean;
 };
+/** Installments (or their transfer's occurrences) due before today and still open, funded as one
+ * (funding.rs `ArrearsReservation`): `total` is what's left of them. */
+export type ArrearsReservation = {
+  loanAccountId?: string;
+  scheduleId?: string;
+  earliest: string;
+  total: number;
+  reserved: number;
+  status: Reservation["status"];
+  shortfall?: number;
+};
+type Reservations = { items: Reservation[]; arrears?: ArrearsReservation[] };
 export function useLoanReservations(budget: Budget, accountId: string, plan: PayoffPlan | undefined) {
   const asOfDate = today();
   const [y, m] = asOfDate.split("-").map(Number);
   const through = new Date(Date.UTC(y, m + 2, 0)).toISOString().slice(0, 10);
   const on = !!plan?.fundFromCategory;
-  const page = usePageData<{ items: Reservation[] }>(
+  const page = usePageData<Reservations>(
     "fundingReservations",
     [accountId, through],
-    on ? (signal) => api.loanRead<{ items: Reservation[] }>(budget, "fundingReservations", { asOfDate, through }, signal) : null,
+    on ? (signal) => api.loanRead<Reservations>(budget, "fundingReservations", { asOfDate, through }, signal) : null,
     [budget, asOfDate],
   );
-  const mine = (r: Reservation) =>
-    r.key.kind === "loan" ? r.key.loanAccountId === accountId : !!plan?.linkedScheduleId && r.key.scheduleId === plan.linkedScheduleId;
-  return on && page.current && !page.error ? (page.data?.items ?? []).filter(mine) : [];
+  const linked = (scheduleId: string | undefined) => !!plan?.linkedScheduleId && scheduleId === plan.linkedScheduleId;
+  const mine = (r: Reservation) => (r.key.kind === "loan" ? r.key.loanAccountId === accountId : linked(r.key.scheduleId));
+  if (!on || !page.current || page.error) return { items: [], late: null };
+  // What's late, the loan's part and its transfer's together, as one line from the earliest (A6-F44).
+  const arrears = (page.data?.arrears ?? []).filter((a) => a.loanAccountId === accountId || linked(a.scheduleId));
+  const late: ArrearsReservation | null = arrears.length
+    ? {
+        earliest: arrears.map((a) => a.earliest).sort()[0],
+        total: arrears.reduce((n, a) => n + Math.abs(a.total), 0),
+        reserved: arrears.reduce((n, a) => n + a.reserved, 0),
+        status: arrears.some((a) => a.status === "short") ? "short" : arrears.some((a) => a.status === "unknown") ? "unknown" : "funded",
+        shortfall: arrears.reduce((n, a) => n + (a.shortfall ?? 0), 0),
+      }
+    : null;
+  return { items: (page.data?.items ?? []).filter(mine), late };
+}
+/** The late installments' line, in the set-aside list's words. */
+export function arrearsText(a: ArrearsReservation) {
+  const since = formatDate(a.earliest);
+  const amount = money(a.total);
+  if (a.status === "funded") return t("Late since {date}: {amount} set aside", { date: since, amount });
+  if (a.status === "short")
+    return t("Late since {date}: {short} short of {amount}", { date: since, short: money(a.shortfall || a.total - a.reserved), amount });
+  return t("Late since {date}: {amount}, not known yet", { date: since, amount });
 }
 export function reservationText(r: Reservation) {
   const due = formatDate(r.dueDate);

@@ -1,5 +1,5 @@
 import type { Budget, Category, Split, Subcategory, Transaction } from "./types";
-import { msg, t } from "./i18n";
+import { getDirection, msg, t } from "./i18n";
 
 /** Display-only group for hidden categories. It is never saved as a category's group; show it with t(). */
 export const HIDDEN_GROUP = msg("Hidden categories");
@@ -207,9 +207,16 @@ export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
 
 /** Text isolated for right-to-left display: a name keeps its own direction inside a path. */
 export const isolate = (text: string) => `\u2068${text}\u2069`;
-/** A path as the app shows it, "Food & Drinks › Coffee", each name isolated. */
-export const subcategoryPath = (category: string, subcategory: string) =>
-  t("{category} › {subcategory}", { category: isolate(category), subcategory: isolate(subcategory) });
+/**
+ * A path as the app shows it, "Food & Drinks › Coffee", each name isolated. Outside the isolates
+ * the template has no letters, so a view that takes its direction from the text (`unicode-bidi:
+ * plaintext`, a field) would lay it out left to right and read child first in Arabic: in a
+ * right-to-left language it starts with a right-to-left mark, so the parent is on the right.
+ */
+export const subcategoryPath = (category: string, subcategory: string) => {
+  const path = t("{category} › {subcategory}", { category: isolate(category), subcategory: isolate(subcategory) });
+  return getDirection() === "rtl" ? `\u200f${path}` : path;
+};
 
 /** A subcategory's name as lists show it: same-named children of one parent (independent offline
  * additions) get their place in id order, "Coffee (2)", until one is renamed. */

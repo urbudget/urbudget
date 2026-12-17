@@ -167,7 +167,10 @@ export function LoanPaymentForm({
             <strong className="num">{money(quote?.estimate?.regularMonthly ?? terms.monthlyPayment)}</strong>
           </div>
         </div>
-        {planned && quote?.firstOpen && <p className="loan-status">{installmentText(quote.firstOpen)}</p>}
+        {/* Late in the warning colour, as on the loan's card (A6-F45). */}
+        {planned && quote?.firstOpen && (
+          <p className={quote.firstOpen.overdue ? "loan-status warning-text" : "loan-status"}>{installmentText(quote.firstOpen)}</p>
+        )}
         <fieldset disabled={busy || !!retrySave} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
         <div className="form-grid">
           <label>

@@ -919,7 +919,8 @@ export function TransactionEditor({
           <MoreHorizontal size={14} /> {t("More options")}
         </button>
         {error && (
-          <span className="form-error" role="alert">
+          // Two lines at most in the footer's fixed height; the whole of a longer one in its tooltip (A6-F46).
+          <span className="form-error" role="alert" title={error}>
             {error}
           </span>
         )}

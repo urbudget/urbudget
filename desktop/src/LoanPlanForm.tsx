@@ -271,7 +271,7 @@ export function LoanPlanForm({
                 .filter((s) => !s.linkedElsewhere)
                 .map((s) => (
                   <option key={s.id} value={s.id}>
-                    {t("The {amount} transfer on the {date}", { amount: money(s.amount), date: s.nextDate ? formatDate(s.nextDate) : formatDate(s.anchorDate) })}
+                    {t("The {amount} transfer on {date}", { amount: money(s.amount), date: s.nextDate ? formatDate(s.nextDate) : formatDate(s.anchorDate) })}
                   </option>
                 ))}
             </select>
@@ -313,7 +313,8 @@ export function LoanPlanForm({
       {(error || first.error) && <p className="form-error" role="alert">{error || first.error}</p>}
       <div className="modal-actions">
         {saved && (
-          <button type="button" className="secondary danger" disabled={busy} onClick={() => void remove()}>
+          // The app's secondary destructive button (Delete account's), not as heavy as Save plan (A6-F47).
+          <button type="button" className="secondary danger-text" disabled={busy} onClick={() => void remove()}>
             {t("Remove plan")}
           </button>
         )}

@@ -589,7 +589,8 @@ function LinkedFunding({ target: e, budget, progress, row }: { target: Effective
           {t("{held} held for {date} · {free} free", { held: money(e.heldForEarlier), date: formatDate(e.heldUntil), free: money(Math.max(0, e.free)) })}
         </p>
       )}
-      {e.overdue && e.unmetRequired > 0 && <p className="notice warning" role="status">{t("A minimum payment is past due.")}</p>}
+      {/* A past-due minimum is said once, by the category's explanation below (guide/explain.rs
+          `past_due`), with what to do about it (A6-F38). */}
     </>
   );
 }

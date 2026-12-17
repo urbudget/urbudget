@@ -260,6 +260,9 @@ it("saves a card's credit limit in cents, and leaves the key out when there's no
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Visa" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "creditCard" } });
   expect((screen.getByLabelText("Credit limit") as HTMLInputElement).value).toBe("");
+  // Money owed or a positive balance sits with the opening balance, before the credit limit (A6-F79).
+  const mode = screen.getByRole("radiogroup", { name: "Balance" });
+  expect(mode.compareDocumentPosition(screen.getByLabelText("Credit limit")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add account" }));
   expect(save.mock.calls[0][0]).not.toHaveProperty("creditLimit");
   fireEvent.change(screen.getByLabelText("Credit limit"), { target: { value: "10,000" } });
