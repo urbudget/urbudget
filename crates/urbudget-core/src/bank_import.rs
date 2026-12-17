@@ -1750,7 +1750,18 @@ fn refunds_now(b: &Budget, account: &str, matches: &Matches, imported: &HashSet<
     let offers = transfer_offers(b, account, matches, &Clues::new(b), &rows);
     refund_offers(b, account, matches, &rows, &offers)
 }
-pub fn apply(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, String> {
+/// Applies the person's choices for an account's reviewed rows, then drops any child a changed line
+/// can no longer carry (plan 3.6: a purchase joined to a broker transfer loses its subcategory). The
+/// phones' `bankApply`, the desktop, SimpleFIN, IBKR and the assistant all come through here.
+pub fn apply(b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, String> {
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = apply_choices(b, account, choices)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    Ok(b)
+}
+
+fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, String> {
     validate(&b)?;
     if !b.accounts.iter().any(|a| a.id == account) {
         return Err(t!("Account not found"));

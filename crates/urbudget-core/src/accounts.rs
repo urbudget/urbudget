@@ -403,7 +403,18 @@ pub fn lifecycle_impact(b: &Budget, account: &str) -> Result<Vec<String>, String
 /// Edits an account in one change: a new name renames its payment category too (found by
 /// `paymentAccountId`, never by name), a cleared limit is taken away, and a type stays within the
 /// account's kind. Its kind, whether it's in the budget and keys this doesn't name stay.
-pub fn update(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
+pub fn update(b: Budget, change: AccountUpdate) -> Result<Budget, String> {
+    // A type moving into or out of the invested set changes which transfers can carry a child:
+    // drop the ones that no longer hold, on the desktop as on the phones (plan 3.6).
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = update_account(b, change)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    domain::validate(&b)?;
+    Ok(b)
+}
+
+fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
     let index = b.accounts.iter().position(|a| a.id == change.id).ok_or_else(|| t!("Account not found."))?;
     let account = &mut b.accounts[index];
     let old_name = account.name.clone();

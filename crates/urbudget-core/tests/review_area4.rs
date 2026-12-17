@@ -129,3 +129,22 @@ fn money_in_left_to_unassigned_by_hand_is_not_filled_by_a_rule() {
     let inflow = b.transactions.iter().find(|t| t.id == "in").unwrap();
     assert_eq!(inflow.splits[0].category_id, None, "plan 3.6: an explicitly selected Unassigned wins over a rule");
 }
+
+/// The review's note on `account_update` (lead fix): a tracking account whose type moves into the
+/// invested set can no longer take a child on the transfers to it. `accounts::update` drops it on
+/// every path, the desktop's `account_update` included, as the phones' `accountUpdate` did.
+#[test]
+fn an_account_type_moving_into_the_invested_set_drops_the_childs_on_its_transfers() {
+    let mut b = budget();
+    b.accounts.iter_mut().find(|a| a.id == "broker").unwrap().extra.insert("accountType".into(), json!("property"));
+    // The purchase becomes a transfer across the budget's edge to the property account, which keeps its child.
+    let file = "Date,Payee,Memo,Amount,TransferAccountId\n2026-10-24,IBKR deposit,,-400.00,broker\n";
+    let row = bank_import::preview(&b, "main", file, "csv", "ymd", false).unwrap().remove(0);
+    let b = bank_import::apply(b, "main", choose(row, "buy")).unwrap();
+    assert_eq!(line(&b).0.transfer_account_id.as_deref(), Some("broker"));
+    assert!(holds(&b), "a transfer to a property account carries a child");
+    let change = urbudget_core::accounts::AccountUpdate { id: "broker".into(), account_type: Some("investment".into()), ..Default::default() };
+    let after = urbudget_core::accounts::update(b, change).unwrap();
+    assert_eq!(child_of(line(&after).1), None, "plan 3.6: a line that can't carry a child loses it");
+    assert_eq!(line(&after).1.category_id.as_deref(), Some("invest"), "the parent stays");
+}

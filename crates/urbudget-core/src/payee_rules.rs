@@ -144,11 +144,13 @@ pub fn run(b: &Budget, index: &Index, lines: &Lines, t: &mut Transaction, fresh:
 }
 
 /// Whether `t`'s one line has no category a rule may fill: money out not left to Unassigned on
-/// purpose, money in being added, or an import placeholder.
+/// purpose, money in being added and not marked Ready to Assign by the person, or an import
+/// placeholder. Plan 3.6: an explicitly selected Unassigned wins; a fresh inflow nobody chose for
+/// keeps today's rule fill.
 fn empty(b: &Budget, t: &Transaction, split: &Split, fresh: bool) -> bool {
     match split.category_id.as_deref() {
         None if t.amount < 0 => !crate::ledger::explicitly_unassigned(t, split),
-        None => fresh,
+        None => fresh && !crate::ledger::explicitly_unassigned(t, split),
         Some(id) => placeholder(b, id),
     }
 }
