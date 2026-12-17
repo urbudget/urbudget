@@ -267148,6 +267148,29 @@
           }
         }
       }
+    },
+    "%lld loans": {
+      "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loan"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loans"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.0"
