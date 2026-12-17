@@ -18,6 +18,7 @@ import { ChevronDown, ChevronRight, Search, ShieldAlert, X } from "lucide-react"
 import { formatDate } from "../format";
 import { getDirection, t, tn } from "../i18n";
 import { Amount, RevealButton, RevealScope, useAmountsHidden, useReveal } from "../ui/privacy";
+import { BusyLabel } from "../ui";
 import { AnswerSentence, GROUP_LABELS, kindLabel, periodText, relatedLabel, SCOPE_LABELS, type Names } from "./answers";
 import {
   ALL_GROUP_ROWS,
@@ -407,10 +408,11 @@ export function SearchDialog(props: SearchDialogProps) {
   const stateLine = (): ReactNode => {
     if (picking) return t("Which account?");
     if (empty) return null;
-    if (status === "loading" || (status === "idle" && !page)) return t("Searching…");
+    // Said only once it has taken a moment, so a quick answer doesn't flash it.
+    if (status === "loading" || (status === "idle" && !page)) return <BusyLabel busy idle={null} working={t("Searching…")} />;
     if (status === "unavailable") return t("Search couldn't run just now.");
     if (!count && !page?.best) {
-      if (loadingSource) return t("Still searching your budget…");
+      if (loadingSource) return <BusyLabel busy idle={null} working={t("Still searching your budget…")} />;
       if (incomplete) return t("No matches so far. Some of your budget couldn't be searched.");
       return t("No matches for “{text}”.", { text: text || link?.label || "" });
     }
@@ -600,7 +602,7 @@ function SearchRow({
         return (
           <span className="search-more">
             <ChevronDown size={14} aria-hidden />
-            {row.total !== undefined ? tn(row.total, "Show all {count}", "Show all {count}") : t("Show more")}
+            {row.total !== undefined ? t("Show all {count}", { count: row.total }) : t("Show more")}
           </span>
         );
       case "seeAll":
@@ -699,6 +701,7 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
         {hit.title}
         {f.ordinal ? <span className="search-ordinal"> {f.ordinal}</span> : null}
       </span>
+      {figure !== undefined && <Amount className="search-amount" value={figure} />}
       {(kind || detail.length > 0) && (
         <span className="search-detail">
           {[kind, ...detail].filter(Boolean).map((part, i) => (
@@ -709,7 +712,6 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
           ))}
         </span>
       )}
-      {figure !== undefined && <Amount className="search-amount" value={figure} />}
     </>
   );
 }
