@@ -1,16 +1,17 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { produce } from "immer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { Budget, LoanProjection, LoanTerms } from "./types";
+import { today, type Budget, type LoanTerms } from "./types";
+import type { LoanRead } from "./loanQuote";
 
-const projection: LoanProjection = {
-  months: 13,
-  totalInterest: 41234,
-  totalFees: 0,
-  payoffDate: "2027-10-01",
-  schedule: [],
-};
-const api = vi.hoisted(() => ({ projectLoan: vi.fn() }));
+/** The engine's quote for the loan (loanSummary), as loan_reads.rs gives it. */
+const quote = (over: Partial<LoanRead> = {}): LoanRead => ({
+  loanAccountId: "loan", asOfDate: today(), basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
+  estimate: { regularMonthly: 100000, firstDueDate: "2026-11-01", firstRemaining: 100000, payoffDate: "2027-10-01", paymentsLeft: 13,
+    lastAmount: 41234, remainingInterest: 41234, remainingFees: 0 },
+  funded: null, remaining: null, reviews: [], repairs: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", ...over,
+});
+const api = vi.hoisted(() => ({ loanRead: vi.fn() }));
 vi.mock("./bridge", () => ({ api }));
 import { TransactionsPage } from "./Register";
 import { CategoryLoans } from "./LoanHeader";
@@ -22,7 +23,7 @@ import { AppliedChangeError } from "./useBudget";
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
-  api.projectLoan.mockResolvedValue(projection);
+  api.loanRead.mockResolvedValue(quote());
 });
 const terms: LoanTerms = {
   accountId: "loan",
@@ -46,7 +47,7 @@ const budget = (over: Partial<Budget> = {}): Budget => ({
   loans: [terms],
   ...over,
 });
-const actions = (): LoanActions => ({ record: vi.fn(), plan: vi.fn(), details: vi.fn() });
+const actions = (): LoanActions => ({ record: vi.fn(), plan: vi.fn(), details: vi.fn(), setup: vi.fn(), change: vi.fn().mockResolvedValue(undefined) });
 
 function page(b: Budget, loanActions: LoanActions) {
   const account = b.accounts[1];
@@ -82,7 +83,7 @@ it("shows a loan's figures over its register, with its payment and planner", asy
   expect(within(header).getByText("Payment").nextElementSibling?.textContent).toBe("1,000.00 SAR");
   await waitFor(() => expect(within(header).getByText("Paid off").nextElementSibling?.textContent).toBe("Oct 2027"));
   expect(within(header).getByText("Interest to pay").nextElementSibling?.textContent).toBe("412.34 SAR");
-  expect(api.projectLoan).toHaveBeenCalledWith(1200000, terms, expect.any(String), 0, 0);
+  expect(api.loanRead).toHaveBeenCalledWith(expect.anything(), "loanSummary", { accountId: "loan", asOfDate: today() }, expect.anything());
   // The interest each payment adds isn't hidden.
   expect(header.textContent).toContain("Interest is added to the loan with the first payment each month.");
   fireEvent.click(within(header).getByRole("button", { name: "Record payment" }));
@@ -136,6 +137,8 @@ it("pays a loan from its payment category, and sets the payment as its target", 
   expect(a.record).toHaveBeenCalledWith(expect.objectContaining({ id: "loan" }));
   fireEvent.click(within(card).getByRole("button", { name: "Open planner" }));
   expect(a.plan).toHaveBeenCalledWith(expect.objectContaining({ id: "loan" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Set up payoff plan" }));
+  expect(a.setup).toHaveBeenCalledWith(expect.objectContaining({ id: "loan" }));
   fireEvent.click(within(card).getByRole("button", { name: "Use this payment as target" }));
   expect(current.categories[0]).toMatchObject({ target: 100000, goal: { goal_type: "DEBT", goal_target: 1000000 } });
   expect(onSaved).toHaveBeenCalled();
@@ -177,4 +180,88 @@ it("retries only saving after a loan payment is already applied", async () => {
   await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   expect(retry).toHaveBeenCalledTimes(2);
   expect(record).toHaveBeenCalledTimes(1);
+});
+
+const planned = (over: Partial<Budget> = {}) =>
+  budget({
+    loans: [{ ...terms, payoffPlan: { version: 1, effectiveMonth: "2027-01", firstDueDate: "2027-01-20", dueDay: 20, mode: "required",
+      acceptedMonthly: 100000, fundFromCategory: true, sourceAccountId: "cash", linkedScheduleId: "car-transfer" } } as LoanTerms],
+    ...over,
+  });
+
+it("explains a planned loan's next installment, its funding and what needs a look, each with its fix", async () => {
+  api.loanRead.mockResolvedValue(quote({
+    basis: "plan",
+    firstOpen: { index: 0, dueDate: "2027-01-20", required: 100000, waived: 0, plannedExtra: 0, creditedRequired: 0, creditedExtra: 0,
+      chargePosted: 0, chargeEstimated: 0, status: "open", overdue: true },
+    funded: 40000,
+    remaining: 60000,
+    repairs: [{ kind: "missingCharge", dueDate: "2026-12-20", estimate: 6500 }],
+    reviews: [{ kind: "nextInstallment", transactionId: "t1", dueDate: "2027-02-20" }],
+  }));
+  const a = actions();
+  page(planned(), a);
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(header.textContent).toContain("Late: 1,000.00 SAR was due"));
+  expect(header.textContent).toContain("400.00 SAR set aside · 600.00 SAR still needed");
+  fireEvent.click(within(header).getByRole("button", { name: "Add estimate" }));
+  await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRepairCharge", { loanAccountId: "loan", dueDate: "2026-12-20", action: "addEstimate" }, expect.any(String)));
+  fireEvent.click(within(header).getByRole("button", { name: "Count as extra principal" }));
+  await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRematch", { transactionId: "t1", loanAccountId: "loan", match: "principal" }, expect.any(String)));
+});
+
+it("answers the questions imports raise: a charge that says no month and a transfer a payment stood in for", async () => {
+  api.loanRead.mockResolvedValue(quote({
+    basis: "plan",
+    reviews: [
+      { kind: "unknownCharge", transactionId: "lender" },
+      { kind: "openOccurrence", dueDate: "2027-01-20", scheduleId: "car-transfer", scheduledDate: "2027-01-18" },
+    ],
+  }));
+  const a = { ...actions(), statement: vi.fn(), skipOccurrence: vi.fn().mockResolvedValue(undefined) };
+  page(planned(), a);
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(header.textContent).toContain("doesn't say which month"));
+  fireEvent.click(within(header).getByRole("button", { name: "Split into a statement…" }));
+  expect(a.statement).toHaveBeenCalledWith("lender", "loan");
+  fireEvent.click(within(header).getByRole("button", { name: "Enter the transfer" }));
+  await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanPostResidual",
+    { scheduleId: "car-transfer", scheduledDate: "2027-01-18", date: today(), asOfDate: today() }, expect.any(String)));
+  fireEvent.click(within(header).getByRole("button", { name: "Skip it: a payment stood in for it" }));
+  await waitFor(() => expect(a.skipOccurrence).toHaveBeenCalledWith("car-transfer", "2027-01-18"));
+});
+
+it("says paid off only when the quote does, keeps a credit visible and confirms it", async () => {
+  api.loanRead.mockResolvedValue(quote({ basis: "plan", owed: -50000, balance: -50000, estimate: undefined, unavailable: "paidOff" }));
+  const a = actions();
+  const schedule = { id: "car-transfer", nextDate: "2027-01-18", anchorDate: "2027-01-18", frequency: "monthly", paused: false,
+    transaction: { id: "car-transfer:template", date: "2027-01-18", accountId: "cash", payee: "", memo: "", amount: -100000, status: "uncleared" as const, splits: [], transferAccountId: "loan", transferStatus: "uncleared" as const } };
+  page(planned({ schedules: [schedule] }), a);
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(within(header).getByText("Paid off", { selector: "dt" }).nextElementSibling?.textContent).toBe("Paid off"));
+  expect(header.textContent).toContain("500.00 SAR more was paid than owed");
+  expect(within(header).queryByRole("button", { name: "Record payment" })).toBeNull();
+  fireEvent.click(within(header).getByRole("button", { name: "Confirm paid off" }));
+  await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanConfirmPayoff", { loanAccountId: "loan", asOfDate: today() }, expect.any(String)));
+});
+
+it("previews a planned payment and records it as extra principal with its interest as its own line", async () => {
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) =>
+    method === "loanPaymentPreview"
+      ? quote({ basis: "plan", owed: 1100000, payment: { transactionId: "p", date: today(), amount: 100000,
+          applied: { installments: { "2027-01-20": [100000, 0] }, principal: 0 }, reviews: [] } })
+      : quote({ basis: "plan" }));
+  const record = vi.fn().mockResolvedValue(undefined);
+  const b = planned();
+  render(<LoanPaymentForm budget={b} loan={b.accounts[1]} terms={terms}
+    balances={new Map([["loan", { balance: -1200000 }], ["cash", { balance: 500000 }]])} close={vi.fn()} record={record} />);
+  const dialog = screen.getByRole("dialog", { name: "Pay Car loan" });
+  await waitFor(() => expect(within(dialog).getByRole("status", { name: "Where this payment goes" }).textContent).toContain("Owed after: 11,000.00 SAR"));
+  expect(api.loanRead).toHaveBeenCalledWith(b, "loanPaymentPreview", expect.objectContaining({ accountId: "loan", amount: 100000, from: "cash" }), expect.anything());
+  fireEvent.change(within(dialog).getByLabelText("Counts toward"), { target: { value: "principal" } });
+  fireEvent.change(within(dialog).getByLabelText("Interest and fees paid with it"), { target: { value: "65" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Pay 1,000.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledWith(expect.objectContaining({
+    amount: 100000, categoryId: "car", planned: true, match: "principal", costs: [{ component: "interest", amount: 6500 }],
+  })));
 });

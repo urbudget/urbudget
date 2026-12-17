@@ -203,6 +203,9 @@ targets:
         buildPhase: resources
       - path: ../shared/fixtures/loan-funding-x14.json
         buildPhase: resources
+      # The payoff experience's quotes, plans and comparison, as the engine gives them (LoanPayoffTests, brief 06).
+      - path: ../shared/fixtures/loan-payoff.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

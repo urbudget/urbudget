@@ -431,10 +431,10 @@ internal data class SmsBatch(val messages: List<BankSms>, val analysis: JSONObje
     /**
      * The review with the picker's answer for [item] (03a's callback contract): [SmsSubcategoryPick.Untouched] leaves the
      * choice to the review (a rule's suggestion, or the parent alone), [SmsSubcategoryPick.ParentOnly] keeps the parent on
-     * purpose, and [SmsSubcategoryPick.Child] an active child of the item's category.
+     * purpose, and [SmsSubcategoryPick.Child] an active child of the item's category. [category] is the one the row
+     * has once an edit saved with the choice is in (the row's editor may change it).
      */
-    fun labelled(item: SmsItem, pick: SmsSubcategoryPick): SmsBatch {
-        val category = item.transaction?.text("categoryId").orEmpty()
+    fun labelled(item: SmsItem, pick: SmsSubcategoryPick, category: String = item.transaction?.text("categoryId").orEmpty()): SmsBatch {
         val sources = item.sources.map { it.id }
         return when (pick) {
             SmsSubcategoryPick.Untouched -> copy(labels = labels - item.index)

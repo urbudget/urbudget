@@ -350,6 +350,23 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(trends.chart.series.map(\.label), ["G1", "Other"])
     }
 
+    func testAPinnedMonthOnOverTimeListsItsCategoriesEachOpeningThatMonth() {
+        // As the desktop's Over time: the pinned month's categories, largest first, each opening its transactions that month alone.
+        let ctx = ReportMath.parseBudget(budget([("c1", "Groceries", "Food"), ("c2", "Takeaway", "Food"), ("c3", "Rent", "Bills")]), today: today)
+        let trends = ReportMath.overTimeView(data([month("2026-09", spending: 1500, categories: ["c1": 500, "c3": 1000]),
+                                                   month("2026-10", spending: 300, categories: ["c2": 400, "c1": -100, "c3": 0])]), ctx, byGroup: true)
+        let september = trends.monthCategories["2026-09"] ?? []
+        XCTAssertEqual(september.map(\.title), ["Rent", "Groceries"])
+        XCTAssertEqual(september.map(\.value), ["10.00", "5.00"])
+        XCTAssertEqual(september.first?.subtitle, "Bills · 66.7%")
+        XCTAssertEqual(september.first?.drill, ReportDrillTarget(title: "Rent", dimension: "category", key: "c3", from: "2026-09-01", to: "2026-09-30"))
+        // A refund makes the month's figures signed: no shares, and no zero rows.
+        let october = trends.monthCategories["2026-10"] ?? []
+        XCTAssertEqual(october.map(\.key), ["c2", "c1"])
+        XCTAssertEqual(october.last?.subtitle, "Food")
+        XCTAssertEqual(october.last?.tone, .positive)
+    }
+
     func testLowestMonthIsAFinishedOne() {
         // The month in progress and one still to come have spent little or nothing yet: neither is the lowest.
         let ctx = ReportMath.parseBudget(budget(), today: today)

@@ -510,8 +510,8 @@ struct BankConnectionsView: View {
             }.map { $0.text("accountId") }
             if !quiet.isEmpty {
                 for id in quiet {
-                    _ = try await store.service("simplefin_import", ["account": .string(id), "through": .string(through), "choices": [],
-                                                                     "expectedToken": .string(store.revision)], changesBudget: true)
+                    try await store.importService("simplefin_import", ["account": .string(id), "through": .string(through), "choices": [],
+                                                                       "expectedToken": .string(store.revision)])
                 }
                 try await sync(refresh: false)
             }
@@ -532,8 +532,9 @@ struct BankConnectionsView: View {
             // account held before it and not the balance the import has just changed.
             held = (account: entry.accountId, balance: ourBalance(entry.accountId))
             defer { held = nil }
-            _ = try await store.service("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
-                                                             "expectedToken": .string(revision)], changesBudget: true)
+            // One that changes protected entries is reviewed first (F05); declined, nothing is saved.
+            try await store.importService("simplefin_import", ["account": .string(entry.accountId), "through": .string(through), "choices": choices,
+                                                               "expectedToken": .string(revision)])
             let name = entry.name
             let date = Money.date(through)
             // The message offers the assistant for the ones that came in with no category.

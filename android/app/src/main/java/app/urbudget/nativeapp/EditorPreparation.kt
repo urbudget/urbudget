@@ -26,6 +26,8 @@ internal data class BankReviewRow(
     val transferSure: Boolean = false,
     /** Money in that may be a refund of a purchase: what it's of ("Refund of Shop · 23.99 on 7 Oct 2026 · Shopping"). */
     val refund: String? = null,
+    /** On a planned loan's own account, the installment a lender's charge is the statement for, and the estimate it replaces. */
+    val statement: String? = null,
     /** Why the engine suggests what it does (`bank_import::reason`), and the suggestion itself. */
     val reason: String = "",
     val suggested: String = "",
@@ -33,9 +35,27 @@ internal data class BankReviewRow(
     /** The row's decision, given the choices made so far. An account chosen for it that it can no longer be a transfer with is forgotten. */
     fun decision(chosen: String?): String = when {
         locked -> "skip"
-        chosen != null && chosen.startsWith("transfer:") && options.none { it.first == chosen } -> initial
+        chosen != null && (chosen.startsWith("transfer:") || chosen == "schedule") && options.none { it.first == chosen } -> initial
         else -> chosen ?: initial
     }
+}
+
+/** Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027"). */
+internal fun scheduleLinkLabel(link: JSONObject): String {
+    val date = Money.date(link.optString("scheduledDate"))
+    val payee = link.optString("payee")
+    return if (payee.isBlank()) Words[R.string.bank_option_schedule_plain, date] else Words[R.string.bank_option_schedule, payee, date]
+}
+
+/**
+ * A lender's row on a planned loan's account, imported as new (`bank_import::StatementCharge`): the installment it's the
+ * statement for, and the estimate it replaces ("The lender's charge for the installment due 20 Jan 2027 · replaces the
+ * estimate of 60.00").
+ */
+internal fun statementChargeText(charge: JSONObject, currency: String): String {
+    val due = Money.date(charge.optString("dueDate"))
+    return if ((charge.optJSONArray("replaces")?.length() ?: 0) == 0) Words[R.string.bank_statement_charge, due]
+    else Words[R.string.bank_statement_charge_replaces, due, Money.format(charge.optLong("estimated"), currency)]
 }
 
 /** How many rows a review imports or matches, and how many still need a choice. */
@@ -259,7 +279,7 @@ internal suspend fun prepareBankReview(
             else -> set.choose
         }
         // After adding it plainly, each account it could be a transfer with; a row that already names its other account is only added as that transfer.
-        val options = if (duplicate || plain == null && others.isEmpty()) listed else listed.flatMap { option ->
+        val plainOptions = if (duplicate || plain == null && others.isEmpty()) listed else listed.flatMap { option ->
             when {
                 option.first != "new" -> listOf(option)
                 target.isNotBlank() -> listOf("new" to Words[R.string.bank_option_add_transfer])
@@ -267,6 +287,11 @@ internal suspend fun prepareBankReview(
                     "transfer:$id" to Words[if (row.optLong("amount") > 0) R.string.bank_option_transfer_from else R.string.bank_option_transfer_to, name]
                 }
             }
+        }
+        // A schedule's occurrence not entered yet: the person says whether this is it, after adding it plainly.
+        val link = row.optJSONObject("scheduleLink")?.takeUnless { duplicate }
+        val options = if (link == null || plainOptions.none { it.first == "new" }) plainOptions else plainOptions.flatMap { option ->
+            if (option.first == "new") listOf(option, "schedule" to scheduleLinkLabel(link)) else listOf(option)
         }
         val manual = "bank:manual:${UUID.randomUUID()}"
         val rename = row.editorText("rename").takeIf { it.isNotBlank() && it != row.editorText("payee") }
@@ -280,6 +305,7 @@ internal suspend fun prepareBankReview(
             detail = Money.joined(listOf(Money.date(row.editorText("date")), row.editorText("memo")).filter { it.isNotBlank() }),
             transfer = set.transfer.takeUnless { duplicate }, transferSure = set.transferSure,
             refund = row.optJSONObject("refundOf")?.takeUnless { duplicate }?.let { refundText(it, categoryNames, currency, subcategoryNames) },
+            statement = row.optJSONObject("statementCharge")?.takeUnless { duplicate }?.let { statementChargeText(it, currency) },
             reason = row.editorText("matchReason"), suggested = row.editorText("suggestedAction"))
     }
 }

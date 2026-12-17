@@ -1,12 +1,9 @@
 package app.urbudget.nativeapp
 
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONObject
 import java.math.BigDecimal
 import java.time.LocalDate
-import java.time.YearMonth
 
 private fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key)
 
@@ -30,33 +27,8 @@ internal fun scheduleSummary(upcoming: List<JSONObject>, today: LocalDate): Sche
     return ScheduleSummary(upcoming.size - paused, paused, due.size, amounts.sumOf { maxOf(0L, -it) }, amounts.sumOf { maxOf(0L, it) })
 }
 
-/** Whether a transaction pays money into the loan account (Planning.tsx's paysInto). */
-private fun paysInto(t: JSONObject, accountId: String): Boolean {
-    if (t.str("transferAccountId") == accountId && t.optLong("amount") < 0) return true
-    val splits = t.optJSONArray("splits") ?: JSONArray()
-    for (i in 0 until splits.length()) {
-        val s = splits.optJSONObject(i) ?: continue
-        if (s.str("transferAccountId") == accountId && s.optLong("amount") < 0) return true
-    }
-    return t.str("accountId") == accountId && t.optLong("amount") > 0 && t.str("transferAccountId").isNotBlank()
-}
-
-/**
- * When a loan's next payment falls, for projections: the 1st of next month once this month's
- * payment is in (its interest is charged), else today (Planning.tsx's nextPayment).
- */
-internal suspend fun nextLoanPayment(budget: JSONObject, accountId: String, today: String): String {
-    val context = currentCoroutineContext()
-    val month = today.take(7)
-    val transactions = budget.optJSONArray("transactions") ?: JSONArray()
-    for (i in 0 until transactions.length()) {
-        if (i % 256 == 0) context.ensureActive()
-        val t = transactions.optJSONObject(i) ?: continue
-        val date = t.str("date")
-        if (date.startsWith(month) && date <= today && paysInto(t, accountId)) return "${YearMonth.parse(month).plusMonths(1)}-01"
-    }
-    return today
-}
+// Brief 06: when a loan's next payment falls, and which payments count toward it, are the engine's
+// (loan_reads.rs's quote), so the old client guesses (paysInto, nextLoanPayment) are gone.
 
 /**
  * The account a loan payment comes from by default: the one that paid this loan last, else a

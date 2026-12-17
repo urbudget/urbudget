@@ -115,6 +115,20 @@ export const picked = (categoryId: string | null, subcategoryId: string | null =
 });
 /** Cleared by hand: stays cleared. */
 export const cleared = (): CategoryChoice => picked(null);
+/**
+ * A new transaction as saved: with its category cleared on purpose it says so (`keepCategory`,
+ * brief 03b's hint, which the engine reads once and never stores), so a payee rule doesn't fill
+ * the category in on save. A rule may still rename the payee.
+ */
+export function keepingCleared<T extends object>(t: T, c: CategoryChoice, isNew: boolean): T {
+  return isNew && c.provenance === "manual" && !c.categoryId ? { ...t, keepCategory: true } : t;
+}
+/** A record without the save-time hint: a schedule's template never keeps it. */
+export function withoutHint<T extends object>(t: T): T {
+  if (!("keepCategory" in t)) return t;
+  const { keepCategory: _, ...rest } = t as T & { keepCategory?: unknown };
+  return rest as T;
+}
 /** The direction, the account or a transfer changed: an untouched suggestion is looked up again
  * for the payee committed last. */
 export function reevaluated(c: CategoryChoice, key: string, choices: PayeeChoices | null): CategoryChoice {

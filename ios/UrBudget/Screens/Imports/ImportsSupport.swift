@@ -204,6 +204,24 @@ enum BankStatementText {
         return String(localized: "Refund of \(payee) · \(amount) on \(date) · \(name)")
     }
 
+    /// Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027").
+    static func scheduleLink(_ link: JSON) -> String {
+        let date = Money.date(link.text("scheduledDate"))
+        let payee = link.text("payee")
+        return payee.isEmpty ? String(localized: "Add as the scheduled transaction due \(date)")
+                             : String(localized: "Add as the scheduled \(payee) due \(date)")
+    }
+
+    /// A lender's row on a planned loan's account, imported as new (`bank_import::StatementCharge`): the installment it's
+    /// the statement for, and the estimate it replaces ("The lender's charge for the installment due 20 Jan 2027 ·
+    /// replaces the estimate of 60.00").
+    static func statementCharge(_ charge: JSON, currency: String) -> String {
+        let due = Money.date(charge.text("dueDate"))
+        guard !charge["replaces"].array.isEmpty else { return String(localized: "The lender's charge for the installment due \(due)") }
+        let estimate = Money.format(charge.long("estimated"), currency: currency)
+        return String(localized: "The lender's charge for the installment due \(due) · replaces the estimate of \(estimate)")
+    }
+
     /// What became of fixes applied to an import (`bankApplyFixes`): the lines changed, how many applied, and what to say.
     static func outcome(_ applied: JSON) -> (lines: [String], applied: Int, notice: String) {
         let results = applied.rows("results")

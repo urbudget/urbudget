@@ -12,7 +12,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Landmark, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, exactMoney, formatDate, money, tone } from "./format";
@@ -24,11 +24,12 @@ import { useAmountsHidden } from "./ui/privacy";
 import { compile, linePair, type Term } from "./search";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
-import { frequencies } from "./Planning";
+import { frequencies, useLoanActions } from "./Planning";
+import { plannedLoanPaid } from "./loanQuote";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
-import { lineCategoryName, subcategoryIndex } from "./categories";
+import { lineCategoryName, subcategoryIndex, subcategoryName, type SubcategorySelector } from "./categories";
 import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import { SavedViewsButton, useToday } from "./SavedViewsButton";
@@ -48,6 +49,7 @@ import { FlagNamesDialog, setFlagNames } from "./FlagNames";
 import { ScheduleDialog } from "./forms";
 import { SchedulesModal } from "./SchedulesModal";
 import { scheduleId as resolveScheduleId } from "./scheduleId";
+import { withoutHint } from "./payeeChoice";
 import { NEEDS_CATEGORY, uncategorizedTest } from "./uncategorized";
 import { lineBudgetAmount, unassignedLine } from "./accounting";
 import { ReimburseForm } from "./Reimburse";
@@ -71,6 +73,8 @@ export type RegisterFilter = {
   reportQuery?: LineQuery;
   accountIds?: string[];
   category?: string;
+  /** With `category`: only its lines with this detail (the budget's Activity by subcategory). */
+  subcategory?: SubcategorySelector;
   payee?: string;
   from?: string;
   to?: string;
@@ -171,7 +175,8 @@ export async function saveTransaction(b: Budget, t: Transaction, repeat?: string
   const schedule: Schedule = {
     ...previous,
     id: scheduleId,
-    transaction: { ...t },
+    // The save-time hint (`keepCategory`) is for this save only, never a schedule's template.
+    transaction: withoutHint({ ...t }),
     nextDate: advanced ? previous.nextDate : t.date,
     anchorDate: t.date,
     paused: previous?.paused ?? false,
@@ -313,6 +318,12 @@ const filterRange = (filters: Filters) => {
   // Month-granularity bounds never reach the register, but accept them anyway.
   return { from: r.from.length === 7 ? `${r.from}-01` : r.from, to: r.to.length === 7 ? `${r.to}-31` : r.to };
 };
+/** A child's name as lists show it (archived ones too), or its id when it's gone. */
+const childName = (b: Budget, id: string) => {
+  const index = subcategoryIndex(b);
+  const child = index.get(id);
+  return child ? subcategoryName(index, child) : id;
+};
 const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => initial?.view ? {
   ...emptyFilters(), text: initial.view.state.text, terms: initial.view.state.terms, range: initial.view.state.range,
 } : ({
@@ -326,6 +337,10 @@ const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters =>
             field: "category" as const,
             id: initial.category,
             value: b.categories.find((c) => c.id === initial.category)?.name ?? "Unassigned",
+            // A child chosen in the budget's Activity: the chip names it, as search's does.
+            ...(initial.subcategory
+              ? { subcategory: initial.subcategory, ...(initial.subcategory.mode === "id" ? { detail: childName(b, initial.subcategory.id) } : {}) }
+              : {}),
           },
         ]
       : []),
@@ -573,6 +588,7 @@ export function Register({
   // The expense whose Reimburse dialog is open, and a row's right-click menu.
   const [reimbursing, setReimbursing] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const loanActions = useLoanActions();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [cursor, setCursor] = useState<string | null>(null);
@@ -2072,6 +2088,10 @@ export function Register({
           const items: MenuItem[] = [{ label: t("Edit"), icon: <Pencil size={14} />, hint: "Enter", onSelect: () => startEdit(r) }];
           if (!r.reverse && reimbursable(budget, tx))
             items.push({ label: t("Reimburse…"), icon: <HandCoins size={14} />, onSelect: () => setReimbursing(tx.id) });
+          // A planned loan payment's lines change shape only in the payment-lines review (brief 06).
+          const paidLoan = plannedLoanPaid(budget, tx);
+          if (paidLoan && loanActions?.reshape)
+            items.push({ label: t("Review payment lines…"), icon: <Landmark size={14} />, onSelect: () => loanActions.reshape!(tx.id, paidLoan) });
           for (const expense of r.pays) {
             const payee = payeeOf(expense);
             if (payee !== null && onOpenTransfer)

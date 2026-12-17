@@ -112,8 +112,9 @@ fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Opt
             let what = if let Some(id) = s["categoryId"].as_str() {
                 let parent = category(id).unwrap_or_else(|| t!("Unknown category"));
                 match s[crate::subcategories::REFERENCE].as_str().map(|child| children.get(child).filter(|d| d.category_id == id)) {
-                    Some(Some(d)) => format!("{parent} › {}", d.name),
-                    Some(None) => format!("{parent} › {}", t!("Subcategory unavailable")),
+                    // One localizable path, whose names `t!` isolates in right-to-left languages.
+                    Some(Some(d)) => t!("{category} › {subcategory}", category = parent, subcategory = d.name),
+                    Some(None) => t!("{category} › {subcategory}", category = parent, subcategory = t!("Subcategory unavailable")),
                     None => parent,
                 }
             } else if let Some(id) = s["transferAccountId"].as_str() {

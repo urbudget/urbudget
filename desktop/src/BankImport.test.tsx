@@ -17,6 +17,8 @@ import {
   bankTemplate,
   categorizeText,
   importHelpText,
+  scheduleLinkLabel,
+  statementChargeText,
   statementFile,
   statementText,
   uncategorizedImports,
@@ -435,6 +437,35 @@ it("names the subcategory a refund takes when its purchases all have it", () => 
   render(<ImportReview budget={b} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
   const groceries = b.categories.find((c) => c.id === "groceries")!.name;
   expect(screen.getByText(new RegExp(`Refund of Amazon EU · .* · ${groceries} › Books$`))).toBeTruthy();
+});
+
+// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which
+// installment's statement it is, and the estimate it replaces.
+it("says which installment a lender's charge is the statement for, and the estimate it replaces", () => {
+  const charge = { dueDate: "2027-01-20", interest: 6000, fees: 0, escrow: 0, replaces: ["loan-charge:x"], estimated: 6000 };
+  const row = { id: "a", date: "2027-01-21", memo: "", duplicate: false, candidates: [], payee: "INTEREST", amount: -6000, statementCharge: charge };
+  const before = { ...row, id: "b", date: "2027-02-19", statementCharge: { ...charge, dueDate: "2027-02-20", replaces: [], estimated: 0 } };
+  render(<ImportReview budget={demoBudget()} rows={[row, before]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
+  expect(screen.getByText(/^The lender's charge for the installment due .+ · replaces the estimate of .*60[.,]00/)).toBeTruthy();
+  expect(statementChargeText(before.statementCharge)).toMatch(/^The lender's charge for the installment due [^·]+$/);
+});
+
+// Brief 04 wave 3 (Requests 36, 44): a schedule's occurrence not entered yet is offered for the
+// person to confirm, never chosen for them; confirmed, the row goes as the schedule action.
+it("offers a row as a schedule's unentered occurrence only for the person to choose", async () => {
+  const link = { scheduleId: "rent", scheduledDate: "2027-01-05", payee: "Rent" };
+  const row = { id: "a", date: "2027-01-06", memo: "", duplicate: false, candidates: [], payee: "ACME PROPERTIES", amount: -9000,
+    suggestedAction: "new" as const, matchReason: "noCandidates" as const, scheduleLink: link };
+  const onImport = vi.fn();
+  render(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(scheduleLinkLabel(link)).toBe(`Add as the scheduled Rent due ${formatDate("2027-01-05")}`);
+  expect(scheduleLinkLabel({ ...link, payee: "" })).toBe(`Add as the scheduled transaction due ${formatDate("2027-01-05")}`);
+  const action = screen.getByRole("combobox", { name: "Import action 1" });
+  expect((action as HTMLInputElement).value).toBe("Add as a new transaction");
+  fireEvent.click(action);
+  fireEvent.click(await screen.findByRole("option", { name: scheduleLinkLabel(link) }));
+  fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+  expect(onImport.mock.calls[0][0][0]).toMatchObject({ action: "schedule", matchId: null, row: { scheduleLink: link } });
 });
 
 it("words the request to the assistant, with the problem when there is one", () => {

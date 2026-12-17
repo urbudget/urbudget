@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.EngineCodes
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.SubcategoryIndex
@@ -98,7 +99,10 @@ internal fun PayeesPage(budget: JSONObject, vm: BudgetViewModel, edit: (String, 
     val reapply = { withCurrentBudget(budget, vm) {
         val action = JSONObject().put("type", "reapplyPayeeRules")
         page.value?.preview?.optString("previewKey")?.ifBlank { null }?.let { action.put("confirmedPreviewKey", it) }
+        val failures = vm.operationFailureEpoch
         vm.runCommand("workflow", JSONObject().put("action", action))
+        // Refused as stale: nothing was changed, and the engine's words say why. The count is read afresh, never sent again by itself.
+        vm.afterPending { if (vm.operationFailureEpoch != failures && vm.operationFailureCode == EngineCodes.STALE) page.retry() }
     } }
     PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom)) {
         // Under the page's bar: where a slow update says so, the same height whether it shows or not.
@@ -272,7 +276,11 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
     var moving by remember { mutableStateOf(false) }
     // What this rule, as typed, would change in the transactions you already have: the engine's
     // `payeeRulePreview` with the rule saved first, whose key Save & apply carries.
-    val preview = rememberPrepared(openedBudget, match, payee, category, child) {
+    // Save & apply refused as stale (brief 03b): what it says, and a fresh read of the count it carries.
+    var applyError by remember { mutableStateOf<String?>(null) }
+    var applying by remember { mutableStateOf(false) }
+    var asked by remember { mutableIntStateOf(0) }
+    val preview = rememberPrepared(openedBudget, match, payee, category, child, asked) {
         if (!ready) null else runCatching { vm.read("payeeRulePreview", JSONObject().put("rule", record()).put("ruleIds", org.json.JSONArray().put(id))) }.getOrNull()
     }
     val changes = preview?.optInt("count")
@@ -295,10 +303,23 @@ internal fun RuleDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVie
         // Saves the rule as typed and applies it to the transactions already here, as one change, for a
         // new rule as for a saved one: offered when it would change some.
         if (ready && !moving && (changes ?: 0) > 0) Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ withCurrentBudget(openedBudget, vm) { vm.saveRule(record(), preview?.optString("previewKey")?.ifBlank { null }); close() } }) {
+            TextButton({ if (!applying) withCurrentBudget(openedBudget, vm) {
+                // Closed once it's made; refused, the editor stays open on what's typed.
+                applying = true
+                applyError = null
+                val failures = vm.operationFailureEpoch
+                vm.saveRule(record(), preview?.optString("previewKey")?.ifBlank { null }) { close() }
+                vm.afterPending {
+                    if (vm.operationFailureEpoch == failures) return@afterPending
+                    applying = false
+                    applyError = vm.state.value.error ?: Words[R.string.model_action_not_saved]
+                    if (vm.operationFailureCode == EngineCodes.STALE) asked++
+                }
+            } }, enabled = !applying) {
                 Text(stringResource(R.string.rule_apply_existing), color = ur.accent, fontWeight = FontWeight.SemiBold)
             }
         }
+        applyError?.let { FormError(it) }
         if (original != null) {
             // A move changes only where the saved rule stands. The editor stays open on what's typed,
             // and from then on stands on the budget the move left, so it can still be saved.

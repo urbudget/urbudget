@@ -9,9 +9,10 @@ vi.mock("./bridge", () => ({
     guideTip: vi.fn(async () => null),
     guideJourney: vi.fn(async () => null),
   },
+  read: vi.fn(),
 }));
 import { BudgetPage } from "./BudgetPage";
-import { api } from "./bridge";
+import { api, read } from "./bridge";
 import { checkinReturn, guideList, onGuideOpen, practice, type Journey } from "./guideState";
 import { requestBudgetAction } from "./Guide";
 import { categoryActivity } from "./ActivityPopover";
@@ -373,6 +374,56 @@ it("shows a category's transactions from its Activity and opens them in the regi
     from: `${month}-01`,
     to: expect.stringMatching(new RegExp(`^${month}-(28|29|30|31)$`)),
   });
+});
+
+// Request 35 (plan section 4.2): Activity by child. The Activity lines and total stay as the
+// budget counts them; Spending by subcategory comes from the engine's breakdown for the budget
+// month, every account and no report exclusions, and a child chosen there goes to the register.
+it("shows Spending by subcategory in a category's Activity, and the register opens on the child chosen", async () => {
+  const b = produce(demoBudget(), (d) => {
+    d.subcategories = [{ id: "sc-market", categoryId: "groceries", name: "Market", archived: false }];
+    const bought = d.transactions.find((t) => t.splits.some((s) => s.categoryId === "groceries"))!;
+    (bought.splits.find((s) => s.categoryId === "groceries") as { subcategoryId?: string }).subcategoryId = "sc-market";
+  });
+  vi.mocked(read).mockResolvedValue({
+    parentCategoryId: "groceries", from: month, to: month, total: 47475, transactionCount: 2, lineCount: 2, lines: [],
+    rows: [
+      { subcategoryId: "sc-market", name: "Market", amount: 28750, transactionCount: 1, lineCount: 1 },
+      { subcategoryId: null, amount: 18725, transactionCount: 1, lineCount: 1 },
+    ],
+  });
+  const { onOpenRegister } = setup(b);
+  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
+  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  const rows = await within(popover).findByRole("group", { name: "Spending by subcategory" });
+  expect(read).toHaveBeenCalledWith(expect.anything(), "subcategory_breakdown", {
+    request: { from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: "groceries" },
+  }, expect.anything());
+  // The Activity total and lines are as before; Spending is its own, narrower subtotal.
+  expect(within(popover).getAllByText("The neighborhood market")).toHaveLength(2);
+  expect(within(popover).getByText("-479.75 SAR")).toBeTruthy();
+  expect(within(rows).getByRole("button", { name: /^Spending/ }).textContent).toContain(money(47475));
+  expect(within(rows).getByRole("button", { name: /^No subcategory/ }).textContent).toContain(money(18725));
+  // What Spending leaves out of Activity is said (here 5.00 SAR moved to or from investments).
+  expect(within(rows).getByText(`Activity also counts ${money(-500)} moved to or from investments, which Spending leaves out.`)).toBeTruthy();
+  // Nothing per child but its spending.
+  expect(within(rows).queryByText(/Available|Assigned|funded/i)).toBeNull();
+  const market = within(rows).getByRole("button", { name: /^Market/ });
+  fireEvent.click(market);
+  expect(market.getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(within(popover).getByRole("button", { name: /View in register/ }));
+  expect(onOpenRegister).toHaveBeenCalledWith(expect.objectContaining({
+    accountId: "all", category: "groceries", subcategory: { mode: "id", id: "sc-market" }, from: `${month}-01`,
+  }));
+});
+
+it("reads no breakdown for a category without subcategories", () => {
+  vi.mocked(read).mockClear();
+  setup();
+  fireEvent.click(screen.getByRole("button", { name: /activity in Groceries/ }));
+  const popover = screen.getByRole("dialog", { name: "Groceries activity" });
+  expect(within(popover).queryByRole("group", { name: "Spending by subcategory" })).toBeNull();
+  expect(read).not.toHaveBeenCalled();
 });
 
 it("shows the cash age", async () => {

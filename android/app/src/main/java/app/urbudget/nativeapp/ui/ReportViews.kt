@@ -58,6 +58,9 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.AccountBalance
+import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Checkbox
@@ -184,6 +187,8 @@ internal class ReportActions(
     val setUpHoldings: ((String) -> Unit)? = null,
     /** Spending by category in place of by group, on the Category view. */
     val setFlat: (Boolean) -> Unit = {},
+    /** Brief 06: opens an account's register (a Balance sheet loan row's "Open register"). */
+    val openRegister: ((String) -> Unit)? = null,
 )
 
 /**
@@ -201,6 +206,8 @@ internal class ChartPick {
     var performance by mutableStateOf(false)
     var statement by mutableStateOf(false)
     var account by mutableStateOf<String?>(null)
+    /** Brief 06: the loan whose row actions are open; not kept, as an open menu isn't. */
+    var loan by mutableStateOf<String?>(null)
 
     /** All of it as text, to keep or to come back to. */
     fun snapshot(): List<String> =
@@ -351,6 +358,7 @@ internal fun ReportInspection(
         val account = if (view is AllocationView && view.by == "account") pick.key else pick.account
         HoldingDetails(detail, account, actions.openHoldings) { pick.security = null }
     }
+    if (view is BalanceSheetView) pick.loan?.let { id -> LoanRowActions(id, actions.openRegister) { pick.loan = null } }
     val performance = when (view) {
         is BalanceSheetView -> view.performance
         is NetWorthView -> view.performance
@@ -768,6 +776,11 @@ private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds:
         ColumnChart(v.chart, v.legend, pin = pick)
         PointStepper(v.chart.keys, v.chart.titles, pick)
     }) { row, divider -> FigureRowView(row, null, divider) }
+    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+    val month = pick.month?.takeIf { !v.monthCategories[it].isNullOrEmpty() }
+    if (month != null) card("trends:categories", v.monthCategories[month].orEmpty(), { it.key }, "figure", fold = folds.of("trends:categories"), head = {
+        PanelTitle(stringResource(R.string.reports_spending_by_category), pinnedTitle(v.chart.keys, v.chart.titles, month))
+    }) { row, divider -> FigureRowView(row, row.drill?.let { t -> { a.drill(t) } }, divider) }
 }
 
 /** The payee picked on the map: its figures, and the way to its transactions. */
@@ -965,7 +978,9 @@ internal fun LazyListScope.balanceSheetBody(v: BalanceSheetView, folds: Folds, p
             FigureRowView(row.copy(expand = row.key), group.toggle, divider, group.open, after[row.key], bar = v.bars[row.key])
         } else {
             val id = row.security
-            FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } }, divider && row.style != RowStyle.Section, next = after[row.key])
+            val loan = v.loans[row.key]
+            FigureRowView(row, id?.takeIf { it in v.securities }?.let { { pick.account = row.positionAccount; pick.security = it } } ?: loan?.let { { pick.loan = it } },
+                divider && row.style != RowStyle.Section, next = after[row.key])
         }
     }
     // How the investments changed: start, money put in, gain and value, what the figures can't say under them, then
@@ -1367,5 +1382,30 @@ internal fun DrillLineRow(line: DrillLine, onClick: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Hairline()
+    }
+}
+
+/**
+ * A Balance sheet loan row's actions (brief 06, 08's open item; Wealth.tsx's "Open in register"):
+ * its register, the loan's details and payoff, and recording a payment, as its register's header has.
+ */
+@Composable
+private fun LoanRowActions(accountId: String, openRegister: ((String) -> Unit)?, close: () -> Unit) {
+    val loans = LocalLoanActions.current
+    // The account as the open budget has it now; one gone since closes the menu.
+    val account = loans?.find?.invoke(accountId)
+    if (account == null && openRegister == null) return LaunchedEffect(Unit) { close() }
+    val open = !(account?.optBoolean("archived") ?: true)
+    FormDialog(account?.text("name") ?: stringResource(R.string.payoff_open_register), close, onConfirm = null) {
+        ListCard {
+            if (openRegister != null) ListRow(stringResource(R.string.payoff_open_register), icon = Icons.AutoMirrored.Outlined.ReceiptLong, divider = account != null,
+                onClick = { close(); openRegister(accountId) })
+            if (loans != null && account != null) {
+                // Without details, each opens the account form at them (App's LoanActions).
+                ListRow(stringResource(R.string.payoff_loan_details_payoff), icon = Icons.Outlined.AccountBalance, divider = open,
+                    onClick = { close(); loans.plan(account) })
+                if (open) ListRow(stringResource(R.string.loan_record_payment), icon = Icons.Outlined.Payments, onClick = { close(); loans.record(account) })
+            }
+        }
     }
 }

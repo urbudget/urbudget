@@ -1,3 +1,4 @@
+import { useLoanActions } from "../Planning";
 import { PointControls, usePoint } from "./Inspection";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { read } from "../bridge";
@@ -354,6 +355,12 @@ export function Forecast({
   const low = forecast.reduce((m, v, i) => (v < forecast[m] ? i : m), 0);
   const end = forecast[forecast.length - 1];
   const name = (id: string) => budget.accounts.find((a) => a.id === id)?.name ?? "";
+  // Brief 06: a planned loan payment opens its loan's plan.
+  const loanActions = useLoanActions();
+  const openPlan = (id?: string) => {
+    const a = budget.accounts.find((x) => x.id === id);
+    if (a && loanActions?.setup) loanActions.setup(a);
+  };
   const category = (id: string | null | undefined) => (id ? (budget.categories.find((c) => c.id === id)?.name ?? "") : "");
   const knownIn = sum(view.events.filter((e) => e.amount > 0).map((e) => e.amount));
   const knownOut = sum(view.events.filter((e) => e.amount < 0).map((e) => -e.amount));
@@ -522,6 +529,9 @@ export function Forecast({
                         {e ? (e.payee || t("No payee")) : p?.kind === "loan" ? name(p.loanAccountId ?? "") : p?.categoryId ? category(p.categoryId) : t("Income")}
                         {e ? (!e.scheduleId && <span className="muted">{` · ${t("entered")}`}</span>)
                           : <span className="muted">{` · ${p?.kind === "loan" ? t("planned loan payment") : p?.categoryId ? t("target") : t("expected")}`}</span>}
+                        {p?.kind === "loan" && loanActions?.setup && (
+                          <>{" · "}<button className="link-button" onClick={() => openPlan(p.loanAccountId)}>{t("Open plan")}</button></>
+                        )}
                         {(e?.dueDate ?? p?.dueDate) && <span className="warning-text">{` · ${dueLabel(e?.dueDate ?? p!.dueDate!, e?.count ?? p?.count ?? 1)}`}</span>}
                       </td>
                       <td>{e ? name(e.accountId) : ""}</td>

@@ -33,6 +33,9 @@ import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.activitySpending
+import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.FormTours
@@ -244,6 +247,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 if (linked != null) LinkedTargetRows(linked, currency) { page = "target" }
                 else if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
+            }
+            // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
+            if (!editingAssigned && !payment) ActivityByChild(vm, budget, total, id, month, total?.optLong("activity") ?: 0, currency) { choice ->
+                val (from, through) = monthBounds(month)
+                transactions(RegisterTarget(category = id, from = from, through = through, subcategory = choice))
             }
             error?.let { Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { FormError(it) } }
             // Covering and the target are the sheet's own buttons just under it, so the sum offers only Assign,
@@ -1265,5 +1273,38 @@ private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () 
                     { close(); actions.plan(account) }, Modifier.fillMaxWidth())
             }
         }
+    }
+}
+
+/**
+ * This month's Spending by subcategory in a category's sheet (Request 35, plan section 4.2), from the
+ * engine's breakdown for the budget month across every account, with no report's exclusions. Activity
+ * above stays as the budget counts it; Spending is narrower, and what it leaves out is said. A row
+ * opens the register on that child's lines (the category's own for No subcategory) for the month, the
+ * total on all of them: the register keeps the choice. Nothing per child but its spending.
+ */
+@Composable
+private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSONObject?, id: String, month: String, activity: Long, currency: String,
+                            open: (String) -> Unit) {
+    if (!SubcategoryChoice.has(budget, id)) return
+    val page = rememberPage(vm, "category:spending", listOf(id, month, languageKey()), budget, total) {
+        activitySpending(vm.await("subcategoryBreakdown", activitySpendingRequest(id, month)).getOrThrow(), activity)
+    }
+    val spending = page.value
+    Column(Modifier.padding(horizontal = Gutter).padding(top = 12.dp)) {
+        Text(stringResource(R.string.activity_spending_by_subcategory), Modifier.padding(start = 4.dp, bottom = 6.dp), style = MaterialTheme.typography.titleSmall, color = ur.text)
+        when {
+            spending == null -> page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(48.dp))
+            else -> ListCard(Modifier.heldBack(page)) {
+                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty())
+                spending.rows.forEachIndexed { i, row ->
+                    ListRow(row.name, subtitle = if (row.archived) stringResource(R.string.subcategory_archived) else null, value = money(row.amount, currency),
+                        onClick = { open(row.choice) }, divider = i < spending.rows.lastIndex)
+                }
+            }
+        }
+        if (spending != null && page.current && spending.excluded != 0L)
+            Text(stringResource(R.string.activity_spending_excluded, money(spending.excluded, currency)), Modifier.padding(start = 4.dp, top = 6.dp),
+                style = MaterialTheme.typography.bodySmall, color = ur.muted)
     }
 }

@@ -1,0 +1,173 @@
+{
+  "about": "Brief 06 (Request 36): the payoff screens' quotes, the completion evidence for a minimum, an extra amount, a lump sum, a deadline, a missed period, shared funding, a two-debt comparison and a payoff with a balance credit. Synthetic data, money in hundredths, rates in hundredths of a percent (terms) and thousandths (comparison). Each case starts from `budget`, merges `plan` into loans[0].payoffPlan (a null value removes a key), sets `schedules` and adds `transactions`, runs `steps` through the engine's changing methods in order, then reads `method` with `params`. `expect` maps JSON pointers of that read to their exact values (null: absent); `expectBudget` the same for the saved budget after the steps. Every loanSchedule read also has rows that agree with its quote. Read by crates/urbudget-core/src/loan_views/tests.rs; the clients' tests replay cases by name.",
+  "budget": {
+    "schemaVersion": 2,
+    "name": "Loan payoff",
+    "currency": "USD",
+    "accounts": [
+      {"id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 5000000, "archived": false},
+      {"id": "car", "name": "Car loan", "kind": "tracking", "openingBalance": -1200000, "archived": false},
+      {"id": "bike", "name": "Bike loan", "kind": "tracking", "openingBalance": -300000, "archived": false},
+      {"id": "family", "name": "Family loan", "kind": "tracking", "openingBalance": -50000, "archived": false}
+    ],
+    "categories": [
+      {"id": "auto", "name": "Auto", "group": "Bills", "target": 0, "goal": {"goal_type": "LOAN", "loanAccountIds": ["car"]}},
+      {"id": "fun", "name": "Fun money", "group": "Living", "target": 20000}
+    ],
+    "transactions": [],
+    "assignments": [],
+    "loans": [
+      {
+        "accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [],
+        "payoffPlan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20, "mode": "required",
+          "acceptedMonthly": 35000, "fundFromCategory": true, "sourceAccountId": "cash"}
+      },
+      {"accountId": "bike", "categoryId": "auto", "annualRateBasisPoints": 500, "monthlyPayment": 15000, "monthlyFees": 0, "rateHistory": []}
+    ]
+  },
+  "schedules": {
+    "car-transfer": {"id": "car-transfer", "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+      "transaction": {"id": "car-transfer:template", "date": "2027-01-18", "accountId": "cash", "payee": "", "memo": "", "amount": -35000,
+        "status": "uncleared", "splits": [{"categoryId": "auto", "amount": -35000}], "transferAccountId": "car", "transferStatus": "uncleared"}}
+  },
+  "cases": [
+    {
+      "name": "Minimum: the required $350 from January 20",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17"},
+      "expect": {
+        "/quote/basis": "plan", "/quote/owed": 1200000, "/quote/estimate/regularMonthly": 35000, "/quote/estimate/firstDueDate": "2027-01-20",
+        "/quote/estimate/paymentsLeft": 38, "/quote/estimate/payoffDate": "2030-02-20", "/quote/estimate/lastAmount": 24675,
+        "/quote/estimate/remainingInterest": 119675, "/quote/firstOpen/dueDate": "2027-01-20", "/quote/firstOpen/required": 35000,
+        "/current/months": 38, "/current/schedule/0/interest": 6000, "/current/schedule/0/principal": 29000, "/current/schedule/37/payment": 24675,
+        "/projected": null
+      }
+    },
+    {
+      "name": "Extra: $450 a month against the saved $350",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17", "scenario": {"acceptedMonthly": 45000}},
+      "expect": {
+        "/quote/current/paymentsLeft": 38, "/quote/current/remainingInterest": 119675,
+        "/quote/projected/paymentsLeft": 29, "/quote/projected/payoffDate": "2029-05-20", "/quote/projected/remainingInterest": 91147,
+        "/quote/estimate/lastAmount": 31147, "/projected/months": 29, "/projected/schedule/28/payment": 31147, "/current/months": 38
+      }
+    },
+    {
+      "name": "Lump sum: $1,000 more with the first payment",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17", "scenario": {"lump": 100000}},
+      "expect": {
+        "/quote/current/paymentsLeft": 38, "/quote/projected/paymentsLeft": 35, "/projected/months": 35, "/projected/schedule/0/payment": 135000
+      }
+    },
+    {
+      "name": "Deadline: paid off by December 20, 2028",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17", "scenario": {"payoffBy": "2028-12-20"}},
+      "expect": {
+        "/quote/estimate/solvedMonthly": 53185, "/quote/estimate/regularMonthly": 53185, "/quote/estimate/paymentsLeft": 24,
+        "/quote/estimate/payoffDate": "2028-12-20", "/quote/estimate/lastAmount": 53182, "/quote/estimate/remainingInterest": 76437,
+        "/projected/months": 24, "/projected/schedule/23/payment": 53182
+      }
+    },
+    {
+      "name": "Deadline already met by the minimum",
+      "method": "loanSchedule",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17", "scenario": {"payoffBy": "2035-12-20"}},
+      "expect": {"/quote/estimate/regularMonthly": 35000, "/quote/estimate/paymentsLeft": 38, "/projected/months": 38}
+    },
+    {
+      "name": "Missed period: nothing paid for January by February 5",
+      "method": "loanSummary",
+      "params": {"accountId": "car", "asOfDate": "2027-02-05"},
+      "expect": {
+        "/firstOpen/dueDate": "2027-01-20", "/firstOpen/overdue": true, "/firstOpen/status": "open", "/firstOpen/required": 35000,
+        "/firstOpen/creditedRequired": 0, "/suggestedPayment": 35000, "/unavailable": null
+      }
+    },
+    {
+      "name": "Missed period: January paid late on February 3",
+      "steps": [
+        {"method": "loanRecordPayment", "params": {"id": "late-jan", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000, "date": "2027-02-03", "asOfDate": "2027-02-03"}}
+      ],
+      "method": "loanSummary",
+      "params": {"accountId": "car", "asOfDate": "2027-02-05"},
+      "expect": {"/firstOpen/dueDate": "2027-02-20", "/firstOpen/overdue": false, "/owed": 1171000}
+    },
+    {
+      "name": "Shared funding: a bike plan would join the Auto target",
+      "method": "loanPlanSetup",
+      "params": {"accountId": "bike", "asOfDate": "2026-12-17", "plan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-05",
+        "dueDay": 5, "mode": "required", "acceptedMonthly": 15000, "fundFromCategory": true, "sourceAccountId": "cash"}},
+      "expect": {
+        "/category/id": "auto", "/category/members": [{"accountId": "car", "name": "Car loan"}],
+        "/funding": [{"categoryId": "auto", "categoryName": "Auto", "before": ["car"], "after": ["bike", "car"],
+          "members": [{"accountId": "bike", "name": "Bike loan"}, {"accountId": "car", "name": "Car loan"}]}],
+        "/suggestion/basis": "nextMonth", "/suggestion/firstDueDate": "2027-01-01", "/suggestion/approximate": true
+      }
+    },
+    {
+      "name": "Shared funding: saved with the confirmed set",
+      "steps": [
+        {"method": "loanSavePlan", "params": {"accountId": "bike", "plan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-05",
+          "dueDay": 5, "mode": "required", "acceptedMonthly": 15000, "fundFromCategory": true, "sourceAccountId": "cash"}}, "fails": true},
+        {"method": "loanSavePlan", "params": {"accountId": "bike", "plan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-05",
+          "dueDay": 5, "mode": "required", "acceptedMonthly": 15000, "fundFromCategory": true, "sourceAccountId": "cash"},
+          "funding": [{"categoryId": "auto", "loanAccountIds": ["bike", "car"]}]}}
+      ],
+      "method": "loanPlanSetup",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17"},
+      "expect": {
+        "/category/members": [{"accountId": "bike", "name": "Bike loan"}, {"accountId": "car", "name": "Car loan"}],
+        "/suggestion/basis": "plan", "/suggestion/firstDueDate": "2027-01-20", "/suggestion/approximate": false, "/funding": []
+      },
+      "expectBudget": {"/categories/0/goal/loanAccountIds": ["bike", "car"], "/categories/0/target": 0}
+    },
+    {
+      "name": "Two debts, highest rate first",
+      "method": "loanCompare",
+      "params": {"asOfDate": "2026-12-17", "limit": 60000, "strategy": "highestRate"},
+      "expect": {
+        "/start": "2027-01-01", "/required": 50000, "/extra": 10000, "/order": ["car", "bike"],
+        "/debts/0/accountId": "car", "/debts/0/rank": 0, "/debts/0/rate": 6000, "/debts/0/payments": 27, "/debts/0/interest": 89449, "/debts/0/payoffDate": "2029-03-01",
+        "/debts/1/accountId": "bike", "/debts/1/rank": 1, "/debts/1/payments": 21, "/debts/1/interest": 13895, "/debts/1/payoffDate": "2028-09-01",
+        "/total/months": 27, "/total/interest": 103344, "/total/payoffDate": "2029-03-01",
+        "/minimumsOnly/months": 38, "/minimumsOnly/interest": 133570, "/leftover": 16656,
+        "/excluded": [{"accountId": "family", "name": "Family loan", "owed": 50000, "reason": "noTerms"}], "/unavailable": null
+      }
+    },
+    {
+      "name": "Two debts, smallest balance first",
+      "method": "loanCompare",
+      "params": {"asOfDate": "2026-12-17", "limit": 60000, "strategy": "smallestBalance", "accountIds": ["car", "bike"]},
+      "expect": {
+        "/order": ["bike", "car"], "/debts/0/rank": 1, "/debts/1/rank": 0,
+        "/debts/0/interest": 96117, "/debts/1/interest": 8414, "/debts/1/payments": 13, "/debts/1/payoffDate": "2028-01-01",
+        "/total/months": 27, "/total/interest": 104531, "/leftover": 15469, "/excluded": []
+      }
+    },
+    {
+      "name": "Two debts, too little for the minimums",
+      "method": "loanCompare",
+      "params": {"asOfDate": "2026-12-17", "limit": 40000, "strategy": "highestRate", "accountIds": ["car", "bike"]},
+      "expect": {"/unavailable": "short", "/required": 50000, "/total": null, "/debts/0/payments": 0}
+    },
+    {
+      "name": "Payoff with a balance credit, confirmed",
+      "plan": {"linkedScheduleId": "car-transfer", "firstScheduleDate": "2027-01-18"},
+      "schedules": ["car-transfer"],
+      "transactions": [
+        {"id": "big", "date": "2026-12-10", "accountId": "cash", "payee": "", "memo": "", "amount": -1250000, "status": "uncleared",
+          "splits": [{"categoryId": "auto", "amount": -1250000}], "transferAccountId": "car", "transferStatus": "uncleared"}
+      ],
+      "steps": [
+        {"method": "loanConfirmPayoff", "params": {"loanAccountId": "car", "asOfDate": "2026-12-17"}}
+      ],
+      "method": "loanSummary",
+      "params": {"accountId": "car", "asOfDate": "2026-12-17"},
+      "expect": {"/unavailable": "paidOff", "/owed": -50000, "/balance": -50000, "/estimate": null},
+      "expectBudget": {"/schedules/0/paused": true, "/schedules/0/loanPauseReason": "payoff"}
+    }
+  ]
+}

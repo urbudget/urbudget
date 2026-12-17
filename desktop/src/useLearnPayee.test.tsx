@@ -4,19 +4,19 @@ import type { Budget, Transaction } from "./types";
 
 vi.mock("./bridge", () => ({
   api: {
-    // The engine's rule logic (payee_rules.rs), mirrored by bankNames.ts for these tests.
+    // The engine's rule logic (payee_rules.rs), by way of the tests' stand-in.
     payeeRulePreview: vi.fn(async (b: Budget, request: { ruleIds?: string[] }) => {
-      const { ruleChanges } = await import("./bankNames");
-      return { count: ruleChanges(b, request.ruleIds && new Set(request.ruleIds)), previewKey: "preview-key" };
+      const { ruleCount } = await import("./payeeRules.fixture");
+      return { count: ruleCount(b, request.ruleIds && new Set(request.ruleIds)), previewKey: "preview-key" };
     }),
     action: vi.fn(async (b: Budget, a: { type: string; ruleIds?: string[]; rule?: NonNullable<Budget["payeeRules"]>[number] }) => {
       if (a.type === "savePayeeRule") return { ...b, payeeRules: [...(b.payeeRules ?? []), a.rule!] };
-      const { reapplied } = await import("./bankNames");
+      const { ruleChange } = await import("./payeeRules.fixture");
       const only = a.ruleIds && new Set(a.ruleIds);
       return {
         ...b,
         transactions: b.transactions.map((t) => {
-          const r = reapplied(b, t, only);
+          const r = ruleChange(b, t, only);
           return r ? { ...t, payee: r.payee } : t;
         }),
       };

@@ -23,6 +23,8 @@ import { LoanActionsContext, hasLoan, loanTerms, type LoanActions } from "./Plan
 import { InvestmentActionsContext, useDailyIbkrSync, type InvestmentActions } from "./Investments";
 import { LoanPlanner } from "./LoanPlanner";
 import { LoanPaymentForm } from "./LoanPayment";
+import { LoanCompare } from "./LoanCompare";
+import { LoanReshape, LoanStatement } from "./LoanReshape";
 import { ATTACH_LIMIT, categorizeText, fixImportText, importHelpText, type Uncategorized } from "./BankImport";
 import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
@@ -79,7 +81,10 @@ const QUIET_AFTER = 3000;
 type Dialog =
   | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
-  | { type: "planner"; account: Account }
+  | { type: "planner"; account: Account; initial?: "plan" }
+  | { type: "loanCompare" }
+  | { type: "loanReshape"; transactionId: string; loanAccountId: string }
+  | { type: "loanStatement"; transactionId: string; loanAccountId: string }
   | { type: "category"; category?: Category }
   | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
@@ -769,6 +774,25 @@ export default function App() {
       setDialog({ type: "planner", account: a });
     },
     details: (a) => setDialog({ type: "account", account: a, focusLoan: true }),
+    // Brief 06: the plan, typed loan writes with brief 01's review, the comparison and the
+    // payment-lines review.
+    setup: (a) => {
+      if (!currentSummary) return;
+      const owed = -(balances.get(a.id)?.balance ?? a.openingBalance);
+      if (!loanTerms(budget, a.id) || owed <= 0) return setDialog({ type: "account", account: a, focusLoan: true });
+      setDialog({ type: "planner", account: a, initial: "plan" });
+    },
+    change: async (method, params, done) => {
+      await transformCalculated((b) => api.loanChange(b, method, params));
+      toast({ message: done, action: { label: t("Undo"), onClick: model.undo } });
+    },
+    compare: () => setDialog({ type: "loanCompare" }),
+    reshape: (transactionId, loanAccountId) => setDialog({ type: "loanReshape", transactionId, loanAccountId }),
+    statement: (transactionId, loanAccountId) => setDialog({ type: "loanStatement", transactionId, loanAccountId }),
+    skipOccurrence: async (scheduleId, scheduledDate) => {
+      await transformCalculated((b) => api.previewSchedules(b, scheduledDate, scheduleId, true));
+      toast({ message: t("Skipped the scheduled transfer due {date}.", { date: formatDate(scheduledDate) }), action: { label: t("Undo"), onClick: model.undo } });
+    },
   };
   // An investment account's header syncs it and opens where its connection is set up.
   const investmentActions: InvestmentActions = { transform: model.transform, settings: () => openSettings("import"), ask: (request) => ask(request) };
@@ -1563,9 +1587,21 @@ export default function App() {
           close={close}
           record={async (p) => {
             await transformCalculated(async (b) => {
-              const paid = await api.recordLoanPayment(b, p.terms, p.from, p.amount, p.date, p.id);
-              // A category chosen here becomes the loan's payment category when it had none.
-              const missing = !paid.categories.some((c) => c.id === dialogLoan.categoryId);
+              // loan_writes.rs's loanRecordPayment; the category is this payment's only.
+              const paid = await api.loanChange(b, "loanRecordPayment", {
+                id: p.id,
+                loanAccountId: p.terms.accountId,
+                fromAccountId: p.from,
+                amount: p.amount,
+                date: p.date,
+                asOfDate: today(),
+                categoryId: p.categoryId,
+                ...(p.match ? { match: p.match } : {}),
+                ...(p.costs ? { costs: p.costs } : {}),
+              });
+              // Without a plan, a category chosen here becomes the loan's payment category when it
+              // had none, as before; a plan's category is never relinked by one payment.
+              const missing = !p.planned && !paid.categories.some((c) => c.id === dialogLoan.categoryId);
               return missing
                 ? { ...paid, loans: paid.loans?.map((l) => (l.accountId === p.terms.accountId ? { ...l, categoryId: p.terms.categoryId } : l)) }
                 : paid;
@@ -1588,7 +1624,15 @@ export default function App() {
           terms={dialogLoan}
           balance={balances.get(dialog.account.id)?.balance ?? dialog.account.openingBalance}
           close={close}
+          initial={dialog.initial}
         />
+      )}
+      {currentSummary && dialog?.type === "loanCompare" && <LoanCompare budget={budget} close={close} />}
+      {currentSummary && dialog?.type === "loanReshape" && (
+        <LoanReshape budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      {currentSummary && dialog?.type === "loanStatement" && (
+        <LoanStatement budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
       )}
       <PrivacyPrompt />
       {impactQuestion && (

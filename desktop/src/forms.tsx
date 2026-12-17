@@ -26,6 +26,7 @@ import {
   collapsed,
   committed,
   contextOf,
+  keepingCleared,
   lookupKey,
   opening,
   picked,
@@ -985,7 +986,9 @@ export function TransactionForm({
       saving.current = true;
       setBusy(true);
       setError("");
-      await (frequency ? save(transaction, frequency) : save(transaction));
+      // A new single-line entry whose category was cleared on purpose keeps it cleared (brief 03b).
+      const saved = keepingCleared(transaction, final, !!isNew && kind !== "transfer" && splits.length === 1);
+      await (frequency ? save(saved, frequency) : save(saved));
     } catch (e) {
       setError(errorText(e));
     } finally {

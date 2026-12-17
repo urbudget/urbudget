@@ -203,7 +203,7 @@ struct ReportBodyView: View {
         switch report {
         case .categories(let model): ReportCategoryBody(model: model, actions: actions, byCategory: $byCategory)
         case .payees(let model): ReportPayeeBody(model: model, actions: actions, rows: payees, query: $payeeQuery)
-        case .trends(let model): ReportOverTimeBody(model: model, byGroup: $byGroup)
+        case .trends(let model): ReportOverTimeBody(model: model, actions: actions, byGroup: $byGroup)
         case .calendar(let model): ReportCalendarBody(model: model, actions: actions)
         case .incomeExpense(let model): ReportIncomeExpenseBody(model: model)
         case .income(let model): ReportIncomeBody(model: model, actions: actions)
@@ -413,6 +413,7 @@ private struct PickedPayee: View {
 
 private struct ReportOverTimeBody: View {
     var model: ReportOverTimeModel
+    var actions: ReportActions
     @Binding var byGroup: Bool
 
     @State private var pin: String?
@@ -432,6 +433,15 @@ private struct ReportOverTimeBody: View {
             .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Spending by month"))
+        }
+        // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        if let pin, let picked = model.monthCategories[pin], !picked.isEmpty {
+            Section {
+                ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
+            } header: {
+                ReportSectionHeader(title: String(localized: "Spending by category"),
+                                    aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
+            }
         }
         Section {
             ReportFigureList(rows: model.rows)
@@ -1079,7 +1089,7 @@ private struct ReportBalanceSheetBody: View {
                                     NavigationLink(value: ReportNav.security(ReportSecurityLink(detail: detail, accounts: child.positionAccount.map { Set([$0]) }))) {
                                         ReportFigureRowView(row: child)
                                     }
-                                } else { ReportFigureRowView(row: child) }
+                                } else { ReportLoanAwareRow(row: child) }
                             }
                         } label: {
                             VStack {
@@ -1119,6 +1129,48 @@ private struct ReportBalanceSheetBody: View {
             }
         }
         if let cash = model.cash { ReportFigureCardSection(card: cash) { EmptyView() } }
+    }
+}
+
+/// A Balance sheet line (brief 06, from 08's open item; Wealth.tsx's "Open in register"): a loan's
+/// own line opens its register, and holding it offers the loan's details and payoff, and Record
+/// payment, as Accounts and the register do. Any other line is shown as it is.
+private struct ReportLoanAwareRow: View {
+    @Environment(BudgetStore.self) private var store
+    var row: ReportFigureRow
+    @State private var opening: String?
+    @State private var paying = false
+
+    /// The loan account the line is: an account's whole line ("a:" and its ID), never its margin.
+    private var loanId: String? {
+        guard row.key.hasPrefix("a:"), !row.key.hasSuffix(":margin"), let budget = store.budget else { return nil }
+        let id = String(row.key.dropFirst(2))
+        guard let account = budget.row("accounts", id: id) else { return nil }
+        let balance = store.planningBalance(id) ?? account.long("openingBalance")
+        return LoanMath.hasLoan(account, balance: balance, saved: Set(budget.rows("loans").map { $0.text("accountId") })) ? id : nil
+    }
+
+    var body: some View {
+        if let id = loanId, let account = store.budget?.row("accounts", id: id) {
+            let terms = LoanQuote.entry(store.budget, id)
+            let owed = max(0, -(store.planningBalance(id) ?? account.long("openingBalance")))
+            NavigationLink { TransactionsList(target: RegisterTarget(account: id)) } label: { ReportFigureRowView(row: row) }
+                .accessibilityHint("Opens the loan's register")
+                .contextMenu {
+                    Button { opening = id } label: { Label("Loan details & payoff", systemImage: "percent") }
+                    if terms != nil && owed > 0 && !account.flag("archived") {
+                        Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
+                    }
+                }
+                .sheet(item: Binding(get: { opening.map { IdentifiedText(value: $0) } }, set: { opening = $0?.value })) {
+                    LoanEditor(opening: $0.value, budget: store.budget)
+                }
+                .sheet(isPresented: $paying) {
+                    if let terms { LoanPaymentSheet(account: account, terms: terms) }
+                }
+        } else {
+            ReportFigureRowView(row: row)
+        }
     }
 }
 

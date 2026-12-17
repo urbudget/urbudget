@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Budget, Summary } from "./types";
 const mocked = vi.hoisted(() => ({
@@ -19,6 +19,7 @@ const mocked = vi.hoisted(() => ({
   pruneBackups: vi.fn(),
   restoreBackup: vi.fn(),
   editPreview: vi.fn(),
+  action: vi.fn(),
 }));
 vi.mock("./bridge", () => ({ desktop: true, api: mocked }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -29,6 +30,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 import { AppliedChangeError, useBudget } from "./useBudget";
 import { ReviewDeclined } from "./EditReview";
+import { SubcategoryManager } from "./SubcategoryManager";
+import { STALE_PREVIEW, engineCode } from "./engineCodes";
 
 const budget: Budget = {
   schemaVersion: 1,
@@ -870,6 +873,59 @@ describe("edits and history that need approval", () => {
     expect(mocked.commit).toHaveBeenCalledTimes(1);
   });
 
+  // Brief 03 wave 3: the pieces joined. The first subcategory, added from a category's manager,
+  // reaches the newer format's review; Later keeps what was typed and saves nothing.
+  it("the first subcategory added from a category's manager is reviewed first (the newer format)", async () => {
+    const food = { id: "food", name: "Food", group: "Living", target: 0 };
+    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), categories: [food] } });
+    mocked.action.mockImplementation(async (b: Budget, a: { id: string; categoryId: string; name: string }) => ({
+      ...b, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
+    }));
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "up1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("up1", ["upgrade"]));
+    const { result } = await start();
+    const onSaved = vi.fn();
+    render(<SubcategoryManager budget={result.current.budget!} category={food} transform={(fn) => result.current.transform(fn)} onSaved={onSaved} />);
+    const field = screen.getByRole("textbox", { name: "New subcategory of Food" });
+    fireEvent.change(field, { target: { value: "Coffee" } });
+    await act(async () => { fireEvent.submit(field.closest("form")!); });
+    await settle();
+    expect(result.current.reviewing?.review.approvals).toEqual(["upgrade"]);
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    await settle();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(result.current.budget?.subcategories ?? []).toEqual([]);
+    expect((field as HTMLInputElement).value).toBe("Coffee");
+    // Approved: made once, with the review's key.
+    await act(async () => { fireEvent.submit(field.closest("form")!); });
+    await settle();
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    await settle();
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "up1" }, false);
+    expect(result.current.budget?.subcategories?.map((s) => s.name)).toEqual(["Coffee"]);
+    expect(onSaved).toHaveBeenCalledWith("Added Coffee to Food.");
+  });
+
+  // Brief 03b's own refusals (money back, a category's delete, a payee rule's apply) come from the
+  // action, before anything is committed: the sheet answers them, and no review is asked for.
+  it.each([
+    "STALE_PREVIEW: The expense, the deposit or what came back has changed since you checked.",
+    "STALE_PREVIEW: The category or its history has changed since you checked.",
+    "STALE_PREVIEW: The transactions these rules would change have changed.",
+  ])("a sheet's preview gone stale is the sheet's to answer, never a review: %s", async (refusal) => {
+    const { result } = await start();
+    let failure: unknown;
+    await act(async () => {
+      await result.current.transform(async () => { throw new Error(refusal); }).catch((e) => { failure = e; });
+    });
+    await settle();
+    expect(engineCode(failure)).toBe(STALE_PREVIEW);
+    expect(mocked.editPreview).not.toHaveBeenCalled();
+    expect(result.current.reviewing).toBeNull();
+    expect(result.current.budget?.name).toBe("Original");
+  });
+
   it("a declined change made through transform throws ReviewDeclined, not an applied-change error", async () => {
     mocked.commit.mockImplementation(() => refuse("CONFIRM_UPGRADE:"));
     mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
@@ -883,6 +939,23 @@ describe("edits and history that need approval", () => {
     expect(failure).not.toBeInstanceOf(AppliedChangeError);
     expect(result.current.budget?.name).toBe("Original");
     expect(result.current.operation).toBe("");
+  });
+
+  // Brief 04 (F05 in imports): a bank file, SimpleFIN or IBKR import is applied to the draft and
+  // saved through transform, so a change to protected entries is reviewed like any edit.
+  it("an import saved through transform asks first, then saves with the review's key", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
+    const { result } = await start();
+    let done!: Promise<void>;
+    act(() => { done = result.current.transform(async (b) => ({ ...b, name: "Imported" })); });
+    await settle();
+    expect(result.current.reviewing?.review.previewKey).toBe("k1");
+    await act(async () => { result.current.reviewing!.answer("approve"); await done; });
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k1" }, false);
+    expect(result.current.budget?.name).toBe("Imported");
+    expect(result.current.sync).toBe("saved");
   });
 
   it("reviews a protected Undo first: canceled, neither stack moves; approved, it saves and moves once", async () => {

@@ -127,6 +127,7 @@ import app.urbudget.nativeapp.categoriesApply
 import app.urbudget.nativeapp.categoryFilterGroups
 import app.urbudget.nativeapp.defaultRange
 import app.urbudget.nativeapp.drillFromDetails
+import app.urbudget.nativeapp.drillMonths
 import app.urbudget.nativeapp.SubcategoryChoice
 import app.urbudget.nativeapp.SubcategoryRow
 import app.urbudget.nativeapp.subcategoryRequest
@@ -240,6 +241,15 @@ private data class ViewKey(val data: ReportKey, val id: String, val options: Rep
 private data class ForecastKey(val budget: JSONObject, val today: LocalDate, val months: Int, val accounts: List<String>, val attempt: Int)
 private data class ForecastViewKey(val data: ForecastKey, val language: Any?)
 private data class DrillRequest(val key: ReportKey, val target: DrillTarget)
+
+/**
+ * The report's key for a drill: a category opened for one month (Over time's pinned month) reads that
+ * month's lines, breakdown and export alone; every other drill reads the report's months.
+ */
+private fun ReportKey.within(target: DrillTarget): ReportKey {
+    val months = drillMonths(target) ?: return this
+    return copy(from = months.first, to = months.second)
+}
 
 /**
  * The transactions behind a figure, kept by what they're of (the target, the report's months, accounts
@@ -828,7 +838,7 @@ private fun ReportPage(
         if (drillLeftAt >= 0 && returned <= drillLeftAt) drillScope = null
         drillLeftAt = -1
     }
-    val drill = drillScope?.takeIf { it.fits(key) }?.let { DrillRequest(key, it.target) }
+    val drill = drillScope?.takeIf { it.fits(key) }?.let { DrillRequest(key.within(it.target), it.target) }
     // A report's views share the list's place, so switching between them keeps it. Another report opened in this
     // one's place (beside the list of reports, or by "Use report settings") starts at its top; Back to the report a
     // "Use report settings" came from goes back to where that one was.
@@ -937,7 +947,8 @@ private fun ReportPage(
     // The ways out of a report are the app's of the moment, without making the report's actions anew each time.
     val openHoldingsNow by rememberUpdatedState(openHoldings)
     val setUpHoldingsNow by rememberUpdatedState(setUpHoldings)
-    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null) {
+    val openRegisterNow by rememberUpdatedState(openRegister)
+    val actions = remember(key, info.id, pick, openHoldings != null, setUpHoldings != null, openRegister != null) {
         ReportActions(
             drill = { target -> drillScope = DrillScope.of(key, target) },
             // A slice picked under one grouping is no part of another's: a new grouping starts with none.
@@ -956,6 +967,7 @@ private fun ReportPage(
             setBy = { allocationBy = it },
             openHoldings = if (openHoldings != null) ({ account -> openHoldingsNow?.invoke(account) }) else null,
             setUpHoldings = if (setUpHoldings != null) ({ account -> setUpHoldingsNow?.invoke(account) }) else null,
+            openRegister = if (openRegister != null) ({ account -> openRegisterNow?.invoke(RegisterTarget(account = account)) }) else null,
         )
     }
     OnTapAway { if (info.id != "allocation") pick.key = null }
@@ -967,7 +979,7 @@ private fun ReportPage(
     val jumpToPayees: () -> Unit = { payeeView?.let { v -> coroutines.launch { listState.animateScrollToItem(chromeItems + payeeListOffset(v)) } } }
     val bodyActions = remember(actions, payeeView, chromeItems) {
         ReportActions(actions.drill, actions.setGroup, actions.setByGroup, actions.toggleChart, actions.toggleExpand, jumpToPayees, actions.setBy, actions.openHoldings, actions.setUpHoldings,
-            actions.setFlat)
+            actions.setFlat, actions.openRegister)
     }
 
     // The details opened over the report stay open while new figures come, on the last ones, dimmed and waiting.

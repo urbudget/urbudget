@@ -612,11 +612,22 @@ private fun describeLoanConflict(value: JSONObject, currency: String): String? =
     else -> null
 }
 
+/**
+ * A category as the engine names it in a difference (sync_merge.rs): its name, or with a
+ * subcategory the two names, joined by the isolating path helper. Null for anything else.
+ */
+internal fun conflictCategory(value: Any?): String? = when {
+    value is String -> value
+    value is JSONObject && value.optString("type") == "categoryPath" -> subcategoryPath(value.optString("category"), value.optString("subcategory"))
+    else -> null
+}
+
 /** One side of a difference, as the person reads it. [currency] is the conflicted budget's. */
 /** Figures exact: shown only while amounts show or the review's eye holds (AmountPrivacy). */
 internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String {
     if (value == null || value == JSONObject.NULL) return Words[R.string.conflict_deleted]
     val plan = value as? JSONObject ?: return value.toString()
+    conflictCategory(plan)?.let { return it }
     describeLoanConflict(plan, currency)?.let { return it }
     if (plan.has("amount") && (plan.has("lines") || plan.has("transfer"))) {
         fun state(value: String) = when (value) { "cleared" -> Words[R.string.status_cleared]; "reconciled" -> Words[R.string.status_reconciled]; "uncleared" -> Words[R.string.status_uncleared]; else -> value }
@@ -624,7 +635,7 @@ internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String
         if (!plan.isNull("transfer") && plan.optString("transfer").isNotBlank()) parts.add(Words[R.string.conflict_transfer_account, plan.optString("transfer")])
         plan.optJSONArray("lines")?.let { lines -> for (i in 0 until lines.length()) {
             val line = lines.getJSONObject(i)
-            val destination = if (!line.isNull("transfer")) Words[R.string.conflict_transfer_account,line.optString("transfer")] else if (!line.isNull("category")) line.optString("category") else Words[R.string.conflict_ready_to_assign]
+            val destination = if (!line.isNull("transfer")) Words[R.string.conflict_transfer_account,line.optString("transfer")] else conflictCategory(line.opt("category")) ?: Words[R.string.conflict_ready_to_assign]
             parts.add(destination + ": " + Money.exact(line.optLong("amount"), currency))
         } }
         if (plan.optString("status").isNotBlank()) parts.add(state(plan.optString("status")))

@@ -1635,3 +1635,48 @@ button.available:hover {
   color: var(--warning);
   vertical-align: -3px;
 }
+
+/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. */
+.activity-spending {
+  display: flex;
+  flex-direction: column;
+  min-height: 36px;
+  border-bottom: 1px solid var(--border);
+}
+.activity-spending p {
+  margin: 0;
+  padding: 8px 14px;
+}
+.activity-spending-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: baseline;
+  padding: 6px 14px;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+.activity-spending-row:first-child {
+  font-weight: 600;
+}
+.activity-spending-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.activity-spending-row.selected {
+  background: var(--surface-2);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.activity-spending-row:disabled {
+  opacity: 0.6;
+}
+.activity-spending-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-spending-note {
+  font-size: 12px;
+}

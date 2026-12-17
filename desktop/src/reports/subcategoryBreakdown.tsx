@@ -1,7 +1,7 @@
 import { Download } from "lucide-react";
 import { money } from "../format";
 import { subcategoryIndex } from "../categories";
-import type { SubcategorySelector } from "../search";
+import type { SubcategorySelector } from "../categories";
 import type { Budget } from "../types";
 import { t } from "../i18n";
 

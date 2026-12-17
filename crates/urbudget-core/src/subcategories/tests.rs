@@ -835,5 +835,5 @@ fn an_editor_cant_reshape_a_loan_payments_lines_and_other_edits_still_save() {
         {"categoryId": "food", "amount": -6000},
     ]);
     let refused = save(b.clone(), legs).unwrap_err();
-    assert_eq!(refused, t!("This entry records a loan payment, so its lines can't be split or combined."));
+    assert_eq!(refused, t!("This entry records a loan payment, so its lines can't be split or combined here. Use Review payment lines on the payment in the loan's register."));
 }

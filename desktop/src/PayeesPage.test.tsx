@@ -7,10 +7,10 @@ import type { Budget } from "./types";
 vi.mock("./bridge", () => ({
   desktop: false,
   api: {
-    // What payee_rules.rs reads, by way of bankNames.ts's mirror.
+    // What payee_rules.rs reads, by way of the tests' stand-in.
     payeeRulePreview: vi.fn(async (b: Budget, request: { ruleIds?: string[] }) => {
-      const { ruleChanges } = await import("./bankNames");
-      const count = ruleChanges(b, request.ruleIds && new Set(request.ruleIds));
+      const { ruleCount } = await import("./payeeRules.fixture");
+      const count = ruleCount(b, request.ruleIds && new Set(request.ruleIds));
       return { count, renamed: 0, filled: 0, transactionIds: [], previewKey: `key-${count}` };
     }),
     action: vi.fn(async (b: Budget, a: Action) => {
@@ -25,13 +25,13 @@ vi.mock("./bridge", () => ({
       if (a.type === "savePayeeRule") return { ...b, payeeRules: merge(b.payeeRules ?? [], a.rule!) };
       if (a.type === "deletePayeeRule") return { ...b, payeeRules: (b.payeeRules ?? []).filter((r) => r.id !== a.id) };
       if (a.type === "reapplyPayeeRules") {
-        // What workflows.rs does, by way of its mirror.
-        const { reapplied } = await import("./bankNames");
+        // What payee_rules.rs does, by way of the stand-in.
+        const { ruleChange } = await import("./payeeRules.fixture");
         const only = a.ruleIds && new Set(a.ruleIds);
         return {
           ...b,
           transactions: b.transactions.map((t) => {
-            const r = reapplied(b, t, only);
+            const r = ruleChange(b, t, only);
             return r ? { ...t, payee: r.payee, splits: [{ ...t.splits[0], categoryId: r.categoryId }] } : t;
           }),
         };
@@ -225,6 +225,26 @@ it("adds and deletes import rules, and applies them to transactions already ther
   expect(api.action).toHaveBeenCalledWith(expect.anything(), { type: "deletePayeeRule", id: "a" });
   fireEvent.click((await screen.findAllByRole("button", { name: "Undo" })).at(-1)!);
   expect(undo).toHaveBeenCalled();
+});
+
+it("a count gone stale is refused: read again, said in the engine's words, never a review (brief 03b)", async () => {
+  const b = demoBudget();
+  b.payeeRules = [{ id: "d", match: "DEWA", payee: "", categoryId: "bills" }];
+  const base = b.transactions.find((t) => t.payee === "Little café")!;
+  b.transactions.push({ ...base, id: "bill", payee: "DEWA 0042", importedPayee: "DEWA 0042", splits: [{ categoryId: null, amount: base.amount }] });
+  const { budget } = harness(b, (p) => <Payees {...p} />);
+  fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
+  await screen.findByRole("button", { name: "Apply to 1 transaction" });
+  // Nothing was written, as the engine refuses it (payee_rules.rs).
+  vi.mocked(api.action).mockRejectedValueOnce(
+    new Error("STALE_PREVIEW: The transactions these rules would change have changed. Check the new count and try again."),
+  );
+  const reads = vi.mocked(api.payeeRulePreview).mock.calls.length;
+  fireEvent.click(await screen.findByRole("button", { name: "Apply to 1 transaction" }));
+  expect(await screen.findByText("The transactions these rules would change have changed. Check the new count and try again.")).toBeTruthy();
+  expect(screen.queryByText(/STALE_PREVIEW/)).toBeNull();
+  await waitFor(() => expect(vi.mocked(api.payeeRulePreview).mock.calls.length).toBeGreaterThan(reads));
+  expect(budget().transactions.find((t) => t.id === "bill")!.splits[0].categoryId).toBeNull();
 });
 
 it("keeps a payee's bank names, learns the ones seen in bank files and applies them", async () => {

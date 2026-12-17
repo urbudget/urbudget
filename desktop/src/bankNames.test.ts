@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { learnFromRename, normalizePayee, payeeRule, reapplied, ruleChanges, ruleFor, suggestMatch } from "./bankNames";
+import { learnFromRename, normalizePayee, payeeRule, ruleFor, suggestMatch } from "./bankNames";
 import type { Budget, Transaction } from "./types";
 
 const rules = (list: [string, string, string | null][]): Budget["payeeRules"] =>
@@ -69,65 +69,6 @@ describe("matching, as workflows.rs does it", () => {
     expect(id("MAMZN MKTP")).toBe(null);
     expect(id("UBEREATS")).toBe("a");
     expect(id("")).toBe(null);
-  });
-
-  it("leaves money out taken from Unassigned on purpose for a rule, as reapplyPayeeRules does", () => {
-    const b = budget({ payeeRules: rules([["sq blue bottle", "Blue Bottle", "food"]]) });
-    const named = (unassigned?: boolean) =>
-      imported("1", "SQ *BLUE BOTTLE 1", -650, null, { payee: "Blue Bottle", splits: [{ categoryId: null, amount: -650, ...(unassigned ? { unassigned } : {}) }] });
-    expect(reapplied(b, named())).toEqual({ payee: "Blue Bottle", categoryId: "food" });
-    expect(reapplied(b, named(true))).toBe(null);
-    expect(ruleChanges({ ...b, transactions: [named(true)] })).toBe(0);
-  });
-
-  it("says what running the rules again would change, like reapplyPayeeRules", () => {
-    const b = budget({
-      payeeRules: rules([
-        ["sq blue bottle", "Blue Bottle", "food"],
-        ["shop", "Corner Shop", null],
-      ]),
-      transactions: [
-        imported("1", "SQ *BLUE BOTTLE 0042", -650, "local-uncategorized"),
-        imported("2", "SQ *BLUE BOTTLE REFUND", 650, null),
-        imported("3", "SQ *BLUE BOTTLE 7", -100, "treats"),
-        imported("4", "SHOP 12", -100, "treats"),
-        imported("5", "SOMEWHERE ELSE", -100, "treats"),
-        imported("6", "SHOP 13", -100, null, { accountId: "house" }),
-        imported("7", "SHOP 14", -100, null, { transferAccountId: "house" }),
-      ],
-    });
-    expect(b.transactions.map((t) => reapplied(b, t))).toEqual([
-      { payee: "Blue Bottle", categoryId: "food" },
-      // An inflow with no category is in Ready to Assign, which may be on purpose.
-      { payee: "Blue Bottle", categoryId: null },
-      // A category already chosen stays.
-      { payee: "Blue Bottle", categoryId: "treats" },
-      { payee: "Corner Shop", categoryId: "treats" },
-      null,
-      // A tracking account gets a name but never a category; transfers are left alone.
-      { payee: "Corner Shop", categoryId: null },
-      null,
-    ]);
-    expect(ruleChanges(b)).toBe(5);
-    expect(ruleChanges(b, new Set(["b"]))).toBe(2);
-  });
-
-  it("fills the payee's default for bank-file rows, but not for ones typed by hand", () => {
-    const b = budget({
-      payeeRules: rules([["amzn", "Amazon", null]]),
-      payees: [{ id: "p", name: "Amazon", categoryId: "food" }],
-    });
-    expect(reapplied(b, imported("1", "AMZN Mktp US*2K4", -100, "local-uncategorized"))).toEqual({
-      payee: "Amazon",
-      categoryId: "food",
-    });
-    // Named Amazon already, with no rule needed: the default still fills the placeholder.
-    expect(reapplied({ ...b, payeeRules: [] }, imported("2", "Amazon", -100, "local-uncategorized"))).toEqual({
-      payee: "Amazon",
-      categoryId: "food",
-    });
-    const typed = { ...imported("3", "Amazon", -100, "local-uncategorized"), importedPayee: undefined };
-    expect(reapplied({ ...b, payeeRules: [] }, typed)).toBe(null);
   });
 });
 

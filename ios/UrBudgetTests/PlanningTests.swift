@@ -173,15 +173,10 @@ final class LoanMathTests: XCTestCase {
         XCTAssertFalse(LoanMath.hasLoan(card, balance: -5_000, saved: []))
         XCTAssertTrue(LoanMath.hasLoan(card, balance: -5_000, saved: ["card"]))
 
+        // When the next payment falls and which payments came without interest are the engine's
+        // (loanSummary, loanUncharged: PlanningEngineTests and LoanPayoffTests), not worked out here.
         let payment: JSON = ["id": "p", "date": "2026-10-03", "accountId": "checking", "amount": -20_000, "transferAccountId": "car", "splits": []]
         let budget: JSON = ["transactions": [payment, ["id": "x", "date": "2026-10-04", "accountId": "checking", "amount": -100, "splits": []]]]
-        XCTAssertTrue(LoanMath.paysInto(payment, "car"))
-        XCTAssertEqual(LoanMath.nextPayment(budget, accountId: "car", today: "2026-10-21"), "2026-11-01")
-        XCTAssertEqual(LoanMath.nextPayment(budget, accountId: "car", today: "2026-10-02"), "2026-10-02")
-        XCTAssertEqual(LoanMath.paymentsWithoutInterest(budget, accountId: "car", today: "2026-10-21").map { $0.text("id") }, ["p"])
-        var charged = budget
-        charged["transactions"] = .array(budget["transactions"].array + [["id": "loan-interest:car:2026-10", "date": "2026-10-03", "accountId": "car", "amount": -1_000]])
-        XCTAssertTrue(LoanMath.paymentsWithoutInterest(charged, accountId: "car", today: "2026-10-21").isEmpty)
 
         let checking: JSON = ["id": "checking", "kind": "cash", "accountType": "checking"]
         let savings: JSON = ["id": "savings", "kind": "cash", "accountType": "savings", "name": "Savings"]
@@ -318,9 +313,11 @@ final class PlanningEngineTests: XCTestCase {
         budget = try NativeCore.engine("saveTransaction", budget: budget, params: ["transaction": typed])
         try budget.upsertRecord("loans", ["accountId": "loan", "categoryId": "sample-transport", "annualRateBasisPoints": 1200,
                                           "monthlyPayment": 20_000, "monthlyFees": 0, "rateHistory": []])
-        XCTAssertEqual(LoanMath.paymentsWithoutInterest(budget, accountId: "loan", today: today).map { $0.text("id") }, ["typed"])
+        // Found by the engine's classifier (loanUncharged), as the loan editor asks.
+        let uncharged = { (b: JSON) in try NativeCore.engine("loanUncharged", budget: b, params: ["accountId": "loan", "asOfDate": .string(today)])["transactionIds"] }
+        XCTAssertEqual(try uncharged(budget), ["typed"])
         budget = try NativeCore.engine("applyLoanPayments", budget: budget, params: ["ids": ["typed"]])
-        XCTAssertTrue(LoanMath.paymentsWithoutInterest(budget, accountId: "loan", today: today).isEmpty)
+        XCTAssertEqual(try uncharged(budget), [])
         XCTAssertEqual(budget.row("transactions", id: "loan-interest:loan:\(today.prefix(7))")?.long("amount"), -10_000)
 
         // Recording the next payment adds no second interest charge for the month.
@@ -434,8 +431,11 @@ final class LoanPaymentTests: XCTestCase {
         var chosen = terms
         chosen["categoryId"] = .string(category)
         let before = snapshot
+        // As LoanPaymentSheet sends it (loanRecordPayment, brief 06).
+        let params = LoanPayment.params(id: "first-payment", loan: "car", from: "sample-checking", amount: 50_000, date: Dates.today, today: Dates.today,
+                                        category: chosen.text("categoryId"))
         snapshot = try await repository.edit({ try $0.upsertRecord("loans", ["accountId": "car", "categoryId": .string(category)]) },
-                                             then: [("loanRecord", ["terms": chosen, "from": "sample-checking", "amount": 50_000, "date": .string(Dates.today), "id": "first-payment"])])
+                                             then: [("loanRecordPayment", params)])
         XCTAssertEqual(snapshot.budget?.rows("loans").first { $0.text("accountId") == "car" }?.text("categoryId"), category)
         XCTAssertNotNil(snapshot.budget?.row("transactions", id: "first-payment"))
         snapshot = try await repository.undo()

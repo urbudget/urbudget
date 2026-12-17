@@ -165,6 +165,8 @@ struct ReportOverTimeModel: Hashable, Sendable {
     var chart: ReportColumnModel
     var legend: [ReportLegendItem]
     var rows: [ReportFigureRow]
+    /// A pinned month's categories, largest first, each opening its transactions that month (as the desktop's Over time).
+    var monthCategories: [String: [ReportFigureRow]] = [:]
 }
 
 struct ReportHeatMonth: Hashable, Sendable {
@@ -809,6 +811,25 @@ struct ReportSubcategoryRow: Identifiable, Hashable, Sendable {
     var choice: SubcategoryChoice { subcategoryId.map(SubcategoryChoice.child) ?? .plain }
 }
 
+/// An ordinary category's Spending by subcategory beside its budget month's Activity (Request 35,
+/// plan section 4.2): the engine's breakdown for that month, every eligible account and no report's
+/// exclusions. `total` is Spending (positive spent, refunds negative); `excluded` is the Activity it
+/// leaves out (money moved to or from investments), signed as Activity is, zero when there's none.
+/// Never a child's available, assigned or progress: those are the category's alone.
+struct ActivitySpending: Equatable, Sendable {
+    struct Row: Identifiable, Equatable, Sendable {
+        /// The child, or the category's own lines (`.plain`), as the register filters them.
+        var choice: SubcategoryChoice
+        var name: String
+        var archived: Bool
+        var amount: Int64
+        var id: String { choice.key }
+    }
+    var total: Int64
+    var rows: [Row]
+    var excluded: Int64
+}
+
 struct ReportDrillModel: Sendable {
     var range: String
     var figureLabel: String
@@ -1141,7 +1162,30 @@ extension ReportMath {
             ReportTile(label: String(localized: "Lowest month"), value: lowest.map { ctx.money($0.spending) } ?? "—",
                        note: lowest.map { monthName($0.month) }),
             trendTile(totals),
-        ], chart: chart, legend: byGroup ? shown.map { ReportLegendItem(label: $0.label, color: $0.color) } : [], rows: rows)
+        ], chart: chart, legend: byGroup ? shown.map { ReportLegendItem(label: $0.label, color: $0.color) } : [], rows: rows,
+           monthCategories: Dictionary(data.months.map { ($0.month, overTimeMonthCategories($0, ctx)) }, uniquingKeysWith: { first, _ in first }))
+    }
+
+    /// A month's categories on Over time, as the desktop pins them: largest first, its group beside it,
+    /// its share of the month's spending (none once a refund makes the month's figures signed), each
+    /// opening its transactions in that month alone.
+    static func overTimeMonthCategories(_ m: ReportMonth, _ ctx: ReportBudget) -> [ReportFigureRow] {
+        let picked = m.categories.entries.filter { $0.value != 0 }.reportSorted(descending: { $0.value })
+        let signed = picked.contains { $0.value < 0 }
+        return picked.map { id, value in
+            let name = ctx.nameOf[id] ?? id
+            let group = id == uncategorized ? nil : ctx.groupOf[id].flatMap { $0.isEmpty ? nil : $0 }
+            let subtitle = [group, signed ? nil : share(value, m.spending)].compactMap { $0 }.joined(separator: " · ")
+            return ReportFigureRow(key: id, title: name, value: ctx.money(value), subtitle: subtitle.isEmpty ? nil : subtitle,
+                                   tone: value < 0 ? .positive : .none,
+                                   drill: ReportDrillTarget(title: name, dimension: "category", key: id, from: firstDay(m.month), to: lastDay(m.month)))
+        }
+    }
+
+    /// The months ("YYYY-MM") a category drill opened for its own dates reads (Over time's pinned month); nil for the report's.
+    static func drillMonths(_ target: ReportDrillTarget) -> (from: String, to: String)? {
+        guard target.dimension == "category", let from = target.from, let to = target.to else { return nil }
+        return (String(from.prefix(7)), String(to.prefix(7)))
     }
 
     /// Every day of the range up to today. Of more than 3,700 (about ten years) it is the latest
@@ -3034,6 +3078,23 @@ extension ReportMath {
             return ReportSubcategoryRow(subcategoryId: id, name: name, archived: row.flag("archived"), amount: ctx.money(row.long("amount")),
                                         count: Int(row.long("transactionCount")), negative: row.long("amount") < 0)
         }
+    }
+
+    /// The breakdown request for `parent`'s Activity in `month` ("YYYY-MM"): every account, every category.
+    static func activitySpendingRequest(parent: String, month: String) -> JSON {
+        subcategoryRequest(from: month, to: month, accounts: [], categories: [], parent: parent)
+    }
+
+    /// `json` (`subcategoryBreakdown`) beside the month's `activity` for the same category.
+    static func activitySpending(_ json: JSON, activity: Int64) -> ActivitySpending {
+        let total = json.long("total")
+        let rows = json["rows"].array.map { row in
+            let id = row["subcategoryId"].isNull || row.text("subcategoryId").isEmpty ? nil : row.text("subcategoryId")
+            let ordinal = row.long("ordinal")
+            let name = id == nil ? String(localized: "No subcategory") : ordinal > 1 ? "\(row.text("name")) (\(ordinal))" : row.text("name")
+            return ActivitySpending.Row(choice: id.map(SubcategoryChoice.child) ?? .plain, name: name, archived: row.flag("archived"), amount: row.long("amount"))
+        }
+        return ActivitySpending(total: total, rows: rows, excluded: activity + total)
     }
 
     /// The request a category drill's breakdown and its export are made from: the report's months, accounts and categories.

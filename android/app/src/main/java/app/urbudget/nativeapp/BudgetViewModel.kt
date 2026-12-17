@@ -381,10 +381,13 @@ class BudgetViewModel internal constructor(application: Application, private val
                 if ((guard != null || NativeServicePolicy.review(method)) && !request.has("expectedToken")) shown.budgetRevision?.let { request.put("expectedToken", it) }
                 if (!canInvoke()) return
                 invoked = true
-                val result = if (NativeServicePolicy.coalesce(method)) {
+                var result = if (NativeServicePolicy.coalesce(method)) {
                     val scope = if (NativeServicePolicy.budgetRead(method)) "${shown.budgetIdentity}:${shown.budgetRevision}" else ""
                     NativeServices.read(method, request, scope)
                 } else NativeServices.call(method, request)
+                // An import that needs the person's approval (F05) saves nothing and comes back as its
+                // review: shown, and sent again with its key once approved; declined, nothing is saved.
+                if (method in EditReview.reviewedImports) result = EditReview.untilApproved(result, request, askReview) { NativeServices.call(method, it) }
                 if (method in setOf("sync_now", "sync_resolve")) syncReport = result as? JSONObject
                 if (NativeServicePolicy.replaces(method)) replacing.set(true)
                 if (!independent) publish(repository.load())
@@ -599,19 +602,22 @@ class BudgetViewModel internal constructor(application: Application, private val
      * Records a loan payment (loans.rs's record). `saveCategory`: the category chosen for it becomes
      * the loan's payment category, in the same change, as the desktop does when the loan had none.
      */
-    fun recordLoanPayment(params: JSONObject, saveCategory: Boolean, onSuccess: () -> Unit = {}) {
-        if (!saveCategory) return runCommand("loanRecord", params, onSuccess)
+    /**
+     * A loan payment through loan_writes.rs's loanRecordPayment (brief 06): gross, principal and
+     * costs together, with brief 01's review. [relink] is the category to make the loan's payment
+     * category, in the same change, when a loan without a plan had none; a plan's never moves.
+     */
+    fun recordLoanPayment(params: JSONObject, relink: String?, onSuccess: () -> Unit = {}) {
+        if (relink == null) return runCommand("loanRecordPayment", params, onSuccess = onSuccess)
         val shown = state.value
         val request = JSONObject(params.toString())
-        val terms = request.getJSONObject("terms")
-        val accountId = terms.optString("accountId")
-        val category = terms.optString("categoryId")
-        val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, "loanRecord", request)
+        val accountId = request.optString("loanAccountId")
+        val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, "loanRecordPayment", request)
         change(onSuccess) {
             publish(repository.editThenCommands(guard, { budget ->
                 if (budget.records("loans").any { it.optString("accountId") == accountId })
-                    budget.upsertRecord("loans", JSONObject().put("accountId", accountId).put("categoryId", category))
-            }, listOf("loanRecord" to request)))
+                    budget.upsertRecord("loans", JSONObject().put("accountId", accountId).put("categoryId", relink))
+            }, listOf("loanRecordPayment" to request)))
         }
     }
 

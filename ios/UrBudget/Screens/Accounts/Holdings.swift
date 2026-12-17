@@ -504,7 +504,7 @@ struct HoldingsCard: View {
         Task {
             do {
                 _ = try await store.service("ibkr_fetch")
-                _ = try await store.service("ibkr_apply", ["links": []], changesBudget: true)
+                try await store.importService("ibkr_apply", ["links": []])
                 let mine = try await check()
                 if let problem = mine?.text("error"), !problem.isEmpty {
                     message = problem

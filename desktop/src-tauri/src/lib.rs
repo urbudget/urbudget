@@ -351,6 +351,25 @@ fn record_loan_payment(
     })
 }
 
+/// Brief 06 (Request 36): the payoff screens' reads (`loan_reads`, `loan_views`), one quote for
+/// every entry point, read from the draft as the phones read theirs.
+#[tauri::command(async)]
+fn loan_read(db: State<'_, Database>, patch: Option<Patch>, method: String, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    let reads = ["loanSummary", "loanPlanPreview", "loanPaymentPreview", "fundingReservations"];
+    if !reads.contains(&method.as_str()) && !urbudget_core::loan_views::METHODS.contains(&method.as_str()) {
+        return Err(format!("Unknown engine method: {method}"));
+    }
+    db.read(patch, |b| urbudget_core::commands::read(b, &method, &params))
+}
+/// Brief 06: the typed loan writes (`loan_writes::METHODS`), applied to the draft and saved
+/// through brief 01's review like any other change.
+#[tauri::command(async)]
+fn loan_change(db: State<'_, Database>, patch: Option<Patch>, method: String, params: serde_json::Value) -> Result<Patch, String> {
+    if !urbudget_core::loan_writes::METHODS.contains(&method.as_str()) {
+        return Err(format!("Unknown engine method: {method}"));
+    }
+    db.change(patch, |b| urbudget_core::commands::apply(b, &method, &params).map(|o| o.budget))
+}
 /// An expense's reimbursements, what's left to come back, and money in that could be it
 /// (`reimburse::details`).
 #[tauri::command(async)]
@@ -872,6 +891,8 @@ pub fn run() {
             project_loan,
             loan_payment_by_date,
             record_loan_payment,
+            loan_read,
+            loan_change,
             import_ynab_export,
             import_ynab_files,
             export_ynab_csv,

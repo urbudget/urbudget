@@ -66,6 +66,8 @@ struct PayeesView: View {
     @State private var listed = Loaded<[PayeeLine]>()
     /// How many transactions the rules would change, worked out after the payees are listed.
     @State private var changes = Loaded<PayeeRulePreview.Result?>()
+    /// Bumped when an apply was refused as stale (brief 03b): the count is read afresh.
+    @State private var changesAttempt = 0
     private var lines: [PayeeLine]? { listed.value }
     private var pending: Int? { (changes.value ?? nil)?.count }
     @State private var editingPayee: PayeeEditorRequest?
@@ -108,7 +110,7 @@ struct PayeesView: View {
             return await Task.detached(priority: .userInitiated) { payeeLines(budget) }.value
         }
         // Worked out after the payees are listed, at a lower priority.
-        .loadPage("payees.rules", version: listed.current ? store.version : -1, into: $changes) {
+        .loadPage("payees.rules", version: listed.current ? store.version : -1, attempt: changesAttempt, into: $changes) {
             guard listed.current, let budget = store.budget else { throw CancellationError() }
             return await Task.detached(priority: .utility) { try? PayeeRulePreview.read(budget: budget) }.value
         }
@@ -223,8 +225,17 @@ struct PayeesView: View {
         // With the key of the count shown: the engine refuses it when the transactions moved on.
         var action: JSON = ["type": "reapplyPayeeRules"]
         if let shown = changes.value ?? nil, shown.count == count { action["confirmedPreviewKey"] = .string(shown.key) }
-        store.workflow(action) {
-            store.showToast(count.map { String(localized: "Updated \(transactionCount($0)).") } ?? String(localized: "Applied the rules."), undo: true)
+        Task { @MainActor in
+            do {
+                try await store.committingWorkflow(action)
+                store.showToast(count.map { String(localized: "Updated \(transactionCount($0)).") } ?? String(localized: "Applied the rules."), undo: true)
+            } catch is ReviewDeclined {
+                // Later or Cancel at its review: nothing was saved, nothing to say.
+            } catch {
+                // Refused as stale: nothing changed, the engine's words say why, and the count is read afresh. Never sent again by itself.
+                if error.localizedDescription.hasPrefix(EngineCodes.stale) { changesAttempt += 1 }
+                store.error = BudgetStore.readable(error)
+            }
         }
     }
 
@@ -606,6 +617,8 @@ private struct PayeeRuleKey: Hashable {
     var category: String
     var child: String
     var version: Int
+    /// Save & apply refused as stale (brief 03b): read again even on the same budget.
+    var asked = 0
 }
 
 /// An import rule: the text to look for in the bank's payee, the name to rename it to and the
@@ -636,6 +649,7 @@ private struct PayeeRuleEditor: View {
     @State private var child: String
     /// The engine's preview for the rule as typed; nil when it couldn't work it out.
     @State private var changes: (key: PayeeRuleKey, found: PayeeRulePreview.Result?)?
+    @State private var asked = 0
     @State private var names: [String] = []
     @State private var error: String?
     @State private var saving = false
@@ -643,7 +657,7 @@ private struct PayeeRuleEditor: View {
     @State private var route: [PayeeRuleRoute] = []
 
     private var ready: Bool { !match.trimmingCharacters(in: .whitespaces).isEmpty && (!payee.trimmingCharacters(in: .whitespaces).isEmpty || !category.isEmpty) }
-    private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, child: child, version: store.version) }
+    private var key: PayeeRuleKey { PayeeRuleKey(match: match, payee: payee, category: category, child: child, version: store.version, asked: asked) }
     /// The rule as typed has been tried a moment without an answer: only then does it say so.
     @State private var checkingSlow = false
     private var previewed: Bool { changes?.key == key }
@@ -817,6 +831,9 @@ private struct PayeeRuleEditor: View {
                 }
                 dismiss()
             } catch {
+                // Refused as stale: the editor stays open on what's typed, says why in the engine's words,
+                // and reads the count again. Never sent again by itself.
+                if apply && error.localizedDescription.hasPrefix(EngineCodes.stale) { asked += 1 }
                 self.error = BudgetStore.readable(error)
             }
         }

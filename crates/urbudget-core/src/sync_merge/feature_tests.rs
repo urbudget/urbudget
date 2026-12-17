@@ -101,8 +101,9 @@ fn a11_additions_disjoint_edits_competing_labels_clears_and_renames_settle_witho
     assert_eq!(merged.conflicts.len(), 1);
     let c = &merged.conflicts[0];
     assert_eq!((c.key.as_str(), c.field.as_deref()), ("transaction/t1/amount", Some("amount")));
-    assert_eq!(c.local["lines"][0]["category"], "Food › Coffee");
-    assert_eq!(c.remote["lines"][0]["category"], "Food › Tea");
+    // Each path as its two names, for the clients' isolating helper to join (brief 03 wave 3).
+    assert_eq!(c.local["lines"][0]["category"], json!({"type": "categoryPath", "category": "Food", "subcategory": "Coffee"}));
+    assert_eq!(c.remote["lines"][0]["category"], json!({"type": "categoryPath", "category": "Food", "subcategory": "Tea"}));
     assert!(merged.recovery.is_empty());
 }
 
@@ -242,7 +243,7 @@ fn a29_payee_and_rule_pairs_are_reviewed_as_complete_pairs() {
             let mut keys: Vec<&str> = merged.conflicts.iter().map(|c| c.key.as_str()).collect();
             keys.sort();
             assert_eq!(keys, ["payee/p1/categoryId", "payeeRule/r1/categoryId"]);
-            let (moved, labeled) = (json!("Dining"), json!("Food › Bakery"));
+            let (moved, labeled) = (json!("Dining"), json!({"type": "categoryPath", "category": "Food", "subcategory": "Bakery"}));
             let c = merged.conflicts.iter().find(|c| c.key == "payee/p1/categoryId").unwrap();
             assert_eq!((&c.local, &c.remote), if local_moves { (&moved, &labeled) } else { (&labeled, &moved) });
             for side in ["local", "cloud"] {

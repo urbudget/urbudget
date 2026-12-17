@@ -33,7 +33,7 @@ private struct CategorySheetOpens: ViewModifier {
             .sheet(isPresented: $noting) { NoteEditor(categoryId: categoryId) }
             .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
     }
 }
 
@@ -135,7 +135,7 @@ struct CategorySheet: View {
                 case .target:
                     // A linked loan goal's target is its plan, edited in the planner (funding.rs).
                     if let category, EffectiveTarget.linked(category: category, summary: total) {
-                        LinkedTargetPage(category: category) { loanFor = $0 }
+                        LinkedTargetPage(category: category) { loanFor = LoanEditor.planOf($0) }
                     } else {
                         TargetEditor(categoryId: categoryId) { finished() }
                     }
@@ -198,7 +198,9 @@ struct CategorySheet: View {
         let id = account.text("id")
         let balance = store.summary?.rows("accounts").first { $0.text("id") == id }?.long("balance") ?? account.long("openingBalance")
         let owed = max(0, -balance)
-        let payment = terms.long("monthlyPayment")
+        let plan = LoanQuote.plan(store.budget, id)
+        // A plan's monthly amount is the payment (brief 06); the loan's terms' otherwise.
+        let payment = plan?.long("acceptedMonthly") ?? terms.long("monthlyPayment")
         let targeted = category.long("target") == payment && category["goal"].text("goal_type") == "DEBT"
         Section {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
@@ -206,8 +208,11 @@ struct CategorySheet: View {
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
             if category["goal"].text("goal_type") == "LOAN" {
                 // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
-                if owed > 0 { Button { loanFor = id } label: { Label("Edit plan", systemImage: "target") } }
-            } else if !targeted && payment > 0 {
+                if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
+            } else if plan == nil && owed > 0 {
+                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
+            }
+            if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
                 Button {
                     let name = category.text("name")
                     let categoryId = categoryId
@@ -352,6 +357,12 @@ struct CategorySheet: View {
                     NavigationLink(value: CategoryRoute.target) {
                         ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetDescription(category))
                     }
+                }
+            }
+            // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
+            if !editingAssigned && !payment && SubcategoryChoice.has(store.subcategories, parent: categoryId) {
+                ActivitySpendingSection(categoryId: categoryId, month: month, activity: total?.long("activity") ?? 0) { choice in
+                    transactions(RegisterTarget(category: categoryId, from: from, through: through, subcategory: choice.key))
                 }
             }
             if let error { FormErrorView(message: error) }
@@ -1414,5 +1425,65 @@ private struct LinkedTargetPage: View {
         }
         .navigationTitle("Edit plan")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// This month's Spending by subcategory in a category's sheet (Request 35, plan section 4.2), from the
+/// engine's breakdown for the budget month across every account, with no report's exclusions.
+/// Activity above stays as the budget counts it; Spending is narrower, and what it leaves out is said.
+/// A row opens the register on that child's lines (the category's own for No subcategory) for the
+/// month, Spending on all of them: the register keeps the choice. Nothing per child but its spending.
+private struct ActivitySpendingSection: View {
+    @Environment(BudgetStore.self) private var store
+    var categoryId: String
+    var month: String
+    var activity: Int64
+    var open: (SubcategoryChoice) -> Void
+    @State private var spending = Loaded<ActivitySpending>()
+    @State private var attempt = 0
+
+    var body: some View {
+        let currency = store.currency
+        Section {
+            if let failed = spending.error, spending.value == nil {
+                FormErrorView(message: failed)
+                Button("Try again") { attempt += 1 }
+            } else if let shown = spending.value {
+                row(String(localized: "Spending"), shown.total, currency, bold: true) { open(.all) }
+                ForEach(shown.rows) { child in
+                    row(child.name, child.amount, currency, about: child.archived ? String(localized: "Archived") : nil) { open(child.choice) }
+                }
+            } else if spending.slow {
+                ProgressRow(text: nil)
+            }
+        } header: {
+            Text("Spending by subcategory")
+        } footer: {
+            if let shown = spending.value, spending.current, shown.excluded != 0 {
+                Text("Activity also counts \(money(shown.excluded, currency)) moved to or from investments, which Spending leaves out.")
+            }
+        }
+        .heldStill(spending.held)
+        .loadPage("category.spending", scope: "\(categoryId)|\(month)", version: store.version, attempt: attempt, into: $spending) {
+            let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: categoryId, month: month))
+            return ReportMath.activitySpending(json, activity: activity)
+        }
+    }
+
+    private func row(_ name: String, _ amount: Int64, _ currency: String, about: String? = nil, bold: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).fontWeight(bold ? .semibold : .regular).lineLimit(2)
+                    if let about { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+                }
+                Spacer(minLength: 10)
+                Text(money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+            }
+            .foregroundStyle(Color.primary)
+            .contentShape(Rectangle())
+        }
+        .accessibilityElement(children: .combine)
     }
 }

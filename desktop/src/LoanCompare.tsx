@@ -1,0 +1,148 @@
+import { useState } from "react";
+import { api } from "./bridge";
+import { Modal } from "./forms";
+import { usePageData } from "./ui";
+import { editableAmount, evaluateAmount, monthName, money } from "./format";
+import { percent, useLoanActions } from "./Planning";
+import { span } from "./LoanPlanner";
+import type { Comparison, Strategy } from "./loanQuote";
+import { today, type Budget } from "./types";
+import { t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
+import "./loans.css";
+
+const EXCLUDED = {
+  noTerms: () => t("No loan details yet"),
+  needsRepair: () => t("Its details need repair"),
+  newerVersion: () => t("Set up in a newer version"),
+  paidOff: () => t("Paid off"),
+};
+
+/**
+ * Several debts paid from one monthly amount (Request 36, plan 9.8): every minimum first, then
+ * what's left to one debt at a time, in the strategy's order, fixed at the start (loanCompare).
+ * It only reads: putting a debt's figures into its plan is the person's choice, made in the plan.
+ */
+export function LoanCompare({ budget, close }: { budget: Budget; close: () => void }) {
+  const actions = useLoanActions();
+  const [limitText, setLimitText] = useState("");
+  const [strategy, setStrategy] = useState<Strategy>("highestRate");
+  let limit: number | null = null;
+  try {
+    limit = limitText.trim() ? evaluateAmount(limitText) : null;
+  } catch {
+    limit = null;
+  }
+  const asOfDate = today();
+  // Without an amount, the minimums together: the comparison starts from what's needed.
+  const ask = { asOfDate, limit: limit ?? 0, strategy };
+  const page = usePageData<Comparison>("loanCompare", JSON.stringify(ask), (signal) => api.loanRead<Comparison>(budget, "loanCompare", ask, signal), [budget]);
+  const c = page.current && !page.error ? page.data : undefined;
+  const byId = new Map(c?.debts.map((d) => [d.accountId, d]) ?? []);
+  const ordered = c?.order.map((id) => byId.get(id)!).filter(Boolean) ?? [];
+  const account = (id: string) => budget.accounts.find((a) => a.id === id);
+  return (
+    <Modal title={t("Compare debts")} close={close} wide className="loan-planner">
+      <div className="form-grid">
+        <label>
+          {t("Each month for all of them")}
+          <PrivateAmountInput aria-label={t("Monthly amount for debts")} inputMode="decimal" placeholder={c ? editableAmount(c.required) : ""} value={limitText} onChange={(e) => setLimitText(e.target.value)} />
+        </label>
+        <fieldset className="radio-row">
+          <legend>{t("Pay extra to")}</legend>
+          <label>
+            <input type="radio" name="strategy" checked={strategy === "highestRate"} onChange={() => setStrategy("highestRate")} />
+            {t("Highest rate first")}
+          </label>
+          <label>
+            <input type="radio" name="strategy" checked={strategy === "smallestBalance"} onChange={() => setStrategy("smallestBalance")} />
+            {t("Smallest balance first")}
+          </label>
+        </fieldset>
+      </div>
+      {c && (
+        <p className="help" role="status">
+          {c.unavailable === "short"
+            ? t("The minimums together are {amount} a month. Enter at least that.", { amount: money(c.required) })
+            : c.unavailable === "never"
+              ? t("At this amount a debt never goes down: its interest is more than it's paid.")
+              : c.unavailable === "tooLong"
+                ? t("Paying these off takes more than 100 years at this amount.")
+                : c.unavailable === "noDebts"
+                  ? t("No debts with loan details to compare.")
+                  : t("{extra} a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.", { extra: money(c.extra) })}
+        </p>
+      )}
+      {c && ordered.length > 0 && (
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>{t("Order")}</th>
+              <th>{t("Debt")}</th>
+              <th className="num">{t("Owed")}</th>
+              <th className="num">{t("Rate")}</th>
+              <th className="num">{t("Minimum")}</th>
+              <th className="num">{t("Paid off")}</th>
+              <th className="num">{t("Interest")}</th>
+              <th aria-label={t("Actions")} />
+            </tr>
+          </thead>
+          <tbody>
+            {ordered.map((d) => {
+              const a = account(d.accountId);
+              return (
+                <tr key={d.accountId}>
+                  <td className="num">{d.rank + 1}</td>
+                  <th scope="row">{d.name}</th>
+                  <td className="num">{money(d.owed)}</td>
+                  <td className="num">{percent(d.rate)}</td>
+                  <td className="num">{money(d.minimum)}</td>
+                  <td className="num">{d.payoffDate ? monthName(d.payoffDate.slice(0, 7), "short") : "—"}</td>
+                  <td className="num">{c.total ? money(d.interest) : "—"}</td>
+                  <td className="row-actions">
+                    {a && actions?.setup && (
+                      <button className="link-button" onClick={() => { close(); actions.setup!(a); }}>
+                        {t("Open its plan")}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {c?.total && (
+        <dl className="loan-facts">
+          <div>
+            <dt>{t("All paid off")}</dt>
+            <dd>{c.total.payoffDate ? monthName(c.total.payoffDate.slice(0, 7)) : "—"}</dd>
+          </div>
+          <div>
+            <dt>{t("Time")}</dt>
+            <dd>{span(c.total.months)}</dd>
+          </div>
+          <div>
+            <dt>{t("Interest")}</dt>
+            <dd>{money(c.total.interest)}</dd>
+          </div>
+          {c.minimumsOnly && (
+            <div>
+              <dt>{t("Interest saved")}</dt>
+              <dd>{money(c.minimumsOnly.interest - c.total.interest)}</dd>
+            </div>
+          )}
+        </dl>
+      )}
+      {c && c.excluded.length > 0 && (
+        <p className="help">
+          {t("Not included: {debts}.", { debts: c.excluded.map((e) => `${e.name} (${EXCLUDED[e.reason]()})`).join(", ") })}
+        </p>
+      )}
+      {page.error && <p className="form-error" role="alert">{page.error}</p>}
+      <p className="help">
+        {t("Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.")}
+      </p>
+    </Modal>
+  );
+}

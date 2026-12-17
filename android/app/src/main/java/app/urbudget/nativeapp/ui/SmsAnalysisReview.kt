@@ -373,6 +373,9 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
         }
     }
     editing?.let { index -> items.firstOrNull { it.index == index } }?.let { item ->
+        // The subcategory as the editor's own review-only picker has it (03a), kept with the row on save: the form stays parent-only.
+        var picked by remember(item.index) { mutableStateOf(smsReviewPick(batch.label(item))) }
+        val ruleChild = shownLabels[item.index]?.takeIf { it.source == "rule" }?.subcategoryId
         TransactionDialog(smsEditable(item, currency), budget, "", vm, close = { editing = null }, dialogTitle = stringResource(R.string.sms_check_title), saveOverride = { record ->
             val (fields, category) = smsChanged(item, record)
             // The other rows with the bank's name for this payee follow, unless the user set theirs: said, with Undo.
@@ -385,7 +388,12 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
             if (fields.isNotEmpty()) edited(item, fields, record.text("payee"), category)
             // Money to or from a person the user made a transfer: the bank's name for their own account at another bank.
             smsOwnName(item, record)?.let { name -> runCatching { saveCards(smsRememberCard(mappings, item.sender, name, record.text("transferAccountId"), SmsForOwn)) } }
-        }, extraFields = { SmsSources(item, item.template?.let { accuracy[it] }) }, categorizeTransfers = false)
+            // The subcategory picked, for the category it's saved with (after the edit, which may have changed it).
+            smsEditorPick(picked, record.text("categoryId"), budget)?.let { pick -> change { it.labelled(item, pick, record.text("categoryId")) } }
+        }, extraFields = {
+            SmsSources(item, item.template?.let { accuracy[it] })
+            SubcategoryReviewPicker(picked, ruleChild) { picked = it }
+        }, categorizeTransfers = false, allowSubcategories = false)
     }
     if (noting) {
         var note by remember { mutableStateOf("") }
@@ -431,10 +439,30 @@ internal fun smsShownLabel(item: SmsItem, batch: SmsBatch, suggestion: JSONObjec
         ?.let { SmsShownLabel("rule", category, it.text("subcategoryId"), it.text("ruleId")) }
 }
 
+/** A row's subcategory choice ([SmsBatch.label]) as the editor's picker starts with it: untouched when there is none. */
+internal fun smsReviewPick(label: SmsLabelChoice?): ReviewSubcategory = when {
+    label == null -> ReviewSubcategory.Untouched
+    label.subcategoryId == null -> ReviewSubcategory.ParentOnly
+    else -> ReviewSubcategory.Child(label.subcategoryId)
+}
+
+/**
+ * The editor's picker answer as the row keeps it, for the [category] the row is saved with: nothing to keep while it's
+ * untouched, and a child only while it's an active one of that category (the form may have moved to another since).
+ */
+internal fun smsEditorPick(pick: ReviewSubcategory, category: String, budget: JSONObject): SmsSubcategoryPick? = when (pick) {
+    ReviewSubcategory.Untouched -> null
+    ReviewSubcategory.ParentOnly -> SmsSubcategoryPick.ParentOnly.takeIf { category.isNotBlank() }
+    is ReviewSubcategory.Child -> SubcategoryIndex.of(budget).get(pick.id)?.takeIf { it.categoryId == category && !it.archived && category.isNotBlank() }
+        ?.let { SmsSubcategoryPick.Child(it.id) }
+}
+
 /** What a row shows of the budget, worked out once for all of them: its currency, and accounts and categories by id. */
 @Immutable
 internal class SmsRowNames(val currency: String, val accounts: Map<String, String>, val categories: Map<String, String>,
-                           private val tracking: Set<String> = emptySet(), val subcategories: Map<String, String> = emptyMap()) {
+                           private val tracking: Set<String> = emptySet(), val subcategories: Map<String, String> = emptyMap(),
+                           /** Categories with active subcategories to choose from. */
+                           val withChildren: Set<String> = emptySet()) {
     /** Whether money with no category is income, for Unassigned, as it's added: money into an account on the budget (ledger::classify). */
     fun income(accountId: String, amount: Long?) = (amount ?: 0) > 0 && accountId !in tracking
 
@@ -442,7 +470,8 @@ internal class SmsRowNames(val currency: String, val accounts: Map<String, Strin
         fun of(budget: JSONObject) = SmsRowNames(budget.text("currency"), budget.rows("accounts").associate { it.text("id") to it.text("name") },
             budget.rows("categories").associate { it.text("id") to it.text("name") },
             budget.rows("accounts").filter { it.text("kind") == "tracking" || !it.optBoolean("onBudget", true) }.map { it.text("id") }.toSet(),
-            budget.rows("subcategories").associate { it.text("id") to it.text("name") })
+            budget.rows("subcategories").associate { it.text("id") to it.text("name") },
+            SubcategoryIndex.of(budget).let { index -> budget.rows("categories").map { it.text("id") }.filter { index.activeChildren(it).isNotEmpty() }.toSet() })
     }
 }
 
@@ -798,6 +827,12 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                     // The category alone, on purpose: the analysis stays as it was, and the choice stays with this row.
                     if (child != null && !matching) TagChip(stringResource(R.string.sms_label_none),
                         Modifier.testTag("sms-no-child:${item.index}").clickable(enabled = enabled, role = Role.Button) { actions.pick(item, SmsSubcategoryPick.ParentOnly) }, color = ur.accent)
+                    // Another subcategory, or one again after No subcategory: in the row's editor, beside its category.
+                    if (decision == "new" && !matching && lines.isEmpty() && t.text("kind") != "transfer" && t.text("categoryId") in names.withChildren) {
+                        val spoken = stringResource(R.string.sms_label_change_spoken)
+                        TagChip(stringResource(R.string.common_change), Modifier.testTag("sms-change-child:${item.index}").semantics { contentDescription = spoken }
+                            .clickable(enabled = enabled, role = Role.Button) { actions.open(item.index) }, color = ur.accent)
+                    }
                     if (item.disposition == "pending") TagChip(stringResource(R.string.sms_hold))
                     if (item.early && !matching) TagChip(stringResource(R.string.sms_before_start), fill = ur.warningSoft, color = ur.warning)
                     // Found from where such money usually goes, or from what the text says the account is: worth a look.
