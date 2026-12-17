@@ -580,6 +580,13 @@ class SmsAnalysisTest {
         // The assistant's path sends neither.
         val assistant = smsDecisions(listOf(0 to "new")).getJSONObject(0)
         assertFalse(assistant.has("reviewedSubcategory") || assistant.has("suggested"))
+        // Added, a row whose child went stale before the add is marked in its local result; one saved with it isn't.
+        val outcomes = items.take(2).flatMap { item -> item.sources.map { it.id to JSONObject().put("outcome", "added") } }.toMap()
+        fun saved(item: SmsItem, child: String?) = JSONObject().put("id", app.urbudget.nativeapp.ui.smsBankIds(item.transaction!!.optString("accountId"), item.sources.map { it.id }).first())
+            .put("splits", JSONArray().put(JSONObject().put("categoryId", "shopping").put("subcategoryId", child ?: JSONObject.NULL)))
+        val after = JSONObject().put("transactions", JSONArray().put(saved(items[0], null)).put(saved(items[1], "sc-pharmacy")))
+        val marked = smsMarkFallbacks(outcomes, items.take(2), mapOf(0 to "sc-vitamins", 1 to "sc-pharmacy"), after)
+        assertEquals(listOf(true, false), items.take(2).map { marked.getValue(it.sources.first().id).optBoolean("subcategoryFallback") })
     }
 
     /** [count] purchases at one pharmacy, as the bank names it, all read as shopping. */

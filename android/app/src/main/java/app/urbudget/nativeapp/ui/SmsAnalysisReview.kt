@@ -180,7 +180,13 @@ internal fun SmsReview(budget: JSONObject, vm: BudgetViewModel, batch: SmsBatch,
             label = { shownLabels[it] })
         val count = adding.count { it.second == "new" }.toLong()
         val failures = vm.operationFailureEpoch
-        vm.runCommand("smsBatchApply", batch.params(resolved).put("decisions", choices)) { if (count > 0) toast(Words.count(R.plurals.sms_added, count), false); finish(handled, rest, outcomes) }
+        // The children the rows showed: one gone stale since is added under its category alone, and marked so in its outcome.
+        val children = adding.filter { it.second == "new" }.mapNotNull { (index, _) -> shownLabels[index]?.subcategoryId?.let { index to it } }.toMap()
+        val added = items.filter { it.index in children }
+        vm.runCommand("smsBatchApply", batch.params(resolved).put("decisions", choices)) {
+            if (count > 0) toast(Words.count(R.plurals.sms_added, count), false)
+            finish(handled, rest, smsMarkFallbacks(outcomes, added, children, vm.state.value.budget))
+        }
         // It failed, whatever it said: the same message twice changes nothing to see, and Add must come back.
         vm.afterPending { if (vm.operationFailureEpoch != failures) { saving = false; error = vm.state.value.error ?: error } }
     }
