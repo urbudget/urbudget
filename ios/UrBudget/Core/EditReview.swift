@@ -21,6 +21,33 @@ struct ReviewDeclined: LocalizedError {
     var errorDescription: String? { String(localized: "Not saved. Your change is still here to try again.") }
 }
 
+/// The change Later (or Cancel, or the move to the new sync) at its review left unsaved, kept for its
+/// message's Try again, as Android's DeclinedChanges and the desktop's Redo keep it (brief 01 wave 3,
+/// review 5). Each declined change gets a number; Try again makes the newest once, while `mark` (what
+/// has been saved since, and on which budget) is as it was when it was declined.
+struct DeclinedChanges<Change> {
+    private var kept: (change: Change, mark: AnyHashable)?
+    /// The newest declined change's number.
+    private(set) var newest = 0
+
+    /// Keeps `change`, in place of any older one: the number its message's Try again gives back.
+    mutating func decline(_ change: Change, mark: AnyHashable) -> Int {
+        newest += 1
+        kept = (change, mark)
+        return newest
+    }
+
+    /// The change to make again for the message numbered `number`, once: none for an older message,
+    /// once tried or forgotten, or once something else has been saved since.
+    mutating func take(_ number: Int, mark: AnyHashable) -> Change? {
+        guard number == newest, let kept, kept.mark == mark else { return nil }
+        self.kept = nil
+        return kept.change
+    }
+
+    mutating func forget() { kept = nil }
+}
+
 enum EditReview {
     /// A refusal the person can answer by reviewing the edit: the newer format, protected reconciled
     /// entries, or, for an edit sent with a review's key (`keySent`), that review gone stale. Without

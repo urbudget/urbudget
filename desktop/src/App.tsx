@@ -46,7 +46,7 @@ import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
 import { accountChange, purchaseAccount, type AccountUpdateRequest } from "./accounts";
-import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined } from "./EditReview";
+import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined, useNotSavedMessage } from "./EditReview";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
@@ -349,8 +349,10 @@ export default function App() {
   const [headerActions, setHeaderActions] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ title: headerSlot, actions: headerActions }), [headerSlot, headerActions]);
   const [theme, setTheme] = useTheme();
-  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show.
+  // A change whose review was declined (EditReview.tsx) saved nothing, and isn't an error to show:
+  // its own message says so and offers Try again.
   const fail = (e: unknown, prefix = "") => { if (!(e instanceof ReviewDeclined)) toast({ message: prefix + errorText(e), tone: "error" }); };
+  useNotSavedMessage(model.notSaved, model.tryAgain);
   const [assistantOpen, setAssistantOpen] = useState(() => {
     try {
       return localStorage.getItem("lb:assistant:open") === "1";

@@ -78,6 +78,14 @@ export function useBudget(month: string, editorOpen = false) {
   const [reviewing, setReviewing] = useState<{ review: Review; answer: (answer: ReviewAnswer) => void } | null>(null);
   /** The last save the person chose not to approve, until the next save starts. */
   const declined = useRef<ReviewDeclined | null>(null);
+  /** Review 5: the change declined at its review, kept for its message's Try again, as Android
+   * keeps it: an edit waits in Redo, an Undo or Redo where it was. `next` is the history step that
+   * makes it again from `here`. The newest only, once, and only while the history hasn't moved. */
+  const notSavedChange = useRef<{ id: number; redo: boolean; here: Budget | null; next: Budget } | null>(null);
+  const [notSaved, setNotSaved] = useState(0);
+  const notSavedCount = useRef(0);
+  /** A `travelNow` is running: its caller answers a decline itself. */
+  const answered = useRef(false);
   /** The draft an Undo or Redo made, and which: it is saved as history (Store::commit_history). */
   const replaying = useRef<{ budget: Budget; redo: boolean } | null>(null);
   const updateReadyToClose = useRef(false);
@@ -133,6 +141,7 @@ export function useBudget(month: string, editorOpen = false) {
   const accept = useCallback((b: Budget | null, status: DatabaseStatus) => {
     past.current = [];
     future.current = [];
+    notSavedChange.current = null;
     updateHistory();
     current.current = b;
     saved.current = b;
@@ -180,6 +189,15 @@ export function useBudget(month: string, editorOpen = false) {
       }
     }
   };
+  /** A change declined at its review is kept: the step `redo` names (Redo for an edit) makes it
+   * again from here. Its message, numbered, offers Try again (useNotSavedMessage). */
+  const keepDeclined = (redo: boolean) => {
+    const next = (redo ? future : past).current.at(-1);
+    if (!next || answered.current) return;
+    const id = ++notSavedCount.current;
+    notSavedChange.current = { id, redo, here: current.current, next };
+    setNotSaved(id);
+  };
   /** The draft goes back to the saved budget after its review was declined. An Undo or Redo goes
    * back where it was in the history; an edit waits in Redo, to be made (and reviewed) again. */
   const declineDraft = (e: ReviewDeclined) => {
@@ -202,6 +220,7 @@ export function useBudget(month: string, editorOpen = false) {
     if (base) void push(base);
     updateHistory();
     declined.current = e;
+    if (kept) keepDeclined(replay?.budget === kept ? replay.redo : true);
     setSync("saved");
     setError("");
   };
@@ -307,6 +326,7 @@ export function useBudget(month: string, editorOpen = false) {
           const answer = await ask(review);
           if (answer !== "approve") {
             declined.current = new ReviewDeclined(answer);
+            keepDeclined(redo);
             return "declined";
           }
           approval = { previewKey: review.previewKey };
@@ -371,15 +391,40 @@ export function useBudget(month: string, editorOpen = false) {
     },
     [flush],
   );
+  /** The message's Try again: makes the declined change numbered `id` again, to be reviewed again.
+   * Nothing for an older message, once tried, or once the history has moved since. Says whether it
+   * started. */
+  const tryAgain = useCallback(
+    (id: number) => {
+      const kept = notSavedChange.current;
+      if (kept?.id !== id) return false;
+      const from = kept.redo ? future : past;
+      if (current.current !== kept.here || from.current.at(-1) !== kept.next) {
+        notSavedChange.current = null;
+        return false;
+      }
+      notSavedChange.current = null;
+      if (travel(kept.redo)) return true;
+      notSavedChange.current = kept;
+      return false;
+    },
+    [travel],
+  );
   /** `travel`, finished: "moved" once the step is saved, "declined" when its review was declined,
    * "busy" when it couldn't start, or "failed". */
   const travelNow = async (redo = false): Promise<"moved" | "declined" | "busy" | "failed"> => {
     if (!canTravel(redo)) return "busy";
     const next = (redo ? future : past).current[(redo ? future : past).current.length - 1];
-    if (protectsReconciled(current.current, next)) return guardedTravel(redo);
-    travel(redo);
-    if (await flush()) return "moved";
-    return declined.current ? "declined" : "failed";
+    // Its caller answers a decline itself (an assistant card keeps its Undo): no message of its own.
+    answered.current = true;
+    try {
+      if (protectsReconciled(current.current, next)) return await guardedTravel(redo);
+      travel(redo);
+      if (await flush()) return "moved";
+      return declined.current ? "declined" : "failed";
+    } finally {
+      answered.current = false;
+    }
   };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -836,6 +881,10 @@ export function useBudget(month: string, editorOpen = false) {
     travelNow,
     /** The review of an edit waiting on the person (EditReview.tsx), with how to answer it. */
     reviewing,
+    /** Review 5: the number of the newest change declined at its review (0: none), whose message
+     * offers `tryAgain` (useNotSavedMessage). */
+    notSaved,
+    tryAgain,
     operation,
     importYnab,
     acceptYnab,
