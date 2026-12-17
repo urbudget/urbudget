@@ -180,6 +180,7 @@ internal fun SubcategoriesRow(category: JSONObject, budget: JSONObject, modifier
 @Composable
 internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
     val toast = LocalToast.current
+    val guide = LocalGuide.current
     val index = remember(budget) { SubcategoryIndex.of(budget) }
     val id = category.text("id")
     val all = index.children(id)
@@ -198,7 +199,16 @@ internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: B
         SheetHeader(stringResource(R.string.subcategories_title), close, null, null, onBack = back)
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = screenHeight() * .8f).testTag("subcategories"),
             contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text(stringResource(R.string.subcategories_explain, category.text("name")), color = ur.text2, style = MaterialTheme.typography.bodyMedium) }
+            item {
+                Column {
+                    Text(stringResource(R.string.subcategories_explain, category.text("name")), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+                    // Learn's example of Food with Groceries and Coffee (guide/content.rs, Request 35).
+                    if (guide != null) TextButton({ guide.openLearn("subcategories") }, Modifier.heightIn(min = 48.dp).testTag("subcategory-learn"),
+                        contentPadding = PaddingValues(horizontal = 0.dp)) {
+                        Text(stringResource(R.string.guide_learn_more), color = ur.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             if (active.isNotEmpty()) item {
                 ListCard {
                     active.forEachIndexed { i, s -> SubcategoryLine(index.displayName(s), s, divider = i < active.lastIndex, rename = { renaming = s }) {
