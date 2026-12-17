@@ -1111,6 +1111,14 @@ private struct CategoryDetailsEditor: View {
     }
 }
 
+/// The month of a category delete's preview that its before-and-after figures show: the engine's
+/// `summaryMonth` (this month, or a later one the delete moves). Not the last of `months`: that's
+/// the rollover after it, January on 17 December (CategoryReplacement.tsx, CategoryReplacement.kt).
+func replacementSummary(_ shown: JSON) -> JSON? {
+    let month = shown.text("summaryMonth")
+    return month.isEmpty ? nil : shown["months"].array.first { $0.text("month") == month }
+}
+
 /// Deleting a category moves its history into another one, or Unassigned, and can keep it as a
 /// subcategory of the one it moves to (brief 03b). The engine's `categoryReplacementPreview` says
 /// what uses it, what moves and the month's figures before and after; the delete carries that
@@ -1157,7 +1165,7 @@ private struct DeleteCategoryView: View {
                     }
                     if replacement != Unassigned && shown.flag("keepOffered") { keepSection(shown, name: name, destination: destination) }
                     if replacement != Unassigned && !shown["fundedLoans"].array.isEmpty { loanSection(shown, destination: destination) }
-                    if let month = shown["months"].array.last, !shown.has("error") { figures(month, destination: destination) }
+                    if let month = replacementSummary(shown), !shown.has("error") { figures(month, destination: destination) }
                     Section {
                         Toggle("Delete this category and move its history", isOn: $confirmed)
                     } footer: {
@@ -1288,7 +1296,8 @@ private struct DeleteCategoryView: View {
             figureRow(String(localized: "Overspending"), before.long("overspending"), after.long("overspending"), currency)
             figureRow(String(localized: "Set aside for card payments"), before.long("reserved"), after.long("reserved"), currency)
         } header: {
-            Text("Before and after, \(Dates.monthName(month.text("month")))")
+            // Month and year, as Android's: a month in another year says which.
+            Text("Before and after, \(Dates.monthLabel(month.text("month")))")
         }
     }
 

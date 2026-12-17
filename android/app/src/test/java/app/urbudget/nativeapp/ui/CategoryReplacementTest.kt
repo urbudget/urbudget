@@ -56,6 +56,19 @@ class CategoryReplacementTest {
         assertTrue(deleteAction(request, shown(used = false), keep = true).has("confirmedPreviewKey"))
     }
 
+    /**
+     * V-ios-month: the figures are the engine's summary month, December on 17 December, never the
+     * last of `months`, which is the rollover after it (January).
+     */
+    @Test fun theFiguresAreTheSummaryMonthNotTheRolloverAfterIt() {
+        fun month(m: String) = JSONObject().put("month", m)
+        val months = JSONArray().put(month("2026-11")).put(month("2026-12")).put(month("2027-01"))
+        assertEquals("2026-12", replacementSummary(JSONObject().put("summaryMonth", "2026-12").put("months", months))?.text("month"))
+        // Nothing moves, so the engine names no month: no figures.
+        assertNull(replacementSummary(JSONObject().put("summaryMonth", JSONObject.NULL).put("months", JSONArray())))
+        assertNull(replacementSummary(JSONObject().put("months", months)))
+    }
+
     @Test fun codedRefusalsAreReadAndNeverShown() {
         assertEquals(EngineCodes.STALE, EngineCodes.of("STALE_PREVIEW: The category changed."))
         assertEquals(EngineCodes.REDUCED, EngineCodes.of("CONFIRM_REDUCED_DETAIL: This deposit can only take 100 lines."))
