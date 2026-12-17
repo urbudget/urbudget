@@ -2914,6 +2914,25 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
             assert_eq!(suggested(&other), expected(("review", None, reason::NO_EVIDENCE)), "day {offset}");
             assert_eq!(suggested(&rule), expected(("match", Some("electricity"), reason::PAYEE_RULE)), "day {offset}");
             assert_eq!(suggested(&cryptic), expected(("review", None, reason::NO_EVIDENCE)), "day {offset}");
+            // The phones' compact review says the same of each row.
+            for (budget, row, wording) in [(bill_budget(), &same, "ELECTRICITY CO 4471"), (bill_budget(), &other, "CORNER MARKET"), (ruled.clone(), &rule, "SEC BILL 99812")] {
+                let compact = review_compact(&budget, "cash", vec![bank_row("x", &date, wording, -9_000)]).unwrap().items.remove(0);
+                assert_eq!(suggested(&compact.row), suggested(row), "compact, day {offset}");
+            }
+            // The final action: a suggestion taken matches and keeps one transaction; a row left
+            // to review is never imported until the person chooses, and Add then adds it.
+            let took = |b: &Budget, row: &Row| {
+                let action = if row.suggested_action == "review" { "skip".to_owned() } else { row.suggested_action.clone() };
+                apply(b.clone(), "cash", vec![Choice { row: row.clone(), action, match_id: row.suggested_match_id.clone() }]).unwrap().transactions.len()
+            };
+            // Matched (days 0 to 3) or left waiting (4 and 10), the bill stays the only transaction;
+            // on day 11 nothing could be it and the row is added.
+            let count = if offset == 11 { 2 } else { 1 };
+            assert_eq!(took(&bill_budget(), &same), count, "same merchant, day {offset}");
+            assert_eq!(took(&ruled, &rule), count, "rule, day {offset}");
+            assert_eq!(took(&bill_budget(), &other), count, "other merchant, day {offset}");
+            let added = Choice { row: Row { suggested_action: String::new(), ..other.clone() }, action: "new".into(), match_id: None };
+            assert_eq!(apply(bill_budget(), "cash", vec![added]).unwrap().transactions.len(), 2, "added, day {offset}");
         }
     }
     #[test]
