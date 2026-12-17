@@ -117,4 +117,16 @@ class BankReviewDefaultsTest {
         val summary = summarizeBankReview(prepareBankReview(rows, JSONObject(), true))
         assertEquals(BankReviewSummary(rows = 4, duplicates = 1, renamed = 1, idless = true, allIn = true), summary)
     }
+
+    /** Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which installment's statement it is. */
+    @Test fun aLendersChargeSaysWhichInstallmentItIsTheStatementFor() = runTest {
+        val charge = """{"dueDate":"2027-01-20","interest":6000,"replaces":["loan-charge:x"],"estimated":6000}"""
+        val rows = listOf(JSONObject("""{"id":"1","date":"2027-01-21","payee":"INTEREST","amount":-6000,"statementCharge":$charge}"""),
+            JSONObject("""{"id":"2","date":"2027-01-21","payee":"INTEREST","amount":-6000,"duplicate":true,"statementCharge":$charge}"""))
+        val prepared = prepareBankReview(rows, JSONObject().put("currency", "USD"), false)
+        val text = prepared[0].statement!!
+        assertTrue(text, text.startsWith("The lender's charge for the installment due ") && text.contains(" · replaces the estimate of ") && text.contains("60"))
+        assertNull(prepared[1].statement)
+        assertFalse(statementChargeText(JSONObject("""{"dueDate":"2027-01-20","interest":6010,"replaces":[],"estimated":0}"""), "USD").contains("·"))
+    }
 }

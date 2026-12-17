@@ -22,6 +22,25 @@ class PendingReview(val review: JSONObject, val budgetName: String, val currency
 class ReviewDeclined(val answer: ReviewAnswer) : RuntimeException(Words[R.string.review_not_saved])
 
 object EditReview {
+    /** Bank connection and brokerage imports: they answer with `{review}`, nothing saved, when they need approval. */
+    val reviewedImports = setOf("simplefin_import", "ibkr_apply", "ibkr_import")
+
+    /**
+     * An import's reply until it's saved: a reply that is a review is shown ([ask]); approved, the
+     * import is sent again ([send]) with the review's key as `approval`, and asked again if that
+     * review went stale; declined, nothing is saved and [ReviewDeclined] is thrown.
+     */
+    suspend fun untilApproved(first: Any?, request: JSONObject, ask: suspend (JSONObject) -> ReviewAnswer, send: (JSONObject) -> Any?): Any? {
+        var reply = first
+        while (true) {
+            val review = (reply as? JSONObject)?.optJSONObject("review") ?: return reply
+            val answer = ask(review)
+            if (answer != ReviewAnswer.APPROVE) throw ReviewDeclined(answer)
+            request.put("approval", JSONObject().put("previewKey", review.optString("previewKey")))
+            reply = send(request)
+        }
+    }
+
     /**
      * The open budget is synced by the old sync (protocol 1), so the newer format waits for the
      * account's move to the new sync: signed in, not on the new sync, and this budget in the last

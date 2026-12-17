@@ -26,6 +26,8 @@ internal data class BankReviewRow(
     val transferSure: Boolean = false,
     /** Money in that may be a refund of a purchase: what it's of ("Refund of Shop · 23.99 on 7 Oct 2026 · Shopping"). */
     val refund: String? = null,
+    /** On a planned loan's own account, the installment a lender's charge is the statement for, and the estimate it replaces. */
+    val statement: String? = null,
     /** Why the engine suggests what it does (`bank_import::reason`), and the suggestion itself. */
     val reason: String = "",
     val suggested: String = "",
@@ -36,6 +38,17 @@ internal data class BankReviewRow(
         chosen != null && chosen.startsWith("transfer:") && options.none { it.first == chosen } -> initial
         else -> chosen ?: initial
     }
+}
+
+/**
+ * A lender's row on a planned loan's account, imported as new (`bank_import::StatementCharge`): the installment it's the
+ * statement for, and the estimate it replaces ("The lender's charge for the installment due 20 Jan 2027 · replaces the
+ * estimate of 60.00").
+ */
+internal fun statementChargeText(charge: JSONObject, currency: String): String {
+    val due = Money.date(charge.optString("dueDate"))
+    return if ((charge.optJSONArray("replaces")?.length() ?: 0) == 0) Words[R.string.bank_statement_charge, due]
+    else Words[R.string.bank_statement_charge_replaces, due, Money.format(charge.optLong("estimated"), currency)]
 }
 
 /** How many rows a review imports or matches, and how many still need a choice. */
@@ -280,6 +293,7 @@ internal suspend fun prepareBankReview(
             detail = Money.joined(listOf(Money.date(row.editorText("date")), row.editorText("memo")).filter { it.isNotBlank() }),
             transfer = set.transfer.takeUnless { duplicate }, transferSure = set.transferSure,
             refund = row.optJSONObject("refundOf")?.takeUnless { duplicate }?.let { refundText(it, categoryNames, currency, subcategoryNames) },
+            statement = row.optJSONObject("statementCharge")?.takeUnless { duplicate }?.let { statementChargeText(it, currency) },
             reason = row.editorText("matchReason"), suggested = row.editorText("suggestedAction"))
     }
 }
