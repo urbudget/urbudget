@@ -1,6 +1,6 @@
 //! Native host command router. SQLite and the service state live for the process lifetime so
 //! sync, bank imports and assistant edits all observe the same saved revision and draft.
-use crate::{assistant, budgets, cloud, commands, domain, engine, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
+use crate::{assistant, budgets, cloud, commands, domain, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ pub struct Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine;
     fn call(runtime: &Runtime, method: &str, p: Value) -> Result<Value, String> { crate::block_on(runtime.dispatch(method, p)) }
 
     #[test]
