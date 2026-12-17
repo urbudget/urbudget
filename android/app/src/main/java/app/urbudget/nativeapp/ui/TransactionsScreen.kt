@@ -67,6 +67,8 @@ import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.Reimbursements
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.R
@@ -298,7 +300,7 @@ private val datePresets = listOf("thisMonth" to R.string.range_this_month, "last
  * search recomputes it, and every line is formatted on a worker.
  */
 @Composable
-internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accountFilter: String, categoryFilter: String, onBack: (() -> Unit)?,
+internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accountFilter: String, categoryFilter: String, subcategoryFilter: String = "", onBack: (() -> Unit)?,
                                 edit: (JSONObject) -> Unit, add: () -> Unit, editAccount: (JSONObject) -> Unit,
                                 reconcile: (JSONObject) -> Unit, editSchedule: (JSONObject?) -> Unit, vm: BudgetViewModel,
                                 bar: @Composable RowScope.() -> Unit, setDockHidden: (Boolean) -> Unit,
@@ -321,6 +323,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // rest of the app), until another is chosen here ("Needs a category", the Filters sheet), as any
     // other filter is.
     var category by rememberSaveable { mutableStateOf(opened?.category ?: categoryFilter) }
+    // Which of that category's lines (a report's subcategory choice, or a saved view's), kept with the category
+    // it's of: another category chosen here leaves it behind.
+    var subcategoryFor by rememberSaveable { mutableStateOf(RegisterIndex.pair(opened?.category ?: categoryFilter, opened?.subcategory ?: subcategoryFilter)) }
+    val subcategory = subcategoryFor.substringAfter('\u0000', "").takeIf { category.isNotEmpty() && RegisterIndex.pair(category, it) == subcategoryFor }.orEmpty()
     var flagFilter by rememberSaveable { mutableStateOf(opened?.flag ?: "") }
     var from by rememberSaveable { mutableStateOf(opened?.from ?: initialFrom) }
     var through by rememberSaveable { mutableStateOf(opened?.through ?: initialThrough) }
@@ -367,9 +373,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val flags = remember(budget, language) { flagChoices(budget) }
     val minimumAmount = remember(budget, minimum) { if (minimum.isBlank()) null else runCatching { amountValue(minimum) }.getOrNull() }
     val maximumAmount = remember(budget, maximum) { if (maximum.isBlank()) null else runCatching { amountValue(maximum) }.getOrNull() }
-    val filter = remember(accountFilter, status, category, flagFilter, from, through, minimum, maximum, minimumAmount, maximumAmount, query, order) {
+    val filter = remember(accountFilter, status, category, subcategory, flagFilter, from, through, minimum, maximum, minimumAmount, maximumAmount, query, order) {
         RegisterIndex.Filter(accountFilter, status, category, flagFilter, from, through, minimumAmount, maximumAmount,
-            minimum.isNotBlank() && minimumAmount == null || maximum.isNotBlank() && maximumAmount == null, query, order)
+            minimum.isNotBlank() && minimumAmount == null || maximum.isNotBlank() && maximumAmount == null, query, order, subcategory)
     }
     val today = LocalDate.now().toString()
     // A preset (this month, the last 3 months) moves on with the date: on coming back to the app, and as the month turns while it's open.
@@ -383,7 +389,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
             }
         }
     }
-    fun viewState() = SavedViews.State(accountFilter, search, status, flagFilter, category, datePreset, from, through, minimumAmount, maximumAmount, order)
+    fun viewState() = SavedViews.State(accountFilter, search, status, flagFilter, category, datePreset, from, through, minimumAmount, maximumAmount, order, subcategory)
     fun applyView(id: String, view: SavedViews.State) {
         if (view.account != accountFilter) {
             SavedViews.hand(budgetKey, view.account, id, view)
@@ -392,6 +398,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         }
         currentView = id
         searching = true; search = view.search; status = view.status; flagFilter = view.flag; category = view.category
+        subcategoryFor = RegisterIndex.pair(view.category, view.subcategory)
         datePreset = view.preset; from = view.from; through = view.through
         minimum = view.minimum?.let(::amountText).orEmpty(); maximum = view.maximum?.let(::amountText).orEmpty(); order = view.order
     }
@@ -506,7 +513,14 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         account != null -> account.text("name")
         category == "__none" -> stringResource(R.string.category_uncategorized)
         category == Unassigned -> stringResource(R.string.category_unassigned)
-        category.isNotBlank() -> categories[category] ?: stringResource(R.string.category_fallback)
+        category.isNotBlank() -> (categories[category] ?: stringResource(R.string.category_fallback)).let { name ->
+            val child = when (subcategory) {
+                "" -> null
+                SubcategoryChoice.PLAIN -> stringResource(R.string.reports_no_subcategory)
+                else -> SubcategoryIndex.of(budget).get(subcategory)?.name
+            }
+            if (child == null) name else stringResource(R.string.reports_subcategory_path, name, child)
+        }
         else -> stringResource(R.string.tab_transactions)
     }
     val practicing = remember(budget) { app.urbudget.nativeapp.isPracticeBudget(budget) }

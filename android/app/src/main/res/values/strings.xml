@@ -3674,4 +3674,11 @@
     <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
     <string name="views_repair_open">Remove them and open</string>
     <string name="views_repair_delete">Delete view</string>
+    <string name="reports_subcategories">Subcategories</string>
+    <string name="reports_subcategory_all">All transactions</string>
+    <string name="reports_no_subcategory">No subcategory</string>
+    <string name="reports_subcategory_archived">Archived</string>
+    <string name="reports_subcategories_failed">Couldn\'t work out the subcategories.</string>
+    <!-- A category and one of its subcategories, as a line or a filter names them: "Food › Coffee". -->
+    <string name="reports_subcategory_path">%1$s › %2$s</string>
 </resources>
