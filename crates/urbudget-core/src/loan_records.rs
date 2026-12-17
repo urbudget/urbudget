@@ -52,19 +52,8 @@ pub mod keys {
     pub const ADJUSTMENT_PREFIX: &str = "adj-";
 }
 
-/// Whether any record in the budget uses a key that only the loan payoff release writes.
-/// Brief 01's schema floor uses this to decide that a budget needs schema 3.
-pub fn uses_new_records(b: &Budget) -> bool {
-    use keys::*;
-    let loans = b.extra.get(LOANS).and_then(Value::as_array).into_iter().flatten();
-    let has = |extra: &crate::domain::Extra| extra.contains_key(LOAN_ALLOCATIONS) || extra.contains_key(LOAN_CHARGE);
-    loans.clone().any(|l| l.get(PAYOFF_PLAN).is_some() || l.get(PERIOD_ADJUSTMENTS).is_some())
-        || b.transactions.iter().any(|t| has(&t.extra) || t.splits.iter().any(|s| has(&s.extra) || s.extra.contains_key(LEG_ID)))
-        || b.extra.get("freshStartHistory").and_then(|h| h.get(LOAN_PERIODS)).is_some()
-        || b.categories.iter().any(|c| c.extra.get("goal").is_some_and(|g| g["goal_type"] == GOAL_TYPE_LOAN))
-        || b.extra.get("schedules").and_then(Value::as_array).into_iter().flatten()
-            .any(|s| s.get(LOAN_PAUSE_REASON).is_some())
-}
+// The schema floor these keys raise is `format::required`, the one source (brief 05 wave 2): a
+// `legId` alone raises nothing.
 
 // ---------- Record shapes ----------
 
@@ -1229,8 +1218,8 @@ pub(crate) mod tests {
         let plan = loan.plan().unwrap();
         assert_eq!((plan.mode, plan.accepted_monthly, plan.extra["futureKey"].clone()), (PlanMode::Monthly, 45000, json!({"kept": true})));
         assert_eq!(serde_json::to_value(plan).unwrap(), p, "camelCase, omitted optionals, unknown keys kept");
-        assert!(uses_new_records(&b));
-        assert!(!uses_new_records(&car_budget()));
+        assert!(crate::format::required(&b).reasons.contains(&crate::format::Reason::LoanPlans));
+        assert!(crate::format::required(&car_budget()).reasons.is_empty());
     }
 
     #[test]

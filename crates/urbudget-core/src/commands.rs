@@ -109,6 +109,18 @@ pub fn changes_budget(method: &str) -> bool {
             | "cardPayment"
             | "accountCreate"
             | "accountUpdate"
+            | "loanSavePlan"
+            | "loanRecordPayment"
+            | "loanAllocate"
+            | "loanRematch"
+            | "loanWaive"
+            | "loanRestoreWaiver"
+            | "loanRepairCharge"
+            | "loanConfirmPayoff"
+            | "loanPause"
+            | "loanResume"
+            | "loanPostResidual"
+            | "loanReshapePayment"
     )
 }
 
@@ -218,6 +230,20 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         "accountUpdate" => {
             budget = accounts::update(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?)?;
         }
+        // Typed loan writes (`loan_writes`): each changes a copy and ends in
+        // `loan_records::validate_write`; the wire shapes are in reports/05-wave2.md.
+        "loanSavePlan" => budget = crate::loan_writes::save_plan(budget, p)?,
+        "loanRecordPayment" => budget = crate::loan_writes::record_payment(budget, p)?,
+        "loanAllocate" => budget = crate::loan_writes::allocate(budget, p)?,
+        "loanRematch" => budget = crate::loan_writes::rematch(budget, p)?,
+        "loanWaive" => budget = crate::loan_writes::waive(budget, p)?,
+        "loanRestoreWaiver" => budget = crate::loan_writes::restore_waiver(budget, p)?,
+        "loanRepairCharge" => budget = crate::loan_writes::repair_charge(budget, p)?,
+        "loanConfirmPayoff" => budget = crate::loan_writes::confirm_payoff(budget, p)?,
+        "loanPause" => budget = crate::loan_writes::pause_schedule(budget, p)?,
+        "loanResume" => budget = crate::loan_writes::resume_schedule(budget, p)?,
+        "loanPostResidual" => budget = crate::loan_writes::post_residual(budget, p)?,
+        "loanReshapePayment" => budget = crate::loan_writes::reshape(budget, p)?,
         _ => return Err(format!("Unknown engine method: {method}")),
     }
     if let Some(before) = before {
@@ -484,7 +510,8 @@ mod tests {
 
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"] {
+        let typed_loan_writes = crate::loan_writes::METHODS;
+        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"].into_iter().chain(typed_loan_writes) {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
