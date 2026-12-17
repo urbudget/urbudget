@@ -7,7 +7,30 @@ private struct PickerEntry: Identifiable {
     var group: String
     var available: Int64?
     var status: String
+    /// Its subcategories a line may choose, when the picker offers them.
+    var children: [PickerChild] = []
 }
+
+private struct PickerChild: Identifiable {
+    var subcategory: Subcategory
+    var name: String
+    var path: String
+    var search: String
+    var id: String { subcategory.id }
+}
+
+/// A category list's subcategories, for a spending line: `selected` is the line's child as it is
+/// (kept and shown, archived too, while its category stays chosen); `eligible` whether the line can
+/// carry one. Choosing a child calls `pick` with its category; the category alone is the list's own
+/// `onPick`, which clears the detail.
+struct ChildOffer {
+    var selected: String?
+    var eligible: Bool
+    var pick: (_ category: String, _ subcategory: String) -> Void
+}
+
+/// A subcategory chosen through `choose` and `PickedAfterSearch`, which carry one string.
+private let childPrefix = "\u{0}sc:"
 
 /// Choosing a category: search, then the groups with each category's Available pill, as YNAB's
 /// picker shows them. Unassigned and Uncategorized come first when offered; hidden categories last.
@@ -25,8 +48,12 @@ struct CategoryPicker: View {
     /// Offers to create a category named as the search, when none matches it.
     var allowsCreate = false
     var onSplit: (() -> Void)?
+    /// A spending line's subcategories, listed under each category once its own button opens them.
+    var children: ChildOffer?
     var onPick: (String) -> Void
     @State private var search = ""
+    /// The categories whose subcategories are listed.
+    @State private var opened: Set<String>?
     @State private var searching = false
     @State private var creating: String?
     /// The category just created, chosen once its sheet has gone (choosing pops this picker, which
@@ -40,13 +67,35 @@ struct CategoryPicker: View {
         var totals: [String: JSON] = [:]
         for row in store.summary?.rows("categories") ?? [] { totals[row.text("id")] = row }
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let index = children?.eligible == true ? store.subcategories : nil
+        let own = heldChild
         return orderedGroups(budget) { (includePayment || $0.text("paymentAccountId").isEmpty) && $0.text("id") != excluding }.compactMap { group in
             let entries = group.categories.map { c -> PickerEntry in
                 let id = c.text("id")
+                // The line's own archived child stays listed while it's chosen; no other archived one is offered.
+                let list = (index?.activeChildren(id) ?? []) + [own].compactMap { $0?.archived == true && $0?.categoryId == id ? $0 : nil }
+                let kids = list.map { s in
+                    PickerChild(subcategory: s, name: index!.displayName(s), path: index!.pathText(s), search: "\(s.name) \(c.text("name")) › \(s.name)".lowercased())
+                }
                 return PickerEntry(id: id, name: c.text("name"), group: group.name, available: totals[id]?.long("available"),
-                                   status: CategoryStatus(category: c, summary: totals[id], month: month).status)
-            }.filter { query.isEmpty || "\($0.name) \($0.group)".lowercased().contains(query) }
+                                   status: CategoryStatus(category: c, summary: totals[id], month: month).status, children: kids)
+            }.filter { query.isEmpty || "\($0.name) \($0.group)".lowercased().contains(query) || $0.children.contains { $0.search.contains(query) } }
             return entries.isEmpty ? nil : (group.name, entries)
+        }
+    }
+
+    /// The line's own child while it holds under the chosen category.
+    private var heldChild: Subcategory? {
+        guard let children, children.eligible, let id = children.selected, let s = store.subcategories.get(id), s.categoryId == selected else { return nil }
+        return s
+    }
+
+    private func report(_ value: String) {
+        if value.hasPrefix(childPrefix), let children {
+            let id = String(value.dropFirst(childPrefix.count))
+            if let s = store.subcategories.get(id) { children.pick(s.categoryId, id) }
+        } else {
+            onPick(value)
         }
     }
 
@@ -70,10 +119,24 @@ struct CategoryPicker: View {
                     }
                 }
             }
+            let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+            let held = heldChild
+            let open = opened ?? Set([held?.categoryId].compactMap { $0 })
             ForEach(groups, id: \.name) { group in
                 Section(groupDisplayName(group.name)) {
                     ForEach(group.entries) { entry in
-                        row(id: entry.id, name: entry.name, detail: nil, available: entry.available, status: entry.status, currency: currency)
+                        if query.isEmpty || "\(entry.name) \(entry.group)".lowercased().contains(query) {
+                            row(id: entry.id, name: entry.name, detail: nil, available: entry.available, status: entry.status, currency: currency,
+                                chosen: entry.id == selected && held == nil, count: query.isEmpty ? entry.children.count : 0, open: open.contains(entry.id)) {
+                                opened = open.symmetricDifference([entry.id])
+                            }
+                        }
+                        // Under its category a child is named alone (VoiceOver hears its path); found by search, by its path,
+                        // with its category's Available as the category's.
+                        let listed = !query.isEmpty ? entry.children.filter { $0.search.contains(query) } : open.contains(entry.id) ? entry.children : []
+                        ForEach(listed) { child in
+                            childRow(child, in: entry, searching: !query.isEmpty, chosen: held?.id == child.id, currency: currency)
+                        }
                     }
                 }
             }
@@ -94,7 +157,7 @@ struct CategoryPicker: View {
         // At the top of the list, as on Android, where iOS 26 would float it over the last rows.
         .searchable(text: $search, isPresented: $searching, placement: .navigationBarDrawer(displayMode: .always),
                     prompt: allowsCreate ? Text("Search or create a category") : Text("Search categories"))
-        .modifier(PickedAfterSearch(searching: $searching, picked: $picked, report: onPick))
+        .modifier(PickedAfterSearch(searching: $searching, picked: $picked, report: report))
         .navigationTitle(title)
         .inlineTitle()
         .sheet(item: Binding(get: { creating.map { IdentifiedText(value: $0) } }, set: { creating = $0?.value }), onDismiss: {
@@ -106,22 +169,64 @@ struct CategoryPicker: View {
         }
     }
 
-    private func row(id: String, name: String, detail: String?, available: Int64?, status: String?, currency: String) -> some View {
+    private func row(id: String, name: String, detail: String?, available: Int64?, status: String?, currency: String,
+                     chosen: Bool? = nil, count: Int = 0, open: Bool = false, toggle: (() -> Void)? = nil) -> some View {
+        let chosen = chosen ?? (id == selected)
+        return HStack(spacing: 0) {
+            Button {
+                choose(id, searching: $searching, picked: $picked, report: report)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(name).fontWeight(chosen ? .semibold : .regular).foregroundStyle(Color.primary)
+                        if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
+                    }
+                    Spacer()
+                    if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
+                    if let available {
+                        AvailablePill(text: money(available, currency), status: status ?? (available < 0 ? "negative" : available > 0 ? "positive" : "zero"))
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(count > 0 ? Text("\(count) subcategories") : Text(""))
+            // Its subcategories open with their own button, so choosing the category itself stays one tap.
+            if count > 0, let toggle {
+                Button(action: toggle) {
+                    Image(systemName: open ? "chevron.up" : "chevron.down")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Color.secondary)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(open ? Text("Hide subcategories of \(name)") : Text("Show subcategories of \(name)"))
+                .accessibilityIdentifier("subcategories-toggle")
+            }
+        }
+    }
+
+    private func childRow(_ child: PickerChild, in entry: PickerEntry, searching: Bool, chosen: Bool, currency: String) -> some View {
         Button {
-            choose(id, searching: $searching, picked: $picked, report: onPick)
+            choose(childPrefix + child.id, searching: $searching, picked: $picked, report: report)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(name).fontWeight(id == selected ? .semibold : .regular).foregroundStyle(Color.primary)
-                    if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
+                    Text(searching ? child.path : child.name).fontWeight(chosen ? .semibold : .regular).foregroundStyle(Color.primary)
+                    if child.subcategory.archived { Text("Archived").font(.footnote).foregroundStyle(Color.secondary) }
                 }
+                .padding(.leading, searching ? 0 : 20)
                 Spacer()
-                if id == selected { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
-                if let available {
-                    AvailablePill(text: money(available, currency), status: status ?? (available < 0 ? "negative" : available > 0 ? "positive" : "zero"))
+                if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
+                if searching, let available = entry.available {
+                    AvailablePill(text: money(available, currency), status: entry.status)
+                        .accessibilityLabel(Text("Available in \(entry.name)"))
                 }
             }
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(child.path))
+        .accessibilityValue(child.subcategory.archived ? Text("Archived") : Text(""))
     }
 }
 

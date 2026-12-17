@@ -12,6 +12,8 @@ struct ScheduleSplitDraft: Identifiable {
     var memo = ""
     var transfer = ""
     var payee = ""
+    /// The line's subcategory, chosen with its category (its saved line's own until changed).
+    var subcategory: String?
 }
 
 /// What the schedule editor shows as it opens: a new schedule's starting values, or the fields of
@@ -62,12 +64,13 @@ struct ScheduleOpening {
         let uncategorized = Uncategorized(budget: budget)
         let unassigned = { (part: JSON) in uncategorized.unassigned(t, part) }
         if let first = parts.first { category = unassigned(first) ? Unassigned : first.text("categoryId") }
-        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: category)
+        choice = PayeeChoices.opening(isNew: false, splits: parts.count, own: category, ownChild: parts.first?.text("subcategoryId"))
         let sign: Int64 = t.long("amount") < 0 ? -1 : 1
         splits = parts.map { part in
             ScheduleSplitDraft(original: part, category: unassigned(part) ? Unassigned : part.text("categoryId"),
                                amount: Money.editable(part.long("amount") * sign), memo: part.text("memo"),
-                               transfer: part.text("transferAccountId"), payee: part.text("payee"))
+                               transfer: part.text("transferAccountId"), payee: part.text("payee"),
+                               subcategory: part.text("subcategoryId").isEmpty ? nil : part.text("subcategoryId"))
         }
     }
 }
@@ -164,6 +167,19 @@ private struct ScheduleForm: View {
 
     private func accountName(_ id: String) -> String? { budget.row("accounts", id: id)?.text("name") }
 
+    // Subcategories (Request 35): offered where the line can carry one, shown as the category's path while the child holds.
+    private func carries(_ lineTransfer: String = "") -> Bool {
+        let peer = lineTransfer.isEmpty ? transfer : lineTransfer
+        return store.subcategories.carries(account: account, transfer: peer.isEmpty ? nil : peer)
+    }
+    private func held(_ category: String, _ child: String?, _ lineTransfer: String = "") -> Subcategory? {
+        guard let child, let s = store.subcategories.get(child), s.categoryId == category, carries(lineTransfer) else { return nil }
+        return s
+    }
+    private func lineLabel(_ category: String, _ child: String?, _ lineTransfer: String = "") -> String? {
+        held(category, child, lineTransfer).map(store.subcategories.pathText) ?? planningCategoryName(store.budget, category)
+    }
+
     /// The payee row's value: the payee, or the transfer it makes.
     private var payeeValue: String? {
         guard !transfer.isEmpty else { return payee.isEmpty ? nil : payee }
@@ -211,7 +227,7 @@ private struct ScheduleForm: View {
                     }
                     if !splitMode && needsCategory {
                         NavigationLink(value: ScheduleRoute.category) {
-                            PlanningPickerRow(icon: "tag", label: String(localized: "Category"), value: planningCategoryName(store.budget, category),
+                            PlanningPickerRow(icon: "tag", label: String(localized: "Category"), value: lineLabel(category, choice.subcategory),
                                               placeholder: String(localized: "Choose category"), attention: category.isEmpty)
                         }
                     }
@@ -274,6 +290,7 @@ private struct ScheduleForm: View {
         .retainingEditorDraft("schedule", values: ["account": .string(account), "payee": .string(payee), "transfer": .string(transfer), "nextDate": .string(nextDate), "frequency": .string(frequency), "paused": .bool(paused), "memo": .string(memo), "flag": .string(flag), "amountExpression": .string(pad.text), "direction": .string(direction), "category": .string(category), "categoryChoice": choiceDraft, "splitMode": .bool(splitMode), "splits": .array(splits.map { part in
             var line: JSON = ["category": .string(part.category), "amount": .string(part.amount), "memo": .string(part.memo), "transfer": .string(part.transfer), "payee": .string(part.payee)]
             if !part.original.text("id").isEmpty { line["line"] = .string(part.original.text("id")) }
+            if let child = part.subcategory { line["subcategory"] = .string(child) }
             return line
         })])
         .task(id: store.version) {
@@ -349,7 +366,11 @@ private struct ScheduleForm: View {
             })
         case .category:
             CategoryPicker(title: String(localized: "Category"), month: String(nextDate.prefix(7)), selected: category, includeUnassigned: true,
-                           includeUncategorized: true, includePayment: false, onSplit: { self.route = []; startSplit() }) { picked in
+                           includeUncategorized: true, includePayment: false, onSplit: { self.route = []; startSplit() },
+                           children: ChildOffer(selected: choice.subcategory, eligible: carries()) { parent, child in
+                choice = PayeeChoices.picked(parent, subcategory: child)
+                self.route = []
+            }) { picked in
                 choice = PayeeChoices.picked(picked)
                 self.route = []
             }
@@ -361,8 +382,12 @@ private struct ScheduleForm: View {
             }
         case .splitCategory(let index):
             CategoryPicker(title: String(localized: "Split category"), month: String(nextDate.prefix(7)), selected: splits.indices.contains(index) ? splits[index].category : "",
-                           includeUnassigned: true, includeUncategorized: true, includePayment: false) { picked in
-                if splits.indices.contains(index) { splits[index].category = picked }
+                           includeUnassigned: true, includeUncategorized: true, includePayment: false,
+                           children: splits.indices.contains(index) ? ChildOffer(selected: splits[index].subcategory, eligible: carries(splits[index].transfer)) { parent, child in
+                if splits.indices.contains(index) { splits[index].category = parent; splits[index].subcategory = child }
+                self.route = []
+            } : nil) { picked in
+                if splits.indices.contains(index) { splits[index].category = picked; splits[index].subcategory = nil }
                 self.route = []
             }
         }
@@ -374,6 +399,7 @@ private struct ScheduleForm: View {
             // The one line it has stays the first, with what is stored on it; the second starts empty.
             var first = splits.first ?? ScheduleSplitDraft()
             first.category = category
+            first.subcategory = choice.subcategory
             first.amount = Money.editable(pad.cents ?? 0)
             splits = [first, ScheduleSplitDraft(amount: Money.editable(0))]
         }
@@ -421,7 +447,7 @@ private struct ScheduleForm: View {
                 Button("Undo split") {
                     // The line left is the one kept, even when the first was taken away.
                     splitMode = false
-                    choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "")
+                    choice = PayeeChoices.collapsed(isNew: original == nil, splits.first?.category ?? "", subcategory: splits.first?.subcategory)
                 }
             }
         } header: {
@@ -441,7 +467,7 @@ private struct ScheduleForm: View {
     /// A split line's title: its category, or Transfer.
     private func splitTitle(_ part: ScheduleSplitDraft) -> String {
         if !part.transfer.isEmpty { return String(localized: "Transfer") }
-        return planningCategoryName(store.budget, part.category) ?? String(localized: "Choose category")
+        return lineLabel(part.category, part.subcategory, part.transfer) ?? String(localized: "Choose category")
     }
 
     /// How much of the total the split lines leave, or go over it by.
@@ -493,7 +519,7 @@ private struct ScheduleForm: View {
                 part["payee"] = JSON.text(orNull: draft.payee)
                 part["transferAccountId"] = JSON.text(orNull: draft.transfer)
                 part["transferStatus"] = draft.transfer.isEmpty ? .null : "uncleared"
-                return part
+                return SplitIdentity.withChild(part, draft.category.isEmpty || draft.category == Unassigned ? nil : draft.subcategory)
             }
             guard parts.reduce(Int64(0), { $0 + $1.long("amount") }) == cents else { throw AppError(String(localized: "The split amounts must equal the transaction total.")) }
         } else {
@@ -501,7 +527,16 @@ private struct ScheduleForm: View {
             part["categoryId"] = final.category.isEmpty || final.category == Unassigned ? .null : .string(final.category)
             part["unassigned"] = .bool(final.category == Unassigned)
             part["amount"] = .int(cents)
-            parts = [part]
+            parts = [SplitIdentity.withChild(part, final.category.isEmpty || final.category == Unassigned ? nil : final.subcategory)]
+        }
+        // Each line keeps the child chosen with its category only where it holds (its saved line's own as it was
+        // stays); a payee's suggested child only while it's active.
+        let savedLines: [JSON?] = needsCategory && splitMode ? splits.map { $0.original } : [kept]
+        let index = store.subcategories
+        for i in parts.indices {
+            let saved = savedLines.indices.contains(i) ? savedLines[i] : nil
+            parts[i] = SplitIdentity.withChild(parts[i], index.childToSave(transaction: t, line: parts[i], saved: saved,
+                                                                            activeOnly: !splitMode && final.provenance == "suggested"))
         }
         t["splits"] = .array(parts)
         var schedule = original ?? [:]
