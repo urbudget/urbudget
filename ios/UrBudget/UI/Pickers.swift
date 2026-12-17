@@ -182,7 +182,7 @@ struct CategoryPicker: View {
                         if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
                     }
                     Spacer()
-                    if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
+                    if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold).accessibilityHidden(true) }
                     if let available {
                         AvailablePill(text: money(available, currency), status: status ?? (available < 0 ? "negative" : available > 0 ? "positive" : "zero"))
                     }
@@ -191,6 +191,7 @@ struct CategoryPicker: View {
             }
             .buttonStyle(.plain)
             .accessibilityValue(count > 0 ? Text("\(count) subcategories") : Text(""))
+            .accessibilityAddTraits(chosen ? .isSelected : [])
             // Its subcategories open with their own button, so choosing the category itself stays one tap.
             if count > 0, let toggle {
                 Button(action: toggle) {
@@ -206,7 +207,9 @@ struct CategoryPicker: View {
     }
 
     private func childRow(_ child: PickerChild, in entry: PickerEntry, searching: Bool, chosen: Bool, currency: String) -> some View {
-        Button {
+        let spoken = Self.childSpeech(path: child.path, archived: child.subcategory.archived, category: entry.name,
+                                      available: searching ? entry.available : nil, currency: currency, chosen: chosen)
+        return Button {
             choose(childPrefix + child.id, searching: $searching, picked: $picked, report: report)
         } label: {
             HStack {
@@ -219,14 +222,30 @@ struct CategoryPicker: View {
                 if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
                 if searching, let available = entry.available {
                     AvailablePill(text: money(available, currency), status: entry.status)
-                        .accessibilityLabel(Text("Available in \(entry.name)"))
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(child.path))
-        .accessibilityValue(child.subcategory.archived ? Text("Archived") : Text(""))
+        // The button's own label stands for everything in it, so all of it is said here.
+        .accessibilityLabel(Text(verbatim: spoken.label))
+        .accessibilityValue(Text(verbatim: spoken.value))
+        .accessibilityAddTraits(spoken.selected ? .isSelected : [])
+    }
+
+    /// What VoiceOver says for a subcategory row (plan section 10, as the desktop's option reads): its
+    /// path; Archived; and when a search lists it with its category's Available, that the figure is
+    /// the category's, with the figure ("Amount hidden" while amounts are hidden). The line's own
+    /// child is selected.
+    static func childSpeech(path: String, archived: Bool, category: String, available: Int64?, currency: String,
+                            chosen: Bool) -> (label: String, value: String, selected: Bool) {
+        var value: [String] = []
+        if archived { value.append(String(localized: "Archived")) }
+        if let available {
+            value.append(String(localized: "Available in \(category)"))
+            value.append(AmountText.spoken(available, currency))
+        }
+        return (path, value.joined(separator: ", "), chosen)
     }
 }
 

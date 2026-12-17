@@ -423,7 +423,8 @@ pub fn apply(
                 let date = if selected.is_some() { through } else { &due };
                 let mut t = occurrence(s, &due, date);
                 if let Some(current) = work.as_ref().filter(|_| linked) {
-                    match crate::loan_writes::linked_occurrence(current, s, &due, date, crate::loan_writes::Portion::Residual) {
+                    let automatic = (!asked).then_some(through);
+                    match crate::loan_writes::linked_occurrence(current, s, &due, date, crate::loan_writes::Portion::Residual, automatic) {
                         crate::loan_writes::Linked::Full => {}
                         crate::loan_writes::Linked::Post(residual) => t = residual,
                         crate::loan_writes::Linked::Covered => {
@@ -433,6 +434,8 @@ pub fn apply(
                             }
                             continue;
                         }
+                        // A question about the installment is open: the schedule waits at this occurrence.
+                        crate::loan_writes::Linked::Hold => break,
                         crate::loan_writes::Linked::PaidOff => {
                             s.paused = true;
                             s.extra.insert(crate::loan_records::keys::LOAN_PAUSE_REASON.into(), json!("payoff"));

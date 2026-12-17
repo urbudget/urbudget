@@ -3647,6 +3647,7 @@
     <!-- %1$s: the saved treatment, "Everyday spending" or "Money set aside". -->
     <string name="forecast_treatment_dormant_schedule">Kept as %1$s, but not used now: a repeating schedule in this category already counts in the Forecast.</string>
     <string name="forecast_treatment_dormant_hidden">Kept as %1$s, but not used now: the Forecast leaves out hidden categories.</string>
+    <string name="forecast_treatment_dormant_loan">Kept as %1$s, but not used now: a loan\'s payoff plan pays from this category and already counts in the Forecast.</string>
     <string name="forecast_treatment_reset">Reset to Automatic</string>
     <string name="forecast_treatment_resets">Saving resets it to Automatic.</string>
     <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
@@ -3966,19 +3967,21 @@
     <string name="payoff_repair_charge_overlap">The %1$s installment has its charges recorded more than once.</string>
     <string name="payoff_repair_unneeded_charge">An estimated charge for %1$s isn\'t needed any more.</string>
     <string name="payoff_repair_competing_coverage">More than one payment covers the transfer due %1$s.</string>
-    <string name="payoff_review_next_installment">A payment went to the next installment, due %1$s. Keep it there or count it as extra principal.</string>
+    <string name="payoff_review_next_installment">A payment may be for the next installment, due %1$s. It counts as extra principal until you choose.</string>
     <string name="payoff_review_open_occurrence">The transfer due %1$s hasn\'t been recorded yet.</string>
     <string name="payoff_review_unknown_charge">A charge on this loan doesn\'t say which month it\'s for.</string>
-    <string name="payoff_review_late_extra">A scheduled extra payment is late.</string>
+    <string name="payoff_review_late_extra">A scheduled transfer for the installment due %1$s came after it, with more than it needed.</string>
     <!-- A heading over what needs a look on a loan, and the buttons that fix each. -->
     <string name="payoff_needs_a_look">Needs a look</string>
     <string name="payoff_add_estimate">Add estimate</string>
     <string name="payoff_remove_estimate">Remove estimate</string>
-    <string name="payoff_keep_next">Keep for next installment</string>
+    <!-- %1$s is the next installment's due date. -->
+    <string name="payoff_keep_next">Count it toward the installment due %1$s</string>
     <string name="payoff_count_principal">Count as extra principal</string>
     <string name="payoff_added_estimate">Added the estimated charges.</string>
     <string name="payoff_removed_estimate">Removed the estimate.</string>
-    <string name="payoff_kept_next">Kept it for the next installment.</string>
+    <!-- %1$s is the next installment's due date. -->
+    <string name="payoff_kept_next">Counted it toward the installment due %1$s.</string>
     <string name="payoff_counted_principal">Counted it as extra principal.</string>
     <!-- The next installment of a loan's plan. %1$s is an amount of money, %2$s a date; in the first two, %1$s is the date. -->
     <string name="payoff_installment_paid">The installment due %1$s is paid.</string>
@@ -4041,8 +4044,11 @@
     <string name="payoff_transfer_existing">The %1$s transfer on %2$s</string>
     <string name="payoff_first_transfer">First transfer</string>
     <string name="payoff_late_transfer">The first transfer is after the first due date: that installment would be late.</string>
-    <!-- The plan's preview: %1$s is a month, %2$s how many payments, %3$s the last payment and %4$s the interest. -->
-    <string name="payoff_preview">Paid off %1$s: %2$s payments, the last %3$s, with %4$s of interest.</string>
+    <!-- The plan's preview: %1$s is how many payments, %2$s a month, %3$s the last payment and %4$s the interest. -->
+    <plurals name="payoff_preview">
+        <item quantity="one">Paid off %2$s: %1$s payment, the last %3$s, with %4$s of interest.</item>
+        <item quantity="other">Paid off %2$s: %1$s payments, the last %3$s, with %4$s of interest.</item>
+    </plurals>
     <string name="payoff_takes_monthly">That takes %1$s a month.</string>
     <string name="payoff_transfer_on">The linked transfer is on.</string>
     <string name="payoff_transfer_paused">The linked transfer is paused.</string>
@@ -4106,10 +4112,16 @@
     <!-- %1$s is an amount, %2$s a date. -->
     <string name="payoff_estimated_on">%1$s estimated on %2$s</string>
     <!-- %1$s is how many cost lines, %2$s their total. -->
-    <string name="payoff_reshape_collapse">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</string>
+    <plurals name="payoff_reshape_collapse">
+        <item quantity="one">Its %1$s cost line (%2$s) will become one charge on the loan, kept as the statement\'s record; the payment will become one transfer.</item>
+        <item quantity="other">Its %1$s cost lines (%2$s) become one charge on the loan, kept as the statement\'s record; the payment becomes one transfer.</item>
+    </plurals>
     <string name="payoff_reshape_owed">Owed now: %1$s; after this change: %2$s.</string>
     <!-- %1$s is a count. -->
-    <string name="payoff_reshape_removed">%1$s estimated charges are removed.</string>
+    <plurals name="payoff_reshape_removed">
+        <item quantity="one">%1$s estimated charge is removed.</item>
+        <item quantity="other">%1$s estimated charges are removed.</item>
+    </plurals>
     <string name="payoff_reshaped_split">Split the interest and fees out of the payment.</string>
     <string name="payoff_reshaped_collapse">Combined the payment\'s lines into one transfer.</string>
     <!-- The questions imports raise on a loan's screens. -->
@@ -4132,4 +4144,57 @@
     <!-- A Balance sheet loan row's actions. -->
     <string name="payoff_open_register">Open register</string>
     <string name="payoff_loan_details_payoff">Loan details &amp; payoff</string>
+    <!-- Brief 06 wave 2: the answers to what needs a look (loanRepairChoices). A charge part's
+         name, as a noun inside a sentence ("Waive the interest"). -->
+    <string name="payoff_part_interest">interest</string>
+    <string name="payoff_part_fees">fees</string>
+    <string name="payoff_part_escrow">escrow</string>
+    <string name="payoff_part_other">other charges</string>
+    <string name="payoff_part_installment">installment</string>
+    <!-- A saved waiver. %1$s is an amount, %2$s a charge part's name, %3$s a due date. -->
+    <string name="payoff_waived_line">Waived: %1$s of %2$s for the installment due %3$s.</string>
+    <string name="payoff_waived_heading">Waived</string>
+    <string name="payoff_restore">Restore</string>
+    <!-- %1$s is a charge part's name, %2$s a due date. -->
+    <string name="payoff_restored">Restored the %1$s for %2$s.</string>
+    <!-- %1$s is a charge part's name, %2$s an amount. -->
+    <string name="payoff_waive_part">Waive the %1$s (%2$s)</string>
+    <!-- %1$s is a charge part's name, %2$s a due date. -->
+    <string name="payoff_waived_part">Waived the %1$s for %2$s.</string>
+    <string name="payoff_waive_all">Waive all</string>
+    <!-- %1$s is a due date. -->
+    <string name="payoff_waived_all">Waived the charges for %1$s.</string>
+    <!-- A charge recorded twice for one installment. %1$s is a charge part's name, %2$s an amount, %3$s a date. -->
+    <string name="payoff_overlap_estimated">Estimated %1$s of %2$s on %3$s</string>
+    <string name="payoff_overlap_lender">Lender\'s %1$s of %2$s on %3$s</string>
+    <string name="payoff_move_installment">Move to its installment…</string>
+    <!-- Two payments cover one scheduled transfer. %1$s is its amount, %2$s its date. -->
+    <string name="payoff_which_transfer">Which payment is the %1$s transfer due %2$s?</string>
+    <!-- %1$s is an amount, %2$s a date. -->
+    <string name="payoff_amount_on">%1$s on %2$s</string>
+    <string name="payoff_is_transfer">This is the transfer</string>
+    <!-- %1$s is the chosen payment's date. -->
+    <string name="payoff_kept_transfer">The %1$s payment is the scheduled transfer; the other stays a payment.</string>
+    <!-- A late scheduled extra. %1$s is an amount. -->
+    <string name="payoff_keep_late_principal">Keep %1$s as extra principal</string>
+    <string name="payoff_kept_late_principal">Kept the %1$s as extra principal.</string>
+    <!-- %1$s is an amount, %2$s a due date. -->
+    <string name="payoff_counted_late_next">Counted the %1$s toward the installment due %2$s.</string>
+    <!-- Removing a planned loan's estimated charge from the register. -->
+    <string name="payoff_remove_the_estimate">Remove the estimate?</string>
+    <!-- %1$s is a charge part's name, %2$s an amount, %3$s a due date. -->
+    <string name="payoff_estimate_of">The estimated %1$s of %2$s for the installment due %3$s.</string>
+    <!-- %1$s is a charge part's name. -->
+    <string name="payoff_estimate_required">That installment is paid, so removing its estimate waives the %1$s: the loan won\'t count it. Undo brings it back.</string>
+    <string name="payoff_estimate_covered">Another charge or a waiver already covers it, so it can go as it is.</string>
+    <string name="payoff_waive_remove">Waive and remove</string>
+    <!-- %1$s is a charge part's name, %2$s a due date. -->
+    <string name="payoff_removed_waived">Removed the estimate and waived the %1$s for %2$s.</string>
+    <!-- Recording a payment after the month's installment is paid. %1$s is the next installment's due date. -->
+    <string name="payoff_next_installment_on">The next installment, due %1$s</string>
+    <!-- What tapping a planned loan payment in the Forecast's Coming up does (read as an action: "Double-tap to …"). -->
+    <string name="payoff_open_plan">Open the payoff plan</string>
+    <!-- Review payment lines: another interest or fee line. -->
+    <string name="payoff_add_line">Add a line</string>
+    <string name="payoff_remove_line">Remove line</string>
 </resources>

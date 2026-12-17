@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -15,7 +16,13 @@ import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.rateText
 import app.urbudget.nativeapp.span
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import app.urbudget.nativeapp.SavedViews
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
@@ -92,13 +99,69 @@ internal object LoanQuote {
         "nextInstallment" -> Words[R.string.payoff_review_next_installment, Money.date(r.text("dueDate"))]
         "openOccurrence" -> Words[R.string.payoff_review_open_occurrence, Money.date(r.text("scheduledDate"))]
         "unknownCharge" -> Words[R.string.payoff_review_unknown_charge]
-        else -> Words[R.string.payoff_review_late_extra]
+        else -> Words[R.string.payoff_review_late_extra, Money.date(r.text("dueDate"))]
+    }
+
+    /** A charge part's name, as a noun inside a sentence ("Waive the interest"). */
+    fun part(component: String): String = Words[when (component) {
+        "interest" -> R.string.payoff_part_interest
+        "fees" -> R.string.payoff_part_fees
+        "escrow" -> R.string.payoff_part_escrow
+        "installment" -> R.string.payoff_part_installment
+        else -> R.string.payoff_part_other
+    }]
+
+    /**
+     * An answer's typed writes (loanRepairChoices' `Write`s) as the commands of one change; each
+     * that asks for one gets a fresh `adj-` ID, made once when the person answers.
+     */
+    fun commands(writes: List<JSONObject>, id: () -> String = { "adj-${UUID.randomUUID()}" }): List<Pair<String, JSONObject>> = writes.map { w ->
+        val params = w.optJSONObject("params")?.copyJson() ?: JSONObject()
+        val key = w.text("needsId")
+        if (key.isNotEmpty()) params.put(key, id())
+        w.text("method") to params
+    }
+
+    /** Whether a saved row is a planned loan's generated estimate; the engine decides what removing it takes. */
+    fun isEstimate(budget: JSONObject?, t: JSONObject): Boolean = t.text("id").startsWith("loan-charge:") && plan(budget, t.text("accountId")) != null
+
+    /** Whether the installment for a payment's month is already paid: the first open one is due in a later month (L03). */
+    fun early(nextDue: String, date: String): Boolean = date.isNotEmpty() && nextDue.take(7) > date.take(7)
+
+    /**
+     * What a planned payment counts toward at entry (loanRecordPayment's `match`; L03): once the
+     * installment for its month is paid it's extra principal unless the person picks the next
+     * installment by its date; otherwise the next installment due ("") or extra principal.
+     */
+    fun entryMatch(chosen: String, nextDue: String?, date: String): String =
+        if (nextDue != null && early(nextDue, date)) (if (chosen == nextDue) nextDue else "principal")
+        else if (chosen == "principal") "principal" else ""
+
+    /** loanRepairCharge's `useStatement`: the installment, its parts and the estimates they replace. */
+    fun statementParams(loanAccountId: String, transactionId: String, dueDate: String, parts: Map<String, Long>, replaces: Collection<String>): JSONObject {
+        val params = JSONObject().put("loanAccountId", loanAccountId).put("dueDate", dueDate).put("action", "useStatement").put("transactionId", transactionId)
+        listOf("interest", "fees", "escrow", "unclassified").forEach { params.put(it, parts[it] ?: 0L) }
+        return params.put("replaces", JSONArray(replaces.sorted()))
+    }
+
+    /**
+     * Review payment lines' typed cost lines as loanReshapePayment's `costs`, or null when one
+     * doesn't read; blank lines are left out (A5-05: as many lines as the statement has).
+     */
+    fun costs(lines: List<LoanCostLine>): JSONArray? {
+        val out = JSONArray()
+        for (line in lines) {
+            if (line.amount.isBlank()) continue
+            val amount = runCatching { amountValue(line.amount) }.getOrNull()?.takeIf { it > 0 } ?: return null
+            out.put(JSONObject().put("component", line.component).put("amount", amount).apply { if (line.category.isNotEmpty()) put("categoryId", line.category) })
+        }
+        return out
     }
 
     /** The next installment's state: upcoming, part paid, paid, late or waived. */
     fun installment(i: JSONObject, currency: String): String {
         val due = Money.date(i.text("dueDate"))
-        val left = money(maxOf(0L, i.optLong("required") - i.optLong("waived") - i.optLong("creditedRequired")), currency)
+        val left = money(maxOf(0L, i.optLong("required") - i.optLong("creditedRequired")), currency) // `required` is less any waiver
         return when {
             i.text("status") == "covered" -> Words[R.string.payoff_installment_paid, due]
             i.text("status") == "skipped" -> Words[R.string.payoff_installment_waived, due]
@@ -186,10 +249,30 @@ internal object LoanQuote {
     }
 }
 
+/**
+ * The loan screens' day (A5-08): today's date, told again when it changes, from the register's
+ * own source (SavedViews.days), as the iPhone keys its loan reads on the day and the desktop reads
+ * today() on each render.
+ */
+internal object LoanDay {
+    fun flow(clock: () -> LocalDate = LocalDate::now): Flow<String> = SavedViews.days(clock).map { it.toString() }
+}
+
+/** Today, for a loan screen: again on coming back to the app, and at midnight while it's open. */
+@Composable
+internal fun rememberLoanDay(clock: () -> LocalDate = LocalDate::now): String {
+    var day by remember { mutableStateOf(clock().toString()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { LoanDay.flow(clock).collect { day = it } }
+    }
+    return day
+}
+
 /** The loan's quote for today (loanSummary), kept per loan, read again with the budget. */
 @Composable
 internal fun rememberLoanQuote(vm: BudgetViewModel, budget: JSONObject, accountId: String, on: Boolean = true): PageState<JSONObject?> {
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     return rememberPage(vm, "loanQuote", accountId to today, budget, on) {
         if (!on) null else vm.await("loanSummary", LoanQuote.ask(accountId, today)).getOrThrow()
     }
@@ -197,8 +280,12 @@ internal fun rememberLoanQuote(vm: BudgetViewModel, budget: JSONObject, accountI
 
 /**
  * What needs a look on a loan, each with what fixes it (LoanHeader.tsx's LoanIssues): a payment that
- * came without its interest, an estimate no longer needed, a payment that went to the next
- * installment. Every fix is a typed write with brief 01's review; nothing is fixed by itself.
+ * came without its interest, an estimate no longer needed, a payment that may be for the next
+ * installment, a transfer two payments cover, a late scheduled extra. The answers are the engine's
+ * (loanRepairChoices): a missing charge waived part by part, the estimate a lender's charge
+ * replaces removed, the payment that is the transfer chosen. Saved waivers show by their
+ * installment with Restore. Every fix is a typed write with brief 01's review; several go as one
+ * change; nothing is fixed by itself.
  */
 @Composable
 internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewModel) {
@@ -207,52 +294,169 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
     var splitting by remember { mutableStateOf<String?>(null) }
     val repairs = remember(quote) { quote.rows("repairs") }
     val reviews = remember(quote) { quote.rows("reviews") }
-    if (repairs.isEmpty() && reviews.isEmpty()) return
-    var busy by remember { mutableStateOf(false) }
     val loan = quote.text("loanAccountId")
+    val today = rememberLoanDay()
+    val planned = quote.text("basis") == "plan"
+    val choices = rememberPage(vm, "loanRepairChoices", loan to today, budget, planned) {
+        if (!planned) null else vm.await("loanRepairChoices", JSONObject().put("loanAccountId", loan).put("asOfDate", today)).getOrThrow()
+    }.let { if (it.current) it.value else null }
+    val waivers = choices?.rows("waivers").orEmpty()
+    if (repairs.isEmpty() && reviews.isEmpty() && waivers.isEmpty()) return
+    var busy by remember { mutableStateOf(false) }
     fun run(method: String, params: JSONObject, done: String) {
         if (busy) return
         busy = true
         vm.runCommand(method, params, onFailure = { busy = false }) { busy = false; toast(done, true) }
     }
+    fun answer(writes: List<JSONObject>, done: String) {
+        val commands = LoanQuote.commands(writes)
+        if (busy || commands.isEmpty()) return
+        busy = true
+        vm.runCommands(commands, onFailure = { busy = false }) { busy = false; toast(done, true) }
+    }
+    @Composable fun action(label: String, onClick: () -> Unit) = TextButton(onClick, enabled = !busy) { Text(label, color = ur.accent) }
+    @Composable fun note(text: String) = Text(text, style = MaterialTheme.typography.bodySmall, color = ur.muted)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(stringResource(R.string.payoff_needs_a_look), style = MaterialTheme.typography.labelLarge, color = ur.warning)
+        if (waivers.isNotEmpty()) {
+            Text(stringResource(R.string.payoff_waived_heading), style = MaterialTheme.typography.labelLarge, color = ur.text2)
+            waivers.forEach { w ->
+                val part = LoanQuote.part(w.text("component"))
+                val date = Money.date(w.text("dueDate"))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.payoff_waived_line, money(w.optLong("amount"), currency), part, date), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall, color = ur.text)
+                    action(stringResource(R.string.payoff_restore)) { answer(listOfNotNull(w.optJSONObject("restore")), Words[R.string.payoff_restored, part, date]) }
+                }
+            }
+        }
+        if (repairs.isNotEmpty() || reviews.isNotEmpty())
+            Text(stringResource(R.string.payoff_needs_a_look), style = MaterialTheme.typography.labelLarge, color = ur.warning)
         repairs.forEach { r ->
             Text(LoanQuote.repair(r, currency), style = MaterialTheme.typography.bodySmall, color = ur.text)
+            val due = r.text("dueDate")
             when (r.text("kind")) {
-                "missingCharge" -> TextButton({ run("loanRepairCharge", JSONObject().put("loanAccountId", loan).put("dueDate", r.text("dueDate")).put("action", "addEstimate"),
-                    Words[R.string.payoff_added_estimate]) }, enabled = !busy) { Text(stringResource(R.string.payoff_add_estimate), color = ur.accent) }
-                "unneededCharge" -> TextButton({ run("loanRepairCharge", JSONObject().put("loanAccountId", loan).put("dueDate", r.text("dueDate")).put("action", "delete")
-                    .put("transactionId", r.text("transactionId")), Words[R.string.payoff_removed_estimate]) }, enabled = !busy) { Text(stringResource(R.string.payoff_remove_estimate), color = ur.accent) }
+                "missingCharge" -> {
+                    action(stringResource(R.string.payoff_add_estimate)) {
+                        run("loanRepairCharge", JSONObject().put("loanAccountId", loan).put("dueDate", due).put("action", "addEstimate"), Words[R.string.payoff_added_estimate])
+                    }
+                    choices?.rows("missing")?.firstOrNull { it.text("dueDate") == due }?.let { m ->
+                        val date = Money.date(due)
+                        m.rows("components").forEach { c ->
+                            val part = LoanQuote.part(c.text("component"))
+                            action(stringResource(R.string.payoff_waive_part, part, money(c.optLong("amount"), currency))) {
+                                answer(c.rows("waive"), Words[R.string.payoff_waived_part, part, date])
+                            }
+                        }
+                        val all = m.rows("waiveAll")
+                        if (all.isNotEmpty()) action(stringResource(R.string.payoff_waive_all)) { answer(all, Words[R.string.payoff_waived_all, date]) }
+                    }
+                }
+                "unneededCharge" -> action(stringResource(R.string.payoff_remove_estimate)) {
+                    run("loanRepairCharge", JSONObject().put("loanAccountId", loan).put("dueDate", due).put("action", "delete")
+                        .put("transactionId", r.text("transactionId")), Words[R.string.payoff_removed_estimate])
+                }
+                "chargeOverlap" -> choices?.rows("overlaps")?.firstOrNull { it.text("dueDate") == due && it.text("component") == r.text("component") }?.let { o ->
+                    val part = LoanQuote.part(o.text("component"))
+                    o.rows("charges").forEach { c ->
+                        val amount = money(c.optLong("amount"), currency)
+                        val date = Money.date(c.text("date"))
+                        note(stringResource(if (c.text("source") == "generated") R.string.payoff_overlap_estimated else R.string.payoff_overlap_lender, part, amount, date))
+                        c.optJSONObject("remove")?.let { w -> action(stringResource(R.string.payoff_remove_estimate)) { answer(listOf(w), Words[R.string.payoff_removed_estimate]) } }
+                        if (c.optBoolean("reassign")) action(stringResource(R.string.payoff_move_installment)) { splitting = c.text("transactionId") }
+                    }
+                }
+                "competingCoverage" -> choices?.rows("coverage")?.firstOrNull { it.text("scheduleId") == r.text("scheduleId") && it.text("scheduledDate") == r.text("scheduledDate") }?.let { c ->
+                    note(stringResource(R.string.payoff_which_transfer, money(c.optLong("amount"), currency), Money.date(c.text("scheduledDate"))))
+                    c.rows("payments").forEach { p ->
+                        val date = Money.date(p.text("date"))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.payoff_amount_on, money(p.optLong("amount"), currency), date), Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodySmall, color = ur.text)
+                            action(stringResource(R.string.payoff_is_transfer)) { answer(listOfNotNull(p.optJSONObject("keep")), Words[R.string.payoff_kept_transfer, date]) }
+                        }
+                    }
+                }
             }
         }
         reviews.forEach { r ->
             Text(LoanQuote.review(r), style = MaterialTheme.typography.bodySmall, color = ur.text)
-            if (r.text("kind") == "nextInstallment") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton({ run("loanRematch", JSONObject().put("transactionId", r.text("transactionId")).put("loanAccountId", loan).put("match", r.text("dueDate")),
-                    Words[R.string.payoff_kept_next]) }, enabled = !busy) { Text(stringResource(R.string.payoff_keep_next), color = ur.accent) }
-                TextButton({ run("loanRematch", JSONObject().put("transactionId", r.text("transactionId")).put("loanAccountId", loan).put("match", "principal"),
-                    Words[R.string.payoff_counted_principal]) }, enabled = !busy) { Text(stringResource(R.string.payoff_count_principal), color = ur.accent) }
-            }
-            // 04's lender's row and 05's charge that says no month: the person splits it.
-            if (r.text("kind") == "unknownCharge") TextButton({ splitting = r.text("transactionId") }, enabled = !busy) {
-                Text(stringResource(R.string.payoff_split_statement), color = ur.accent)
-            }
-            // A payment stood in for the plan's scheduled transfer, or the transfer went too.
-            if (r.text("kind") == "openOccurrence") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val today = LocalDate.now().toString()
-                TextButton({ run("loanPostResidual", JSONObject().put("scheduleId", r.text("scheduleId")).put("scheduledDate", r.text("scheduledDate"))
-                    .put("date", today).put("asOfDate", today), Words[R.string.payoff_entered_transfer]) }, enabled = !busy) {
-                    Text(stringResource(R.string.payoff_enter_transfer), color = ur.accent)
+            when (r.text("kind")) {
+                "nextInstallment" -> {
+                    val date = Money.date(r.text("dueDate"))
+                    action(stringResource(R.string.payoff_keep_next, date)) {
+                        run("loanRematch", JSONObject().put("transactionId", r.text("transactionId")).put("loanAccountId", loan).put("match", r.text("dueDate")),
+                            Words[R.string.payoff_kept_next, date])
+                    }
+                    action(stringResource(R.string.payoff_count_principal)) {
+                        run("loanRematch", JSONObject().put("transactionId", r.text("transactionId")).put("loanAccountId", loan).put("match", "principal"),
+                            Words[R.string.payoff_counted_principal])
+                    }
                 }
-                TextButton({ run("applySchedules", JSONObject().put("through", r.text("scheduledDate")).put("selected", r.text("scheduleId")).put("skip", true),
-                    Words[R.string.payoff_skipped_transfer, Money.date(r.text("scheduledDate"))]) }, enabled = !busy) {
-                    Text(stringResource(R.string.payoff_skip_transfer), color = ur.accent)
+                "lateScheduledExtra" -> choices?.rows("lateExtras")?.firstOrNull { it.text("transactionId") == r.text("transactionId") && it.text("dueDate") == r.text("dueDate") }?.let { l ->
+                    val amount = money(l.optLong("extra"), currency)
+                    action(stringResource(R.string.payoff_keep_late_principal, amount)) { answer(listOfNotNull(l.optJSONObject("principal")), Words[R.string.payoff_kept_late_principal, amount]) }
+                    l.optJSONObject("next")?.let { w ->
+                        val date = Money.date(l.text("nextDueDate"))
+                        action(stringResource(R.string.payoff_keep_next, date)) { answer(listOf(w), Words[R.string.payoff_counted_late_next, amount, date]) }
+                    }
+                }
+                // 04's lender's row and 05's charge that says no month: the person splits it.
+                "unknownCharge" -> action(stringResource(R.string.payoff_split_statement)) { splitting = r.text("transactionId") }
+                // A payment stood in for the plan's scheduled transfer, or the transfer went too.
+                "openOccurrence" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    action(stringResource(R.string.payoff_enter_transfer)) {
+                        run("loanPostResidual", JSONObject().put("scheduleId", r.text("scheduleId")).put("scheduledDate", r.text("scheduledDate"))
+                            .put("date", today).put("asOfDate", today), Words[R.string.payoff_entered_transfer])
+                    }
+                    action(stringResource(R.string.payoff_skip_transfer)) {
+                        run("applySchedules", JSONObject().put("through", r.text("scheduledDate")).put("selected", r.text("scheduleId")).put("skip", true),
+                            Words[R.string.payoff_skipped_transfer, Money.date(r.text("scheduledDate"))])
+                    }
                 }
             }
         }
     }
     splitting?.let { id -> LoanStatementSheet(id, loan, budget, vm) { splitting = null } }
+}
+
+/**
+ * Removing a planned loan's estimated charge from the register (LoanReshape.tsx's
+ * LoanEstimateRemove): the engine says what it takes (loanRepairChoices' `estimate`). An estimate
+ * for a paid installment goes with a waiver, so the loan doesn't count the charge again; one
+ * another charge or a waiver covers goes as it is. Saving is one loanRepairCharge delete with
+ * brief 01's review; [removed] runs after (an editor showing the row closes too).
+ */
+@Composable
+internal fun LoanEstimateSheet(transactionId: String, loanAccountId: String, budget: JSONObject, vm: BudgetViewModel, removed: () -> Unit = {}, close: () -> Unit) {
+    val toast = LocalToast.current
+    val currency = budget.text("currency")
+    val today = rememberLoanDay()
+    val page = rememberPage(vm, "loanEstimate", transactionId to today, budget) {
+        vm.await("loanRepairChoices", JSONObject().put("loanAccountId", loanAccountId).put("asOfDate", today).put("transactionId", transactionId)).getOrThrow()
+    }
+    val e = page.value?.optJSONObject("estimate")
+    var busy by remember { mutableStateOf(false) }
+    fun remove() {
+        val estimate = e ?: return
+        val write = estimate.optJSONObject("remove") ?: return
+        if (busy) return
+        busy = true
+        val done = if (estimate.optBoolean("required")) Words[R.string.payoff_removed_waived, LoanQuote.part(estimate.text("component")), Money.date(estimate.text("dueDate"))]
+            else Words[R.string.payoff_removed_estimate]
+        vm.runCommands(LoanQuote.commands(listOf(write)), onFailure = { busy = false }) { busy = false; toast(done, true); close(); removed() }
+    }
+    FormDialog(stringResource(R.string.payoff_remove_the_estimate), close,
+        confirm = stringResource(if (e?.optBoolean("required") == true) R.string.payoff_waive_remove else R.string.payoff_remove_estimate),
+        onConfirm = ::remove, enabled = e != null && !busy) {
+        if (e != null) {
+            val part = LoanQuote.part(e.text("component"))
+            Text(stringResource(R.string.payoff_estimate_of, part, money(e.optLong("amount"), currency), Money.date(e.text("dueDate"))),
+                style = MaterialTheme.typography.bodyMedium, color = ur.text)
+            Text(if (e.optBoolean("required")) stringResource(R.string.payoff_estimate_required, part) else stringResource(R.string.payoff_estimate_covered),
+                style = MaterialTheme.typography.bodySmall, color = ur.text2)
+        }
+        FormError(page.error)
+    }
 }
 
 /**
@@ -265,7 +469,7 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
 internal fun LoanStatementSheet(transactionId: String, loanAccountId: String, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     var due by remember { mutableStateOf("") }
     val parts = remember { mutableStateMapOf("interest" to "", "fees" to "", "escrow" to "", "unclassified" to "") }
     var replaces by remember { mutableStateOf<Set<String>?>(null) }
@@ -292,9 +496,7 @@ internal fun LoanStatementSheet(transactionId: String, loanAccountId: String, bu
         val a = answers ?: return
         if (busy) return
         busy = true
-        val params = JSONObject().put("loanAccountId", loanAccountId).put("dueDate", s.text("dueDate")).put("action", "useStatement").put("transactionId", transactionId)
-        keys.forEach { params.put(it, a.optLong(it)) }
-        params.put("replaces", a.optJSONArray("replaces"))
+        val params = LoanQuote.statementParams(loanAccountId, transactionId, s.text("dueDate"), keys.associateWith { a.optLong(it) }, chosen)
         vm.runCommand("loanRepairCharge", params, onFailure = { busy = false }) {
             toast(Words[R.string.payoff_saved_statement, Money.date(s.text("dueDate"))], true); close()
         }
@@ -328,6 +530,9 @@ internal fun LoanStatementSheet(transactionId: String, loanAccountId: String, bu
     }
 }
 
+/** One interest or fee line typed on Review payment lines: its charge type, amount and category. */
+internal data class LoanCostLine(val component: String = "interest", val amount: String = "", val category: String = "")
+
 /** What the planner's what-if starts a plan with. */
 internal data class LoanPlanSeed(val mode: String? = null, val acceptedMonthly: Long? = null, val payoffBy: String? = null)
 
@@ -345,7 +550,7 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
     val accountId = account.text("id")
     val name = account.text("name")
     val saved = remember(budget, accountId) { LoanQuote.plan(budget, accountId) }
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     val setupPage = rememberPage(vm, "loanPlanSetup", accountId to today, budget) { vm.await("loanPlanSetup", LoanQuote.ask(accountId, today)).getOrThrow() }
     val setup = setupPage.value
     var ready by remember { mutableStateOf(false) }
@@ -477,7 +682,7 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
                 quote == null -> if (changes.error != null) changes.error else "…"
                 quote.text("unavailable").isNotEmpty() -> LoanQuote.unavailable(quote.text("unavailable"))
                 e == null -> "—"
-                else -> stringResource(R.string.payoff_preview, monthLabel(e.text("payoffDate").take(7)), Money.count(e.optLong("paymentsLeft")),
+                else -> Words.count(R.plurals.payoff_preview, e.optLong("paymentsLeft"), monthLabel(e.text("payoffDate").take(7)),
                     money(e.optLong("lastAmount"), currency), money(e.optLong("remainingInterest"), currency)) +
                     (if (e.has("solvedMonthly")) " " + stringResource(R.string.payoff_takes_monthly, money(e.optLong("regularMonthly"), currency)) else "")
             }, style = MaterialTheme.typography.bodyMedium, color = ur.text, fontWeight = FontWeight.Medium)
@@ -503,7 +708,7 @@ internal fun LoanCompareSheet(budget: JSONObject, vm: BudgetViewModel, open: ((S
     var limitText by remember { mutableStateOf("") }
     var strategy by remember { mutableStateOf("highestRate") }
     val limit = if (limitText.isBlank()) 0L else runCatching { maxOf(0L, amountValue(limitText)) }.getOrNull()
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     val page = rememberPage(vm, "loanCompare", Triple(limit, strategy, today), budget) {
         if (limit == null) null else {
             delay(150)
@@ -569,26 +774,23 @@ internal fun LoanCompareSheet(budget: JSONObject, vm: BudgetViewModel, open: ((S
 internal fun LoanReshapeSheet(transactionId: String, loanAccountId: String, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     val base = remember(transactionId, loanAccountId) { JSONObject().put("loanAccountId", loanAccountId).put("transactionId", transactionId).put("asOfDate", today) }
     val setupPage = rememberPage(vm, "loanReshape", transactionId, budget) { vm.await("loanReshapeSetup", base).getOrThrow() }
     val setup = setupPage.value
     val chargeId = remember { "loan-statement-${UUID.randomUUID()}" }
-    var component by remember { mutableStateOf("interest") }
-    var amountText by remember { mutableStateOf("") }
-    var category by remember { mutableStateOf("") }
-    var picking by remember { mutableStateOf(false) }
+    val lines = remember { mutableStateListOf(LoanCostLine()) }
+    var picking by remember { mutableStateOf<Int?>(null) }
     var replaces by remember { mutableStateOf<Set<String>?>(null) }
     var busy by remember { mutableStateOf(false) }
     val estimates = remember(setup) { setup?.rows("estimates").orEmpty() }
     val chosen = replaces ?: estimates.map { it.text("transactionId") }.toSet()
-    val amount = if (amountText.isBlank()) 0L else runCatching { amountValue(amountText) }.getOrNull()?.takeIf { it > 0 }
+    val costs = LoanQuote.costs(lines)
     val answers: JSONObject? = when {
         setup == null -> null
         setup.text("shape") == "collapse" -> JSONObject().put("chargeId", chargeId)
-        amount == null || amount <= 0 -> null
-        else -> JSONObject().put("costs", JSONArray().put(JSONObject().put("component", component).put("amount", amount).apply { if (category.isNotEmpty()) put("categoryId", category) }))
-            .put("replaces", JSONArray(chosen.sorted()))
+        costs == null || costs.length() == 0 -> null
+        else -> JSONObject().put("costs", costs).put("replaces", JSONArray(chosen.sorted()))
     }
     val answersText = answers?.toString()
     val previewPage = rememberPage(vm, "loanReshapePreview", transactionId to answersText, budget, answersText) {
@@ -618,13 +820,17 @@ internal fun LoanReshapeSheet(transactionId: String, loanAccountId: String, budg
                 style = MaterialTheme.typography.bodyMedium, color = ur.text)
             if (setup.text("shape") == "split") {
                 Text(stringResource(R.string.payoff_reshape_lines), style = MaterialTheme.typography.labelLarge, color = ur.text2)
-                Choice(stringResource(R.string.payoff_charge_type), component, listOf("interest" to stringResource(R.string.loan_interest),
-                    "fees" to stringResource(R.string.loan_fee_fees), "escrow" to stringResource(R.string.loan_fee_escrow),
-                    "unclassified" to stringResource(R.string.payoff_other_charges))) { component = it }
-                Field(amountText, { amountText = it }, stringResource(R.string.payoff_charge_amount, currency), numeric = true, ltr = true)
-                if (amountText.isNotBlank() && amount == null) FormError(stringResource(R.string.loan_amounts_format))
-                PickerField(stringResource(R.string.category_label), categoryNames[category], stringResource(R.string.payoff_payment_category_hint), { picking = true },
-                    onClear = { category = "" })
+                val types = listOf("interest" to stringResource(R.string.loan_interest), "fees" to stringResource(R.string.loan_fee_fees),
+                    "escrow" to stringResource(R.string.loan_fee_escrow), "unclassified" to stringResource(R.string.payoff_other_charges))
+                lines.forEachIndexed { i, line ->
+                    Choice(stringResource(R.string.payoff_charge_type), line.component, types) { lines[i] = line.copy(component = it) }
+                    Field(line.amount, { lines[i] = lines[i].copy(amount = it) }, stringResource(R.string.payoff_charge_amount, currency), numeric = true, ltr = true)
+                    PickerField(stringResource(R.string.category_label), categoryNames[line.category], stringResource(R.string.payoff_payment_category_hint), { picking = i },
+                        onClear = { lines[i] = lines[i].copy(category = "") })
+                    if (lines.size > 1) TextButton({ lines.removeAt(i) }, enabled = !busy) { Text(stringResource(R.string.payoff_remove_line), color = ur.accent) }
+                }
+                if (costs == null) FormError(stringResource(R.string.loan_amounts_format))
+                TextButton({ lines.add(LoanCostLine()) }, enabled = !busy) { Text(stringResource(R.string.payoff_add_line), color = ur.accent) }
                 if (estimates.isNotEmpty()) {
                     Text(stringResource(R.string.payoff_reshape_replaces), style = MaterialTheme.typography.labelLarge, color = ur.text2)
                     estimates.forEach { e ->
@@ -636,20 +842,22 @@ internal fun LoanReshapeSheet(transactionId: String, loanAccountId: String, budg
                     }
                 }
             } else {
-                val lines = setup.rows("costLines")
-                Text(stringResource(R.string.payoff_reshape_collapse, Money.count(lines.size.toLong()), money(lines.sumOf { it.optLong("amount") }, currency)),
+                val saved = setup.rows("costLines")
+                Text(Words.count(R.plurals.payoff_reshape_collapse, saved.size.toLong(), money(saved.sumOf { it.optLong("amount") }, currency)),
                     style = MaterialTheme.typography.bodyMedium, color = ur.text)
             }
             if (preview != null) {
                 val removed = preview.optJSONObject("section")?.rows("transactions")?.count { it.isNull("after") } ?: 0
                 Text(stringResource(R.string.payoff_reshape_owed, money(maxOf(0L, preview.optLong("owedBefore")), currency), money(maxOf(0L, preview.optLong("owedAfter")), currency)) +
-                    (if (removed > 0) " " + stringResource(R.string.payoff_reshape_removed, Money.count(removed.toLong())) else ""),
+                    (if (removed > 0) " " + Words.count(R.plurals.payoff_reshape_removed, removed.toLong()) else ""),
                     style = MaterialTheme.typography.bodyMedium, color = ur.text, fontWeight = FontWeight.Medium)
             }
             FormError(previewPage.error)
         }
         FormError(setupPage.error)
     }
-    if (picking) CategoryPickerSheet(budget, summary, today.take(7), category, stringResource(R.string.payoff_charge_category), includePayment = false,
-        onPick = { category = it; picking = false }) { picking = false }
+    picking?.let { i ->
+        CategoryPickerSheet(budget, summary, today.take(7), lines.getOrNull(i)?.category.orEmpty(), stringResource(R.string.payoff_charge_category), includePayment = false,
+            onPick = { picked -> if (i < lines.size) lines[i] = lines[i].copy(category = picked); picking = null }) { picking = null }
+    }
 }
