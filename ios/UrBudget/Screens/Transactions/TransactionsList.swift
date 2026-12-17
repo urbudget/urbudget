@@ -346,8 +346,9 @@ struct TransactionsList: View {
     /// Asks before the file leaves while amounts are hidden (AmountPrivacy).
     @State private var realValues: RealValuesRequest?
     @Environment(\.horizontalSizeClass) private var widthClass
-    /// The search field, open, where it's opened from the filter menu.
-    @State private var searching = false
+    /// The inline search-and-filter bar is open (Request 57). Its field stays while it has words.
+    @State private var filtersOpen = false
+    @FocusState private var searchFocused: Bool
     @State private var showAllScheduled = false
     /// Whether the schedules atop the register start unfolded: a preference, on unless turned off.
     @State private var scheduledOpen = UserDefaults.standard.object(forKey: "showUpcoming") as? Bool ?? true
@@ -438,7 +439,6 @@ struct TransactionsList: View {
         datePreset = view.preset; from = view.from; through = view.through
         minimum = view.minimum.map { Money.editable($0) } ?? ""; maximum = view.maximum.map { Money.editable($0) } ?? ""
         search = view.search; only = []
-        if !view.search.isEmpty { searching = true }
     }
     /// A preset (this month, the last 3 months) moves on with the date.
     private func rollDates() {
@@ -505,12 +505,6 @@ struct TransactionsList: View {
     }
 
     /// The title, or how many are selected while selecting.
-    /// On a phone an account's or a category's register keeps its bar's room for its name: its
-    /// search is in the filter menu.
-    /// Searching these transactions is in the sliders menu ("Search and filter transactions"), so the
-    /// bar's one magnifier is Search UrBudget's (Request 57).
-    private var searchInMenu: Bool { true }
-
     private var screenTitle: String {
         selecting ? String(localized: "\(selected.count) selected", locale: .app) : title
     }
@@ -536,7 +530,9 @@ struct TransactionsList: View {
             .toastFloor()
             .barTitle(Text(screenTitle), large: target.account.isEmpty && target.category.isEmpty && !selecting)
             .barSubtitle(selectionTotal)
-            .modifier(MenuSearch(text: $search, searching: $searching, inMenu: searchInMenu, prompt: "Payee, category, memo, amount"))
+            // Searching and filtering this register, under the bar (Request 57); the bar's one
+            // magnifier is Search UrBudget's.
+            .modifier(TopBarSlot { filterBar })
             .toolbar { toolbar }
             // The page's tour, from its help: the tab's own register only.
             .startsGuideTour(tabRoot ? "transactions" : "", prepare: endSelection)
@@ -1136,14 +1132,56 @@ struct TransactionsList: View {
                 .disabled(selected.isEmpty)
     }
 
+    /// The sliders button: opens and closes the search-and-filter bar, marked while filters are on.
     private var filterMenu: some View {
-        Menu {
-            if searchInMenu {
-                Button { searching = true } label: { Label("Search these transactions", systemImage: "magnifyingglass") }
+        Button {
+            withAnimation(.snappy(duration: 0.25)) { filtersOpen.toggle() }
+            if !filtersOpen { searchFocused = false }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .symbolVariant(activeFilters > 0 ? .fill : .none)
+                .overlay(alignment: .topTrailing) {
+                    // The active-filter mark.
+                    if activeFilters > 0 { Circle().fill(Color.urAccent).frame(width: 7, height: 7).offset(x: 3, y: -2).accessibilityHidden(true) }
+                }
+        }
+        .accessibilityLabel("Search and filter transactions")
+        .accessibilityValue(activeFilters > 0 ? Text("\(activeFilters) filters on") : Text(""))
+        .accessibilityAddTraits(filtersOpen ? .isSelected : [])
+    }
+
+    /// The bar under the page's own (Request 57): this register's search field, then its filters
+    /// as chips that say what's chosen. The field stays while it has words, the chips while open.
+    @ViewBuilder private var filterBar: some View {
+        if !selecting && (filtersOpen || !search.isEmpty) {
+            VStack(alignment: .leading, spacing: 2) {
+                RegisterSearchField(text: $search, focused: $searchFocused)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                if filtersOpen {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) { filterChips }
+                            .padding(.horizontal, 16)
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                }
             }
-            Button { selecting = true } label: { Label("Select", systemImage: "checkmark.circle") }
-                .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
+            .padding(.bottom, 4)
+            .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder private var filterChips: some View {
+        // The one chosen is marked by its rule, never by dates that happen to match a preset.
+        Menu {
+            Button { from = ""; through = ""; datePreset = "all" } label: { checked(String(localized: "Any date"), datePreset == "all" && from.isEmpty && through.isEmpty) }
+            ForEach(datePresets, id: \.id) { preset in
+                Button { (from, through) = SavedViews.range(preset.id); datePreset = preset.id } label: { checked(preset.label, datePreset == preset.id) }
+            }
             Divider()
+            Button { moreFilters = true } label: { Label("Custom dates…", systemImage: "calendar") }
+        } label: { RegisterFilterChipLabel(chip: RegisterFilterWords.dates(preset: datePreset, from: from, through: through, presets: datePresets)) }
+        Menu {
             Picker("Status", selection: $status) {
                 Text("Any status").tag("")
                 Text("Needs approval").tag("approval")
@@ -1152,34 +1190,42 @@ struct TransactionsList: View {
                 Text("Reconciled").tag("reconciled")
                 Text("Not reconciled").tag("notReconciled")
             }
-            .pickerStyle(.menu)
+            .pickerStyle(.inline)
+        } label: { RegisterFilterChipLabel(chip: RegisterFilterWords.status(status)) }
+        Menu {
             Picker("Flag", selection: $flag) {
                 Text("Any or no flag").tag("")
                 Text("Flagged").tag("__any")
                 Text("Not flagged").tag("__none")
                 ForEach(flagChoices(store.budget ?? [:]), id: \.id) { Text($0.name).tag($0.id) }
             }
-            .pickerStyle(.menu)
-            Button { moreFilters = true } label: { Label("Amount and custom dates…", systemImage: "slider.horizontal.3") }
-            // The one chosen is marked by its rule, never by dates that happen to match a preset.
-            Menu("Dates") {
-                Button { from = ""; through = ""; datePreset = "all" } label: { checked(String(localized: "Any date"), datePreset == "all") }
-                ForEach(datePresets, id: \.id) { preset in
-                    Button { (from, through) = SavedViews.range(preset.id); datePreset = preset.id } label: { checked(preset.label, datePreset == preset.id) }
+            .pickerStyle(.inline)
+        } label: { RegisterFilterChipLabel(chip: RegisterFilterWords.flag(flag, choices: flagChoices(store.budget ?? [:]))) }
+        if target.category.isEmpty {
+            Menu {
+                Button { pickingCategory = true } label: { Label("Category…", systemImage: "tag") }
+                if target.account.isEmpty {
+                    Toggle("Needs a category", isOn: Binding(get: { category == NeedsCategory }, set: { category = $0 ? NeedsCategory : "" }))
                 }
-            }
+                if !category.isEmpty {
+                    Button { category = ""; subcategoryFor = "" } label: { Text("Any category") }
+                }
+            } label: { RegisterFilterChipLabel(chip: RegisterFilterWords.category(category, own: target.category, name: categoryName)) }
+        }
+        if savedViews.scope != nil {
             SavedViewsMenu(model: savedViews, budget: store.budget ?? [:], state: viewState,
                            // Search's temporary list of ids is never saved as a view (Request 57).
                            savable: target.scope == nil && (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
                            apply: applyView)
-            if target.category.isEmpty {
-                Button { pickingCategory = true } label: {
-                    Label(category.isEmpty || category == NeedsCategory ? "Category…" : "Category: \(categoryName(category))", systemImage: "tag")
-                }
-                if target.account.isEmpty {
-                    Toggle("Needs a category", isOn: Binding(get: { category == NeedsCategory }, set: { category = $0 ? NeedsCategory : "" }))
-                }
-            }
+                .labelStyle(.titleAndIcon)
+                .font(.subheadline)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .background(Color.secondary.opacity(0.12), in: Capsule())
+                .frame(minHeight: 44)
+        }
+        Menu {
+            Button { moreFilters = true } label: { Label("Amount and custom dates…", systemImage: "slider.horizontal.3") }
             Picker("Sort", selection: $order) {
                 Text("Newest first").tag("newest")
                 Text("Oldest first").tag("oldest")
@@ -1187,6 +1233,8 @@ struct TransactionsList: View {
                 Text("Payee").tag("payee")
             }
             .pickerStyle(.menu)
+            Button { selecting = true } label: { Label("Select", systemImage: "checkmark.circle") }
+                .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
             Divider()
             Button { export() } label: {
                 Label(filtered ? "Export these transactions" : "Export all transactions", systemImage: "square.and.arrow.up")
@@ -1200,16 +1248,13 @@ struct TransactionsList: View {
                     Label("Search all of UrBudget", systemImage: "magnifyingglass")
                 }
             }
-        } label: {
-            Image(systemName: activeFilters > 0 ? "slider.horizontal.3" : "slider.horizontal.3")
-                .symbolVariant(activeFilters > 0 ? .fill : .none)
-                .overlay(alignment: .topTrailing) {
-                    // The active-filter mark.
-                    if activeFilters > 0 { Circle().fill(Color.urAccent).frame(width: 7, height: 7).offset(x: 3, y: -2).accessibilityHidden(true) }
-                }
+        } label: { RegisterFilterChipLabel(chip: RegisterFilterWords.more(minimum: minimum, maximum: maximum, order: order), symbol: "ellipsis") }
+        if activeFilters > 0 {
+            Button { clearFilters() } label: {
+                Text("Clear").font(.subheadline).padding(.horizontal, 8).frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Clear filters")
         }
-        .accessibilityLabel("Search and filter transactions")
-        .accessibilityValue(activeFilters > 0 ? Text("\(activeFilters) filters on") : Text(""))
     }
 
     /// A menu choice, ticked when it's the one in force.

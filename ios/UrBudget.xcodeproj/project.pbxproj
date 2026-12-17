@@ -25,6 +25,7 @@
 		0F1124315058DA3EF9B62949 /* BudgetForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392AD846D80626C36AA6507F /* BudgetForms.swift */; };
 		122ED513D02EA59036F2C328 /* CurrencyText.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E211269D62E11E4E7CAB32 /* CurrencyText.swift */; };
 		12A2974B0E98133AEE59F257 /* Dates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC23CE105498672BB7B6AA01 /* Dates.swift */; };
+		17E56891269D8C830274BB48 /* RegisterFilterBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D967DC8C0F37C75C530598B2 /* RegisterFilterBar.swift */; };
 		1889EBC30AD905B2BC9C7C64 /* HoldingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17771AD0174F0277D41C1063 /* HoldingsPage.swift */; };
 		1BD642C34F268A48C617C2B7 /* AppLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34765C0A6057F4A0F24D126 /* AppLanguage.swift */; };
 		1BD6BE003EB1540D2824FFA4 /* WidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A96386FAA3D95A4C5C9BBB4 /* WidgetIntents.swift */; };
@@ -104,6 +105,7 @@
 		9BE36B71102B2D04A75EEDA0 /* SyncKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A9D2C1C3BA251F0E13E2F38 /* SyncKey.swift */; };
 		9C550AFA0ADECC3EA68E305C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B74674DCD250F1208F2FC4EA /* Assets.xcassets */; };
 		9D2F3E3911253E16766B196C /* WidgetIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A96386FAA3D95A4C5C9BBB4 /* WidgetIntents.swift */; };
+		9E8979D502942CE143C31C57 /* RegisterFilterBarTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4608C90DAC92AF0C443EA64C /* RegisterFilterBarTests.swift */; };
 		9F46C9692ECC9BEA31F73560 /* SubcategoryPath.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEB6C117E53A81408854B2BD /* SubcategoryPath.swift */; };
 		9F49D956BC886E1C9E470380 /* UrBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF172F711008FDB96C97FF32 /* UrBudgetTests.swift */; };
 		9F9111F8B602CA3D4608FE57 /* SearchSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10F5F5C49492D026AA86A08D /* SearchSheet.swift */; };
@@ -276,6 +278,7 @@
 		452E3C8AD970796D304BB42F /* SearchRoutes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchRoutes.swift; sourceTree = "<group>"; };
 		457C18CD082A7FDC03E29A10 /* AssistantHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AssistantHistory.swift; sourceTree = "<group>"; };
 		45C8681CF3503151863AF8E7 /* FoldTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoldTests.swift; sourceTree = "<group>"; };
+		4608C90DAC92AF0C443EA64C /* RegisterFilterBarTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterFilterBarTests.swift; sourceTree = "<group>"; };
 		46AB1371D2090F5551153F93 /* PageLoadingGuardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLoadingGuardTests.swift; sourceTree = "<group>"; };
 		47E7FA8D114A0853A521C2E4 /* GuideOnBudget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GuideOnBudget.swift; sourceTree = "<group>"; };
 		4A9F6A47BBCDCB428F714FEE /* AccountRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountRulesTests.swift; sourceTree = "<group>"; };
@@ -367,6 +370,7 @@
 		D64D5DA00F2C36E6B25A365E /* AppStoreSubscription.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStoreSubscription.swift; sourceTree = "<group>"; };
 		D6F8E93B276C4CF835D8517A /* RegisterIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterIndex.swift; sourceTree = "<group>"; };
 		D9026C64860A8498783D34CA /* CategorySheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategorySheet.swift; sourceTree = "<group>"; };
+		D967DC8C0F37C75C530598B2 /* RegisterFilterBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegisterFilterBar.swift; sourceTree = "<group>"; };
 		DD7D4E4FF954D74BBA3345A7 /* Holdings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Holdings.swift; sourceTree = "<group>"; };
 		DEC136189B44332FD67112FA /* SearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchTests.swift; sourceTree = "<group>"; };
 		DF41621D1ADB585589992D5C /* CodeScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeScanner.swift; sourceTree = "<group>"; };
@@ -676,6 +680,7 @@
 		B128DD76E73AE92C1CE9FD13 /* Transactions */ = {
 			isa = PBXGroup;
 			children = (
+				D967DC8C0F37C75C530598B2 /* RegisterFilterBar.swift */,
 				393CC15FD4E6CB9725ABF974 /* ReimburseSheet.swift */,
 				E2DB6F6975A66C3B9DFEB029 /* SavedViewsMenu.swift */,
 				76F924CDAA07D5DA28AD9916 /* TransactionEditor.swift */,
@@ -712,6 +717,7 @@
 				44124046CD0B36FEE7F24118 /* PageLoadingTests.swift */,
 				B4849F43A70BC927057A318E /* PayeeChoicesTests.swift */,
 				C9E8D7981D5A132034CC902C /* PlanningTests.swift */,
+				4608C90DAC92AF0C443EA64C /* RegisterFilterBarTests.swift */,
 				82CE3EB8C38A7400D9649890 /* RegisterTypingBenchTests.swift */,
 				51F97959B54A7EEF1FDDE0B1 /* ReportsTests.swift */,
 				2CB9B1BDE588951B465EC3B4 /* SavedViewsSchemaTests.swift */,
@@ -1008,6 +1014,7 @@
 				E5F41C179FEAA7CEDCB0EA97 /* PageLoadingTests.swift in Sources */,
 				EF261E57E2238B95F7FB990C /* PayeeChoicesTests.swift in Sources */,
 				8E05DDF4C0351C8C6C8EACDC /* PlanningTests.swift in Sources */,
+				9E8979D502942CE143C31C57 /* RegisterFilterBarTests.swift in Sources */,
 				F666EDB02CDE56452DB2BD7C /* RegisterTypingBenchTests.swift in Sources */,
 				06F27676111040868F1514C9 /* ReportsTests.swift in Sources */,
 				ABF65CCD53FC4EC472D57222 /* SavedViewsSchemaTests.swift in Sources */,
@@ -1095,6 +1102,7 @@
 				E7063078B94564F7C0761A53 /* Pickers.swift in Sources */,
 				72B3F48CA5D3319CE24F8DF4 /* PlanningMath.swift in Sources */,
 				4510D7FEDF6AAD9F1FEA88AF /* Platform.swift in Sources */,
+				17E56891269D8C830274BB48 /* RegisterFilterBar.swift in Sources */,
 				0B6F04EA55F482A342931D00 /* RegisterIndex.swift in Sources */,
 				4FC77A1A8CAC4C0EB017F462 /* RegisterQuery.swift in Sources */,
 				AB00B299B67AC57CC2CE0BED /* ReimburseSheet.swift in Sources */,

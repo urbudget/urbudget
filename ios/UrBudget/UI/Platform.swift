@@ -625,7 +625,7 @@ struct MenuSearch: ViewModifier {
 }
 
 /// A bar under the page's own: on iOS 26 the page fades under it as it does under the top bar.
-private struct TopBarSlot<Bar: View>: ViewModifier {
+struct TopBarSlot<Bar: View>: ViewModifier {
     @ViewBuilder var bar: Bar
 
     func body(content: Content) -> some View {
