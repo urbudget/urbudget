@@ -194,7 +194,7 @@ fn synthetic_engine_and_report_performance() {
 
 use std::path::PathBuf;
 use urbudget_core::test_support::invariant;
-use urbudget_core::{commands, loan_reads, loan_records, payee_choice, quick_assign, spending, store::Store, subcategories};
+use urbudget_core::{bank_import, commands, loan_reads, loan_records, payee_choice, quick_assign, spending, store::Store, subcategories};
 
 /// The months a fixture covers, oldest first.
 fn months_between(from: &str, to: &str) -> Vec<String> {
@@ -419,7 +419,8 @@ fn labeled_budget_performance() {
 }
 
 /// L11: 50,000 transactions with several planned loans. Month navigation, Quick assign, a loan
-/// read and register edits (a status tap and a full line save) each stay within a bound.
+/// read, register edits (a status tap and a full line save) and a 100-row bank import each stay
+/// within a bound.
 #[test]
 #[ignore = "L11 scale benchmark; run explicitly with --ignored --nocapture"]
 fn l11_fifty_thousand_transactions_with_loans() {
@@ -453,9 +454,28 @@ fn l11_fifty_thousand_transactions_with_loans() {
     }));
     let mut current = record(&store.load().unwrap().budget, "receipt-00001");
     worst.insert("register edit", time(scenario, "register-edit", 3, |n| save_line(&mut store, &mut token, &mut current, &to, n)));
+    // A bank import of 100 new rows, saved as the phones save it. Each round's review is of the
+    // budget as it then is, outside the time.
+    let mut imports = vec![];
+    for round in 0..4 {
+        let current = store.saved().unwrap().0;
+        let raw = (0..100).map(|i| bank_import::BankTransaction { fit: format!("perf-{round}-{i}"), date: "2026-12-10".into(),
+            payee: format!("Bank payee {i}"), memo: String::new(), amount: -(1_000 + i as i64), transfer_account_id: None }).collect();
+        let choices: Vec<_> = bank_import::review(&current, "cash", raw).unwrap().into_iter()
+            .map(|row| json!({"row": row, "action": "new", "matchId": null})).collect();
+        let step = serde_json::from_value(json!({"method": "bankApply", "params": {"accountId": "cash", "choices": choices}})).unwrap();
+        let start = Instant::now();
+        let (edit, _) = store.edit_steps(&token, vec![step], &to, Some(&to)).unwrap();
+        // The first is a warm-up, as in `time`.
+        if round > 0 { imports.push(start.elapsed().as_secs_f64() * 1000.0); }
+        token = edit.status.token;
+    }
+    imports.sort_by(f64::total_cmp);
+    println!("{scenario}/bank-import-100: median {:.3} ms (max {:.3} ms, 3 runs)", imports[1], imports[2]);
+    worst.insert("import", imports[1]);
     println!("l11 worst medians: {}", serde_json::to_string(&worst).unwrap());
     // Bounds with room for a loaded machine; a status tap stays the fast path.
-    for (what, bound) in [("month navigation", 1_500.0), ("quick assign", 3_000.0), ("loan read", 1_000.0), ("status tap", 2_500.0), ("register edit", 5_000.0)] {
+    for (what, bound) in [("month navigation", 1_500.0), ("quick assign", 3_000.0), ("loan read", 1_000.0), ("status tap", 2_500.0), ("register edit", 5_000.0), ("import", 10_000.0)] {
         assert!(worst[what] < bound, "L11 {what}: {:.1} ms is over {bound} ms", worst[what]);
     }
 }
