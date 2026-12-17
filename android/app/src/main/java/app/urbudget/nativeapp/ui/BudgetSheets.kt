@@ -1083,6 +1083,11 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
     val list = quick.value?.second
     val assigns = list?.filter { it.after > it.before }?.sumOf { it.after - it.before } ?: 0
     val returns = list?.filter { it.after < it.before }?.sumOf { it.before - it.after } ?: 0
+    // Hidden amounts: the preview is a review of money, so it has its own eye, as the reconciled
+    // review does; its figures show, exactly, until the sheet closes (A6-F76).
+    val reveal = rememberAmountReveal()
+    val amount: (Long) -> String = if (reveal.revealed) { cents -> Money.exact(cents, currency) } else { cents -> money(cents, currency) }
+    val signed: (Long) -> String = if (reveal.revealed) { cents -> Money.exactSigned(cents, currency) } else { cents -> Money.signed(cents, currency) }
     val apply = {
         withCurrentBudget(budget, vm) {
             vm.runCommand("workflow", params)
@@ -1106,16 +1111,17 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
             if (list == null && failed == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(160.dp)) }
             if (list != null && after != null) {
                 item(key = "figures") {
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp)) {
-                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), money(if (returns > assigns) returns - assigns else assigns - returns, currency), Modifier.weight(1f),
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Figure(if (returns > assigns) stringResource(R.string.quick_returns) else stringResource(R.string.quick_assigns), amount(if (returns > assigns) returns - assigns else assigns - returns), Modifier.weight(1f),
                             color = if (returns > assigns) ur.negative else ur.positive)
-                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, money(summary.optLong("readyToAssign"), currency), money(after.optLong("readyToAssign"), currency)), Modifier.weight(1.6f),
+                        Figure(stringResource(R.string.category_unassigned), stringResource(R.string.change_from_to, amount(summary.optLong("readyToAssign")), amount(after.optLong("readyToAssign"))), Modifier.weight(1.6f),
                             color = if (after.optLong("readyToAssign") < 0) ur.negative else ur.text)
+                        AmountRevealButton(reveal)
                     }
                     Text(stringResource(R.string.quick_categories_change, "${list.size}", "$visible"), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 if (after.optLong("readyToAssign") < 0) item(key = "over") {
-                    Notice(stringResource(R.string.quick_over_assigns, money(after.optLong("readyToAssign"), currency)), tone = "negative", icon = Icons.Outlined.WarningAmber)
+                    Notice(stringResource(R.string.quick_over_assigns, amount(after.optLong("readyToAssign"))), tone = "negative", icon = Icons.Outlined.WarningAmber)
                 }
                 val overspentAfter = after.rows("categories").count { it.optLong("available") < 0 }
                 if (overspentAfter > 0) item(key = "overspent") {
@@ -1126,8 +1132,8 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                     ListCard {
                         list.forEachIndexed { index, row ->
                             val change = row.after - row.before
-                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, money(row.before, currency), money(row.after, currency), money(row.availableAfter, currency)),
-                                value = Money.signed(change, currency), valueColor = if (change > 0) ur.positive else ur.negative,
+                            ListRow(row.name, subtitle = stringResource(R.string.quick_row_detail, amount(row.before), amount(row.after), amount(row.availableAfter)),
+                                value = signed(change), valueColor = if (change > 0) ur.positive else ur.negative,
                                 divider = index < list.lastIndex)
                         }
                     }
@@ -1323,7 +1329,7 @@ private fun ActivityByChild(vm: BudgetViewModel, budget: JSONObject, total: JSON
         when {
             spending == null -> page.error?.let { PageError(it, page.retry) } ?: DelayedSpinner(Modifier.fillMaxWidth().height(48.dp))
             else -> ListCard(Modifier.heldBack(page)) {
-                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty())
+                ListRow(stringResource(R.string.report_spending), value = money(spending.total, currency), onClick = { open(SubcategoryChoice.ALL) }, divider = spending.rows.isNotEmpty(), total = true)
                 spending.rows.forEachIndexed { i, row ->
                     ListRow(row.name, subtitle = if (row.archived) stringResource(R.string.subcategory_archived) else null, value = money(row.amount, currency),
                         onClick = { open(row.choice) }, divider = i < spending.rows.lastIndex)

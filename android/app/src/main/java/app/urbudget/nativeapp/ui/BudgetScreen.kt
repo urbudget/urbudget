@@ -699,12 +699,21 @@ internal data class BudgetRequest(val key: Int, val kind: String, val id: String
 @Composable
 private fun MonthSwitcher(shown: String, month: String, onMonth: (String) -> Unit) {
     val ym = remember(month) { runCatching { YearMonth.parse(month) }.getOrDefault(YearMonth.now()) }
+    // The bar's buttons keep their size at any text size, so the month grows only as far as it has room
+    // between them and its arrows: past that its arrows ran under them (A6-F66).
+    val scale = LocalDensity.current.fontScale
+    val style = MaterialTheme.typography.titleLarge.let { s ->
+        if (scale <= MonthTextScale) s else s.copy(fontSize = s.fontSize * (MonthTextScale / scale), lineHeight = s.lineHeight * (MonthTextScale / scale))
+    }
     Row(Modifier.tourTarget(TourStops.MONTH), verticalAlignment = Alignment.CenterVertically) {
         IconButton({ onMonth(ym.minusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.month_previous), tint = ur.muted) }
-        MonthSelector(month, onMonth, shown)
+        MonthSelector(month, onMonth, shown, style)
         IconButton({ onMonth(ym.plusMonths(1).toString()) }, Modifier.size(36.dp)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.month_next), tint = ur.muted) }
     }
 }
+
+/** The largest the top bar's month grows with the text size: it fits between the bar's buttons up to here. */
+private const val MonthTextScale = 1.3f
 
 /** Unassigned as a solid banner: green with money to give jobs to, red when more is assigned than there is. */
 @Composable

@@ -441,6 +441,8 @@
     <string name="transaction_delete">Delete transaction</string>
     <string name="transaction_delete_title">Delete transaction?</string>
     <string name="transaction_delete_message">Both sides of a transfer will be removed. You can undo the change.</string>
+    <!-- Under "Delete transaction?" for a transaction that isn't a transfer (and has no transfer line), in place of transaction_delete_message. -->
+    <string name="transaction_delete_message_plain">You can undo the change.</string>
     <string name="transaction_schedule_action">Schedule</string>
     <string name="transaction_choose_account">Choose an account.</string>
     <string name="transaction_finish_sum">Finish the sum first.</string>

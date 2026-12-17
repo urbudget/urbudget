@@ -1515,7 +1515,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
         if (deleted == original?.text("id")) cancel()
     }) { reimbursing = null } }
     if (removingEstimate && original != null) LoanEstimateSheet(original.text("id"), original.text("accountId"), budget, vm, removed = { cancel() }) { removingEstimate = false }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
+    // Only a transfer, or one with a transfer line, has another side to remove with it (A6-F60).
+    val transferred = original != null && (original.text("transferAccountId").isNotBlank() || original.rows("splits").any { it.text("transferAccountId").isNotBlank() })
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) },
+        text = { Text(stringResource(if (transferred) R.string.transaction_delete_message else R.string.transaction_delete_message_plain)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.
         confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); cancel() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
