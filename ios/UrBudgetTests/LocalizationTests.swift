@@ -112,6 +112,13 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(Locale.app.numberingSystem.identifier, "latn")
     }
 
+    /// V-ios-plural: a category delete's list of what uses it says "1 loan" (CategorySheet's usageText).
+    func testOneLoanIsSingular() {
+        let one = 1, two = 2
+        XCTAssertEqual(String(localized: "\(one) loans", locale: .app), "1 loan")
+        XCTAssertEqual(String(localized: "\(two) loans", locale: .app), "2 loans")
+    }
+
     private func pluralForms(_ entry: Any?) -> [String]? {
         guard let entry = entry as? [String: Any] else { return nil }
         for case let (key, value as [String: Any]) in entry where key != "NSStringLocalizedFormatKey" {

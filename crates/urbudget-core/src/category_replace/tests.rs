@@ -345,3 +345,44 @@ fn a28_cancel_changes_nothing_and_undo_and_redo_move_the_whole_conversion() {
     let again = store.saved().unwrap().0;
     assert_eq!((&again.categories, &again.assignments, &again.transactions, &again.extra), (&converted.categories, &converted.assignments, &converted.transactions, &converted.extra));
 }
+
+/// V-ios-month: the summary a client shows is of the calculation month, or of a later month the
+/// change moves, never the rollover after it that `months` ends with. On 17 December that's
+/// December, not January; and only the month itself shows the overspending a replacement covers.
+#[test]
+fn the_summary_is_of_the_calculation_month_not_the_rollover_after_it() {
+    let preview = |b: &Budget, request: Value| crate::commands::read(b, "categoryReplacementPreview", &request).unwrap();
+    let months = |shown: &Value| -> Vec<String> { shown["months"].as_array().unwrap().iter().map(|m| m["month"].as_str().unwrap().to_owned()).collect() };
+    let b = coffee();
+    let shown = preview(&b, json!({"id": "coffee", "replacement": "food"}));
+    assert_eq!(months(&shown), ["2026-10", "2026-11"]);
+    assert_eq!(shown["summaryMonth"], "2026-10");
+    let figures = |shown: &Value, month: &str, key: &str| {
+        let m = shown["months"].as_array().unwrap().iter().find(|m| m["month"] == month).unwrap().clone();
+        (m["before"][key].as_i64().unwrap(), m["after"][key].as_i64().unwrap())
+    };
+    // October: Food covers Coffee's $15 overspending. November, the rollover, has none to cover.
+    assert_eq!(figures(&shown, "2026-10", "overspending"), (-1500, 0));
+    assert_eq!(figures(&shown, "2026-11", "overspending"), (0, 0));
+
+    // 17 December, the history in October: December, with January only as its rollover.
+    let mut december = b.clone();
+    december.extra.insert("calculationAsOfMonth".into(), json!("2026-12"));
+    let shown = preview(&december, json!({"id": "coffee", "replacement": crate::category_replace::UNASSIGNED}));
+    assert_eq!(shown["summaryMonth"], "2026-12");
+    assert_eq!(months(&shown).last().map(String::as_str), Some("2027-01"));
+    assert_eq!(figures(&shown, "2026-12", "readyToAssign").1 - figures(&shown, "2026-12", "readyToAssign").0, 2500, "Coffee's $25 goes back");
+
+    // Money assigned to a later month: that month, the last the change moves.
+    let mut ahead = december.clone();
+    ahead.assignments.push(serde_json::from_value(json!({"month": "2027-02", "categoryId": "coffee", "amount": 1000})).unwrap());
+    let shown = preview(&ahead, json!({"id": "coffee", "replacement": "food"}));
+    assert_eq!(shown["summaryMonth"], "2027-02");
+    assert_eq!(months(&shown).last().map(String::as_str), Some("2027-03"));
+
+    // Nothing to move: no months, so no summary.
+    let mut spare = b.clone();
+    spare.categories.push(serde_json::from_value(json!({"id": "spare", "name": "Spare", "group": "Living", "target": 0})).unwrap());
+    let shown = preview(&spare, json!({"id": "spare", "replacement": "food"}));
+    assert_eq!((shown["months"].as_array().map(Vec::len), &shown["summaryMonth"]), (Some(0), &Value::Null));
+}
