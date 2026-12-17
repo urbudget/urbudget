@@ -91,7 +91,12 @@ export function LoanPaymentForm({
   }
   // The engine's preview of this payment, for a planned loan without costs split out.
   const asOfDate = today();
-  const ask = { accountId: loan.id, asOfDate, amount: shown, date, id: paymentId, from, ...(match ? { match } : {}) };
+  // A payment dated ahead goes to the next installment with no choices: a matched or itemized
+  // payment is entered when it's paid (loan_writes.rs).
+  const ahead = date > asOfDate;
+  const chooses = planned && !ahead;
+  if (!chooses) cost = 0;
+  const ask = { accountId: loan.id, asOfDate, amount: shown, date, id: paymentId, from, ...(chooses && match ? { match } : {}) };
   const preview = usePageData<LoanRead>(
     "loanPaymentPreview",
     [loan.id, JSON.stringify(ask)],
@@ -134,8 +139,8 @@ export function LoanPaymentForm({
               id: paymentId,
               categoryId: category,
               planned,
-              ...(planned && match ? { match } : {}),
-              ...(planned && cost > 0 ? { costs: [{ component, amount: cost }] } : {}),
+              ...(chooses && match ? { match } : {}),
+              ...(chooses && cost > 0 ? { costs: [{ component, amount: cost }] } : {}),
             });
           } catch (err) {
             if (err instanceof AppliedChangeError) setRetrySave(() => err.retrySave);
@@ -193,7 +198,10 @@ export function LoanPaymentForm({
             />
           </div>
         </div>
-        {planned && (
+        {planned && ahead && (
+          <p className="help">{t("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")}</p>
+        )}
+        {chooses && (
           <div className="form-grid">
             <label>
               {t("Counts toward")}
@@ -230,7 +238,7 @@ export function LoanPaymentForm({
             {applied.payment.reviews.map((r, i) => <li key={i} className="warning-text">{reviewText(r)}</li>)}
           </ul>
         )}
-        {planned && cost > 0 && (
+        {chooses && cost > 0 && (
           <p className="help">{t("The {amount} of interest and fees is its own line, spending the category; the rest goes to the loan.", { amount: money(cost) })}</p>
         )}
         <p className="help">
