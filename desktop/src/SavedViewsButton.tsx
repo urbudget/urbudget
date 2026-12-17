@@ -47,6 +47,7 @@ const PROBLEMS: Record<ViewProblem, string> = {
   category: msg("A category it uses was deleted or merged."),
   subcategory: msg("A subcategory it uses is gone."),
   unreadable: msg("It has a filter this version of UrBudget can't use."),
+  newer: msg("A newer version of UrBudget saved it. Update UrBudget to open it."),
 };
 
 /**
@@ -121,7 +122,8 @@ export function SavedViewsButton({
   const here = state.account === "all" ? "" : state.account;
   const items: MenuItem[] = [
     ...views.map((view) => ({
-      label: view.name,
+      // A newer UrBudget's view is listed, and says so; it opens only in that version.
+      label: view.schema > VIEW_SCHEMA ? t("{name} (saved by a newer UrBudget)", { name: view.name }) : view.name,
       icon: view.id === current ? <Check size={14} /> : undefined,
       disabled: !elsewhere && view.account !== here,
       onSelect: () => choose(view),
@@ -177,24 +179,29 @@ export function SavedViewsButton({
           <ul>
             {repairing.problems.map((problem) => <li key={problem}>{t(PROBLEMS[problem])}</li>)}
           </ul>
-          <p className="help">{t("Opening it without them would list more transactions than the view did.")}</p>
+          {!repairing.problems.includes("newer") && (
+            <p className="help">{t("Opening it without them would list more transactions than the view did.")}</p>
+          )}
           <div className="modal-actions">
             <button className="secondary" onClick={() => setRepairing(null)}>{t("Cancel")}</button>
             <button className="danger" disabled={!writable} onClick={() => { remove(repairing.view); setRepairing(null); }}>{t("Delete view")}</button>
-            <button
-              className="primary"
-              disabled={!writable || repairing.view.schema > VIEW_SCHEMA}
-              onClick={() => {
-                if (!scope) return;
-                const repaired = withoutProblems(repairing.view, budget);
-                storeViews(scope, loadViews(scope).map((v) => (v.id === repaired.id ? repaired : v)));
-                reload();
-                setRepairing(null);
-                show(repaired);
-              }}
-            >
-              {t("Remove them and open")}
-            </button>
+            {/* A newer UrBudget's view has nothing to remove here: it opens only there. */}
+            {!repairing.problems.includes("newer") && (
+              <button
+                className="primary"
+                disabled={!writable}
+                onClick={() => {
+                  if (!scope) return;
+                  const repaired = withoutProblems(repairing.view, budget);
+                  storeViews(scope, loadViews(scope).map((v) => (v.id === repaired.id ? repaired : v)));
+                  reload();
+                  setRepairing(null);
+                  show(repaired);
+                }}
+              >
+                {t("Remove them and open")}
+              </button>
+            )}
           </div>
         </Modal>
       )}

@@ -172,7 +172,7 @@ it("F07: a saved view's child selector opens in the register as saved, and one t
   expect(screen.getByText(`Category: ${subcategoryPath("Food & Drinks", "Coffee")}`)).toBeTruthy();
   cleanup();
   // Plain lines only.
-  const plain = { ...coffee, predicates: { text: "", terms: [{ field: "category", id: "food", value: "Food", subcategory: { mode: "none" } }] } } as SavedView;
+  const plain = { ...coffee, query: { text: "", terms: [{ field: "category", id: "food", value: "Food", subcategory: { mode: "none" } }] } } as SavedView;
   render(<ToastProvider><Register budget={b} accountId="all" initialFilter={{ view: { id: plain.id, state: stateOf(plain, b) } }}
     edit={vi.fn()} transform={vi.fn()} onEdit={vi.fn()} /></ToastProvider>);
   expect(listed()).toHaveLength(1);
@@ -181,5 +181,5 @@ it("F07: a saved view's child selector opens in the register as saved, and one t
   const moved = a4();
   moved.subcategories!.find((s) => s.id === "sc-coffee")!.categoryId = "dining";
   expect(problemsOf(coffee, moved)).toEqual(["subcategory"]);
-  expect(withoutProblems(coffee, moved).predicates.terms).toEqual([]);
+  expect(withoutProblems(coffee, moved).query.terms).toEqual([]);
 });

@@ -133,8 +133,10 @@ it("“Unreconciled on my card this month” saved in December opens on January 
   await flushTimers();
   const [saved] = loadViews(local);
   // The rule, never the December dates it matched.
-  expect(saved).toMatchObject({ name: "Unreconciled on my card this month", budget: "budget-a", account: "credit", dates: { preset: "thisMonth" }, schema: 1 });
-  expect(saved.predicates.terms).toEqual([{ field: "status", value: "unreconciled" }]);
+  // Schema 2: the shared query (register-contract.md section 4).
+  expect(saved).toMatchObject({ name: "Unreconciled on my card this month", budget: "budget-a", account: "credit", schema: 2 });
+  expect(saved.query).toEqual({ text: "", terms: [{ field: "status", value: "unreconciled" }], dates: { preset: "thisMonth" } });
+  expect(localStorage.getItem(storageKey(local))).not.toMatch(/predicates/);
   expect(JSON.stringify(saved)).not.toMatch(/2026-12|dec-market|selected/);
 
   // A restart in January: the view is still there, and opens on January.
@@ -168,7 +170,7 @@ it("an open relative view moves on with the month, and a fixed December range st
   storeViews(local, [...loadViews(local), fixed]);
   fireEvent.click(menu().getByRole("menuitem", { name: "Fixed December" }));
   expect(ids()).toEqual(["Cafe", "Market"]);
-  expect(rangeOf(fixed.dates, new Date(2027, 5, 1))).toEqual({ preset: "custom", from: "2026-12-01", to: "2026-12-31" });
+  expect(rangeOf(fixed.query.dates!, new Date(2027, 5, 1))).toEqual({ preset: "custom", from: "2026-12-01", to: "2026-12-31" });
 });
 
 it("presets are stable keys worked out again on opening; rolling months include this one and year to date matches the date picker", () => {
@@ -181,7 +183,7 @@ it("presets are stable keys worked out again on opening; rolling months include 
   expect(rangeOf({ preset: "custom", from: "2026-12-01" }, june)).toEqual({ preset: "custom", from: "2026-12-01", to: "" });
   // Never a preset guessed from dates that happen to match one.
   const december = viewOf(local, "December", { account: "all", text: "", terms: [], range: { preset: "custom", from: "2026-12-01", to: "2026-12-31" }, order: { key: "date", desc: true } });
-  expect(december.dates).toEqual({ preset: "custom", from: "2026-12-01", to: "2026-12-31" });
+  expect(december.query.dates).toEqual({ preset: "custom", from: "2026-12-01", to: "2026-12-31" });
 });
 
 it("keeps the sort, and renaming the view, an account or a category follows their ids", async () => {
@@ -248,7 +250,7 @@ it("asks to repair a view whose account was removed before listing more, and hid
 it("finds missing categories, children and filters it can't read, and an unknown format", () => {
   const b = budget();
   const base = viewOf(local, "Base", { account: "", text: "", terms: [], range: { preset: "all", from: "", to: "" }, order: { key: "date", desc: true } });
-  const withTerms = (terms: unknown[]) => ({ ...base, predicates: { text: "", terms } }) as SavedView;
+  const withTerms = (terms: unknown[]) => ({ ...base, query: { text: "", terms } }) as SavedView;
   expect(problemsOf(withTerms([{ field: "category", id: "gone", value: "Old" }]), b)).toEqual(["category"]);
   expect(problemsOf(withTerms([{ field: "category", id: "__rta", value: "Unassigned" }]), b)).toEqual([]);
   expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: { mode: "id", id: "sc-gone" } }]), b)).toEqual(["subcategory"]);
@@ -259,7 +261,15 @@ it("finds missing categories, children and filters it can't read, and an unknown
   expect(problemsOf(withTerms([{ field: "category", value: "Groceries", subcategory: { mode: "none" } }]), b)).toEqual(["unreadable"]);
   expect(problemsOf(withTerms([{ field: "mood", value: "happy" }]), b)).toEqual(["unreadable"]);
   expect(problemsOf(withTerms([{ field: "amount", op: "~", value: 1 }]), b)).toEqual(["unreadable"]);
-  expect(problemsOf({ ...base, schema: 2 }, b)).toEqual(["unreadable"]);
+  // Schema 1 and 2 are read; a newer one is only listed (register-contract.md section 4).
+  expect(problemsOf({ ...base, schema: 1 }, b)).toEqual([]);
+  expect(problemsOf({ ...base, schema: 2 }, b)).toEqual([]);
+  expect(problemsOf({ ...base, schema: 3 }, b)).toEqual(["newer"]);
+  expect(problemsOf({ ...base, query: { text: "", terms: [], dates: { preset: "fortnight" } } } as unknown as SavedView, b)).toEqual(["unreadable"]);
+  // Strict bounds, a split's amount and kinds are this version's own.
+  expect(problemsOf(withTerms([{ field: "amount", op: ">", value: 100, scope: "split" }, { field: "kind", value: "transfer" }, { field: "payee", value: "A", exact: true }]), b)).toEqual([]);
+  expect(problemsOf(withTerms([{ field: "amount", op: ">", value: 1.5 }]), b)).toEqual(["unreadable"]);
+  expect(problemsOf(withTerms([{ field: "kind", value: "refund" }]), b)).toEqual(["unreadable"]);
 });
 
 it("deletes just the view, with an Undo, leaving the other views and the budget alone", async () => {
