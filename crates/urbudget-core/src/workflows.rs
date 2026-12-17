@@ -1084,6 +1084,8 @@ pub fn upsert_transaction(budget: Budget, transaction: Transaction) -> Result<Bu
 /// `upsert_transaction` for a save whose today is `through` (the local day when None): a new
 /// loan payment that becomes a one-time schedule posts no charge before it is entered.
 pub fn upsert_transaction_through(mut budget: Budget, mut transaction: Transaction, through: Option<&str>) -> Result<Budget, String> {
+    // Loan evidence must still agree with the saved cents, whatever the editor kept (A3-3).
+    let loans = crate::loan_records::Baseline::of(&budget);
     crate::reimburse::clean_links(&budget, &mut transaction);
     // An editor that copied a line's object to its new lines leaves the identity on the first.
     crate::split_identity::keep_unique(&mut transaction);
@@ -1120,6 +1122,7 @@ pub fn upsert_transaction_through(mut budget: Budget, mut transaction: Transacti
     }
     crate::subcategories::settle(&before, &mut budget, &touched)?;
     validate(&budget)?;
+    loans.check(&budget)?;
     Ok(budget)
 }
 

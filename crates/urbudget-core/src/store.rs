@@ -946,10 +946,13 @@ impl Store {
         f: impl FnOnce(Budget) -> Result<Budget>,
     ) -> Result<Patch> {
         let mut changes = self.read_draft(patch, |before| {
+            let loans = crate::loan_records::Baseline::of(before);
             let mut after = f(before.clone())?;
             // A broker account's balance stays the broker's value whatever was just entered.
             crate::investments::settle(&mut after);
             stamp_added(before, &mut after);
+            // Refused before the window's draft takes it, whichever engine function wrote it.
+            loans.check(&after)?;
             Ok(Patch::diff(before, &after))
         })?;
         if let Some(c) = &mut changes.transactions {
@@ -1153,6 +1156,7 @@ impl Store {
             None => {
                 let cache = self.cache.as_mut().expect("cache loaded");
                 validate(&cache.draft)?;
+                crate::loan_records::validate_write(Some(&cache.persisted), &cache.draft)?;
                 // A restored JSON backup can carry heavy extras; they replace the stored copy.
                 for k in HEAVY_EXTRAS {
                     if let Some(v) = cache.draft.extra.remove(*k) {
@@ -1476,6 +1480,7 @@ impl Store {
     /// failure, as a save does. False, for undo and redo: the file isn't touched at all.
     fn commit_edit(&mut self, expected_token: &str, mut after: Budget, recover: bool) -> Result<Edit> {
         validate(&after)?; // Refused before the draft changes.
+        crate::loan_records::validate_write(Some(&self.cache.as_ref().expect("cache loaded").persisted), &after)?;
         let mut patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &after);
         // So is an edit without the approvals it needs (`edit_review`).
         let (schema, upgrade) = self.review_edit(&patch, after.schema_version)?;
@@ -1561,6 +1566,7 @@ impl Store {
         self.current(expected_token)?;
         let (light, _) = split(budget.clone());
         let persisted = &self.cache.as_ref().expect("cache loaded").persisted;
+        crate::loan_records::validate_write(Some(persisted), &light)?;
         let patch = Patch::diff(persisted, &light);
         if check {
             crate::subcategories::check_patch(persisted, &light, &patch, crate::subcategories::Mode::Check)?;
