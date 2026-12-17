@@ -111,7 +111,7 @@ it("masks the delete and replace preview and its picker, and its eye shows the f
   expectNoFigures();
   fireEvent.click(screen.getByRole("option", { name: /^Groceries/ }));
   const figures = await screen.findByRole("table", { name: /^Before and after/ });
-  expect(within(figures).getByRole("row", { name: /Ready to Assign/ }).textContent).toContain("•••");
+  expect(within(figures).getByRole("row", { name: /^Unassigned/ }).textContent).toContain("•••");
   expectNoFigures();
   fireEvent.click(screen.getByRole("button", { name: "Show amounts" }));
   expectFigure(BIG, figures);

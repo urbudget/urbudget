@@ -155,6 +155,8 @@ export function DeleteCategory({
                 readyToAssign={t("Unassigned (release its money)")}
                 includeHidden
                 label={t("Move history to")}
+                // The dialog chose its focus while the preview was still loading (A6-F34).
+                autoFocus
               />
             </label>
           </>
@@ -163,7 +165,7 @@ export function DeleteCategory({
         )}
         {shown?.keepOffered && replacement && (
           <fieldset className="replace-keep">
-            <label className="check">
+            <label className="checkbox-label">
               <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
               {t("Keep {name} as a subcategory of {category}", { name: category.name, category: destination })}
             </label>
@@ -193,22 +195,22 @@ export function DeleteCategory({
         {shown && shown.fundedLoans.length > 0 && replacement && (
           <fieldset className="replace-loans">
             <legend>{t("Loan payoff plan")}</legend>
-            <label className="check">
+            <label className="checkbox-label">
               <input type="radio" name="replace-loans" checked={loans === "move"} onChange={() => setLoans("move")} />
               {t("Fund it from {category}", { category: destination })}
             </label>
-            <label className="check">
+            <label className="checkbox-label">
               <input type="radio" name="replace-loans" checked={loans === "unlink"} onChange={() => setLoans("unlink")} />
               {t("Stop funding it from a category")}
             </label>
             {loans === "move" && shown.replacementTarget === "other" && (
-              <label className="check">
+              <label className="checkbox-label">
                 <input type="checkbox" checked={relink} onChange={(e) => setRelink(e.target.checked)} />
                 {t("Replace {category}'s own target with the loan's", { category: destination })}
               </label>
             )}
             {loans === "move" && shown.replacementTarget === "loan" && (
-              <label className="check">
+              <label className="checkbox-label">
                 <input type="checkbox" checked={shared} onChange={(e) => setShared(e.target.checked)} />
                 {t("Fund this loan from {category} along with the loans it funds already", { category: destination })}
               </label>
@@ -224,7 +226,8 @@ export function DeleteCategory({
               <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
             </div>
           )}
-          <table className="data-table replace-figures" aria-label={t("Before and after, {month}", { month: monthName(month.month) })}>
+          <div className="replace-figures">
+          <table className="data-table" aria-label={t("Before and after, {month}", { month: monthName(month.month) })}>
             <thead>
               <tr>
                 <th />
@@ -233,12 +236,13 @@ export function DeleteCategory({
               </tr>
             </thead>
             <tbody>
-              <Row label={t("Ready to Assign")} pick={(f) => f.readyToAssign} before={month.before} after={month.after} />
+              <Row label={t("Unassigned")} pick={(f) => f.readyToAssign} before={month.before} after={month.after} />
               {replacement && <Row label={destination} pick={(f) => f.replacement ?? 0} before={month.before} after={month.after} />}
               <Row label={t("Overspending")} pick={(f) => f.overspending} before={month.before} after={month.after} />
               <Row label={t("Set aside for card payments")} pick={(f) => f.reserved} before={month.before} after={month.after} />
             </tbody>
           </table>
+          </div>
           </RevealScope>
         )}
         {changed && (
