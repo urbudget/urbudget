@@ -1675,8 +1675,9 @@ mod tests {
         assert_eq!(two.budget().extra["payees"], one.budget().extra["payees"]);
     }
 
-    /// The coverage parts of X03 on protocol 1 (brief 01 wave 3): a waiver on one device against
-    /// a full payment on the other for one due period is one answer; the answered result syncs to
+    /// The coverage parts of X03 and A35 on protocol 1 (brief 01 wave 3): a waiver on one device
+    /// against a full payment on the other for one due period is one answer, either way; keeping
+    /// this device's side keeps the cloud's version once in Backups; the answered result syncs to
     /// the other device and the next syncs are clean.
     #[test]
     fn a_waiver_against_a_payment_is_one_answer_on_protocol_1() {
@@ -1689,42 +1690,56 @@ mod tests {
         base.extra.insert("loans".into(), json!([{"accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [], "payoffPlan": plan}]));
         base.schema_version = 3;
         assert_eq!(urbudget_core::loan_records::inspect(&base), vec![]);
-        let mut server = Server::default();
-        server.put(0, &base).unwrap();
-        let mut one = Device::download(&server);
-        let mut two = Device::download(&server);
-        two.edit(|b| {
-            let mut pay = purchase();
-            pay.id = "pay-1".into();
-            pay.account_id = "cash".into();
-            pay.date = "2027-01-15".into();
-            pay.payee = String::new();
-            pay.amount = -35000;
-            pay.status = crate::domain::Cleared::Uncleared;
-            pay.splits = vec![crate::domain::Split { extra: Default::default(), category_id: Some("auto".into()), amount: -35000 }];
-            pay.transfer_account_id = Some("car".into());
-            pay.transfer_status = Some(crate::domain::Cleared::Uncleared);
-            b.transactions.push(pay);
-        });
-        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
-        one.edit(|b| {
-            b.extra.get_mut("loans").unwrap()[0]["periodAdjustments"] =
-                json!([{"version":1,"id":"adj-1","kind":"waiver","dueDate":"2027-01-20","component":"installment","amount":35000}]);
-        });
-        let (state, conflicts) = one.sync(&mut server, &Choices::default());
-        assert_eq!((state, conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>()), ("conflict", vec!["period/car/2027-01-20"]));
-        let answer: Choices = [("period/car/2027-01-20".to_string(), "cloud".to_string())].into();
-        assert_eq!(one.sync(&mut server, &answer).0, "merged");
-        let merged = one.budget();
-        assert!(merged.transactions.iter().any(|t| t.id == "pay-1"));
-        assert!(merged.extra["loans"][0].get("periodAdjustments").and_then(Value::as_array).is_none_or(|a| a.is_empty()), "the waiver went");
-        assert_eq!(urbudget_core::loan_records::inspect(&merged), vec![]);
-        assert_eq!(two.sync(&mut server, &Choices::default()).0, "downloaded");
-        let head = server.revision;
-        for device in [&mut one, &mut two] {
-            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        let copies = |device: &Device| std::fs::read_dir(device.store.folder().join("backups"))
+            .map(|d| d.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).map(|e| e.path()).collect::<Vec<_>>()).unwrap_or_default();
+        // Answered either way; this device's side (the waiver) keeps the cloud's version, with the
+        // payment, once in Backups (A35's coverage part).
+        for answer in ["cloud", "local"] {
+            let mut server = Server::default();
+            server.put(0, &base).unwrap();
+            let mut one = Device::download(&server);
+            let mut two = Device::download(&server);
+            two.edit(|b| {
+                let mut pay = purchase();
+                pay.id = "pay-1".into();
+                pay.account_id = "cash".into();
+                pay.date = "2027-01-15".into();
+                pay.payee = String::new();
+                pay.amount = -35000;
+                pay.status = crate::domain::Cleared::Uncleared;
+                pay.splits = vec![crate::domain::Split { extra: Default::default(), category_id: Some("auto".into()), amount: -35000 }];
+                pay.transfer_account_id = Some("car".into());
+                pay.transfer_status = Some(crate::domain::Cleared::Uncleared);
+                b.transactions.push(pay);
+            });
+            assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+            one.edit(|b| {
+                b.extra.get_mut("loans").unwrap()[0]["periodAdjustments"] =
+                    json!([{"version":1,"id":"adj-1","kind":"waiver","dueDate":"2027-01-20","component":"installment","amount":35000}]);
+            });
+            let (state, conflicts) = one.sync(&mut server, &Choices::default());
+            assert_eq!((state, conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>()), ("conflict", vec!["period/car/2027-01-20"]), "{answer}");
+            assert!(copies(&one).is_empty(), "{answer}: nothing kept before the answer");
+            let answered: Choices = [("period/car/2027-01-20".to_string(), answer.to_string())].into();
+            assert_eq!(one.sync(&mut server, &answered).0, "merged", "{answer}");
+            let merged = one.budget();
+            let paid = merged.transactions.iter().any(|t| t.id == "pay-1");
+            let waived = merged.extra["loans"][0].get("periodAdjustments").and_then(Value::as_array).is_some_and(|a| !a.is_empty());
+            assert_eq!((paid, waived), (answer == "cloud", answer == "local"), "{answer}: one claim stays");
+            assert_eq!(urbudget_core::loan_records::inspect(&merged), vec![], "{answer}");
+            let kept = copies(&one);
+            if answer == "local" {
+                assert_eq!(kept.len(), 1, "the cloud's version, once");
+                let copy: Budget = serde_json::from_slice(&std::fs::read(&kept[0]).unwrap()).unwrap();
+                assert!(copy.transactions.iter().any(|t| t.id == "pay-1"), "the payment is in the copy");
+            }
+            assert_eq!(two.sync(&mut server, &Choices::default()).0, "downloaded", "{answer}");
+            let head = server.revision;
+            for device in [&mut one, &mut two] {
+                assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced", "{answer}");
+            }
+            assert_eq!((server.revision, copies(&one).len()), (head, kept.len()), "{answer}: no upload, no other copy");
         }
-        assert_eq!(server.revision, head);
     }
 
     /// A28 through sync on protocol 1's merge (brief 01 wave 3): Coffee kept as a subcategory of
