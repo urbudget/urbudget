@@ -26,6 +26,9 @@ internal data class BankReviewRow(
     val transferSure: Boolean = false,
     /** Money in that may be a refund of a purchase: what it's of ("Refund of Shop · 23.99 on 7 Oct 2026 · Shopping"). */
     val refund: String? = null,
+    /** Why the engine suggests what it does (`bank_import::reason`), and the suggestion itself. */
+    val reason: String = "",
+    val suggested: String = "",
 ) {
     /** The row's decision, given the choices made so far. An account chosen for it that it can no longer be a transfer with is forgotten. */
     fun decision(chosen: String?): String = when {
@@ -54,16 +57,42 @@ internal fun summarizeBankReview(rows: List<BankReviewRow>) = BankReviewSummary(
     rows.size >= 3 && rows.all { it.amount > 0 }, rows.any { it.transfer != null }, rows.count { it.refund != null })
 
 /**
- * Desktop's defaultChoice: skip known bank IDs; take a single match only when that account side was not imported before,
- * and not a transfer the bank text doesn't back up (`suggestedTransfer`), which amount and date alone can't tell from a card payment.
+ * Desktop's defaultChoice: the engine's suggestion for the row (`suggestedAction`, B03), a match only to a candidate the
+ * row still has. A row without one (an older engine's) is never matched on its amount alone: with candidates, the user chooses.
  */
-internal fun defaultBankChoice(duplicate: Boolean, possibleDuplicate: Boolean, candidates: List<String>, previouslyMatched: Set<String>,
-                               suggestedTransfer: String? = null): String = when {
-    duplicate -> "skip"
-    possibleDuplicate -> "review"
-    candidates.isEmpty() -> "new"
-    candidates.size == 1 && candidates[0] !in previouslyMatched && candidates[0] != suggestedTransfer -> "match:${candidates[0]}"
-    else -> "review"
+internal fun defaultBankChoice(duplicate: Boolean, possibleDuplicate: Boolean, candidates: List<String>,
+                               suggestedAction: String = "", suggestedMatch: String = ""): String = when (suggestedAction) {
+    "skip", "new", "review" -> suggestedAction
+    "match" -> if (suggestedMatch in candidates) "match:$suggestedMatch" else "review"
+    else -> when {
+        duplicate -> "skip"
+        possibleDuplicate || candidates.isNotEmpty() -> "review"
+        else -> "new"
+    }
+}
+
+/** Why a row waits for a choice, under its chooser (`bank_import::reason`). */
+internal fun bankWaitingText(reason: String, possibleDuplicate: Boolean): Int = when {
+    possibleDuplicate -> R.string.bank_may_be_imported
+    else -> when (reason) {
+        "noMerchantEvidence" -> R.string.bank_wait_other_payee
+        "dateGap" -> R.string.bank_wait_days_apart
+        "ambiguous" -> R.string.bank_wait_several
+        "sharedCandidate" -> R.string.bank_wait_shared
+        "previouslyMatched" -> R.string.bank_wait_matched_before
+        "nearAmount" -> R.string.bank_wait_near_amount
+        "structural" -> R.string.bank_wait_structural
+        else -> R.string.bank_choose_matching
+    }
+}
+
+/** What backs a suggested match, or null. */
+internal fun bankSuggestedBecause(reason: String): Int? = when (reason) {
+    "sameMerchant" -> R.string.bank_suggested_same_payee
+    "payeeRule" -> R.string.bank_suggested_rule
+    "scheduled" -> R.string.bank_suggested_scheduled
+    "sameTransfer" -> R.string.bank_suggested_transfer
+    else -> null
 }
 
 /**
@@ -183,6 +212,8 @@ internal suspend fun prepareBankReview(
     val transactions = budget.records("transactions").associateBy { it.editorText("id") }
     val accountNames = budget.records("accounts").associate { it.editorText("id") to it.editorText("name") }
     val categoryNames by lazy { budget.records("categories").associate { it.editorText("id") to it.editorText("name") } }
+    // Each subcategory's parent and name, for a refund that takes one.
+    val subcategoryNames by lazy { budget.records("subcategories").associate { it.editorText("id") to (it.editorText("categoryId") to it.editorText("name")) } }
     val preparedSets = mutableMapOf<Int, CandidateOptions>()
     val alreadyImported by lazy { alreadyImportedOptions() }
     val noPayee = Words[R.string.payee_none]
@@ -240,7 +271,7 @@ internal suspend fun prepareBankReview(
         val manual = "bank:manual:${UUID.randomUUID()}"
         val rename = row.editorText("rename").takeIf { it.isNotBlank() && it != row.editorText("payee") }
         val payee = if (target.isNotBlank()) Words[R.string.transfer_to_account, accountNames[target] ?: target] else (rename ?: row.editorText("payee")).ifBlank { noPayee }
-        val initial = defaultBankChoice(duplicate, possible, set.candidates, set.previouslyMatched, set.transfer.takeUnless { set.transferSure })
+        val initial = defaultBankChoice(duplicate, possible, set.candidates, row.editorText("suggestedAction"), row.editorText("suggestedMatchId"))
         BankReviewRow(smallBankRow(row), options, initial, manual, set.previouslyMatched,
             key = "$index:${row.editorText("id")}", locked = duplicate && !separate, date = Money.date(row.editorText("date")),
             payee = payee, bankText = rename?.let { row.editorText("payee") },
@@ -248,7 +279,8 @@ internal suspend fun prepareBankReview(
             duplicate = duplicate, possibleDuplicate = possible, idless = idless,
             detail = Money.joined(listOf(Money.date(row.editorText("date")), row.editorText("memo")).filter { it.isNotBlank() }),
             transfer = set.transfer.takeUnless { duplicate }, transferSure = set.transferSure,
-            refund = row.optJSONObject("refundOf")?.takeUnless { duplicate }?.let { refundText(it, categoryNames, currency) })
+            refund = row.optJSONObject("refundOf")?.takeUnless { duplicate }?.let { refundText(it, categoryNames, currency, subcategoryNames) },
+            reason = row.editorText("matchReason"), suggested = row.editorText("suggestedAction"))
     }
 }
 
@@ -297,6 +329,8 @@ internal suspend fun bankReviewChoices(rows: List<BankReviewRow>, overrides: Map
         // Added as a transfer with the account chosen for it.
         val other = if (decision.startsWith("transfer:")) decision.removePrefix("transfer:") else null
         if (other != null) row.put("transferAccountId", other)
+        // The engine's suggestion goes back only with a choice left to it, to be checked again.
+        if (overrides[index] != null && row.has("suggestedAction")) row.put("suggestedAction", "")
         choices.put(JSONObject().put("row", row).put("action", if (matchId != null) "match" else if (other != null) "new" else decision)
             .put("matchId", matchId ?: JSONObject.NULL))
     }
