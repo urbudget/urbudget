@@ -614,6 +614,8 @@ struct MainTabs: View {
                 // by the width it has, and keeps its tab bar.
                 .environment(\.fold, beside ? FoldState() : fold)
                 .measuringSpan($tabsSpan)
+                // Search's panel on a wide window stands over the tabs, clear of the assistant.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { search?.paneFrame = $0 }
                 .overlay(alignment: .bottomLeading) {
                     // On the start side of a fold the tabs stand in a dock that keeps to that side.
                     if !beside, !tabsHidden, fold.docksTabs, let hinge = WideLayout.hinge(across: tabsSpan, fold: fold) {

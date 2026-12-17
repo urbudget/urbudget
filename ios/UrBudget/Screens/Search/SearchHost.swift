@@ -34,8 +34,9 @@ final class SearchHost {
     var budgetRequest: SearchRouteRequest?
     /// A report and its period, taken by Reports.
     var reportRequest: SearchRouteRequest?
-    /// The browsing pane's frame in the window, where an iPad's panel is anchored.
-    var paneFrame: CGRect = .zero
+    /// The browsing pane's frame in the window, where an iPad's panel is anchored: the tabs, kept
+    /// by them, which beside the assistant is the app's side of the window.
+    @ObservationIgnored var paneFrame: CGRect = .zero
     /// Whether the sheet is up.
     private(set) var presented = false
     /// The tab a route is taking the tabs to: that change is search's own, not the person's.
@@ -91,12 +92,12 @@ final class SearchHost {
         let wide = top.traitCollection.horizontalSizeClass == .regular && top.view.window.map { $0.bounds.width >= 700 } == true
         if wide, let window = top.view.window {
             // iPad and wide windows: a bounded panel over the pane in use, clear of the assistant.
-            let pane = paneFrame.width > 0 ? paneFrame : window.bounds
+            let panel = Self.panel(pane: paneFrame, window: window.bounds)
             sheet.modalPresentationStyle = .popover
-            sheet.preferredContentSize = CGSize(width: min(620, pane.width - 48), height: min(720, window.bounds.height - 120))
+            sheet.preferredContentSize = panel.size
             if let popover = sheet.popoverPresentationController {
                 popover.sourceView = window
-                popover.sourceRect = CGRect(x: pane.midX, y: pane.midY, width: 1, height: 1)
+                popover.sourceRect = panel.source
                 popover.permittedArrowDirections = []
                 popover.delegate = PopoverAdapter.shared
             }
@@ -113,6 +114,16 @@ final class SearchHost {
         controller = sheet
         presented = true
         top.present(sheet, animated: true)
+    }
+
+    /// An iPad's panel: as wide as reads well, never wider than the pane in use less a margin each
+    /// side, and centred on that pane (a popover with no arrow centres on its source). A pane not
+    /// measured yet, or too narrow to hold a panel, gives way to the whole window.
+    static func panel(pane: CGRect, window: CGRect) -> (size: CGSize, source: CGRect) {
+        let measured = pane.intersection(window)
+        let area = !measured.isNull && measured.width >= 320 && measured.height >= 320 ? measured : window
+        let size = CGSize(width: min(620, area.width - 48), height: min(720, window.height - 120))
+        return (size, CGRect(x: area.midX, y: area.midY, width: 1, height: 1))
     }
 
     /// Swiped down or tapped outside: the same as Close.
