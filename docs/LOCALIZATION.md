@@ -52,7 +52,9 @@ Where the catalogs are:
 - desktop: `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts`, with `t()` and `tn()` in `desktop/src/i18n/index.ts`;
 - Android: `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml`;
 - iOS: `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` and `AppShortcuts.xcstrings`,
-  checked by `ios/scripts/check-translations.mjs`;
+  checked by `ios/scripts/check-translations.mjs`, and against the code by
+  `ios/scripts/check-catalog-coverage.mjs` after a build (every string the compiler extracts
+  has an entry);
 - engine: `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs`,
   which also covers `desktop/src-tauri`.
 

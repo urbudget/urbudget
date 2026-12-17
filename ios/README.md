@@ -38,6 +38,7 @@ that Rust library (the shared crates); Swift draws the screens. The
 | `scripts/build-rust.sh` | Builds the Rust library for the Simulator or a device |
 | `UrBudget/*.xcstrings` | English and Arabic text: the app's (`Localizable`), the Home Screen and Files names (`InfoPlist`) and Siri's phrases (`AppShortcuts`), as [the languages guide](../docs/LOCALIZATION.md) describes |
 | `scripts/check-translations.mjs` | `node ios/scripts/check-translations.mjs` checks every string has its Arabic, with the same placeholders and all plural forms |
+| `scripts/check-catalog-coverage.mjs` | After a build, `node ios/scripts/check-catalog-coverage.mjs <derived data>` checks every string the compiler found in the Swift code, and the Info.plist's names, has an entry in its catalog (CI runs it after the Simulator tests) |
 | `ExportOptions.plist` | How the release workflow signs and uploads to App Store Connect |
 | [`../crates/urbudget-ios`](../crates/urbudget-ios) | The Rust side of the C bridge |
 
