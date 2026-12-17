@@ -1,12 +1,16 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { produce } from "immer";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Each option moves a few assignments the way the Rust action would; the others change nothing.
 const changes: Record<string, Record<string, number>> = {
   spentLastMonth: { groceries: 150000, dining: 160000 },
   resetAssigned: { groceries: 0, dining: 0, rent: 0 },
 };
+// Underfunded, in the tests of its limit only: rent's whole shortfall (500.00), or limited, the
+// 200.00 of Unassigned's 300.00 that later months don't need.
+let rentShort = false;
+const underfunded = (limit: boolean): Record<string, number> => (rentShort ? { rent: limit ? 520000 : 550000 } : {});
 const MODES = ["underfunded", "assignedLastMonth", "spentLastMonth", "averageAssigned", "averageSpent", "reduceOverfunding", "resetAvailable", "resetAssigned"];
 vi.mock("./bridge", () => ({
   api: {
@@ -18,35 +22,42 @@ vi.mock("./bridge", () => ({
       }),
     ),
     // Every option at once, as the Rust preview reports them: the categories each would change.
-    autoAssignPreview: vi.fn(async (b: Budget, month: string, categories: string[]) =>
+    autoAssignPreview: vi.fn(async (b: Budget, month: string, categories: string[], limit: boolean) =>
       Object.fromEntries(
         MODES.map((mode) => [
           mode,
-          Object.entries(changes[mode] ?? {})
+          Object.entries((mode === "underfunded" ? underfunded(limit) : changes[mode]) ?? {})
             .filter(([id]) => categories.includes(id))
             .map(([id, after]) => ({ id, before: b.assignments.find((a) => a.month === month && a.categoryId === id)?.amount ?? 0, after }))
             .filter((c) => c.after !== c.before),
         ]),
       ),
     ),
-    autoAssignResult: vi.fn(async (b: Budget, month: string, mode: string) => {
+    autoAssignResult: vi.fn(async (b: Budget, month: string, mode: string, _ids: string[], limit: boolean) => {
       const available: Record<string, number> = { groceries: 50000, dining: 10000, rent: 0 };
       let total = 0;
       const categories = b.categories.map((c) => {
         const before = b.assignments.find((a) => a.month === month && a.categoryId === c.id)?.amount ?? 0;
-        const after = changes[mode]?.[c.id] ?? before;
+        const after = (mode === "underfunded" ? underfunded(limit) : changes[mode])?.[c.id] ?? before;
         total += after - before;
         return { id: c.id, assigned: after, available: (available[c.id] ?? 0) + after - before, activity: 0, carried: 0 };
       });
-      return { readyToAssign: 100000 - total, assigned: 0, available: 0, activity: 0, income: 0, netWorth: 0, accounts: [], categories };
+      return { readyToAssign: (rentShort ? 30000 : 100000) - total, assigned: 0, available: 0, activity: 0, income: 0, netWorth: 0, accounts: [], categories };
     }),
+    // Rent needs 500.00 and Unassigned holds 300.00, of which 100.00 is kept for next month.
+    underfundedPreview: vi.fn(async (_b: Budget, month: string, _ids: string[], limit: boolean) => ({
+      month, asOfMonth: month, limitToAvailable: limit, changes: [{ id: "rent", before: 500000, after: limit ? 520000 : 550000 }],
+      assigned: limit ? 20000 : 50000, neededBefore: 50000, remainingNeed: limit ? 30000 : 0,
+      unassignedBefore: 30000, unassignedAfter: limit ? 10000 : -20000, capacity: 20000, protected: 10000,
+    })),
   },
 }));
 import { QuickAssign, autoAssignAction } from "./QuickAssign";
+import { rememberedLimit } from "./quickAssignLimit";
 import { api } from "./bridge";
 import type { CategorySummary } from "./CategoryRow";
 import { demoBudget } from "./demo";
-import { shiftMonth, monthOnly } from "./format";
+import { money, shiftMonth, monthOnly } from "./format";
 import { today, type Budget } from "./types";
 
 beforeEach(() => vi.clearAllMocks());
@@ -259,4 +270,91 @@ it("keeps the same categories' figures while an edit is worked out, and never sh
   // Another selection starts with no figures, not with these.
   view.rerender(<QuickAssign {...props} budget={edited} ids={["rent"]} />);
   expect(screen.getByRole("button", { name: /Spent last month/ }).textContent).not.toContain("SAR");
+});
+
+describe("selected Underfunded's limit (F08)", () => {
+  const props = () => ({
+    budget: demoBudget(), budgetId: "b1", month, ids: ["rent"], all: false, readyToAssign: 30000, onApply: vi.fn(),
+    summaries: new Map<string, CategorySummary>([["rent", { id: "rent", assigned: 500000, activity: 0, available: 0, carried: 0, needed: 50000 }]]),
+  });
+  beforeEach(() => {
+    localStorage.clear();
+    rentShort = true;
+  });
+  afterEach(() => void (rentShort = false));
+
+  it("takes the whole shortfall by default, and only what's available once asked, with the figures for each", async () => {
+    const p = props();
+    render(<QuickAssign {...p} />);
+    fireEvent.click((await screen.findByText("+500.00 SAR")).closest("button")!);
+    const dialog = await screen.findByRole("dialog", { name: "Quick assign: Underfunded" });
+    const only = within(dialog).getByRole("checkbox", { name: "Only use available money" }) as HTMLInputElement;
+    expect(only.checked).toBe(false);
+    await within(dialog).findByText("Still needed");
+    const figure = (name: string) =>
+      [...dialog.querySelectorAll(".qa-stats > div")].find((n) => n.querySelector("span")?.textContent === name)?.querySelector("strong")?.textContent;
+    expect(figure("Still needed")).toBe("0.00 SAR");
+    expect(within(dialog).getByRole("alert").textContent).toContain(`Unassigned would be ${money(-20000)}`);
+    expect(dialog.textContent).toContain("100.00 SAR of Unassigned is held for what later months already have assigned");
+
+    fireEvent.click(only);
+    await within(dialog).findByText("+200.00 SAR");
+    // The preview, the result and the figures are all worked out again, limited.
+    expect(api.autoAssignPreview).toHaveBeenLastCalledWith(expect.anything(), month, ["rent"], true, expect.anything());
+    expect(api.autoAssignResult).toHaveBeenLastCalledWith(expect.anything(), month, "underfunded", ["rent"], true, expect.anything());
+    expect(api.underfundedPreview).toHaveBeenLastCalledWith(expect.anything(), month, ["rent"], true, expect.anything());
+    await vi.waitFor(() => expect(figure("Still needed")).toBe("300.00 SAR"));
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply to 1 category" }));
+    expect(p.onApply).toHaveBeenCalledWith("underfunded", "Underfunded", 20000, month, {
+      limit: true, expectedChanges: [{ id: "rent", before: 500000, after: 520000 }],
+    });
+    // Not remembered unless asked.
+    expect(localStorage.getItem("lb:quickAssign:onlyAvailable:b1")).toBeNull();
+  });
+
+  it("remembers the choice for this budget only when asked, and Reset forgets it", async () => {
+    const p = props();
+    const view = render(<QuickAssign {...p} />);
+    fireEvent.click((await screen.findByText("+500.00 SAR")).closest("button")!);
+    let dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Only use available money" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Remember for this budget" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Apply to 1 category" }));
+    expect(localStorage.getItem("lb:quickAssign:onlyAvailable:b1")).toBe("1");
+    view.unmount();
+
+    // Next time it starts limited, says it's remembered, and Reset goes back to the default.
+    render(<QuickAssign {...p} />);
+    fireEvent.click((await screen.findByText("+200.00 SAR")).closest("button")!);
+    dialog = await screen.findByRole("dialog");
+    expect((within(dialog).getByRole("checkbox", { name: "Only use available money" }) as HTMLInputElement).checked).toBe(true);
+    expect((within(dialog).getByRole("checkbox", { name: "Remember for this budget" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset" }));
+    expect(localStorage.getItem("lb:quickAssign:onlyAvailable:b1")).toBeNull();
+    expect((within(dialog).getByRole("checkbox", { name: "Only use available money" }) as HTMLInputElement).checked).toBe(false);
+    // Another budget never had it.
+    expect(rememberedLimit("b2")).toBeNull();
+  });
+
+  it("offers no choice for every category, which is always limited, and never for other options", async () => {
+    render(<QuickAssign {...props()} all readyToAssign={30000} />);
+    fireEvent.click((await screen.findByText("+200.00 SAR")).closest("button")!);
+    const dialog = await screen.findByRole("dialog", { name: "Quick assign: Underfunded" });
+    expect(within(dialog).queryByRole("checkbox")).toBeNull();
+    expect(api.underfundedPreview).toHaveBeenLastCalledWith(expect.anything(), month, ["rent"], true, expect.anything());
+    cleanup();
+    render(<QuickAssign {...props()} />);
+    await screen.findByText("+500.00 SAR");
+    fireEvent.click(screen.getByRole("button", { name: /Reset assigned amounts/ }));
+    expect(within(await screen.findByRole("dialog")).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("sends the shown changes with the action so a changed budget is refused, not applied differently", () => {
+    expect(autoAssignAction("underfunded", "2026-11", ["rent"], false, "2026-11", [{ id: "rent", before: 0, after: 500 }])).toEqual({
+      type: "autoAssign", month: "2026-11", mode: "underfunded", categories: ["rent"], limitToAvailable: false,
+      expectedAsOfMonth: "2026-11", expectedChanges: [{ id: "rent", after: 500 }],
+    });
+  });
 });

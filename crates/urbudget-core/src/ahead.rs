@@ -10,12 +10,12 @@
 use crate::domain::*;
 use crate::i18n::{tr_in, Language};
 use crate::reports::{ForecastEvent, Month};
-use crate::{ledger, schedules, targets};
+use crate::{forecast_treatment, ledger, targets};
 use chrono::{Datelike, Months, NaiveDate};
 use serde::Serialize;
 use serde_json::Value;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 /// A bill from a target on its due date, or income on payday.
@@ -50,7 +50,8 @@ pub struct Ahead {
     /// everyday spending since the forecast counts them on their own dates: scheduled spending's
     /// monthly share, and what the history months spent in the categories whose targets are bills.
     pub covered: i64,
-    /// Everyday spending a month from targets without a due day: monthly ones and weekly ones.
+    /// Everyday spending a month from targets without a due day: monthly ones and weekly ones,
+    /// each as its Forecast treatment counts it (forecast_treatment.rs).
     pub target_spending: i64,
     /// Income a month the forecast adds to scheduled income, on payday or spread over each day.
     pub income: i64,
@@ -69,6 +70,13 @@ pub struct Ahead {
     pub planned: Vec<PlannedEvent>,
     /// What all this adds to the known balance by the end of each day from today (0 today).
     pub change: Vec<i64>,
+    /// Each target a Forecast treatment applies to, with its part in `target_spending`, for the
+    /// target editors (forecast_treatment.rs). Empty when the forecast isn't the whole budget's.
+    #[serde(skip)]
+    pub(crate) treatments: Vec<crate::forecast_treatment::Contribution>,
+    /// The history's everyday spending, less what scheduled spending and bills cover.
+    #[serde(skip)]
+    pub(crate) from_history: i64,
 }
 
 /// What the forecast knows, as `ahead` needs it.
@@ -96,7 +104,7 @@ const SAVING_WORDS: [&str; 25] = [
 /// A group whose plain targets are money set aside, not spent: the templates' "Savings" or the
 /// sample's "Saving for later" in any of the apps' languages, whichever the budget was made in,
 /// or any group named for saving.
-fn savings(group: &str) -> bool {
+pub(crate) fn savings(group: &str) -> bool {
     static NAMES: OnceLock<Vec<String>> = OnceLock::new();
     let names = NAMES.get_or_init(|| {
         std::iter::once(Language::English).chain(Language::ALL_TRANSLATED)
@@ -149,6 +157,17 @@ fn learned_payday(entries: &[Cow<Transaction>], ids: &HashSet<String>, today: Na
     None
 }
 
+/// Suggested everyday spending and where it comes from: from the targets at first, then a third
+/// more from each full month of history, until three stand alone.
+pub(crate) fn suggestion(history_months: u32, from_history: i64, target_spending: i64) -> (i64, &'static str) {
+    match (history_months, target_spending > 0) {
+        (0, true) => (target_spending, "targets"),
+        (0, false) => (0, "none"),
+        (3, _) | (_, false) => (from_history, "history"),
+        (n, true) => ((from_history * n as i64 + target_spending * (3 - n as i64)) / 3, "both"),
+    }
+}
+
 /// The average a month over `months`, or 0 with none.
 fn average_of(months: &[Month], pick: impl Fn(&Month) -> i64) -> i64 {
     if months.is_empty() { 0 } else { months.iter().map(pick).sum::<i64>() / months.len() as i64 }
@@ -185,34 +204,34 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
 
     // The plan: targets that are spending, each as a bill on its due dates or spread over the month.
     // A schedule that repeats in a category already says what it costs and when; a one-off one is
-    // part of its month's bill, as anything entered is.
-    let scheduled_categories: HashSet<String> = schedules::read(b)?.into_iter()
-        .filter(|s| !s.paused && s.frequency != "never" && s.next_date.is_some())
-        .flat_map(|s| s.transaction.splits.into_iter().filter_map(|p| p.category_id)).collect();
+    // part of its month's bill, as anything entered is, and of a spread target's months.
+    let schedules = forecast_treatment::schedules(b)?;
+    let mut one_off: HashMap<String, i64> = HashMap::new();
+    for e in &events {
+        if let (Some(schedule), Some(category)) = (&e.schedule_id, &e.category_id) {
+            if schedules.one_off.contains(schedule) { *one_off.entry(category.clone()).or_default() += e.spending; }
+        }
+    }
+    // A monthly share, as scheduled spending's is below.
+    for amount in one_off.values_mut() { *amount = (*amount).max(0) / span; }
     let mut target_spending: i64 = 0;
+    let mut treatments = vec![];
     let mut bill_categories: Vec<&str> = vec![];
     let mut planned = vec![];
     for c in b.categories.iter().filter(|_| whole) {
-        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || scheduled_categories.contains(&c.id) {
+        // A target spread over the month counts as its Forecast treatment says: by default a plain
+        // one is spending unless its group is savings, and a need is spending.
+        if let Some(part) = forecast_treatment::contribution(c, &schedules, &one_off)? {
+            target_spending = target_spending.saturating_add(part.amount);
+            treatments.push(part);
             continue;
         }
-        let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else {
-            // A plain monthly target, as the setup walkthrough sets: spending unless it's savings.
-            if !savings(&c.group) { target_spending = target_spending.saturating_add(c.target); }
+        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || schedules.repeating.contains(&c.id) {
             continue;
-        };
+        }
+        let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else { continue };
         // Savings builders and balances stay in the accounts; debt payments are for later.
         if goal["goal_type"].as_str().unwrap_or("MF") != "NEED" { continue; }
-        let cadence = goal["goal_cadence"].as_i64().unwrap_or(1);
-        let frequency = goal["goal_cadence_frequency"].as_i64().unwrap_or(1).clamp(1, 100);
-        if cadence == 2 {
-            target_spending = target_spending.saturating_add(c.target * 52 / 12 / frequency);
-            continue;
-        }
-        if cadence == 1 && frequency == 1 && goal["goal_day"].is_null() {
-            target_spending = target_spending.saturating_add(c.target);
-            continue;
-        }
         bill_categories.push(&c.id);
         let created = goal["goal_creation_month"].as_str().and_then(|s| s.get(..7)).unwrap_or("");
         for month in &ahead_months {
@@ -241,12 +260,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     // Everyday spending: from the targets at first, then a third more from each month of history.
     let covered = scheduled_spending / span + history_bills.max(0);
     let from_history = (history_spending - covered).max(0);
-    let (suggested, source) = match (history_months, target_spending > 0) {
-        (0, true) => (target_spending, "targets"),
-        (0, false) => (0, "none"),
-        (3, _) | (_, false) => (from_history, "history"),
-        (n, true) => ((from_history * n as i64 + target_spending * (3 - n as i64)) / 3, "both"),
-    };
+    let (suggested, source) = suggestion(history_months, from_history, target_spending);
     // Typed for the whole budget: some of its accounts go by their own history alone.
     let typed = b.extra.get("forecastEveryday").and_then(Value::as_i64).filter(|n| whole && *n >= 0);
     let (everyday, everyday_typed) = typed.map_or((suggested, false), |n| (n, true));
@@ -321,6 +335,8 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
         whole_budget: whole,
         planned,
         change,
+        treatments,
+        from_history,
     })
 }
 

@@ -3,7 +3,7 @@ import { openExplain, openLearn, useGuideActions } from "./guideState";
 import { useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleHelp, CreditCard, MessageSquareText, Settings2, Target, TriangleAlert, X } from "lucide-react";
 import { CategoryNotes, TargetEditor } from "./TargetEditor";
-import { AUTO_ASSIGN, QuickAssign } from "./QuickAssign";
+import { AUTO_ASSIGN, QuickAssign, type UnderfundedChoice } from "./QuickAssign";
 import { editableAmount, evaluateAmount, money, monthOnly, shiftMonth, tone } from "./format";
 import { AvailableMark, categoryState, followAmount, progressAmounts, progressLabel, selectWhileFocused, targetLine, targetSentence, targetText, type CategorySummary } from "./CategoryRow";
 import { MoveList, moveDay } from "./MovesPopover";
@@ -168,6 +168,7 @@ function TargetsAndIncome({
 
 export function BudgetInspector({
   budget,
+  budgetId = "",
   summary,
   summaries,
   month,
@@ -178,12 +179,17 @@ export function BudgetInspector({
   onEditCategory,
   onClear,
   edit,
+  transform,
   targetOpen,
   onTargetOpen,
   onSaved,
   onAsk,
   onPayCard,
 }: {
+  /** Where a selection's remembered Quick assign limit is kept. */
+  budgetId?: string;
+  /** An engine change saved as one step: a target with its Forecast treatment. */
+  transform?: (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
   /** Opens the assistant about the selected categories (by name). */
   onAsk?: (names: string[]) => void;
   /** Pays the credit card a payment category belongs to (by account id). */
@@ -199,7 +205,7 @@ export function BudgetInspector({
   month: string;
   selected: Category[];
   visibleIds: string[];
-  onAutoAssign: (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => void;
+  onAutoAssign: (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => void;
   onEditCategory: (c: Category) => void;
   onClear: () => void;
 } & TargetMonthContext) {
@@ -275,7 +281,7 @@ export function BudgetInspector({
           all
           summaries={summaries}
           readyToAssign={summary.readyToAssign}
-          onApply={(mode, label, change, asOfMonth) => onAutoAssign(mode, label, visibleIds, true, change, asOfMonth)}
+          onApply={(mode, label, change, asOfMonth, underfunded) => onAutoAssign(mode, label, visibleIds, true, change, asOfMonth, underfunded)}
         />
         <TargetsAndIncome budget={budget} month={month} summaries={summaries} edit={edit} />
         <section className="recent-moves">
@@ -440,7 +446,17 @@ export function BudgetInspector({
         />
       )}
       {one && (
-        <TargetEditor category={one} month={month} currentMonth={currentMonth} edit={edit} open={targetOpen} onOpenChange={onTargetOpen} onSaved={onSaved} />
+        <TargetEditor
+          category={one}
+          budget={budget}
+          month={month}
+          currentMonth={currentMonth}
+          edit={edit}
+          transform={transform}
+          open={targetOpen}
+          onOpenChange={onTargetOpen}
+          onSaved={onSaved}
+        />
       )}
       {!targetOpen && (
         <QuickAssign
@@ -450,7 +466,8 @@ export function BudgetInspector({
           all={false}
           summaries={summaries}
           readyToAssign={summary.readyToAssign}
-          onApply={(mode, label, change, asOfMonth) => onAutoAssign(mode, label, ids, false, change, asOfMonth)}
+          budgetId={budgetId}
+          onApply={(mode, label, change, asOfMonth, underfunded) => onAutoAssign(mode, label, ids, false, change, asOfMonth, underfunded)}
         />
       )}
       <Reveal key={`moves ${chosen}`} open={!!one && oneMoves.length > 0}>

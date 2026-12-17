@@ -1255,6 +1255,13 @@ button.available:hover {
   display: grid;
   gap: 12px;
 }
+/* A selection's "Only use available money" and whether to remember it, under the scope. */
+.qa-limit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+}
 .qa-loading {
   display: flex;
   align-items: center;
@@ -1496,6 +1503,17 @@ button.available:hover {
 }
 .target-editor .form-grid {
   grid-template-columns: minmax(0, 1fr);
+}
+/* A Forecast treatment that's dormant or goes with the old target: a field's label and its note,
+   with a reset where there's one to make. */
+.target-treatment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
 }
 .target-actions {
   display: flex;

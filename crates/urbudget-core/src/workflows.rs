@@ -392,6 +392,8 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 }
             }
         }
+        // How the Forecast counts a category's target (forecast_treatment.rs).
+        "setForecastTreatment" => crate::forecast_treatment::set(&mut b, action)?,
         "organizeCategory" => {
             let id = strarg(action, "id")?;
             let group = strarg(action, "group")?.trim();
@@ -514,7 +516,10 @@ pub fn apply(mut b: Budget, action: &Value) -> Result<Budget, String> {
             let history = engine::calculate_history(&b, month)?;
             let before = assigned_in(&b, month);
             let limit = action["limitToAvailable"] == true;
-            for (id, n) in auto_assign_plan(&b, month, mode, &selected, limit, &history)? {
+            let plan = auto_assign_plan(&b, month, mode, &selected, limit, &history)?;
+            // A confirmed preview applies only as shown (quick_assign.rs).
+            crate::quick_assign::check_commit(&b, month, action, &selected, &plan)?;
+            for (id, n) in plan {
                 assign(&mut b, month, &id, n);
             }
             let label = quick_assign_label(mode);

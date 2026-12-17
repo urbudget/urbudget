@@ -25,6 +25,8 @@ import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
+import type { UnderfundedPreview } from "./quickAssignLimit";
+import type { ForecastTreatment } from "./forecastTreatment";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -385,6 +387,19 @@ export const api = {
       limitToAvailable,
       asOfMonth: options.asOfMonth,
     }, options.signal),
+  /**
+   * Selected Underfunded in figures, with or without the limit to money that can be assigned
+   * safely (quick_assign.rs): what it assigns, what stays needed, Unassigned before and after,
+   * and what later months' assignments hold back.
+   */
+  underfundedPreview: (budget: Budget, month: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
+    read<UnderfundedPreview>(budget, "underfunded_preview", { month, categories, limitToAvailable, asOfMonth: options.asOfMonth }, options.signal),
+  /**
+   * How the Forecast counts a category's target (forecast_treatment.rs), for the saved target or
+   * the one being edited (`draft`): whether a choice applies, Automatic's and why, and each choice's effect.
+   */
+  forecastTreatment: (budget: Budget, categoryId: string, today: string, draft: { target: number; goal: Record<string, unknown> | null } | null, signal?: AbortSignal) =>
+    read<ForecastTreatment>(budget, "forecast_treatment", { categoryId, today, draft }, signal),
   /** The actual summary after applying one option to an ephemeral native snapshot. */
   autoAssignResult: (budget: Budget, month: string, mode: string, categories: string[], limitToAvailable: boolean, options: CalculationOptions = {}) =>
     read<Summary>(budget, "preview_auto_assign_result", { month, mode, categories, limitToAvailable, asOfMonth: options.asOfMonth }, options.signal),

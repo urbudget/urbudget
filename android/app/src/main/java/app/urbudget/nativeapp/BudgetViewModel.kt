@@ -593,6 +593,15 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun assign(category: String, amount: Long) = runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", state.value.month).put("categoryId", category).put("amount", amount)))
 
+    /** A category's target saved with how the Forecast counts it, as one change: one Undo takes both back (F11). */
+    fun saveTargetWithTreatment(record: JSONObject, treatment: String) {
+        val frozen = record.toString()
+        val id = record.optString("id")
+        val guard = recordGuard("categories", id)
+        val action = JSONObject().put("action", JSONObject().put("type", "setForecastTreatment").put("categoryId", id).put("treatment", treatment))
+        change { publish(repository.editThenCommands(guard, { it.upsertRecord("categories", JSONObject(frozen)) }, listOf("workflow" to action))) }
+    }
+
     fun saveTarget(category: String, target: JSONObject?) {
         val guard = recordGuard("categories", category)
         val frozen = target?.toString()

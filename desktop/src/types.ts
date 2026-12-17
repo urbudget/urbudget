@@ -69,6 +69,8 @@ export type Category = {
   hidden?: boolean;
   note?: string | null;
   goal?: Record<string, unknown> | null;
+  /** How the Forecast counts the target (forecastTreatment.ts); absent is Automatic. */
+  forecastTreatment?: "everyday" | "setAside";
   source?: Record<string, unknown>;
 };
 export type Split = {

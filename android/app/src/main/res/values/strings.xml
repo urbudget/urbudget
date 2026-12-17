@@ -3626,4 +3626,30 @@
     <string name="account_balance_starts">Starts at %1$s</string>
     <!-- Paying a card when no open cash account in the budget can pay it. -->
     <string name="card_payment_no_source">Add a cash account in your budget to pay the card from.</string>
+    <!-- Brief 07 -->
+    <!-- A target editor's field: how the Forecast counts the target's money (as everyday spending or as money set aside). -->
+    <string name="forecast_treatment">Forecast treatment</string>
+    <!-- A Forecast treatment choice: the app decides; %1$s is what it decides, "Everyday spending" or "Money set aside". -->
+    <string name="forecast_treatment_automatic">Automatic: %1$s</string>
+    <string name="forecast_treatment_automatic_plain">Automatic</string>
+    <!-- A Forecast treatment: the target's money counts as spending in the Forecast. -->
+    <string name="forecast_treatment_everyday">Everyday spending</string>
+    <!-- A Forecast treatment: the target's money counts as saved, not spent, in the Forecast. -->
+    <string name="forecast_treatment_set_aside">Money set aside</string>
+    <string name="forecast_treatment_why_savings">Automatic counts it as money set aside, because its group is named for saving.</string>
+    <string name="forecast_treatment_why_spending">Automatic counts it as everyday spending, because its group isn\'t named for saving.</string>
+    <string name="forecast_treatment_why_need">Automatic counts it as everyday spending.</string>
+    <string name="forecast_treatment_history">Your last three months of spending set the Forecast now, so this choice doesn\'t change it.</string>
+    <!-- %1$s: the monthly everyday spending the person typed on the Forecast page. -->
+    <string name="forecast_treatment_typed">You typed everyday spending of %1$s a month on the Forecast, which it uses instead.</string>
+    <!-- %1$s: the Forecast's suggested monthly everyday spending with the chosen treatment. -->
+    <string name="forecast_treatment_suggested">Suggested everyday spending becomes %1$s a month.</string>
+    <!-- %1$s: the saved treatment, "Everyday spending" or "Money set aside". -->
+    <string name="forecast_treatment_dormant_schedule">Kept as %1$s, but not used now: a repeating schedule in this category already counts in the Forecast.</string>
+    <string name="forecast_treatment_dormant_hidden">Kept as %1$s, but not used now: the Forecast leaves out hidden categories.</string>
+    <string name="forecast_treatment_reset">Reset to Automatic</string>
+    <string name="forecast_treatment_resets">Saving resets it to Automatic.</string>
+    <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
+    <!-- A chip on a category's Assigned keypad: assign what the category needs, but only as much as Unassigned can spare; %1$s is "+200.00". -->
+    <string name="assign_only_available">Only available money %1$s</string>
 </resources>

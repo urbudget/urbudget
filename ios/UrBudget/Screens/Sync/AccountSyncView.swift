@@ -876,7 +876,7 @@ private struct SyncConflictSheet: View {
                     }
                     .pickerStyle(.segmented)
                 } header: {
-                    Text(ImportsText.line([difference.text("label"), difference.text("field") == "budgetVersion" ? String(localized: "Whole budget version") : difference.text("field")].filter { !$0.isEmpty }))
+                    Text(ImportsText.line([difference.text("label"), difference.text("field") == "budgetVersion" ? String(localized: "Whole budget version") : difference.text("field") == "forecastTreatment" ? String(localized: "Forecast treatment") : difference.text("field")].filter { !$0.isEmpty }))
                 }
             }
         }
