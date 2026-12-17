@@ -525,7 +525,10 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
     let (upcoming, more_bills) = coming_up(&due);
     let warnings = bill_warnings(&due, day, options.bill_nudge_days);
     let payees = quick_payees(b, day, &sides, &names);
-    let needs = sides.needs_category(b, today);
+    // The one Needs-a-category set (attention.rs): its payees, newest first.
+    let needs: Vec<String> = crate::attention::needs_category(b, today)?.transactions.iter()
+        .filter_map(|n| b.transactions.iter().find(|t| t.id == n.transaction_id).map(|t| t.payee.clone()))
+        .collect();
     let spending = Spending {
         assigned: categories.iter().filter(|c| !c.payment).map(|c| c.assigned).sum(),
         spent: days.last().copied().unwrap_or(0),
@@ -785,42 +788,6 @@ impl Sides {
         }
     }
 
-    /// Whether a line with no category was left for Unassigned on purpose (income).
-    fn left_unassigned(t: &Transaction, split: &serde_json::Map<String, Value>, single: bool) -> bool {
-        if let Some(marked) = split.get("unassigned").and_then(Value::as_bool) {
-            return marked;
-        }
-        let source = split
-            .get("source")
-            .filter(|s| s.is_object())
-            .or_else(|| single.then(|| t.extra.get("source")).flatten().filter(|s| s.is_object()));
-        let name = source.and_then(|s| s.get("category_name")).and_then(Value::as_str).unwrap_or("");
-        name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.payee == "Reconciliation adjustment"
-    }
-
-    /// The payees of entered transactions that spend money with no category, newest first.
-    fn needs_category(&self, b: &Budget, today: &str) -> Vec<String> {
-        let mut found: Vec<(&str, &str)> = b
-            .transactions
-            .iter()
-            .filter(|t| t.date.as_str() <= today)
-            .filter(|t| {
-                let single = t.splits.len() == 1;
-                t.splits.iter().any(|s| {
-                    if !self.budget_amount(t, &s.extra, s.amount).is_some_and(|a| a < 0) {
-                        return false;
-                    }
-                    match s.category_id.as_deref().filter(|c| !c.is_empty()) {
-                        Some(category) => self.placeholders.contains(category),
-                        None => !Self::left_unassigned(t, &s.extra, single),
-                    }
-                })
-            })
-            .map(|t| (t.date.as_str(), t.payee.as_str()))
-            .collect();
-        found.sort_by(|a, b| b.0.cmp(a.0));
-        found.into_iter().map(|(_, payee)| payee.to_owned()).collect()
-    }
 }
 
 /// One occurrence the bill widgets show, with its money as the shared reservations decide it.

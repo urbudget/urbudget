@@ -285,7 +285,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
             ..Tip::new("welcome", tr("New to envelope budgeting?"), t!("Learn the method in a minute, or take a look around this page."), action("lesson", tr("How it works")))
         }));
     }
-    let summary = engine::calculate(budget, month)?;
+    // The month shown, seen on today: the day funding, loans and occurrences use too.
+    let summary = engine::calculate_in(budget, month, &crate::calendar::CalculationContext::new(month, today)?)?;
     let assigned_now = budget.assignments.iter().any(|a| a.month == month && a.amount != 0);
     let shown = |id: &str| budget.categories.iter().find(|c| c.id == id && !hidden(c));
     let rows = || summary.categories.iter().filter_map(|row| Some((shown(&row.id)?, row)));
@@ -358,7 +359,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         }
     }
     if open("overspendCarried") {
-        if let Some((previous, amount)) = carried_overspending(budget, month)? {
+        if let Some((previous, amount)) = carried_overspending(budget, month, today)? {
             return Ok(Some(
                 learn(
                     "overspendCarried",
@@ -373,7 +374,7 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         }
     }
     if open("toCategorize") {
-        let waiting = journey::needs_category(budget);
+        let waiting = crate::attention::needs_category(budget, today)?.count;
         if waiting >= CATEGORIZE_AFTER {
             return Ok(Some(
                 Tip::new(
@@ -620,13 +621,13 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
 
 /// What last month's uncovered overspending took from this month's Unassigned, when there was
 /// any and last month was in the budget's life.
-fn carried_overspending(budget: &Budget, month: &str) -> Result<Option<(String, i64)>, String> {
+fn carried_overspending(budget: &Budget, month: &str, today: &str) -> Result<Option<(String, i64)>, String> {
     let Some(previous) = month_before(month) else { return Ok(None) };
     let started = budget.transactions.iter().map(|t| month_of(&t.date)).chain(budget.assignments.iter().map(|a| a.month.as_str())).min();
     if started.is_none_or(|first| first > previous.as_str()) {
         return Ok(None);
     }
-    let s = engine::calculate(budget, &previous)?;
+    let s = engine::calculate_in(budget, &previous, &crate::calendar::CalculationContext::new(&previous, today)?)?;
     let cash: i64 = s.categories.iter().map(|c| (-c.available - c.credit_overspending).max(0)).sum::<i64>() - (s.uncategorized + s.uncategorized_credit);
     Ok((cash > 0).then_some((previous, cash)))
 }

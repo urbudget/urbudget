@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{action, Phrase, TipAction};
+use crate::calendar::CalculationContext;
 use crate::domain::{AccountKind, Budget, Category, Summary};
 use crate::engine;
 use crate::i18n::tr;
@@ -47,8 +48,11 @@ fn line(label: impl Into<String>, amount: i64) -> Line {
     Line { label: label.into(), amount }
 }
 
-pub fn explain(budget: &Budget, month: &str, subject: &Subject) -> Result<Explanation, String> {
-    let summary = engine::calculate(budget, month)?;
+/// Explains `subject` in the context's viewed month, seen on its as-of day: the same day funding,
+/// loans and occurrences use, so the sum matches the page.
+pub fn explain(budget: &Budget, context: &CalculationContext, subject: &Subject) -> Result<Explanation, String> {
+    let month = context.view_month.as_str();
+    let summary = engine::calculate_in(budget, month, context)?;
     match subject {
         Subject::Unassigned => Ok(unassigned(&summary)),
         Subject::Category { id } => {
@@ -163,14 +167,16 @@ fn spending(category: &Category, row: &crate::domain::CategorySummary) -> Explan
     }
 }
 
-/// What was paid to `card` in `month` from the budget's other accounts. Card-to-card transfers
-/// move debt, not money, so they aren't payments (engine.rs).
+/// What was paid to `card` in `month` from the budget's other accounts, by the engine's payment
+/// rules: each transfer and each split transfer leg (`ledger::transactions`) between two budget
+/// accounts that moves money into the card. Card-to-card transfers move debt, not money, so they
+/// aren't payments (engine.rs).
 fn paid(budget: &Budget, month: &str, card: &str) -> i64 {
     let account = |id: &str| budget.accounts.iter().find(|a| a.id == id);
-    budget
-        .transactions
+    let on_card = account(card).is_some_and(|a| a.on_budget());
+    crate::ledger::transactions(budget)
         .iter()
-        .filter(|t| t.date.starts_with(month))
+        .filter(|t| on_card && t.date.starts_with(month))
         .filter_map(|t| {
             let other = t.transfer_account_id.as_deref()?;
             let (into, from) = if t.account_id == card { (t.amount, other) } else if other == card { (-t.amount, t.account_id.as_str()) } else { return None };
@@ -221,8 +227,11 @@ mod tests {
     fn sums(e: &Explanation) {
         assert_eq!(e.lines.iter().map(|l| l.amount).sum::<i64>(), e.total.amount, "{e:#?}");
     }
+    fn at(month: &str) -> CalculationContext {
+        CalculationContext::new(month, &format!("{month}-20")).unwrap()
+    }
     fn of(b: &Budget, subject: Subject) -> Explanation {
-        let e = explain(b, MONTH, &subject).unwrap();
+        let e = explain(b, &at(MONTH), &subject).unwrap();
         sums(&e);
         e
     }
@@ -275,7 +284,7 @@ mod tests {
         assert!(e.lines.iter().any(|l| l.amount == -10_000), "{e:#?}");
         assert_eq!(e.says.len(), 3);
         // Next month it's taken: Unassigned is 50.00 lower, and nothing is added back.
-        let next = explain(&b, "2026-11", &Subject::Unassigned).unwrap();
+        let next = explain(&b, &at("2026-11"), &Subject::Unassigned).unwrap();
         sums(&next);
         assert_eq!(next.total.amount, e.total.amount + 10_000 - 5_000 - 10_000);
     }

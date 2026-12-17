@@ -342,9 +342,14 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
         // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
+        // `month` is the one shown, seen on `today` (or `asOfDate`, or a `context`); without a day,
+        // the device's local day.
         "guideExplain" => encode(crate::guide::explain::explain(
             budget,
-            &required::<String>(p, "month")?,
+            &crate::calendar::CalculationContext::from_params(
+                &json!({"month": required::<String>(p, "month")?, "today": p.get("today"), "asOfDate": p.get("asOfDate"), "context": p.get("context")}),
+                Some(&crate::calendar::local_today()),
+            )?,
             &required::<crate::guide::explain::Subject>(p, "subject")?,
         )?),
         // Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
