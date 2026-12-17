@@ -32,6 +32,7 @@ const FIELDS: Record<string, string> = {
   group: msg("Group"),
   target: msg("Target"),
   goal: msg("Target"),
+  forecastTreatment: msg("Forecast treatment"),
   note: msg("Note"),
   hidden: msg("Hidden"),
   memo: msg("Memo"),

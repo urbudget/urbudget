@@ -1,10 +1,14 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Pencil, Plus } from "lucide-react";
+import { produce } from "immer";
 import { TargetFields, type TargetMonthContext } from "./TargetFields";
 import { FormHelpButton } from "./GuideTour";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { today, type Budget, type Category } from "./types";
 import { t } from "./i18n";
+import { api } from "./bridge";
+import { usePageData } from "./ui";
+import { treatmentHelp, treatmentName, treatmentToSave, type ForecastTreatment, type TreatmentChoice } from "./forecastTreatment";
 
 type Edit = (fn: (b: Budget) => void) => void;
 const newGoal = (): Record<string, unknown> => ({
@@ -15,13 +19,21 @@ const newGoal = (): Record<string, unknown> => ({
   goal_creation_month: `${today().slice(0, 7)}-01`,
 });
 
+/** The choice saved on a category: its `forecastTreatment`, absent as Automatic. */
+const savedTreatment = (c: Category): TreatmentChoice =>
+  c.forecastTreatment === "everyday" || c.forecastTreatment === "setAside" ? c.forecastTreatment : "automatic";
+
 /**
  * Create, change or remove a category's target in the inspector. Saves the same shape as the
  * category dialog: an unchanged amount and type keep the original (possibly imported) goal.
+ * With `budget` and `transform` it also offers how the Forecast counts the target (F11), saved
+ * with it in one change through the engine's `setForecastTreatment`.
  */
 export function TargetEditor({
   category,
+  budget,
   edit,
+  transform,
   open,
   onOpenChange,
   onSaved,
@@ -29,7 +41,9 @@ export function TargetEditor({
   currentMonth,
 }: {
   category: Category;
+  budget?: Budget;
   edit: Edit;
+  transform?: (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (message: string) => void;
@@ -38,6 +52,8 @@ export function TargetEditor({
   const [goal, setGoal] = useState<Record<string, unknown>>({});
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
+  const [treatment, setTreatment] = useState<TreatmentChoice>("automatic");
+  const [saving, setSaving] = useState(false);
   const has = category.target > 0;
   // Filled in as it opens, in the same render, so its first frame isn't an empty form.
   const [openedFor, setOpenedFor] = useState<string | null>(null);
@@ -49,28 +65,67 @@ export function TargetEditor({
       setGoal(category.goal ?? newGoal());
       setChanged(false);
       setError("");
+      setTreatment(savedTreatment(category));
     }
   }
+  // The target as it would be saved, for the Forecast treatment's preview: none while the amount
+  // is unfinished or unchanged.
+  const typed = (() => {
+    try {
+      return amount.trim() ? evaluateAmount(amount) : 0;
+    } catch {
+      return null;
+    }
+  })();
+  const draft =
+    typed === null || typed <= 0 || (typed === category.target && !changed) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
+  const offered = open && !!budget && !!transform;
+  const forecast = usePageData<ForecastTreatment>(
+    "forecastTreatment",
+    [category.id, draft],
+    offered ? (signal) => api.forecastTreatment(budget, category.id, today(), draft, signal) : null,
+    [budget],
+  );
+  // While a changed amount's read comes in, the last one stays, so the field doesn't come and go.
+  const lastRead = useRef<ForecastTreatment | undefined>(undefined);
+  if (forecast.data) lastRead.current = forecast.data;
+  const read = offered ? (forecast.data ?? (lastRead.current?.categoryId === category.id ? lastRead.current : undefined)) : undefined;
   const update = (fn: (c: Category) => void) =>
     edit((d) => {
       const c = d.categories.find((x) => x.id === category.id);
       if (c) fn(c);
     });
-  const save = (e: FormEvent) => {
+  const save = async (e: FormEvent) => {
     e.preventDefault();
     try {
       const value = amount.trim() ? evaluateAmount(amount) : 0;
       if (value < 0) throw new Error(t("Targets can't be negative."));
       if (!value) throw new Error(t("Enter a target amount, or remove the target."));
       const keep = value === category.target && !changed && category.goal;
-      update((c) => {
+      const apply = (c: Category) => {
         c.target = value;
         c.goal = keep ? category.goal : { ...goal, goal_target: value * 10 };
-      });
+      };
+      const saved = savedTreatment(category);
+      if (transform && (treatment !== saved || saved !== "automatic")) {
+        setSaving(true);
+        // The target and its treatment as one change, so one Undo takes both back. What the
+        // treatment becomes is worked out for the target as saved: a choice it can't keep goes.
+        await transform(async (b) => {
+          const next = produce(b, (d) => {
+            const c = d.categories.find((x) => x.id === category.id);
+            if (c) apply(c);
+          });
+          const change = treatmentToSave(await api.forecastTreatment(next, category.id, today(), null), treatment);
+          return change ? api.action(next, { type: "setForecastTreatment", categoryId: category.id, treatment: change }) : next;
+        });
+      } else update(apply);
       onOpenChange(false);
       onSaved(has ? t("Updated the target for {name}.", { name: category.name }) : t("Set the target for {name}.", { name: category.name }));
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setSaving(false);
     }
   };
   if (!open)
@@ -106,6 +161,35 @@ export function TargetEditor({
           setChanged(true);
         }}
       />
+      {read?.offer && (
+        <label>
+          {t("Forecast treatment")}
+          <select aria-label={t("Forecast treatment")} value={treatment} onChange={(e) => setTreatment(e.target.value as TreatmentChoice)}>
+            <option value="automatic">{t("Automatic: {choice}", { choice: treatmentName(read.automatic ?? "everyday") })}</option>
+            <option value="everyday">{t("Everyday spending")}</option>
+            <option value="setAside">{t("Money set aside")}</option>
+          </select>
+          <span className="help">{treatmentHelp(read, treatment)}</span>
+        </label>
+      )}
+      {read && !read.offer && (read.stale || (read.saved && read.suppressed)) && (
+        // A choice that's dormant now, or that this target can't keep: said, and reset on Save.
+        <div className="target-treatment" role="group" aria-label={t("Forecast treatment")}>
+          {t("Forecast treatment")}
+          <span className="help">
+            {read.stale
+              ? t("Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.")
+              : treatment === "automatic"
+                ? t("Saving resets it to Automatic.")
+                : treatmentHelp(read, treatment)}
+          </span>
+          {!read.stale && treatment !== "automatic" && (
+            <button type="button" className="link-button" onClick={() => setTreatment("automatic")}>
+              {t("Reset to Automatic")}
+            </button>
+          )}
+        </div>
+      )}
       {error && (
         <p className="form-error" role="alert">
           {error}
@@ -131,7 +215,9 @@ export function TargetEditor({
         <button type="button" className="secondary small" onClick={() => onOpenChange(false)}>
           {t("Cancel")}
         </button>
-        <button className="primary small">{t("Save target")}</button>
+        <button className="primary small" disabled={saving}>
+          {t("Save target")}
+        </button>
       </div>
     </form>
   );

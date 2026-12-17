@@ -373,6 +373,24 @@ fn auto_assign_preview(
     workflows::auto_assign_preview(&b, &month, &categories, limit_to_available)
 }
 
+/// Selected Underfunded in figures, with or without the limit to free money
+/// (`quick_assign::underfunded_preview`).
+#[tauri::command(async)]
+fn underfunded_preview(
+    db: State<'_, Database>, patch: Option<Patch>, month: String, categories: Vec<String>,
+    limit_to_available: bool, as_of_month: Option<String>,
+) -> Result<urbudget_core::quick_assign::UnderfundedPreview, String> {
+    db.read(patch, |b| urbudget_core::quick_assign::underfunded_preview(b, &month, &categories, limit_to_available, as_of_month.as_deref()))
+}
+/// How the Forecast counts a category's target, for the target editor (`forecast_treatment::read`).
+#[tauri::command(async)]
+fn forecast_treatment(
+    db: State<'_, Database>, patch: Option<Patch>, category_id: String, today: String,
+    draft: Option<urbudget_core::forecast_treatment::Draft>,
+) -> Result<urbudget_core::forecast_treatment::Read, String> {
+    db.read(patch, |b| urbudget_core::forecast_treatment::read(b, &category_id, &today, draft.as_ref()))
+}
+
 fn auto_assign_result(mut b: Budget, month: &str, mode: &str, categories: &[String], limit: bool, as_of: Option<&str>) -> Result<Summary, String> {
     calculation_context(&mut b, as_of)?;
     let result = workflows::apply(b, &serde_json::json!({
@@ -705,6 +723,8 @@ pub fn run() {
             unreimburse_transaction,
             auto_assign_preview,
             preview_auto_assign_result,
+            underfunded_preview,
+            forecast_treatment,
             calculate_reports,
             forecast,
             export_reports,

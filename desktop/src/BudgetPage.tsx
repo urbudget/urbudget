@@ -28,7 +28,7 @@ import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } fro
 import { JourneyCard } from "./GuideHabit";
 import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
-import { autoAssignAction } from "./QuickAssign";
+import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
 import { ActivityPopover } from "./ActivityPopover";
 import { MovesPopover } from "./MovesPopover";
@@ -546,11 +546,15 @@ export function BudgetPage({
       id === READY_TO_ASSIGN ? t("Unassigned") : (budget.categories.find((c) => c.id === id)?.name ?? id);
     undoToast(t("Moved {amount} from {from} to {to}.", { amount: money(amount, { symbol: true }), from: name(from), to: name(to) }));
   };
-  const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => {
+  const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => {
     try {
       const before = summariesRef.current;
       let after: Budget | null = null;
-      await transform(async (b) => (after = await api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth))));
+      // Every category's Quick assign is limited to Unassigned; a selection's Underfunded only when
+      // chosen. Underfunded applies only as its preview showed.
+      const limit = all || (mode === "underfunded" && !!underfunded?.limit);
+      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges);
+      await transform(async (b) => (after = await api.action(b, action)));
       // Underfunded and the resets give overspent categories money: that's covering them too.
       const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;
       if (after && [...before].some(([id, s]) => s.available < 0 && given(after!)(id) > s.assigned)) addToList("ticks", "moved", budgetId);
@@ -996,7 +1000,9 @@ export function BudgetPage({
           month={month}
           selected={selectedCategories}
           visibleIds={visibleIds}
-          onAutoAssign={(mode, label, ids, all, change, asOfMonth) => void autoAssign(mode, label, ids, all, change, asOfMonth)}
+          onAutoAssign={(mode, label, ids, all, change, asOfMonth, underfunded) => void autoAssign(mode, label, ids, all, change, asOfMonth, underfunded)}
+          budgetId={budgetId}
+          transform={transform}
           onEditCategory={onEditCategory}
           onAsk={onAsk}
           onPayCard={onPayCard}
