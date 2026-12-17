@@ -1515,12 +1515,14 @@ fn schedule_links<'a>(b: &Budget, account: &str, rows: impl Iterator<Item = (&'a
     let linked = crate::loan_writes::linked_schedules(b);
     let entered: HashSet<(&str, &str)> = b.transactions.iter().filter_map(|t| Some((
         t.extra.get("scheduleId")?.as_str()?, t.extra.get("scheduledDate")?.as_str()?))).collect();
+    // Entries a schedule posted, by id: one set, not an id formatted against every transaction.
+    let scheduled_ids: HashSet<&str> = b.transactions.iter().map(|t| t.id.as_str()).filter(|id| id.starts_with("scheduled:")).collect();
     let open: Vec<(&crate::schedules::Schedule, &str, NaiveDate)> = list.iter()
         .filter(|s| !s.paused && !linked.contains(&s.id) && s.transaction.account_id == account)
         .filter_map(|s| {
             let due = s.next_date.as_deref()?;
             let day = NaiveDate::parse_from_str(due, "%Y-%m-%d").ok()?;
-            let posted = entered.contains(&(s.id.as_str(), due)) || b.transactions.iter().any(|t| t.id == format!("scheduled:{}:{due}", s.id));
+            let posted = entered.contains(&(s.id.as_str(), due)) || scheduled_ids.contains(format!("scheduled:{}:{due}", s.id).as_str());
             (!posted).then_some((s, due, day))
         })
         .collect();

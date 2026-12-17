@@ -319,6 +319,12 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
     let schedule = plan.linked_schedule_id.as_ref()
         .and_then(|id| crate::schedules::read(b).ok()?.into_iter().find(|s| &s.id == id));
     let anchor_day = schedule.as_ref().and_then(|s| parse_date(&s.anchor_date).ok()).map(|d| chrono::Datelike::day(&d));
+    // The dates the linked schedule posted, read once per timeline rather than by formatting an
+    // id against every transaction for every installment (the same fix as occurrences::read).
+    let posted_dates: HashSet<&str> = schedule.as_ref().map(|s| {
+        let prefix = format!("scheduled:{}:", s.id);
+        b.transactions.iter().filter_map(|t| t.id.strip_prefix(prefix.as_str())).collect()
+    }).unwrap_or_default();
 
     let pays: Vec<Pay> = payments(b, loan).into_iter().filter(|p| p.date.as_str() <= as_of).collect();
     let moves = loan_moves(b, loan, as_of);
@@ -363,7 +369,7 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
                 .into_iter().map(|c| adjustments(AdjustmentKind::Waiver, c) + adjustments(AdjustmentKind::OpeningCredit, c)).sum::<i64>();
         let occurrence = schedule.as_ref().zip(anchor_day).and_then(|(s, day)| {
             let date = paired_schedule_date(plan, index, day)?;
-            let posted = b.transactions.iter().any(|t| t.id == format!("scheduled:{}:{date}", s.id));
+            let posted = posted_dates.contains(date.as_str());
             let skipped = !posted && s.next_date.as_deref().is_none_or(|next| date.as_str() < next);
             Some(Occurrence {
                 schedule_id: s.id.clone(),
