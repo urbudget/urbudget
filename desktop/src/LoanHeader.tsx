@@ -75,6 +75,35 @@ function LoanIssues({ quote }: { quote: LoanRead }) {
               </button>
             </>
           )}
+          {r.kind === "unknownCharge" && actions?.statement && (
+            <button className="link-button" disabled={busy} onClick={() => actions.statement!(r.transactionId, loan)}>
+              {t("Split into a statement…")}
+            </button>
+          )}
+          {r.kind === "openOccurrence" && actions?.change && (
+            <>
+              <button className="link-button" disabled={busy}
+                onClick={run("loanPostResidual", { scheduleId: r.scheduleId, scheduledDate: r.scheduledDate, date: today(), asOfDate: today() }, t("Entered the scheduled transfer."))}>
+                {t("Enter the transfer")}
+              </button>
+              {actions.skipOccurrence && (
+                <button className="link-button" disabled={busy} onClick={async () => {
+                  if (busy) return;
+                  setBusy(true);
+                  setError("");
+                  try {
+                    await actions.skipOccurrence!(r.scheduleId, r.scheduledDate);
+                  } catch (e) {
+                    if (!(e instanceof ReviewDeclined)) setError(errorText(e));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}>
+                  {t("Skip it: a payment stood in for it")}
+                </button>
+              )}
+            </>
+          )}
         </li>
       ))}
       {error && <li className="form-error" role="alert">{error}</li>}

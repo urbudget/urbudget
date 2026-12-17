@@ -24,7 +24,7 @@ import { InvestmentActionsContext, useDailyIbkrSync, type InvestmentActions } fr
 import { LoanPlanner } from "./LoanPlanner";
 import { LoanPaymentForm } from "./LoanPayment";
 import { LoanCompare } from "./LoanCompare";
-import { LoanReshape } from "./LoanReshape";
+import { LoanReshape, LoanStatement } from "./LoanReshape";
 import { ATTACH_LIMIT, categorizeText, fixImportText, importHelpText, type Uncategorized } from "./BankImport";
 import { ImportPage, type ImportState } from "./import/ImportPage";
 import { applyToLatest, fixesNote } from "./import/model";
@@ -84,6 +84,7 @@ type Dialog =
   | { type: "planner"; account: Account; initial?: "plan" }
   | { type: "loanCompare" }
   | { type: "loanReshape"; transactionId: string; loanAccountId: string }
+  | { type: "loanStatement"; transactionId: string; loanAccountId: string }
   | { type: "category"; category?: Category }
   | { type: "transaction"; transaction?: Transaction; isNew?: boolean; repeat?: string; guided?: boolean }
   | { type: "reconcile"; account: Account }
@@ -787,6 +788,11 @@ export default function App() {
     },
     compare: () => setDialog({ type: "loanCompare" }),
     reshape: (transactionId, loanAccountId) => setDialog({ type: "loanReshape", transactionId, loanAccountId }),
+    statement: (transactionId, loanAccountId) => setDialog({ type: "loanStatement", transactionId, loanAccountId }),
+    skipOccurrence: async (scheduleId, scheduledDate) => {
+      await transformCalculated((b) => api.previewSchedules(b, scheduledDate, scheduleId, true));
+      toast({ message: t("Skipped the scheduled transfer due {date}.", { date: formatDate(scheduledDate) }), action: { label: t("Undo"), onClick: model.undo } });
+    },
   };
   // An investment account's header syncs it and opens where its connection is set up.
   const investmentActions: InvestmentActions = { transform: model.transform, settings: () => openSettings("import"), ask: (request) => ask(request) };
@@ -1624,6 +1630,9 @@ export default function App() {
       {currentSummary && dialog?.type === "loanCompare" && <LoanCompare budget={budget} close={close} />}
       {currentSummary && dialog?.type === "loanReshape" && (
         <LoanReshape budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
+      )}
+      {currentSummary && dialog?.type === "loanStatement" && (
+        <LoanStatement budget={budget} transactionId={dialog.transactionId} loanAccountId={dialog.loanAccountId} close={close} />
       )}
       <PrivacyPrompt />
       {impactQuestion && (

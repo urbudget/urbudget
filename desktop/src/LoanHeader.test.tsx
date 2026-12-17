@@ -210,6 +210,27 @@ it("explains a planned loan's next installment, its funding and what needs a loo
   await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanRematch", { transactionId: "t1", loanAccountId: "loan", match: "principal" }, expect.any(String)));
 });
 
+it("answers the questions imports raise: a charge that says no month and a transfer a payment stood in for", async () => {
+  api.loanRead.mockResolvedValue(quote({
+    basis: "plan",
+    reviews: [
+      { kind: "unknownCharge", transactionId: "lender" },
+      { kind: "openOccurrence", dueDate: "2027-01-20", scheduleId: "car-transfer", scheduledDate: "2027-01-18" },
+    ],
+  }));
+  const a = { ...actions(), statement: vi.fn(), skipOccurrence: vi.fn().mockResolvedValue(undefined) };
+  page(planned(), a);
+  const header = screen.getByRole("region", { name: "Loan" });
+  await waitFor(() => expect(header.textContent).toContain("doesn't say which month"));
+  fireEvent.click(within(header).getByRole("button", { name: "Split into a statement…" }));
+  expect(a.statement).toHaveBeenCalledWith("lender", "loan");
+  fireEvent.click(within(header).getByRole("button", { name: "Enter the transfer" }));
+  await waitFor(() => expect(a.change).toHaveBeenCalledWith("loanPostResidual",
+    { scheduleId: "car-transfer", scheduledDate: "2027-01-18", date: today(), asOfDate: today() }, expect.any(String)));
+  fireEvent.click(within(header).getByRole("button", { name: "Skip it: a payment stood in for it" }));
+  await waitFor(() => expect(a.skipOccurrence).toHaveBeenCalledWith("car-transfer", "2027-01-18"));
+});
+
 it("says paid off only when the quote does, keeps a credit visible and confirms it", async () => {
   api.loanRead.mockResolvedValue(quote({ basis: "plan", owed: -50000, balance: -50000, estimate: undefined, unavailable: "paidOff" }));
   const a = actions();

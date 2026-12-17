@@ -187,3 +187,118 @@ export function LoanReshape({ budget, transactionId, loanAccountId, close }: { b
     </Modal>
   );
 }
+
+type StatementSetup = {
+  transactionId: string;
+  loanAccountId: string;
+  date: string;
+  amount: number;
+  dueDates: string[];
+  dueDate: string;
+  estimates: Setup["estimates"];
+  preview?: Setup["preview"];
+};
+
+/**
+ * A lender's charge on a planned loan that says no month (05's UnknownCharge review, 04's lender's
+ * row with fees or escrow and no estimate to split from): the person picks the installment it's the
+ * statement of and splits it into interest, fees, escrow and other charges adding up to it, and the
+ * estimates it replaces. The engine previews it (loanStatementSetup); saving is loanRepairCharge's
+ * useStatement with brief 01's review.
+ */
+export function LoanStatement({ budget, transactionId, loanAccountId, close }: { budget: Budget; transactionId: string; loanAccountId: string; close: () => void }) {
+  const actions = useLoanActions();
+  const [due, setDue] = useState("");
+  const [parts, setParts] = useState<Record<Component, string>>({ interest: "", fees: "", escrow: "", unclassified: "" });
+  const [replaces, setReplaces] = useState<Set<string> | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const base = { loanAccountId, transactionId, asOfDate: today(), ...(due ? { dueDate: due } : {}) };
+  const first = usePageData<StatementSetup>("loanStatement", [transactionId, due], (signal) => api.loanRead<StatementSetup>(budget, "loanStatementSetup", base, signal), [budget]);
+  const setup = first.current && !first.error ? first.data : undefined;
+  const chosen = replaces ?? new Set(setup?.estimates.map((e) => e.transactionId) ?? []);
+  let values: Record<Component, number> | null = null;
+  try {
+    values = Object.fromEntries(COMPONENTS.map(([c]) => [c, parts[c].trim() ? evaluateAmount(parts[c]) : 0])) as Record<Component, number>;
+    if (Object.values(values).some((v) => v < 0)) values = null;
+  } catch {
+    values = null;
+  }
+  const total = values ? Object.values(values).reduce((n, v) => n + v, 0) : 0;
+  const answers = setup && values && total === setup.amount ? { ...values, replaces: [...chosen] } : null;
+  const previewPage = usePageData<StatementSetup>(
+    "loanStatementPreview",
+    [transactionId, JSON.stringify({ base, answers })],
+    answers ? (signal) => api.loanRead<StatementSetup>(budget, "loanStatementSetup", { ...base, ...answers }, signal) : null,
+    [budget],
+  );
+  const preview = answers && previewPage.current && !previewPage.error ? previewPage.data?.preview : undefined;
+  const save = async () => {
+    if (!actions?.change || !setup || !answers || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await actions.change("loanRepairCharge", { loanAccountId, dueDate: setup.dueDate, action: "useStatement", transactionId, ...answers },
+        t("Saved the lender's charge as the {date} statement.", { date: formatDate(setup.dueDate) }));
+      close();
+    } catch (e) {
+      if (!(e instanceof ReviewDeclined)) setError(errorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title={t("Split the lender's charge")} close={close}>
+      {first.error && <p className="form-error" role="alert">{first.error}</p>}
+      {setup && (
+        <>
+          <p className="help">{t("A {amount} charge on {date}. Choose the installment it's the statement of and what it's made of.", { amount: money(setup.amount), date: formatDate(setup.date) })}</p>
+          <fieldset className="loan-reshape-lines" disabled={busy}>
+            <label>
+              {t("Installment")}
+              <select value={setup.dueDate} onChange={(e) => { setDue(e.target.value); setReplaces(null); }}>
+                {setup.dueDates.map((d) => <option key={d} value={d}>{t("Due {date}", { date: formatDate(d) })}</option>)}
+              </select>
+            </label>
+            <div className="form-grid">
+              {COMPONENTS.map(([c, label]) => (
+                <label key={c}>
+                  {label()}
+                  <PrivateAmountInput aria-label={label()} inputMode="decimal" placeholder={editableAmount(0)} value={parts[c]} onChange={(e) => setParts({ ...parts, [c]: e.target.value })} />
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          {values === null ? <p className="form-error">{t("Enter amounts like 50 or 25.50.")}</p>
+            : total !== setup.amount && <p className="help">{t("The parts add up to {total} of the {amount} charge.", { total: money(total), amount: money(setup.amount) })}</p>}
+          {setup.estimates.length > 0 && (
+            <fieldset className="loan-reshape-lines" disabled={busy}>
+              <legend>{t("Estimated charges these lines replace")}</legend>
+              {setup.estimates.map((e) => (
+                <label key={e.transactionId} className="checkbox-label">
+                  <input type="checkbox" checked={chosen.has(e.transactionId)} onChange={(ev) => {
+                    const next = new Set(chosen);
+                    if (ev.target.checked) next.add(e.transactionId);
+                    else next.delete(e.transactionId);
+                    setReplaces(next);
+                  }} />
+                  {t("{amount} estimated on {date}", { amount: money(e.interest + e.fees + e.escrow + e.unclassified), date: formatDate(e.date) })}
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {preview && (
+            <ul className="loan-applied" role="status" aria-label={t("What changes")}>
+              <li>{t("Owed now: {before}; after this change: {after}", { before: money(Math.max(0, preview.owedBefore)), after: money(Math.max(0, preview.owedAfter)) })}</li>
+            </ul>
+          )}
+          {previewPage.error && <p className="form-error" role="alert">{previewPage.error}</p>}
+        </>
+      )}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <button type="button" className="secondary" onClick={close}>{t("Cancel")}</button>
+        <button className="primary" disabled={busy || !preview || !actions?.change} onClick={() => void save()}>{t("Save")}</button>
+      </div>
+    </Modal>
+  );
+}

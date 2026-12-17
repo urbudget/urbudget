@@ -92,6 +92,10 @@ export type LoanActions = {
   compare?: () => void;
   /** Reviews a planned loan payment's lines: costs split out, or combined back (LoanReshape.tsx). */
   reshape?: (transactionId: string, loanAccountId: string) => void;
+  /** Splits a lender's charge that says no month into one installment's statement (LoanStatement). */
+  statement?: (transactionId: string, loanAccountId: string) => void;
+  /** Skips a plan's scheduled transfer that a payment already made stands in for. */
+  skipOccurrence?: (scheduleId: string, scheduledDate: string) => Promise<void>;
 };
 export const LoanActionsContext = createContext<LoanActions | null>(null);
 export const useLoanActions = () => useContext(LoanActionsContext);
