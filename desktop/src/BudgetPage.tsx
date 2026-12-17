@@ -63,6 +63,7 @@ import {
   type MenuItem,
 } from "./ui";
 import type { Budget, Category, Summary } from "./types";
+import { hasTarget, isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
 import { t, tn } from "./i18n";
@@ -241,7 +242,7 @@ export function BudgetPage({
       return v === "underfunded"
         ? st.status === "underfunded"
         : v === "overfunded"
-          ? c.target > 0 && s.available > c.target
+          ? overfunded(c, s)
           : v === "available"
             ? s.available > 0
             : v === "overspent"
@@ -391,7 +392,7 @@ export function BudgetPage({
           ? [{ label: t("Rename"), icon: <Pencil size={14} />, hint: "F2", onSelect: () => setRenaming({ kind: "category", id: c.id }) }]
           : []),
         {
-          label: c.target > 0 ? t("Edit target…") : t("Create target…"),
+          label: isLinked(c) ? t("Edit plan…") : hasTarget(c) ? t("Edit target…") : t("Create target…"),
           icon: <Target size={14} />,
           onSelect: () => {
             setSelected([c.id]);
@@ -555,7 +556,7 @@ export function BudgetPage({
       // Every category's Quick assign is limited to Unassigned; a selection's Underfunded only when
       // chosen. Underfunded applies only as its preview showed.
       const limit = all || (mode === "underfunded" && !!underfunded?.limit);
-      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges);
+      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges, underfunded?.asOfDate);
       await transform(async (b) => (after = await api.action(b, action)));
       // Underfunded and the resets give overspent categories money: that's covering them too.
       const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;

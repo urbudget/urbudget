@@ -308,7 +308,7 @@ describe("selected Underfunded's limit (F08)", () => {
 
     fireEvent.click(within(dialog).getByRole("button", { name: "Apply to 1 category" }));
     expect(p.onApply).toHaveBeenCalledWith("underfunded", "Underfunded", 20000, month, {
-      limit: true, expectedChanges: [{ id: "rent", before: 500000, after: 520000 }],
+      limit: true, expectedChanges: [{ id: "rent", before: 500000, after: 520000 }], asOfDate: today(),
     });
     // Not remembered unless asked.
     expect(localStorage.getItem("lb:quickAssign:onlyAvailable:b1")).toBeNull();
@@ -356,5 +356,8 @@ describe("selected Underfunded's limit (F08)", () => {
       type: "autoAssign", month: "2026-11", mode: "underfunded", categories: ["rent"], limitToAvailable: false,
       expectedAsOfMonth: "2026-11", expectedChanges: [{ id: "rent", after: 500 }],
     });
+    // And the preview's day, so one made before midnight is refused after it (funding.rs).
+    expect(autoAssignAction("underfunded", "2026-11", ["rent"], false, "2026-11", [], "2026-11-30")).toEqual(
+      expect.objectContaining({ expectedAsOfDate: "2026-11-30" }));
   });
 });

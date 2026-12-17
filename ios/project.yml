@@ -196,6 +196,11 @@ targets:
       # The payee suggestions and editor steps the desktop and Android run too (PayeeChoicesTests).
       - path: ../shared/fixtures/payee-choices.json
         buildPhase: resources
+      # The Forecast's due-now example and X14's linked loan goal, as the engine writes them (FundingTests).
+      - path: ../shared/fixtures/forecast-due-now.json
+        buildPhase: resources
+      - path: ../shared/fixtures/loan-funding-x14.json
+        buildPhase: resources
     dependencies:
       - target: UrBudget
     settings:

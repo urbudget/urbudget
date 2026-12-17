@@ -30,6 +30,7 @@ import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
@@ -237,9 +238,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 val (from, through) = monthBounds(month)
                 ListRow(stringResource(R.string.budget_activity), value = money(total?.optLong("activity") ?: 0, currency),
                     onClick = { transactions(if (payment) RegisterTarget(account = paymentAccount, from = from, through = through) else RegisterTarget(category = id, from = from, through = through)) },
-                    divider = (total?.optLong("upcoming") ?: 0) > 0 || category.optLong("target") > 0)
-                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = category.optLong("target") > 0)
-                if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
+                    divider = (total?.optLong("upcoming") ?: 0) > 0 || EffectiveTargets.has(category, total))
+                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = EffectiveTargets.has(category, total))
+                val linked = EffectiveTargets.of(total)
+                if (linked != null) LinkedTargetRows(linked, currency) { page = "target" }
+                else if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
                     value = money(category.optLong("target"), currency), onClick = { page = "target" })
             }
             error?.let { Box(Modifier.padding(horizontal = Gutter, vertical = 8.dp)) { FormError(it) } }
@@ -256,7 +259,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
-                    SecondaryButton(if (category.optLong("target") > 0 || category.optJSONObject("goal") != null) stringResource(R.string.target_edit) else stringResource(R.string.target_create), { page = "target" },
+                    SecondaryButton(when {
+                        EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
+                        category.optLong("target") > 0 || category.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
+                        else -> stringResource(R.string.target_create)
+                    }, { page = "target" },
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -384,6 +391,7 @@ private val targetBehaviours = listOf(
 @Composable
 private fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
                            back: () -> Unit, close: () -> Unit) {
+    if (section == "target" && EffectiveTargets.linked(category, total)) { LinkedTargetPage(category, budget, back, close); return }
     if (section == "target") { TargetEditor(category, budget, month, vm, back, close); return }
     // Deleting reads the engine's replacement preview and can keep it as a subcategory (CategoryReplacement.kt, brief 03b).
     if (section == "delete") { DeleteCategorySheet(category, budget, vm, back, close); return }
@@ -888,10 +896,12 @@ private val resets = setOf("resetAvailable", "resetAssigned")
 
 /** The engine request for a Quick assign option over the given (default: every visible) categories. */
 internal fun quickAssignParams(budget: JSONObject, month: String, mode: String, categories: List<String>? = null, limit: Boolean = true): JSONObject {
-    val reference = YearMonth.now().toString()
+    // The day too: a preview kept past midnight is refused at apply, since a loan minimum can fall due overnight (funding.rs).
+    val today = java.time.LocalDate.now().toString()
+    val reference = today.take(7)
     val ids = categories ?: budget.rows("categories").filterNot { it.optBoolean("hidden") }.map { it.text("id") }
     return JSONObject().put("action", JSONObject().put("type", "autoAssign").put("month", month).put("mode", mode).put("categories", JSONArray(ids))
-        .put("limitToAvailable", limit).put("expectedAsOfMonth", reference)).put("asOfMonth", reference)
+        .put("limitToAvailable", limit).put("expectedAsOfMonth", reference).put("expectedAsOfDate", today)).put("asOfMonth", reference)
 }
 
 /** What an option does, in words, for this month (desktop QuickAssign.tsx explain): this month's name, then last month's. */
@@ -1208,5 +1218,52 @@ internal fun BudgetPlanningDialog(budget: JSONObject, month: String, vm: BudgetV
         Field(income, { income = it }, stringResource(R.string.expected_income_field, budget.text("currency")), true)
         Text(stringResource(R.string.expected_income_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         FormError(error)
+    }
+}
+
+/**
+ * A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
+ * amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
+ * month's money holds for an earlier due date. CategoryRow.tsx / BudgetInspector.tsx on desktop.
+ */
+@Composable
+private fun LinkedTargetRows(e: JSONObject, currency: String, open: () -> Unit) {
+    fun long(key: String) = if (e.isNull(key)) 0L else e.optLong(key)
+    if (e.optString("review") == "membership") {
+        ListRow(stringResource(R.string.target_loan_plan), subtitle = stringResource(R.string.target_loan_membership), onClick = open)
+        return
+    }
+    val parts = listOfNotNull(
+        (long("arrears") to R.string.target_loan_unpaid_earlier).takeIf { it.first > 0 },
+        (long("required") to R.string.target_loan_minimum).takeIf { it.first > 0 },
+        (long("scheduledExtra") to R.string.target_loan_scheduled_extra).takeIf { it.first > 0 },
+        (long("unscheduledExtra") to if (e.optBoolean("snoozed")) R.string.target_loan_extra_snoozed else R.string.target_loan_extra).takeIf { it.first > 0 },
+    )
+    val held = long("heldForEarlier").takeIf { it > 0 && e.optString("heldUntil").isNotEmpty() }
+    ListRow(stringResource(R.string.target_loan_plan), subtitle = held?.let {
+        stringResource(R.string.target_loan_held, money(it, currency), Money.date(e.optString("heldUntil")), money(maxOf(0L, long("free")), currency))
+    }, value = money(long("amount"), currency), onClick = open, divider = parts.isNotEmpty())
+    parts.forEachIndexed { i, (amount, label) ->
+        ListRow(stringResource(label), value = money(amount, currency), divider = i < parts.lastIndex,
+            titleColor = if (label == R.string.target_loan_unpaid_earlier) ur.warning else ur.text)
+    }
+    if (e.optBoolean("overdue") && long("unmetRequired") > 0)
+        Text(stringResource(R.string.target_loan_past_due), Modifier.padding(horizontal = 16.dp, vertical = 10.dp), color = ur.warning, style = MaterialTheme.typography.bodySmall)
+}
+
+/** A linked loan goal's "target" page: its target is the plan, edited in the payoff planner. */
+@Composable
+private fun LinkedTargetPage(category: JSONObject, budget: JSONObject, back: () -> Unit, close: () -> Unit) {
+    val actions = LocalLoanActions.current
+    val loans = remember(budget, category) { EffectiveTargets.loanIds(category).mapNotNull { budget.row("accounts", it) } }
+    UrSheet(close) {
+        SheetHeader(stringResource(R.string.target_edit_plan), close, null, null, onBack = back)
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(stringResource(R.string.target_loan_plan_detail), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
+            if (actions != null) loans.forEach { account ->
+                PrimaryButton(if (loans.size > 1) stringResource(R.string.target_open_planner_for, account.text("name")) else stringResource(R.string.loan_open_planner),
+                    { close(); actions.plan(account) }, Modifier.fillMaxWidth())
+            }
+        }
     }
 }

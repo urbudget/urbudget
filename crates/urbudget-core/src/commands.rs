@@ -259,6 +259,11 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "validate" => Ok(Value::Null),
         "calculate" => {
             let month: String = required(p, "month")?;
+            // With a day (`asOfDate` or `context`), day rules apply too (funding.rs).
+            if p.get("asOfDate").is_some_and(|v| !v.is_null()) || p.get("context").is_some_and(|v| !v.is_null()) {
+                let context = crate::calendar::CalculationContext::from_params(p, None)?;
+                return encode(engine::calculate_in(budget, &month, &context)?);
+            }
             match optional::<String>(p, "asOfMonth")? {
                 Some(as_of) => encode(engine::calculate_at(budget, &month, &as_of)?),
                 None => encode(engine::calculate(budget, &month)?),
@@ -308,6 +313,12 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "categoryId")?,
             &required::<String>(p, "today")?,
             optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
+        )?),
+        // Each outflow's funding through `through`: funded, short or unknown, with its evidence (funding.rs).
+        "fundingReservations" => encode(crate::funding::reservations(
+            budget,
+            &crate::calendar::CalculationContext::from_params(p, None)?,
+            &required::<String>(p, "through")?,
         )?),
         "schedules" => encode(schedules::read(budget)?),
         // Which category each editor fills in for a payee (B01, B04).

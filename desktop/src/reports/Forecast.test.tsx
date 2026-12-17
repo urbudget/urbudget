@@ -7,6 +7,7 @@ const read = vi.hoisted(() => vi.fn());
 vi.mock("../bridge", () => ({ read, api: {} }));
 vi.mock("../charts/Charts", () => ({ Legend: () => null, LinesChart: () => null }));
 import { Forecast, forecastLine, projection, type Ahead } from "./Forecast";
+import dueNowFixture from "../../../shared/fixtures/forecast-due-now.json";
 
 afterEach(() => {
   cleanup();
@@ -187,4 +188,41 @@ it("labels scheduled spending with no category, and money in and out of Unassign
   expect(await row("Gym")).toContain("Needs a category");
   expect(await row("Employer")).toContain("Unassigned");
   expect(await row("Fix")).toContain("Unassigned");
+});
+
+// B02 on the shared fixture: the engine's forecast for it, projected here as the page does.
+it("counts what is due now once on the first future day, from today's actual balance", () => {
+  const { forecast, expected: e, today, through } = dueNowFixture as unknown as {
+    forecast: Parameters<typeof projection>[0]; today: string; through: string;
+    expected: { opening: number; firstFuturePoint: number; knownClosing: number; forecastClosing: number;
+      cashOnly: { opening: number; firstFuturePoint: number; knownClosing: number };
+      savingsOnly: { opening: number; firstFuturePoint: number; knownClosing: number } };
+  };
+  const whole = projection(forecast, new Set(), today, through);
+  expect([whole.opening, whole.knownLine[0], whole.knownLine[1], whole.knownLine.at(-1)])
+    .toEqual([e.opening, e.opening, e.firstFuturePoint, e.knownClosing]);
+  expect(forecastLine(whole).at(-1)).toBe(e.forecastClosing);
+  expect(forecastLine(whole)[0]).toBe(e.opening);
+  // Each side of a due transfer stays with its own account.
+  for (const [id, figures] of [["cash", e.cashOnly], ["savings", e.savingsOnly]] as const) {
+    const one = projection(forecast, new Set([id]), today, through);
+    expect([one.knownLine[0], one.knownLine[1], one.knownLine.at(-1)]).toEqual([figures.opening, figures.firstFuturePoint, figures.knownClosing]);
+  }
+  // The planned loan payments (100 a month beyond the 350 schedule) are rows, once each.
+  expect(whole.rows.filter((r) => r.planned?.kind === "loan").map((r) => [r.date, r.amount])).toEqual([["2026-12-20", -10000], ["2027-01-20", -10000]]);
+});
+
+it("lists what is due now with its original due date and where it's counted", async () => {
+  const budget = { ...demoBudget(), currency: "USD" };
+  configureFormat(budget);
+  read.mockResolvedValue((dueNowFixture as unknown as { forecast: object }).forecast);
+  render(<Forecast budget={budget} accounts={new Set(["cash", "savings"])} inspect={vi.fn()} />);
+  expect(await screen.findByRole("heading", { name: "Due now" })).toBeTruthy();
+  const item = (payee: string) => screen.getByText(payee, { selector: ".due-now-list strong" }).closest("li")!.textContent ?? "";
+  expect(item("Phone Co")).toMatch(/3 due since/);
+  expect(item("Phone Co")).toContain("-$150.00");
+  expect(item("Phone Co")).toMatch(/Counted on/);
+  expect(item("Employer")).toContain("Not counted until it's entered");
+  const row = screen.getAllByRole("row").map((r) => r.textContent ?? "").find((r) => r.includes("Landlord") && r.includes("due "));
+  expect(row).toBeTruthy();
 });

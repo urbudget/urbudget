@@ -1,0 +1,861 @@
+{
+  "check": "X14",
+  "variants": [
+    {
+      "asOfDate": "2027-02-05",
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "cash",
+            "kind": "cash",
+            "name": "Cash",
+            "openingBalance": 5000000
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": -10000
+          },
+          {
+            "archived": false,
+            "id": "car",
+            "kind": "tracking",
+            "name": "Car loan",
+            "openingBalance": -1200000
+          }
+        ],
+        "assignments": [
+          {
+            "amount": 20000,
+            "categoryId": "auto",
+            "month": "2027-01"
+          }
+        ],
+        "categories": [
+          {
+            "group": "Credit Card Payments",
+            "id": "payment",
+            "name": "Card payment",
+            "paymentAccountId": "card",
+            "target": 0
+          },
+          {
+            "goal": {
+              "goal_type": "LOAN",
+              "loanAccountIds": [
+                "car"
+              ]
+            },
+            "group": "Bills",
+            "id": "auto",
+            "name": "Auto",
+            "target": 0
+          }
+        ],
+        "currency": "SAR",
+        "loans": [
+          {
+            "accountId": "car",
+            "annualRateBasisPoints": 600,
+            "categoryId": "auto",
+            "monthlyFees": 0,
+            "monthlyPayment": 35000,
+            "payoffPlan": {
+              "acceptedMonthly": 45000,
+              "dueDay": 20,
+              "effectiveMonth": "2027-01",
+              "firstDueDate": "2027-01-20",
+              "fundFromCategory": true,
+              "mode": "monthly",
+              "sourceAccountId": "cash",
+              "version": 1
+            },
+            "rateHistory": []
+          }
+        ],
+        "name": "My budget",
+        "schemaVersion": 2,
+        "transactions": []
+      },
+      "dueNow": [
+        {
+          "accountId": "cash",
+          "amount": -35000,
+          "categoryId": "auto",
+          "count": 1,
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "loan",
+          "latest": "2027-01-20",
+          "loanAccountId": "car",
+          "payee": "Car loan"
+        }
+      ],
+      "expected": {
+        "arrears": 35000,
+        "available": 20000,
+        "loanCash": 80000,
+        "needed": 60000
+      },
+      "name": "unscheduled",
+      "plannedLoan": [
+        {
+          "amount": -35000,
+          "categoryId": "auto",
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        },
+        {
+          "amount": -45000,
+          "categoryId": "auto",
+          "date": "2027-02-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        }
+      ],
+      "row": {
+        "activity": 0,
+        "assigned": 0,
+        "available": 20000,
+        "availableIndicator": "progress",
+        "carried": 20000,
+        "creditOverspending": 0,
+        "effectiveTarget": {
+          "active": true,
+          "amount": 45000,
+          "arrears": 35000,
+          "edit": "plan",
+          "free": 20000,
+          "heldForEarlier": 0,
+          "kind": "loan",
+          "loanIds": [
+            "car"
+          ],
+          "loans": [
+            {
+              "cost": 45000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "open": 80000,
+              "paid": 0,
+              "paidOff": false,
+              "reserved": 20000
+            }
+          ],
+          "otherScheduled": 0,
+          "overdue": true,
+          "paid": 0,
+          "queue": [
+            {
+              "amount": 35000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "part": "arrears",
+              "reserved": 20000
+            },
+            {
+              "amount": 35000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "required",
+              "reserved": 0
+            },
+            {
+              "amount": 10000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "extra",
+              "reserved": 0
+            }
+          ],
+          "removableSurplus": 0,
+          "required": 35000,
+          "scheduledExtra": 0,
+          "snoozed": false,
+          "unmetOptional": 10000,
+          "unmetRequired": 50000,
+          "unscheduledExtra": 10000
+        },
+        "id": "auto",
+        "monthTarget": 45000,
+        "needed": 60000,
+        "targetDue": {
+          "date": "2027-01-20",
+          "monthly": false
+        },
+        "targetFundingFunded": 0,
+        "targetFundingRequired": 45000,
+        "targetPeriod": {
+          "funded": 0,
+          "total": 45000
+        },
+        "targetProgress": 0,
+        "upcoming": 0
+      },
+      "through": "2027-02-28"
+    },
+    {
+      "asOfDate": "2027-02-05",
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "cash",
+            "kind": "cash",
+            "name": "Cash",
+            "openingBalance": 5000000
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": -10000
+          },
+          {
+            "archived": false,
+            "id": "car",
+            "kind": "tracking",
+            "name": "Car loan",
+            "openingBalance": -1200000
+          }
+        ],
+        "assignments": [
+          {
+            "amount": 20000,
+            "categoryId": "auto",
+            "month": "2027-01"
+          }
+        ],
+        "categories": [
+          {
+            "group": "Credit Card Payments",
+            "id": "payment",
+            "name": "Card payment",
+            "paymentAccountId": "card",
+            "target": 0
+          },
+          {
+            "goal": {
+              "goal_type": "LOAN",
+              "loanAccountIds": [
+                "car"
+              ]
+            },
+            "group": "Bills",
+            "id": "auto",
+            "name": "Auto",
+            "target": 0
+          }
+        ],
+        "currency": "SAR",
+        "loans": [
+          {
+            "accountId": "car",
+            "annualRateBasisPoints": 600,
+            "categoryId": "auto",
+            "monthlyFees": 0,
+            "monthlyPayment": 35000,
+            "payoffPlan": {
+              "acceptedMonthly": 45000,
+              "dueDay": 20,
+              "effectiveMonth": "2027-01",
+              "firstDueDate": "2027-01-20",
+              "firstScheduleDate": "2027-01-20",
+              "fundFromCategory": true,
+              "linkedScheduleId": "car-transfer",
+              "mode": "monthly",
+              "sourceAccountId": "cash",
+              "version": 1
+            },
+            "rateHistory": []
+          }
+        ],
+        "name": "My budget",
+        "schedules": [
+          {
+            "anchorDate": "2027-01-20",
+            "frequency": "monthly",
+            "id": "car-transfer",
+            "nextDate": "2027-01-20",
+            "paused": false,
+            "transaction": {
+              "accountId": "cash",
+              "amount": -35000,
+              "date": "2027-01-20",
+              "id": "template",
+              "memo": "",
+              "payee": "",
+              "splits": [
+                {
+                  "amount": -35000,
+                  "categoryId": "auto"
+                }
+              ],
+              "status": "uncleared",
+              "transferAccountId": "car",
+              "transferStatus": "uncleared"
+            }
+          }
+        ],
+        "schemaVersion": 2,
+        "transactions": []
+      },
+      "dueNow": [
+        {
+          "accountId": "cash",
+          "amount": -35000,
+          "categoryId": "auto",
+          "count": 1,
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "schedule",
+          "latest": "2027-01-20",
+          "payee": "",
+          "scheduleId": "car-transfer"
+        }
+      ],
+      "expected": {
+        "arrears": 35000,
+        "available": 20000,
+        "loanCash": 80000,
+        "needed": 60000
+      },
+      "name": "schedule350",
+      "plannedLoan": [
+        {
+          "amount": -10000,
+          "categoryId": "auto",
+          "date": "2027-02-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        }
+      ],
+      "row": {
+        "activity": 0,
+        "assigned": 0,
+        "available": 20000,
+        "availableIndicator": "scheduled",
+        "carried": 20000,
+        "creditOverspending": 0,
+        "effectiveTarget": {
+          "active": true,
+          "amount": 45000,
+          "arrears": 35000,
+          "edit": "plan",
+          "free": 20000,
+          "heldForEarlier": 0,
+          "kind": "loan",
+          "loanIds": [
+            "car"
+          ],
+          "loans": [
+            {
+              "cost": 45000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "open": 80000,
+              "paid": 0,
+              "paidOff": false,
+              "reserved": 20000
+            }
+          ],
+          "otherScheduled": 0,
+          "overdue": true,
+          "paid": 0,
+          "queue": [
+            {
+              "amount": 35000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "part": "arrears",
+              "reserved": 20000
+            },
+            {
+              "amount": 35000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "required",
+              "reserved": 0
+            },
+            {
+              "amount": 10000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "extra",
+              "reserved": 0
+            }
+          ],
+          "removableSurplus": 0,
+          "required": 35000,
+          "scheduledExtra": 0,
+          "snoozed": false,
+          "unmetOptional": 10000,
+          "unmetRequired": 50000,
+          "unscheduledExtra": 10000
+        },
+        "id": "auto",
+        "monthTarget": 45000,
+        "needed": 60000,
+        "targetDue": {
+          "date": "2027-01-20",
+          "monthly": false
+        },
+        "targetFundingFunded": 0,
+        "targetFundingRequired": 45000,
+        "targetPeriod": {
+          "funded": 0,
+          "total": 45000
+        },
+        "targetProgress": 0,
+        "upcoming": 35000
+      },
+      "through": "2027-02-28"
+    },
+    {
+      "asOfDate": "2027-02-05",
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "cash",
+            "kind": "cash",
+            "name": "Cash",
+            "openingBalance": 5000000
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": -10000
+          },
+          {
+            "archived": false,
+            "id": "car",
+            "kind": "tracking",
+            "name": "Car loan",
+            "openingBalance": -1200000
+          }
+        ],
+        "assignments": [
+          {
+            "amount": 20000,
+            "categoryId": "auto",
+            "month": "2027-01"
+          }
+        ],
+        "categories": [
+          {
+            "group": "Credit Card Payments",
+            "id": "payment",
+            "name": "Card payment",
+            "paymentAccountId": "card",
+            "target": 0
+          },
+          {
+            "goal": {
+              "goal_type": "LOAN",
+              "loanAccountIds": [
+                "car"
+              ]
+            },
+            "group": "Bills",
+            "id": "auto",
+            "name": "Auto",
+            "target": 0
+          }
+        ],
+        "currency": "SAR",
+        "loans": [
+          {
+            "accountId": "car",
+            "annualRateBasisPoints": 600,
+            "categoryId": "auto",
+            "monthlyFees": 0,
+            "monthlyPayment": 35000,
+            "payoffPlan": {
+              "acceptedMonthly": 45000,
+              "dueDay": 20,
+              "effectiveMonth": "2027-01",
+              "firstDueDate": "2027-01-20",
+              "firstScheduleDate": "2027-01-20",
+              "fundFromCategory": true,
+              "linkedScheduleId": "car-transfer",
+              "mode": "monthly",
+              "sourceAccountId": "cash",
+              "version": 1
+            },
+            "rateHistory": []
+          }
+        ],
+        "name": "My budget",
+        "schedules": [
+          {
+            "anchorDate": "2027-01-20",
+            "frequency": "monthly",
+            "id": "car-transfer",
+            "nextDate": "2027-01-20",
+            "paused": false,
+            "transaction": {
+              "accountId": "cash",
+              "amount": -45000,
+              "date": "2027-01-20",
+              "id": "template",
+              "memo": "",
+              "payee": "",
+              "splits": [
+                {
+                  "amount": -45000,
+                  "categoryId": "auto"
+                }
+              ],
+              "status": "uncleared",
+              "transferAccountId": "car",
+              "transferStatus": "uncleared"
+            }
+          }
+        ],
+        "schemaVersion": 2,
+        "transactions": []
+      },
+      "dueNow": [
+        {
+          "accountId": "cash",
+          "amount": -45000,
+          "categoryId": "auto",
+          "count": 1,
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "schedule",
+          "latest": "2027-01-20",
+          "payee": "",
+          "scheduleId": "car-transfer"
+        }
+      ],
+      "expected": {
+        "arrears": 35000,
+        "available": 20000,
+        "loanCash": 90000,
+        "needed": 70000
+      },
+      "name": "openSchedule450",
+      "plannedLoan": [],
+      "row": {
+        "activity": 0,
+        "assigned": 0,
+        "available": 20000,
+        "availableIndicator": "scheduled",
+        "carried": 20000,
+        "creditOverspending": 0,
+        "effectiveTarget": {
+          "active": true,
+          "amount": 45000,
+          "arrears": 35000,
+          "edit": "plan",
+          "free": 20000,
+          "heldForEarlier": 0,
+          "kind": "loan",
+          "loanIds": [
+            "car"
+          ],
+          "loans": [
+            {
+              "cost": 45000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "open": 90000,
+              "paid": 0,
+              "paidOff": false,
+              "reserved": 20000
+            }
+          ],
+          "otherScheduled": 0,
+          "overdue": true,
+          "paid": 0,
+          "queue": [
+            {
+              "amount": 35000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "part": "arrears",
+              "reserved": 20000
+            },
+            {
+              "amount": 10000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "part": "scheduledExtra",
+              "reserved": 0
+            },
+            {
+              "amount": 35000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "required",
+              "reserved": 0
+            },
+            {
+              "amount": 10000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "scheduledExtra",
+              "reserved": 0
+            }
+          ],
+          "removableSurplus": 0,
+          "required": 35000,
+          "scheduledExtra": 20000,
+          "snoozed": false,
+          "unmetOptional": 0,
+          "unmetRequired": 70000,
+          "unscheduledExtra": 0
+        },
+        "id": "auto",
+        "monthTarget": 45000,
+        "needed": 70000,
+        "targetDue": {
+          "date": "2027-01-20",
+          "monthly": false
+        },
+        "targetFundingFunded": 0,
+        "targetFundingRequired": 45000,
+        "targetPeriod": {
+          "funded": 0,
+          "total": 45000
+        },
+        "targetProgress": 0,
+        "upcoming": 45000
+      },
+      "through": "2027-02-28"
+    },
+    {
+      "asOfDate": "2027-02-05",
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "cash",
+            "kind": "cash",
+            "name": "Cash",
+            "openingBalance": 5000000
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": -10000
+          },
+          {
+            "archived": false,
+            "id": "car",
+            "kind": "tracking",
+            "name": "Car loan",
+            "openingBalance": -1200000
+          }
+        ],
+        "assignments": [
+          {
+            "amount": 20000,
+            "categoryId": "auto",
+            "month": "2027-01"
+          }
+        ],
+        "categories": [
+          {
+            "group": "Credit Card Payments",
+            "id": "payment",
+            "name": "Card payment",
+            "paymentAccountId": "card",
+            "target": 0
+          },
+          {
+            "goal": {
+              "goal_type": "LOAN",
+              "loanAccountIds": [
+                "car"
+              ]
+            },
+            "group": "Bills",
+            "id": "auto",
+            "name": "Auto",
+            "target": 0
+          }
+        ],
+        "currency": "SAR",
+        "loans": [
+          {
+            "accountId": "car",
+            "annualRateBasisPoints": 600,
+            "categoryId": "auto",
+            "monthlyFees": 0,
+            "monthlyPayment": 35000,
+            "payoffPlan": {
+              "acceptedMonthly": 45000,
+              "dueDay": 20,
+              "effectiveMonth": "2027-01",
+              "firstDueDate": "2027-01-20",
+              "firstScheduleDate": "2027-01-20",
+              "fundFromCategory": true,
+              "linkedScheduleId": "car-transfer",
+              "mode": "monthly",
+              "sourceAccountId": "cash",
+              "version": 1
+            },
+            "rateHistory": []
+          }
+        ],
+        "name": "My budget",
+        "schedules": [
+          {
+            "anchorDate": "2027-01-20",
+            "frequency": "monthly",
+            "id": "car-transfer",
+            "nextDate": "2027-02-20",
+            "paused": false,
+            "transaction": {
+              "accountId": "cash",
+              "amount": -45000,
+              "date": "2027-01-20",
+              "id": "template",
+              "memo": "",
+              "payee": "",
+              "splits": [
+                {
+                  "amount": -45000,
+                  "categoryId": "auto"
+                }
+              ],
+              "status": "uncleared",
+              "transferAccountId": "car",
+              "transferStatus": "uncleared"
+            }
+          }
+        ],
+        "schemaVersion": 2,
+        "transactions": []
+      },
+      "dueNow": [
+        {
+          "accountId": "cash",
+          "amount": -35000,
+          "categoryId": "auto",
+          "count": 1,
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "loan",
+          "latest": "2027-01-20",
+          "loanAccountId": "car",
+          "payee": "Car loan"
+        }
+      ],
+      "expected": {
+        "arrears": 35000,
+        "available": 20000,
+        "loanCash": 80000,
+        "needed": 60000
+      },
+      "name": "skipped450",
+      "plannedLoan": [
+        {
+          "amount": -35000,
+          "categoryId": "auto",
+          "date": "2027-02-06",
+          "dueDate": "2027-01-20",
+          "kind": "loan",
+          "loanAccountId": "car",
+          "sourceAccountId": "cash"
+        }
+      ],
+      "row": {
+        "activity": 0,
+        "assigned": 0,
+        "available": 20000,
+        "availableIndicator": "scheduled",
+        "carried": 20000,
+        "creditOverspending": 0,
+        "effectiveTarget": {
+          "active": true,
+          "amount": 45000,
+          "arrears": 35000,
+          "edit": "plan",
+          "free": 20000,
+          "heldForEarlier": 0,
+          "kind": "loan",
+          "loanIds": [
+            "car"
+          ],
+          "loans": [
+            {
+              "cost": 45000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "open": 80000,
+              "paid": 0,
+              "paidOff": false,
+              "reserved": 20000
+            }
+          ],
+          "otherScheduled": 0,
+          "overdue": true,
+          "paid": 0,
+          "queue": [
+            {
+              "amount": 35000,
+              "dueDate": "2027-01-20",
+              "loanAccountId": "car",
+              "part": "arrears",
+              "reserved": 20000
+            },
+            {
+              "amount": 35000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "required",
+              "reserved": 0
+            },
+            {
+              "amount": 10000,
+              "dueDate": "2027-02-20",
+              "loanAccountId": "car",
+              "part": "scheduledExtra",
+              "reserved": 0
+            }
+          ],
+          "removableSurplus": 0,
+          "required": 35000,
+          "scheduledExtra": 10000,
+          "snoozed": false,
+          "unmetOptional": 0,
+          "unmetRequired": 60000,
+          "unscheduledExtra": 0
+        },
+        "id": "auto",
+        "monthTarget": 45000,
+        "needed": 60000,
+        "targetDue": {
+          "date": "2027-01-20",
+          "monthly": false
+        },
+        "targetFundingFunded": 0,
+        "targetFundingRequired": 45000,
+        "targetPeriod": {
+          "funded": 0,
+          "total": 45000
+        },
+        "targetProgress": 0,
+        "upcoming": 45000
+      },
+      "through": "2027-02-28"
+    }
+  ]
+}

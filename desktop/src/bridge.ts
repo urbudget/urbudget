@@ -144,7 +144,12 @@ export const reset = <T>(command: string, args: Record<string, unknown>, budget:
   });
 
 export type Applied = { recoveryError?: string | null };
-export type CalculationOptions = { asOfMonth?: string; signal?: AbortSignal };
+/** `asOfDate` refers the calculation to a day (a loan minimum past due, funding.rs); without
+ * it, today is used when `asOfMonth` is this month. */
+export type CalculationOptions = { asOfMonth?: string; asOfDate?: string; signal?: AbortSignal };
+/** The calculation day for `options`: the one asked for, or today in today's month. */
+const calculationDay = (options: CalculationOptions) =>
+  options.asOfDate ?? (options.asOfMonth && today().startsWith(options.asOfMonth) ? today() : undefined);
 /** An export, once the person has said yes to real figures while amounts are hidden; null (a cancel) if not. */
 const asked = (run: () => Promise<string | null>) => confirmRealValues("export").then((go) => (go ? run() : null));
 
@@ -176,7 +181,7 @@ export const api = {
     queue(() => invoke<Review>("edit_preview", { expectedToken, patch: patch ?? null })),
   status: () => invoke<DatabaseStatus>("database_status"),
   calculate: (budget: Budget, month: string, options: CalculationOptions = {}) =>
-    read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth }, options.signal),
+    read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth, asOfDate: calculationDay(options) }, options.signal),
   validate: (budget: Budget) => read<void>(budget, "validate_budget"),
   recoveryRead: () =>
     invoke<{ budget: Budget; matches: boolean } | null>("read_recovery"),

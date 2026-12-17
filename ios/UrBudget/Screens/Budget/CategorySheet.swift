@@ -5,10 +5,13 @@ enum CategoryRoute: Hashable { case target, details, delete, history, subcategor
 
 /// The engine request for a Quick assign option over the given (default: every visible) categories.
 func quickAssignParams(_ budget: JSON, month: String, mode: String, categories: [String]? = nil, limit: Bool = true) -> JSON {
-    let reference = Dates.currentMonth
+    // The day too: a preview kept past midnight is refused at apply, since a loan minimum can fall
+    // due overnight (funding.rs).
+    let today = Dates.today
+    let reference = String(today.prefix(7))
     let ids = categories ?? budget.rows("categories").filter { !$0.flag("hidden") }.map { $0.text("id") }
     return ["action": ["type": "autoAssign", "month": .string(month), "mode": .string(mode), "categories": JSON(ids),
-                       "limitToAvailable": .bool(limit), "expectedAsOfMonth": .string(reference)],
+                       "limitToAvailable": .bool(limit), "expectedAsOfMonth": .string(reference), "expectedAsOfDate": .string(today)],
             "asOfMonth": .string(reference)]
 }
 
@@ -129,7 +132,13 @@ struct CategorySheet: View {
             }
             .navigationDestination(for: CategoryRoute.self) { route in
                 switch route {
-                case .target: TargetEditor(categoryId: categoryId) { finished() }
+                case .target:
+                    // A linked loan goal's target is its plan, edited in the planner (funding.rs).
+                    if let category, EffectiveTarget.linked(category: category, summary: total) {
+                        LinkedTargetPage(category: category) { loanFor = $0 }
+                    } else {
+                        TargetEditor(categoryId: categoryId) { finished() }
+                    }
                 case .details: CategoryDetailsEditor(categoryId: categoryId) { finished() }
                 case .delete: DeleteCategoryView(categoryId: categoryId) { leave() }
                 case .history: MovesView(categoryId: categoryId)
@@ -195,7 +204,10 @@ struct CategorySheet: View {
             ValueRow(title: String(localized: "Still owed"), value: money(owed, currency))
             ValueRow(title: String(localized: "Monthly payment"), value: money(payment, currency))
             Button { loanFor = id } label: { Label("Loan details & payoff", systemImage: "percent") }
-            if !targeted && payment > 0 {
+            if category["goal"].text("goal_type") == "LOAN" {
+                // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
+                if owed > 0 { Button { loanFor = id } label: { Label("Edit plan", systemImage: "target") } }
+            } else if !targeted && payment > 0 {
                 Button {
                     let name = category.text("name")
                     let categoryId = categoryId
@@ -334,7 +346,9 @@ struct CategorySheet: View {
                 if let upcoming = total?.long("upcoming"), upcoming > 0 {
                     ValueRow(title: String(localized: "Upcoming"), value: money(upcoming, currency), subtitle: String(localized: "Scheduled this month"))
                 }
-                if target > 0 {
+                if let linked = EffectiveTarget.of(total) {
+                    LinkedTargetRows(target: linked, currency: currency)
+                } else if target > 0 {
                     NavigationLink(value: CategoryRoute.target) {
                         ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetDescription(category))
                     }
@@ -377,7 +391,8 @@ struct CategorySheet: View {
                         Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
                     NavigationLink(value: CategoryRoute.target) {
-                        Label(target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                        Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
+                              : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
                     }
                 }
                 // Covering is the Cover overspending button above, so the sum's own is left out.
@@ -1329,5 +1344,75 @@ private struct DeleteCategoryView: View {
     private func destinationName(_ budget: JSON) -> String {
         guard replacement != Unassigned, let category = budget.row("categories", id: replacement) else { return String(localized: "Unassigned") }
         return category.text("name")
+    }
+}
+
+/// A linked loan goal's target in the category sheet (funding.rs EffectiveTarget): the plan's
+/// amount, earlier months' unpaid minimums, this month's minimum and extras, and what a later
+/// month's money holds for an earlier due date. BudgetInspector.tsx on desktop.
+private struct LinkedTargetRows: View {
+    let target: JSON
+    let currency: String
+
+    var body: some View {
+        if target.text("review") == "membership" {
+            NavigationLink(value: CategoryRoute.target) {
+                ValueRow(title: String(localized: "Loan plan"), value: "",
+                         subtitle: String(localized: "The loans funded from this category don't match its target. Open the planner to review them."))
+            }
+        } else {
+            NavigationLink(value: CategoryRoute.target) {
+                ValueRow(title: String(localized: "Loan plan"), value: money(target.long("amount"), currency), subtitle: held)
+            }
+            if target.long("arrears") > 0 {
+                ValueRow(title: String(localized: "Unpaid from earlier months"), value: money(target.long("arrears"), currency), color: .urWarning)
+            }
+            if target.long("required") > 0 {
+                ValueRow(title: String(localized: "Minimum payment"), value: money(target.long("required"), currency))
+            }
+            if target.long("scheduledExtra") > 0 {
+                ValueRow(title: String(localized: "Scheduled extra"), value: money(target.long("scheduledExtra"), currency))
+            }
+            if target.long("unscheduledExtra") > 0 {
+                ValueRow(title: target.flag("snoozed") ? String(localized: "Extra payment (snoozed)") : String(localized: "Extra payment"),
+                         value: money(target.long("unscheduledExtra"), currency))
+            }
+            if target.flag("overdue") && target.long("unmetRequired") > 0 {
+                Text("A minimum payment is past due.").font(.footnote).foregroundStyle(Color.urWarning)
+            }
+        }
+    }
+
+    /// "450.00 held for Jan 20 · 50.00 free" for a later month whose money waits for an earlier due date.
+    private var held: String? {
+        let amount = target.long("heldForEarlier")
+        let until = target.text("heldUntil")
+        guard amount > 0, !until.isEmpty else { return nil }
+        return String(localized: "\(money(amount, currency)) held for \(Money.date(until)) · \(money(max(0, target.long("free")), currency)) free")
+    }
+}
+
+/// A linked loan goal's "target" page: its target is the plan, edited in the payoff planner.
+private struct LinkedTargetPage: View {
+    @Environment(BudgetStore.self) private var store
+    let category: JSON
+    let plan: (String) -> Void
+
+    var body: some View {
+        let loans = EffectiveTarget.loanIds(category).compactMap { id in store.budget?.row("accounts", id: id).map { (id: id, name: $0.text("name")) } }
+        AppList {
+            Section {
+                Text("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")
+                    .foregroundStyle(.secondary)
+                ForEach(loans, id: \.id) { loan in
+                    Button(loans.count > 1 ? String(localized: "Open planner for \(loan.name)") : String(localized: "Open planner")) {
+                        plan(loan.id)
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+        .navigationTitle("Edit plan")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

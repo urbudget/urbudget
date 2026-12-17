@@ -470,6 +470,8 @@ private struct QuickAssignPreview: View {
             if choosing, let categories {
                 result["funding"] = try await store.query("underfundedPreview", QuickAssignLimit.previewParams(month: month, categories: categories, limit: limited))
             }
+            // The day it was worked out on, sent back at apply (funding.rs reads the day).
+            result["previewDay"] = params["action"]["expectedAsOfDate"]
             return result
         }
     }
@@ -574,6 +576,8 @@ private struct QuickAssignPreview: View {
         let funding = choosing ? preview?["funding"] : nil
         let figured = funding?.isObject == true
         if let funding, figured { params = QuickAssignLimit.expecting(params, changes: funding.rows("changes")) }
+        // A preview from before midnight is refused, not applied with another day's figures.
+        if let day = preview?["previewDay"].string, !day.isEmpty { params["action"]["expectedAsOfDate"] = .string(day) }
         let rows = preview.map(changedRows) ?? []
         let change = rows.reduce(Int64(0)) { $0 + $1.after - $1.before }
         let budgetKey = store.budgetKey

@@ -7,6 +7,7 @@ import { HIDDEN_GROUP } from "./categories";
 import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
+import { hasTarget, snoozedIn, targetAmount } from "./effectiveTarget";
 import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 
 export type CategorySummary = Summary["categories"][number];
@@ -21,19 +22,19 @@ export type Dnd = {
 
 /** Colour follows this month's commitments. The sector follows the entire target. */
 export function categoryState(c: Category, s: CategorySummary, month: string) {
-  const snoozed = c.target > 0 && String(c.goal?.goal_snoozed_at ?? "").startsWith(month);
+  const snoozed = snoozedIn(c, s, month);
   const balanceTarget = c.goal?.goal_type === "TB";
   const commitments = Math.max(0, -s.available, (s.upcoming ?? 0) - s.available);
   // Snoozing suppresses the target, not scheduled payments or money already overspent. An
   // undated balance asks for nothing this month either, as YNAB says: what it still lacks is
   // `eventually` ("2,000.00 more needed eventually"), and Underfunded leaves it out.
-  const needed = snoozed || balanceTarget ? commitments : Math.max(commitments, s.needed ?? (c.target > 0 ? c.target - s.assigned : 0));
+  const needed = snoozed || balanceTarget ? commitments : Math.max(commitments, s.needed ?? (hasTarget(c, s) ? targetAmount(c, s) - s.assigned : 0));
   const credit = s.available < 0 && (s.creditOverspending ?? 0) >= -s.available;
   // Older snapshots have only the month's funding amounts. A new summary with no
   // progress means the target is inactive, not 100% funded.
   const required = s.targetFundingRequired ?? (balanceTarget ? c.target : Math.max(0, s.assigned) + needed);
   const funded = s.targetFundingFunded ?? (balanceTarget ? s.available : Math.max(0, s.assigned));
-  const progress = c.target <= 0 || snoozed ? null : s.targetProgress ??
+  const progress = !hasTarget(c, s) || snoozed ? null : s.targetProgress ??
     (s.availableIndicator || required <= 0 ? null : Math.floor(Math.min(100, Math.max(0, funded * 100 / required))));
   const eventually = balanceTarget && progress !== null ? Math.max(0, required - Math.max(0, funded)) : 0;
   const status = credit
@@ -132,7 +133,7 @@ export function targetText(
       text: s.available > 0 ? msg("{amount} more needed eventually") : msg("{amount} needed eventually"),
       values: {},
     };
-  if (c.target <= 0 || state.snoozed || state.progress === null) return null;
+  if (!hasTarget(c, s) || state.snoozed || state.progress === null) return null;
   if (state.progress < 100) return { amount: null, text: msg("On track"), values: {} };
   if (s.available > 0) return { amount: null, text: msg("Funded"), values: {} };
   return s.activity < 0 ? { amount: null, text: msg("Fully spent"), values: {} } : null;

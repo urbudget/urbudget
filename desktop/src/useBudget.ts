@@ -6,7 +6,7 @@ import { produce, setAutoFreeze } from "immer";
 import { api, desktop } from "./bridge";
 import { diff } from "./patch";
 import { needsReview, protectsReconciled, ReviewDeclined, type Approval, type Review, type ReviewAnswer } from "./EditReview";
-import { useCalculationMonth } from "./useCalculationMonth";
+import { useCalculationDay } from "./useCalculationMonth";
 import { shiftMonth } from "./format";
 import { msg, t } from "./i18n";
 import {
@@ -43,7 +43,9 @@ export class AppliedChangeError extends Error {
 }
 export function useBudget(month: string, editorOpen = false) {
   const [budget, setBudget] = useState<Budget | null>(null);
-  const calculationMonth = useCalculationMonth();
+  // The day as well as the month: a loan minimum can fall due overnight (funding.rs).
+  const calculationDay = useCalculationDay();
+  const calculationMonth = calculationDay.slice(0, 7);
   const [calculationAttempt, setCalculationAttempt] = useState(0);
   const [calculated, setCalculated] = useState<{ budget: Budget; month: string; asOfMonth: string; attempt: number; summary: Summary } | null>(null);
   const [calculationFailure, setCalculationFailure] = useState<{ budget: Budget; month: string; asOfMonth: string; attempt: number; message: string } | null>(null);
@@ -52,10 +54,11 @@ export function useBudget(month: string, editorOpen = false) {
     ? calculationFailure.message : "";
   // Each month's figures for this budget as it stands, so stepping back to one shows it at once,
   // and the months either side are worked out ahead (below): most steps never wait.
-  const months = useRef<{ budget: Budget; asOfMonth: string; attempt: number; figures: Map<string, Summary> } | null>(null);
+  const months = useRef<{ budget: Budget; asOfMonth: string; day: string; attempt: number; figures: Map<string, Summary> } | null>(null);
   const known = (b: Budget | null, m: string) => {
     const kept = months.current;
-    return b && kept?.budget === b && kept.asOfMonth === calculationMonth && kept.attempt === calculationAttempt ? kept.figures.get(m) ?? null : null;
+    return b && kept?.budget === b && kept.asOfMonth === calculationMonth && kept.day === calculationDay && kept.attempt === calculationAttempt
+      ? kept.figures.get(m) ?? null : null;
   };
   const summary = calculationError ? null
     : (sameContext && calculated?.budget === budget && calculated.attempt === calculationAttempt ? calculated.summary : null) ?? known(budget, month);
@@ -484,8 +487,8 @@ export function useBudget(month: string, editorOpen = false) {
   /** Keeps a month's figures for the budget as it stands. */
   const remember = (b: Budget, m: string, asOfMonth: string, attempt: number, s: Summary) => {
     const kept = months.current;
-    if (!kept || kept.budget !== b || kept.asOfMonth !== asOfMonth || kept.attempt !== attempt)
-      months.current = { budget: b, asOfMonth, attempt, figures: new Map([[m, s]]) };
+    if (!kept || kept.budget !== b || kept.asOfMonth !== asOfMonth || kept.day !== calculationDay || kept.attempt !== attempt)
+      months.current = { budget: b, asOfMonth, day: calculationDay, attempt, figures: new Map([[m, s]]) };
     else kept.figures.set(m, s);
   };
 
@@ -499,7 +502,7 @@ export function useBudget(month: string, editorOpen = false) {
     }
     const controller = new AbortController();
     void api
-      .calculate(budget, month, { asOfMonth: calculationMonth, signal: controller.signal })
+      .calculate(budget, month, { asOfMonth: calculationMonth, asOfDate: calculationDay, signal: controller.signal })
       .then((s) => {
         if (!controller.signal.aborted) {
           remember(budget, month, calculationMonth, calculationAttempt, s);
@@ -515,7 +518,7 @@ export function useBudget(month: string, editorOpen = false) {
       controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `known` reads the kept months for these.
-  }, [budget, month, calculationMonth, calculationAttempt]);
+  }, [budget, month, calculationDay, calculationAttempt]);
 
   // Once a month is on screen, the months either side are worked out ahead, one after the other,
   // so the arrows step at once. A step or an edit before they're done drops what's left.
@@ -527,7 +530,7 @@ export function useBudget(month: string, editorOpen = false) {
         if (controller.signal.aborted) return;
         if (known(budget, m)) continue;
         try {
-          const s = await api.calculate(budget, m, { asOfMonth: calculationMonth, signal: controller.signal });
+          const s = await api.calculate(budget, m, { asOfMonth: calculationMonth, asOfDate: calculationDay, signal: controller.signal });
           if (!controller.signal.aborted) remember(budget, m, calculationMonth, calculationAttempt, s);
         } catch {
           return;
@@ -536,7 +539,7 @@ export function useBudget(month: string, editorOpen = false) {
     })();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once a month's figures are in.
-  }, [budget, month, calculationMonth, calculationAttempt, !!summary]);
+  }, [budget, month, calculationDay, calculationAttempt, !!summary]);
 
   useEffect(() => {
     if (!desktop) return;

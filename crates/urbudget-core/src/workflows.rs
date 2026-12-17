@@ -138,6 +138,10 @@ fn auto_assign_plan(
                     // target_funding_required) and its scheduled payments, as in YNAB.
                     let keep = s.target_funding_required.max(s.upcoming).max(0);
                     s.assigned - (s.available - keep).max(0)
+                } else if let Some(removable) = crate::funding::removable(s) {
+                    // A linked loan goal stores no amount: keep its whole plan, earlier months'
+                    // reservations and schedules, snoozed or not (funding.rs).
+                    s.assigned - removable
                 } else if c.target == 0 || c.payment_account().is_some() {
                     s.assigned
                 } else {
@@ -247,8 +251,19 @@ fn underfunded_plan(
     };
     let mut requests = vec![];
     let mut payment_requests = vec![];
+    let mut extras = vec![];
     for (index, c) in chosen.iter().enumerate() {
         let r = row(&first, &c.id)?;
+        if let Some((checkpoints, whole)) = crate::funding::underfunded_requests(r).filter(|_| limit) {
+            // Linked loans only: stage 0 is the deficit alone and the category stays in later
+            // stages; minimums and scheduled payments go by due date; the voluntary extra waits
+            // for the pass after card payments, so it never jumps ahead of a bill (funding.rs).
+            for (stage, due, amount) in checkpoints {
+                requests.push(Request { category: index, stage, due, amount });
+            }
+            extras.push((index, whole));
+            continue;
+        }
         if c.payment_account().is_some() {
             if !limit {
                 payment_requests.push(Request { category: index, stage: 0, due: String::new(), amount: 0 });
@@ -302,6 +317,8 @@ fn underfunded_plan(
     for (index, c) in chosen.iter().enumerate().filter(|(_, c)| c.payment_account().is_none()) {
         plan.push((c.id.clone(), row(&first, &c.id)?.assigned + increases[index]));
     }
+    // What can still be assigned safely, for linked loans' voluntary extras at the end.
+    let mut room = (capacity - given).max(0);
     if !payment_requests.is_empty() {
         let mut working = b.clone();
         for (id, n) in &plan {
@@ -322,7 +339,11 @@ fn underfunded_plan(
                 }).max(-r.available).max(0),
                 _ => r.needed.max(-r.available).max(0),
             };
-            if limit { n = n.min(engine::assignment_capacity(&working, month, &current)); }
+            if limit {
+                let now = engine::assignment_capacity(&working, month, &current);
+                n = n.min(now);
+                room = (now - n).max(0);
+            }
             assign(&mut working, month, &c.id, r.assigned + n);
         }
         // Each category appears once in previews and money-movement records even if
@@ -332,6 +353,15 @@ fn underfunded_plan(
                 .map(|a| a.amount).unwrap_or(0);
             plan.push((c.id.clone(), amount));
         }
+    }
+    // Linked loans' voluntary extras come last, after card payments, from what is left.
+    for (index, whole) in extras {
+        let id = &chosen[index].id;
+        let start = row(&first, id)?.assigned;
+        let Some(entry) = plan.iter_mut().find(|(c, _)| c == id) else { continue };
+        let n = (whole - (entry.1 - start)).max(0).min(room);
+        room -= n;
+        entry.1 += n;
     }
     Ok(plan)
 }
@@ -505,6 +535,7 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 // wall clock rolls over during a large plan. Restore the original metadata below.
                 Some(b.extra.insert("calculationAsOfMonth".into(), expected.clone()))
             } else { None };
+            let original_day = crate::quick_assign::accept_day(&mut b, action)?;
             let selected: HashSet<_> = action["categories"]
                 .as_array()
                 .ok_or_else(|| t!("Select categories"))?
@@ -532,6 +563,7 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
                 Some(label),
                 &before,
             );
+            crate::quick_assign::restore_day(&mut b, original_day);
             if let Some(original) = original_reference {
                 match original {
                     Some(value) => { b.extra.insert("calculationAsOfMonth".into(), value); }
