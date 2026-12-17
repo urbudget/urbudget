@@ -1,0 +1,737 @@
+//! One query from input to page (plan section 4, "How matching works"; section 5, "One query
+//! from input to destination"). Pure: it reads a prepared index, the Learn catalog and the
+//! client's sources, and returns a page bound to its request. The session service decides which
+//! index is current and when a request is superseded.
+//!
+//! **Ranking** (section 4): an explicit intent first, then exact titles and names, word prefixes
+//! (the shorter name first), other text, and typo suggestions only as suggestions. "How do I"
+//! favours Learn, "open" destinations, an amount transactions; for a payee prefix the payee
+//! comes before its purchases. Remaining ties: the current page's account or category, then the
+//! newer transaction, then the stable key. Exact results of other groups stay visible.
+use super::adapter::{self, Terms};
+use super::answers::{self, Ask, Caches, Resolution};
+use super::contract::*;
+use super::index::BudgetIndex;
+use super::intents;
+use super::learn::{LearnIndex, LearnKind};
+use super::registry::{self, to};
+use super::text;
+use std::collections::BTreeMap;
+
+/// The open budget as this request sees it.
+pub enum BudgetSource<'a> {
+    Ready(&'a BudgetIndex, &'a Caches),
+    Loading,
+    Unavailable,
+}
+
+pub struct Sources<'a> {
+    pub budget: BudgetSource<'a>,
+    pub learn: &'a LearnIndex,
+    pub saved_views: Option<&'a [SavedViewRef]>,
+    pub attention: Option<&'a ClientAttentionState>,
+}
+
+/// What every reply carries back.
+#[derive(Clone, Debug, Default)]
+pub struct Binding {
+    pub session: String,
+    pub request: u64,
+    pub context_key: String,
+    pub language_epoch: u32,
+}
+
+const PAGE_SIZE: usize = 25;
+
+fn tier(reason: MatchReason) -> i64 {
+    match reason {
+        MatchReason::Intent => 6,
+        MatchReason::Filter => 5,
+        MatchReason::Exact | MatchReason::Alias => 4,
+        MatchReason::Prefix => 3,
+        MatchReason::Words => 2,
+    }
+}
+
+fn weight(kind: GroupKind) -> i64 {
+    match kind {
+        GroupKind::Categories | GroupKind::Accounts | GroupKind::Loans => 9,
+        GroupKind::Payees | GroupKind::Bills | GroupKind::Holdings => 8,
+        GroupKind::SavedViews => 7,
+        GroupKind::GoTo => 6,
+        GroupKind::Learn => 5,
+        GroupKind::Attention => 4,
+        GroupKind::Transactions => 3,
+    }
+}
+
+/// How well a folded name matches the words.
+fn name_match(folded: &str, q: &[String]) -> Option<MatchReason> {
+    if q.is_empty() {
+        return None;
+    }
+    if text::units(folded) == q {
+        Some(MatchReason::Exact)
+    } else if text::prefix_of(folded, q) {
+        Some(MatchReason::Prefix)
+    } else if text::contains_all(folded, q) {
+        Some(MatchReason::Words)
+    } else {
+        None
+    }
+}
+
+struct Ranked {
+    group: GroupKind,
+    hit: SearchHit,
+    date: String,
+}
+
+struct Ranker<'a> {
+    ctx: &'a SearchContext,
+    learn_cue: bool,
+    open_cue: bool,
+    amount_cue: bool,
+    out: Vec<Ranked>,
+}
+
+impl Ranker<'_> {
+    fn push(&mut self, group: GroupKind, mut hit: SearchHit, len: usize, date: &str) {
+        let cue = match group {
+            GroupKind::Learn => self.learn_cue,
+            GroupKind::GoTo => self.open_cue,
+            GroupKind::Transactions => self.amount_cue,
+            _ => false,
+        };
+        let page = self.ctx.page.account_id.is_some() && hit.fields.account_id == self.ctx.page.account_id
+            || self.ctx.page.category_id.is_some() && hit.fields.category_id == self.ctx.page.category_id;
+        hit.score = tier(hit.reason) * 1_000_000_000 + i64::from(cue) * 100_000_000 + weight(group) * 1_000_000 + i64::from(page) * 100_000 + (99_999 - len.min(99_999) as i64);
+        self.out.push(Ranked { group, hit, date: date.to_owned() });
+    }
+}
+
+fn hit(key: String, kind: HitKind, reason: MatchReason, title: &str) -> SearchHit {
+    SearchHit { key, kind, reason, title: title.to_owned(), fields: HitFields::default(), answer: None, choices: vec![], destination: None, related: vec![], score: 0 }
+}
+
+fn rel(role: &str, d: SearchDestination) -> Related {
+    Related { role: role.into(), destination: Some(d), link: None, title: None }
+}
+
+fn learn_destination(kind: LearnKind, id: &str) -> SearchDestination {
+    to("learn.item", DestinationArgs { learn_kind: Some(kind.code().into()), learn_id: Some(id.into()), ..Default::default() })
+}
+
+/// The search. `cancelled` is polled between sources and while scanning transactions: a
+/// superseded request stops early and comes back marked `superseded`.
+pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: &Binding, cancelled: &dyn Fn() -> bool) -> Result<SearchPage, String> {
+    let lang = ctx.language();
+    let folded = text::fold(&req.text);
+    let units = text::units(&folded);
+    let private = ctx.access.private_rows();
+    let budget = match (&src.budget, private) {
+        (BudgetSource::Ready(ix, c), true) => Some((*ix, *c)),
+        _ => None,
+    };
+    let mut page = SearchPage {
+        contract: CONTRACT_VERSION,
+        session: binding.session.clone(),
+        request: binding.request,
+        context_key: binding.context_key.clone(),
+        language_epoch: binding.language_epoch,
+        interpretation: Interpretation { catalog_version: intents::catalog(lang).version, filters: req.filters.clone(), ..Default::default() },
+        best: None,
+        groups: vec![],
+        sources: sources(ctx, src, private),
+        suggestions: vec![],
+        next_cursor: None,
+        superseded: false,
+    };
+    let offset = match &req.cursor {
+        Some(c) => cursor_offset(c, binding, req)?,
+        None => 0,
+    };
+
+    // 1. What was asked: a selected link, or a recognized phrase.
+    let recognized = match &req.link {
+        Some(link) => Some((link.intent, None, link.period.clone(), link.subject.clone())),
+        None => intents::recognize(&units, &ctx.calculation, lang).map(|r| (r.intent, r.subject, r.period, None)),
+    };
+    let literal: Vec<String> = match &recognized {
+        Some((_, Some(words), _, _)) => words.clone(),
+        Some((_, None, _, Some(subject))) => budget.map(|(ix, _)| text::units(&text::fold(&answers::title(ix, subject)))).unwrap_or_default(),
+        Some(_) => vec![],
+        None => units.clone(),
+    };
+    page.interpretation.terms = literal.clone();
+    let mut r = Ranker {
+        ctx,
+        learn_cue: intents::starts_with_cue(&units, |c| &c.learn_cues, lang),
+        open_cue: intents::starts_with_cue(&units, |c| &c.open_cues, lang),
+        amount_cue: false,
+        out: vec![],
+    };
+    let decimal = ctx.formatting.decimal.clone().or_else(|| budget.map(|(ix, _)| ix.decimal.clone())).unwrap_or_else(|| ".".into());
+    let terms = Terms::new(&literal, &decimal);
+    r.amount_cue = terms.has_amount();
+
+    // 2. The answer, or the choice it needs.
+    let mut best: Option<SearchHit> = None;
+    if let Some((intent, words, period, subject)) = &recognized {
+        page.interpretation.intent = Some(*intent);
+        page.interpretation.period = period.clone();
+        match intent {
+            IntentKey::Define | IntentKey::HowTo | IntentKey::Open => {}
+            _ => {
+                if let Some((ix, caches)) = budget {
+                    let ask = Ask { index: ix, ctx, caches };
+                    let resolution = match (subject, words) {
+                        (Some(s), _) => Resolution::One(s.clone()),
+                        (None, Some(w)) => answers::resolve(&ask, *intent, w),
+                        (None, None) => match intent {
+                            IntentKey::ExtraPayment | IntentKey::LoanPayoff => answers::resolve(&ask, *intent, &text::units("loan")),
+                            _ => Resolution::None,
+                        },
+                    };
+                    let needs_subject = !matches!(intent, IntentKey::Spending | IntentKey::Refunds | IntentKey::LoanOwed | IntentKey::BillsDue | IntentKey::ShortBills | IntentKey::Attention);
+                    match resolution {
+                        Resolution::One(s) => {
+                            page.interpretation.subject = Some(s.clone());
+                            best = answers::answer(&ask, *intent, Some(&s), period.clone())?;
+                        }
+                        Resolution::Many(list) => best = Some(answers::choices(&ask, *intent, &list, period.as_ref())),
+                        Resolution::None if !needs_subject && words.is_none() => best = answers::answer(&ask, *intent, None, period.clone())?,
+                        Resolution::None => {}
+                    }
+                    if *intent == IntentKey::Attention {
+                        if let Some(h) = best.as_mut() {
+                            answers::merge_client_attention(h, src.attention, ctx.budget.as_ref().map(|b| b.id.as_str()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if cancelled() {
+        page.superseded = true;
+        return Ok(page);
+    }
+
+    // 3. Literal matches in every source the scope covers.
+    let wanted = |g: GroupKind| match (req.group, req.scope) {
+        (Some(only), _) => only == g,
+        (None, Scope::All) => true,
+        (None, scope) => g.scope() == scope,
+    };
+    if wanted(GroupKind::GoTo) {
+        destinations(&mut r, ctx, &literal, recognized.as_ref().map(|r| r.0));
+    }
+    if wanted(GroupKind::Learn) {
+        learn(&mut r, src.learn, &literal, ctx, recognized.as_ref().map(|r| r.0));
+    }
+    if let Some((ix, caches)) = budget {
+        records(&mut r, ix, caches, ctx, &literal, &wanted);
+        if wanted(GroupKind::SavedViews) {
+            for v in src.saved_views.unwrap_or_default() {
+                if let Some(reason) = name_match(&text::fold(&v.name), &literal) {
+                    let mut h = hit(format!("savedView:{}", v.id), HitKind::SavedView, reason, &v.name);
+                    h.fields.inactive = v.broken;
+                    h.destination = Some(if v.broken {
+                        to("transactions.savedViewRepair", DestinationArgs { saved_view_id: Some(v.id.clone()), ..Default::default() })
+                    } else {
+                        to("transactions.savedView", DestinationArgs { saved_view_id: Some(v.id.clone()), ..Default::default() })
+                    });
+                    let n = v.name.chars().count();
+                    r.push(GroupKind::SavedViews, h, n, "");
+                }
+            }
+        }
+        if wanted(GroupKind::Transactions) && (!terms.words.is_empty() || !req.filters.is_empty()) {
+            let as_of = if ctx.calculation.has_day() { ctx.calculation.as_of_date.clone() } else { format!("{}-31", ctx.calculation.as_of_month) };
+            let imported = ctx.platform != Platform::Android;
+            let Some(found) = adapter::matching(ix, &terms, &req.filters, &as_of, imported, cancelled) else {
+                page.superseded = true;
+                return Ok(page);
+            };
+            for m in found {
+                let e = &ix.transactions[m.pos as usize];
+                let t = ix.tx(e);
+                let reason = if terms.words.is_empty() { MatchReason::Filter } else { MatchReason::Words };
+                let mut h = hit(format!("transaction:{}", t.id), HitKind::Transaction, reason, &t.payee);
+                h.fields.date = Some(t.date.clone());
+                h.fields.account_id = Some(t.account_id.clone());
+                h.fields.amount = Some(t.amount);
+                if let [only] = t.splits.as_slice() {
+                    h.fields.category_id = only.category_id.clone();
+                    h.fields.subcategory_id = crate::subcategories::child_of(only).map(str::to_owned);
+                }
+                h.fields.matched = Some(m.field);
+                h.fields.lines = m
+                    .lines
+                    .iter()
+                    .map(|&l| {
+                        let s = &t.splits[l as usize];
+                        LineRef { line_key: format!("{}:{l}", t.id), category_id: s.category_id.clone(), subcategory_id: crate::subcategories::child_of(s).map(str::to_owned), amount: s.amount }
+                    })
+                    .collect();
+                if m.field == MatchedField::Memo && !ctx.privacy.hide_amounts {
+                    let memo = m.lines.first().and_then(|&l| t.splits[l as usize].extra.get("memo").and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_else(|| t.memo.clone());
+                    h.fields.excerpt = Some(memo.chars().take(80).collect());
+                }
+                let status = serde_json::to_value(t.status).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+                h.fields.labels.insert("status".into(), status);
+                if let Some(flag) = t.extra.get("flag").and_then(|v| v.as_str()).filter(|f| !f.is_empty()) {
+                    h.fields.labels.insert("flag".into(), flag.into());
+                }
+                if t.extra.get("approved").and_then(|v| v.as_bool()) == Some(false) {
+                    h.fields.labels.insert("approved".into(), "false".into());
+                }
+                h.destination = Some(to(
+                    "transactions.focus",
+                    DestinationArgs {
+                        transaction_id: Some(t.id.clone()),
+                        account_id: Some(t.account_id.clone()),
+                        line_keys: h.fields.lines.iter().map(|l| l.line_key.clone()).collect(),
+                        revision: Some(ix.identity.token.clone()),
+                        ..Default::default()
+                    },
+                ));
+                let date = t.date.clone();
+                r.push(GroupKind::Transactions, h, 0, &date);
+            }
+        }
+    }
+    if cancelled() {
+        page.superseded = true;
+        return Ok(page);
+    }
+
+    // 4. Suggestions: never applied without a choice.
+    if recognized.is_none() && req.link.is_none() {
+        page.suggestions = suggestions(ctx, budget.map(|b| b.0), src.learn, &units, &r.out);
+    }
+
+    // 5. Order, best match and groups.
+    r.out.sort_by(|a, b| b.hit.score.cmp(&a.hit.score).then_with(|| b.date.cmp(&a.date)).then_with(|| a.hit.key.cmp(&b.hit.key)));
+    if best.is_none() && req.group.is_none() && offset == 0 {
+        // Define, How to and Open: the intent's own top match is the best one.
+        if let Some((intent, ..)) = &recognized {
+            let group = match intent {
+                IntentKey::Define | IntentKey::HowTo => Some(GroupKind::Learn),
+                IntentKey::Open => Some(GroupKind::GoTo),
+                _ => None,
+            };
+            let kind_ok = |h: &SearchHit| *intent != IntentKey::Define || h.kind == HitKind::Term;
+            if let Some(pos) = r.out.iter().position(|x| Some(x.group) == group && kind_ok(&x.hit) && x.hit.reason != MatchReason::Words) {
+                let mut found = r.out.remove(pos);
+                found.hit.reason = MatchReason::Intent;
+                if *intent == IntentKey::Define {
+                    if let Some(c) = ctx.page.category_id.clone().filter(|_| budget.is_some()) {
+                        found.hit.related.push(rel("explainCategory", to("budget.explain", DestinationArgs { category_id: Some(c), month: Some(ctx.calculation.view_month.clone()), ..Default::default() })));
+                    }
+                }
+                best = Some(found.hit);
+            }
+        } else if let Some(first) = r.out.first() {
+            if first.hit.reason != MatchReason::Words || r.out.len() == 1 {
+                best = Some(r.out.remove(0).hit);
+            }
+        }
+    }
+    page.best = best;
+    let mut groups: BTreeMap<GroupKind, Vec<SearchHit>> = BTreeMap::new();
+    let mut order: Vec<GroupKind> = vec![];
+    for x in r.out {
+        if !order.contains(&x.group) {
+            order.push(x.group);
+        }
+        groups.entry(x.group).or_default().push(x.hit);
+    }
+    let single = req.group.is_some() || (req.scope != Scope::All && order.len() == 1);
+    let rows = if single { req.page_size.map_or(PAGE_SIZE, |n| (n.min(MAX_PAGE_SIZE)) as usize).max(1) } else if req.scope == Scope::All { ALL_GROUP_ROWS } else { PAGE_SIZE };
+    for kind in order {
+        let list = groups.remove(&kind).unwrap_or_default();
+        let total = list.len();
+        let start = if single { offset.min(total) } else { 0 };
+        let shown: Vec<SearchHit> = list.into_iter().skip(start).take(rows).collect();
+        let more = start + shown.len() < total;
+        if single && more {
+            page.next_cursor = Some(cursor(binding, req, kind, start + shown.len()));
+        }
+        let state = if kind.private() { page.sources.iter().find(|s| s.source == SourceKind::Budget).map_or(SourceState::Complete, |s| s.state) } else { SourceState::Complete };
+        let see_all = (kind == GroupKind::Transactions).then(|| {
+            to("transactions.query", DestinationArgs { text: Some(req.text.clone()), filters: req.filters.clone(), revision: budget.map(|b| b.0.identity.token.clone()), ..Default::default() })
+        });
+        page.groups.push(Group { kind, hits: shown, total: Some(total as u32), more, state, see_all });
+    }
+    Ok(page)
+}
+
+fn sources(ctx: &SearchContext, src: &Sources, private: bool) -> Vec<SourceStatus> {
+    let budget = if !private {
+        SourceState::Unavailable
+    } else {
+        match src.budget {
+            BudgetSource::Ready(..) => SourceState::Complete,
+            BudgetSource::Loading => SourceState::Loading,
+            BudgetSource::Unavailable => SourceState::Unavailable,
+        }
+    };
+    let client = |given: bool| if !private { SourceState::Unavailable } else if given { SourceState::Complete } else { SourceState::Unavailable };
+    let _ = ctx;
+    vec![
+        SourceStatus { source: SourceKind::App, state: SourceState::Complete },
+        SourceStatus { source: SourceKind::Learn, state: SourceState::Complete },
+        SourceStatus { source: SourceKind::Budget, state: budget },
+        SourceStatus { source: SourceKind::SavedViews, state: client(src.saved_views.is_some()) },
+        SourceStatus { source: SourceKind::Attention, state: client(src.attention.is_some()) },
+    ]
+}
+
+/// App destinations this client opens, by visible title and aliases in the request's language.
+fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Option<IntentKey>) {
+    if q.is_empty() {
+        return;
+    }
+    let lang = ctx.language();
+    let catalogs = intents::catalogs(lang);
+    for spec in registry::SPECS.iter().filter(|s| s.listed() && s.offered(ctx.platform, |c| ctx.has(c))) {
+        let handler = ctx.handlers.iter().find(|h| h.key.as_str() == spec.id);
+        if !ctx.handlers.is_empty() && handler.is_none() {
+            continue;
+        }
+        // The client's own visible title; the registry's English one only for a client that
+        // didn't send its handlers (tests, an older client).
+        let title = handler.and_then(|h| h.title.clone()).unwrap_or_else(|| spec.title.to_owned());
+        let mut reason = name_match(&text::fold(&title), q);
+        for c in &catalogs {
+            for (key, alias) in &c.aliases {
+                if key != spec.id {
+                    continue;
+                }
+                let found = name_match(alias, q).map(|m| if m == MatchReason::Exact { MatchReason::Alias } else { m });
+                if found.is_some_and(|f| reason.is_none_or(|old| tier(f) > tier(old))) {
+                    reason = found;
+                }
+            }
+        }
+        let Some(reason) = reason else { continue };
+        let mut h = hit(format!("destination:{}", spec.id), HitKind::Destination, reason, &title);
+        if let Some(handler) = handler {
+            h.fields.path = handler.breadcrumb.clone();
+        }
+        h.destination = Some(SearchDestination { key: DestinationKey::new(spec.id), args: DestinationArgs::default() });
+        let _ = intent;
+        r.push(GroupKind::GoTo, h, title.chars().count(), "");
+    }
+}
+
+fn learn(r: &mut Ranker, l: &LearnIndex, q: &[String], ctx: &SearchContext, intent: Option<IntentKey>) {
+    if q.is_empty() {
+        return;
+    }
+    let mut lessons_shown = std::collections::HashSet::new();
+    for e in &l.entries {
+        let by_title = name_match(&e.folded_title, q);
+        let by_text = (by_title.is_none() && text::contains_all(&e.folded_text, q)).then_some(MatchReason::Words);
+        let Some(reason) = by_title.or(by_text) else { continue };
+        // Define questions want terms; How to wants lessons, tasks and tours.
+        if intent == Some(IntentKey::Define) && e.kind != LearnKind::Term && reason == MatchReason::Words {
+            continue;
+        }
+        let kind = match e.kind {
+            LearnKind::Lesson => HitKind::Lesson,
+            LearnKind::Term => HitKind::Term,
+            LearnKind::Tour => HitKind::Tour,
+            LearnKind::Form => HitKind::FormTour,
+            LearnKind::Task => HitKind::Task,
+        };
+        if e.kind == LearnKind::Lesson && !lessons_shown.insert(e.id) {
+            continue;
+        }
+        let mut h = hit(format!("{}:{}", e.kind.code(), e.id), kind, reason, e.title);
+        h.fields.matched = Some(if by_title.is_some() { MatchedField::Name } else { MatchedField::Text });
+        if !e.excerpt.is_empty() {
+            h.fields.excerpt = Some(e.excerpt.to_owned());
+        }
+        h.destination = Some(learn_destination(e.kind, e.id));
+        if let Some(lesson) = e.lesson.filter(|_| matches!(e.kind, LearnKind::Term | LearnKind::Task)) {
+            h.related.push(rel("lesson", learn_destination(LearnKind::Lesson, lesson)));
+        }
+        let _ = ctx;
+        // Card text ranks below titles of the same tier.
+        let len = e.title.chars().count() + if by_title.is_none() { 1000 } else { 0 };
+        r.push(GroupKind::Learn, h, len, "");
+    }
+}
+
+/// Names and notes of the open budget.
+fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContext, q: &[String], wanted: &dyn Fn(GroupKind) -> bool) {
+    if q.is_empty() {
+        return;
+    }
+    let month = ctx.calculation.view_month.clone();
+    let summary = caches.summary(&ix.budget, &month, &ctx.calculation).ok();
+    let available = |id: &str| summary.as_ref().and_then(|s| s.categories.iter().find(|c| c.id == id)).map(|c| c.available);
+    let ask = Ask { index: ix, ctx, caches };
+    let loans = answers::loan_accounts(&ask);
+    let view = caches.accounts(&ix.budget).ok();
+    if wanted(GroupKind::Categories) {
+        for c in &ix.categories {
+            if let Some(reason) = name_match(&c.folded, q) {
+                let s = SubjectRef::Category { category_id: c.id.clone() };
+                let mut h = hit(format!("category:{}", c.id), HitKind::Category, reason, &c.name);
+                h.fields = answers::subject_fields(ix, &s);
+                h.fields.available = available(&c.id);
+                h.fields.month = Some(month.clone());
+                h.destination = answers::subject_destination(&ask, &s);
+                let m = Some(month.clone());
+                h.related = vec![
+                    Related { role: "spendingThisMonth".into(), destination: None, link: Some(QueryLink { intent: IntentKey::Spending, subject: Some(s.clone()), period: intents::period_for("viewedMonth", &ctx.calculation) }), title: None },
+                    rel("howItAddsUp", to("budget.explain", DestinationArgs { category_id: Some(c.id.clone()), month: m.clone(), ..Default::default() })),
+                    rel("activity", to("budget.categoryActivity", DestinationArgs { category_id: Some(c.id.clone()), month: m.clone(), ..Default::default() })),
+                ];
+                if let Some(card) = &c.payment_account {
+                    h.related.push(rel("cardPayment", to("accounts.cardPayment", DestinationArgs { account_id: Some(card.clone()), ..Default::default() })));
+                } else {
+                    h.related.push(rel("target", to("budget.target", DestinationArgs { category_id: Some(c.id.clone()), month: m, ..Default::default() })));
+                }
+                r.push(GroupKind::Categories, h, c.name.chars().count(), "");
+            }
+            if let Some(note) = c.note.as_deref().filter(|n| text::contains_all(n, q)) {
+                let mut h = hit(format!("note:category:{}", c.id), HitKind::Note, MatchReason::Words, &c.name);
+                h.fields.category_id = Some(c.id.clone());
+                h.fields.matched = Some(MatchedField::Note);
+                if !ctx.privacy.hide_amounts {
+                    h.fields.excerpt = Some(note.chars().take(80).collect());
+                }
+                h.destination = Some(to("budget.categoryNote", DestinationArgs { category_id: Some(c.id.clone()), ..Default::default() }));
+                r.push(GroupKind::Categories, h, 1000, "");
+            }
+        }
+        for d in &ix.children {
+            if let Some(reason) = name_match(&d.folded, q) {
+                let s = SubjectRef::Subcategory { category_id: d.category_id.clone(), subcategory_id: d.id.clone() };
+                let mut h = hit(format!("subcategory:{}", d.id), HitKind::Subcategory, reason, &d.name);
+                h.fields = answers::subject_fields(ix, &s);
+                // A child shows Available in its parent.
+                h.fields.available = available(&d.category_id);
+                h.fields.labels.insert("availableIn".into(), d.category_id.clone());
+                h.fields.month = Some(month.clone());
+                h.destination = answers::subject_destination(&ask, &s);
+                h.related = vec![Related { role: "spendingThisMonth".into(), destination: None, link: Some(QueryLink { intent: IntentKey::Spending, subject: Some(s), period: intents::period_for("viewedMonth", &ctx.calculation) }), title: None }];
+                r.push(GroupKind::Categories, h, d.name.chars().count(), "");
+            }
+        }
+        for g in &ix.groups {
+            if let Some(reason) = name_match(&g.folded, q) {
+                let s = SubjectRef::Group { group: g.name.clone() };
+                let mut h = hit(format!("group:{}", g.name), HitKind::Group, reason, &g.name);
+                h.fields.path = vec![g.name.clone()];
+                h.destination = answers::subject_destination(&ask, &s);
+                r.push(GroupKind::Categories, h, g.name.chars().count(), "");
+            }
+        }
+    }
+    for a in &ix.accounts {
+        let loan = loans.contains(&a.id);
+        let group = if loan { GroupKind::Loans } else { GroupKind::Accounts };
+        if !wanted(group) {
+            continue;
+        }
+        if let Some(reason) = name_match(&a.folded, q) {
+            let s = if loan { SubjectRef::Loan { account_id: a.id.clone() } } else { SubjectRef::Account { account_id: a.id.clone() } };
+            let mut h = hit(format!("{}:{}", if loan { "loan" } else { "account" }, a.id), if loan { HitKind::Loan } else { HitKind::Account }, reason, &a.name);
+            h.fields = answers::subject_fields(ix, &s);
+            if let Some(v) = view.as_ref().and_then(|v| v.accounts.iter().find(|x| x.id == a.id)) {
+                h.fields.amount = Some(v.balance);
+                if let Some(section) = serde_json::to_value(v.section).ok().and_then(|v| v.as_str().map(str::to_owned)) {
+                    h.fields.labels.insert("section".into(), section);
+                }
+            }
+            h.destination = answers::subject_destination(&ask, &s);
+            if a.kind == crate::domain::AccountKind::Credit {
+                h.related.push(rel("cardPayment", to("accounts.cardPayment", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() })));
+            }
+            if loan {
+                h.related.push(rel("scenario", to("loans.scenario", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() })));
+                h.related.push(rel("recordPayment", to("loans.recordPayment", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() })));
+            }
+            h.related.push(rel("register", to("accounts.register", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() })));
+            r.push(group, h, a.name.chars().count(), "");
+        }
+        if let Some(note) = a.note.as_deref().filter(|n| text::contains_all(n, q)) {
+            let mut h = hit(format!("note:account:{}", a.id), HitKind::Note, MatchReason::Words, &a.name);
+            h.fields.account_id = Some(a.id.clone());
+            h.fields.matched = Some(MatchedField::Note);
+            if !ctx.privacy.hide_amounts {
+                h.fields.excerpt = Some(note.chars().take(80).collect());
+            }
+            h.destination = Some(to("accounts.note", DestinationArgs { account_id: Some(a.id.clone()), ..Default::default() }));
+            r.push(GroupKind::Accounts, h, 1000, "");
+        }
+    }
+    if wanted(GroupKind::Payees) {
+        for p in &ix.payees {
+            if let Some(reason) = name_match(&p.folded, q) {
+                let mut h = hit(format!("payee:{}", p.name), HitKind::Payee, reason, &p.name);
+                h.fields.count = Some(p.count);
+                h.fields.date = (!p.last_date.is_empty()).then(|| p.last_date.clone());
+                h.fields.matched = Some(MatchedField::Payee);
+                h.destination = Some(to("payees.history", DestinationArgs { payee: Some(p.name.clone()), ..Default::default() }));
+                h.related.push(rel("payeeRules", to("payees.rules", DestinationArgs { payee: Some(p.name.clone()), ..Default::default() })));
+                r.push(GroupKind::Payees, h, p.name.chars().count(), "");
+            }
+        }
+    }
+    if wanted(GroupKind::Bills) {
+        for s in &ix.schedules {
+            let category = s.category_id.as_deref().and_then(|c| ix.category(c)).map(|c| c.folded.clone());
+            let reason = name_match(&s.folded, q).or_else(|| category.and_then(|c| name_match(&c, q)).map(|_| MatchReason::Words));
+            if let Some(reason) = reason {
+                let subject = SubjectRef::Schedule { schedule_id: s.id.clone() };
+                let mut h = hit(format!("schedule:{}", s.id), HitKind::Schedule, reason, &s.payee);
+                h.fields = answers::subject_fields(ix, &subject);
+                h.fields.labels.insert("frequency".into(), s.frequency.clone());
+                h.destination = answers::subject_destination(&ask, &subject);
+                if let Some(next) = s.next_date.clone().filter(|_| !s.paused) {
+                    h.related.push(rel("occurrence", to("schedules.occurrence", DestinationArgs { schedule_id: Some(s.id.clone()), due_date: Some(next), ..Default::default() })));
+                }
+                h.related.push(rel("payeeHistory", to("payees.history", DestinationArgs { payee: Some(s.payee.clone()), ..Default::default() })));
+                r.push(GroupKind::Bills, h, s.payee.chars().count(), "");
+            }
+        }
+    }
+    if wanted(GroupKind::Holdings) {
+        for hd in &ix.holdings {
+            if let Some(reason) = name_match(&hd.folded, q) {
+                let subject = SubjectRef::Holding { account_id: hd.account_id.clone(), symbol: hd.symbol.clone() };
+                let mut h = hit(format!("holding:{}:{}", hd.account_id, hd.symbol), HitKind::Holding, reason, &hd.symbol);
+                h.fields = answers::subject_fields(ix, &subject);
+                h.fields.labels.insert("name".into(), hd.name.clone());
+                h.destination = answers::subject_destination(&ask, &subject);
+                r.push(GroupKind::Holdings, h, hd.symbol.chars().count(), "");
+            }
+        }
+    }
+}
+
+/// Typo corrections, a period chip, a date choice and filter chips, each offered beside the
+/// literal results.
+fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, units: &[String], found: &[Ranked]) -> Vec<Suggestion> {
+    let mut out = vec![];
+    let lang = ctx.language();
+    if let Some((period, phrase, rest)) = intents::find_period(units, &ctx.calculation, lang) {
+        if !rest.is_empty() {
+            out.push(Suggestion::Period { period, phrase });
+        }
+    }
+    let date_format = ctx.formatting.date_format.clone().or_else(|| ix.map(|i| i.date_format.clone())).unwrap_or_else(|| "iso".into());
+    for u in units {
+        if let Some(s) = date_choice(u, &date_format) {
+            out.push(s);
+        }
+    }
+    // Typos: only when nothing matched by name, only for longer words, never amounts or ids.
+    let strong = found.iter().any(|x| x.hit.reason != MatchReason::Words);
+    if !strong {
+        let mut names: Vec<&str> = vec![];
+        if let Some(ix) = ix {
+            names.extend(ix.payees.iter().map(|p| p.name.as_str()));
+            names.extend(ix.categories.iter().map(|c| c.name.as_str()));
+            names.extend(ix.accounts.iter().map(|a| a.name.as_str()));
+        }
+        names.extend(l.entries.iter().map(|e| e.title));
+        for (i, u) in units.iter().enumerate() {
+            let limit = text::typo_limit(u);
+            if limit == 0 {
+                continue;
+            }
+            let mut best: Option<(usize, &str)> = None;
+            for name in &names {
+                for word in name.split_whitespace() {
+                    let w = text::fold(word);
+                    if w.chars().count() < 5 {
+                        continue;
+                    }
+                    let d = text::distance(u, &w, limit);
+                    if d > 0 && d <= limit && best.is_none_or(|(bd, _)| d < bd) {
+                        best = Some((d, word));
+                    }
+                }
+            }
+            if let Some((_, word)) = best {
+                let mut words: Vec<String> = units.to_vec();
+                words[i] = word.to_owned();
+                out.push(Suggestion::Correction { text: words.join(" "), replaces: u.clone() });
+            }
+        }
+    }
+    // Filter chips for exact names inside a longer query ("Groceries Checking").
+    if let Some(ix) = ix.filter(|_| units.len() >= 2) {
+        for from in 0..units.len() {
+            for to in from + 1..=units.len() {
+                if to - from == units.len() {
+                    continue;
+                }
+                let span = &units[from..to];
+                let phrase = text::join(span);
+                for c in ix.categories.iter().filter(|c| text::units(&c.folded) == span) {
+                    out.push(Suggestion::Filter { chip: FilterChip::Category { category_id: c.id.clone(), subcategory_id: None, plain: false }, phrase: phrase.clone() });
+                }
+                for a in ix.accounts.iter().filter(|a| text::units(&a.folded) == span) {
+                    out.push(Suggestion::Filter { chip: FilterChip::Account { account_id: a.id.clone() }, phrase: phrase.clone() });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `03/04` read in the budget's date format: day and month never swapped, the year never
+/// assumed.
+fn date_choice(word: &str, format: &str) -> Option<Suggestion> {
+    let parts: Vec<&str> = word.split(['/', '-', '.']).collect();
+    if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| p.is_empty() || p.len() > 4 || !p.chars().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    let n: Vec<u32> = parts.iter().map(|p| p.parse().unwrap_or(0)).collect();
+    let (day, month, year) = match (format, n.len()) {
+        ("iso", 3) if parts[0].len() == 4 => (n[2], n[1], Some(n[0] as i32)),
+        ("iso", 2) | ("mdy", 2) => (n[1], n[0], None),
+        ("mdy", 3) => (n[1], n[0], Some(n[2] as i32)),
+        ("dmy" | "dmmmy", 2) => (n[0], n[1], None),
+        ("dmy" | "dmmmy", 3) => (n[0], n[1], Some(n[2] as i32)),
+        _ => return None,
+    };
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || year.is_some_and(|y| !(1900..=2200).contains(&y)) {
+        return None;
+    }
+    Some(Suggestion::Date { day, month, year, phrase: word.to_owned(), date_format: format.to_owned() })
+}
+
+fn fingerprint(req: &SearchRequest) -> String {
+    use sha2::{Digest, Sha256};
+    let text = serde_json::to_string(&(&req.text, &req.filters, &req.link, req.scope)).unwrap_or_default();
+    Sha256::digest(text.as_bytes()).iter().take(6).map(|b| format!("{b:02x}")).collect()
+}
+
+fn cursor(b: &Binding, req: &SearchRequest, group: GroupKind, offset: usize) -> String {
+    let g = serde_json::to_value(group).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    format!("{}.{}.{}.{}.{offset}", b.session, b.context_key, fingerprint(req), g)
+}
+
+/// A cursor holds only with the same session, context and query.
+fn cursor_offset(c: &str, b: &Binding, req: &SearchRequest) -> Result<usize, String> {
+    let parts: Vec<&str> = c.rsplitn(5, '.').collect();
+    let stale = || format!("{} cursor", errors::STALE_REQUEST);
+    if parts.len() != 5 {
+        return Err(stale());
+    }
+    let (offset, group, print, context, session) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
+    let wanted = req.group.and_then(|g| serde_json::to_value(g).ok()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+    if session != b.session || context != b.context_key || print != fingerprint(req) || group != wanted {
+        return Err(stale());
+    }
+    offset.parse().map_err(|_| stale())
+}

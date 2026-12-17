@@ -1,0 +1,444 @@
+{
+ "about": "Search engine fixture (Request 57): synthetic, English names, as of 2026-12-17. Read by crates/urbudget-core/src/search/tests.rs. Holdings carry fake conid and isin values that search must never index.",
+ "asOfDate": "2026-12-17",
+ "budget": {
+  "schemaVersion": 2,
+  "name": "Search engine fixture",
+  "currency": "SAR",
+  "accounts": [
+   {
+    "id": "checking",
+    "name": "Checking",
+    "kind": "cash",
+    "openingBalance": 500000,
+    "archived": false,
+    "note": "Salary lands here"
+   },
+   {
+    "id": "visa",
+    "name": "Visa",
+    "kind": "credit",
+    "openingBalance": 0,
+    "archived": false
+   },
+   {
+    "id": "mc",
+    "name": "Mastercard",
+    "kind": "credit",
+    "openingBalance": 0,
+    "archived": false
+   },
+   {
+    "id": "brokerA",
+    "name": "Brokerage A",
+    "kind": "tracking",
+    "openingBalance": 0,
+    "archived": false,
+    "accountType": "investment"
+   },
+   {
+    "id": "brokerB",
+    "name": "Brokerage B",
+    "kind": "tracking",
+    "openingBalance": 0,
+    "archived": false,
+    "accountType": "investment"
+   },
+   {
+    "id": "mortgage",
+    "name": "Mortgage",
+    "kind": "tracking",
+    "openingBalance": -20000000,
+    "archived": false,
+    "accountType": "mortgage"
+   },
+   {
+    "id": "car",
+    "name": "Car loan",
+    "kind": "tracking",
+    "openingBalance": -1500000,
+    "archived": false,
+    "accountType": "autoLoan"
+   }
+  ],
+  "categories": [
+   {
+    "id": "food",
+    "name": "Groceries",
+    "group": "Everyday",
+    "target": 0,
+    "note": "Weekly market run"
+   },
+   {
+    "id": "fuel",
+    "name": "Fuel",
+    "group": "Everyday",
+    "target": 0
+   },
+   {
+    "id": "fuel2",
+    "name": "Fuel",
+    "group": "Travel",
+    "target": 0
+   },
+   {
+    "id": "home",
+    "name": "Household",
+    "group": "Everyday",
+    "target": 0
+   },
+   {
+    "id": "rent",
+    "name": "Rent",
+    "group": "Bills",
+    "target": 0
+   },
+   {
+    "id": "power",
+    "name": "Electricity",
+    "group": "Bills",
+    "target": 0
+   },
+   {
+    "id": "house",
+    "name": "Mortgage payment",
+    "group": "Bills",
+    "target": 0,
+    "goal": {
+     "goal_type": "LOAN",
+     "loanAccountIds": [
+      "mortgage"
+     ]
+    }
+   },
+   {
+    "id": "visaPay",
+    "name": "Visa",
+    "group": "Credit Card Payments",
+    "target": 0,
+    "paymentAccountId": "visa"
+   },
+   {
+    "id": "mcPay",
+    "name": "Mastercard",
+    "group": "Credit Card Payments",
+    "target": 0,
+    "paymentAccountId": "mc"
+   }
+  ],
+  "assignments": [
+   {
+    "month": "2026-12",
+    "categoryId": "food",
+    "amount": 30000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "fuel",
+    "amount": 10000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "fuel2",
+    "amount": 5000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "home",
+    "amount": 5000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "rent",
+    "amount": 150000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "power",
+    "amount": 3000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "house",
+    "amount": 150000
+   }
+  ],
+  "transactions": [
+   {
+    "id": "t-maple",
+    "date": "2026-12-02",
+    "accountId": "checking",
+    "payee": "Maple Market",
+    "memo": "",
+    "amount": -4520,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": -4520
+     }
+    ]
+   },
+   {
+    "id": "t-express",
+    "date": "2026-12-10",
+    "accountId": "visa",
+    "payee": "Maple Market Express",
+    "memo": "",
+    "amount": -3000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": -3000
+     }
+    ]
+   },
+   {
+    "id": "scheduled:rent:2026-12-01",
+    "date": "2026-12-01",
+    "accountId": "checking",
+    "payee": "Landlord",
+    "memo": "",
+    "amount": -150000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "rent",
+      "amount": -150000
+     }
+    ]
+   },
+   {
+    "id": "t-shell",
+    "date": "2026-11-15",
+    "accountId": "checking",
+    "payee": "Shell",
+    "memo": "",
+    "amount": -6000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "fuel",
+      "amount": -6000
+     }
+    ]
+   },
+   {
+    "id": "t-refund",
+    "date": "2026-12-05",
+    "accountId": "checking",
+    "payee": "Grove refund",
+    "memo": "",
+    "amount": 1200,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": 1200
+     }
+    ]
+   },
+   {
+    "id": "t-trip",
+    "date": "2026-12-06",
+    "accountId": "mc",
+    "payee": "Fuel stop",
+    "memo": "",
+    "amount": -2500,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "fuel2",
+      "amount": -2500
+     }
+    ],
+    "flag": "red"
+   },
+   {
+    "id": "t-unsorted",
+    "date": "2026-12-07",
+    "accountId": "checking",
+    "payee": "Corner kiosk",
+    "memo": "",
+    "amount": -800,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": null,
+      "amount": -800
+     }
+    ],
+    "approved": false
+   }
+  ],
+  "schedules": [
+   {
+    "id": "rent",
+    "nextDate": "2027-01-01",
+    "anchorDate": "2026-01-01",
+    "frequency": "monthly",
+    "paused": false,
+    "transaction": {
+     "id": "rent-template",
+     "date": "2027-01-01",
+     "accountId": "checking",
+     "payee": "Landlord",
+     "memo": "",
+     "amount": -150000,
+     "status": "uncleared",
+     "splits": [
+      {
+       "categoryId": "rent",
+       "amount": -150000
+      }
+     ]
+    }
+   },
+   {
+    "id": "electric",
+    "nextDate": "2026-12-20",
+    "anchorDate": "2026-12-20",
+    "frequency": "monthly",
+    "paused": false,
+    "transaction": {
+     "id": "electric-template",
+     "date": "2026-12-20",
+     "accountId": "checking",
+     "payee": "Electricity",
+     "memo": "",
+     "amount": -4500,
+     "status": "uncleared",
+     "splits": [
+      {
+       "categoryId": "power",
+       "amount": -4500
+      }
+     ]
+    }
+   },
+   {
+    "id": "insurance",
+    "nextDate": "2027-01-05",
+    "anchorDate": "2026-01-05",
+    "frequency": "monthly",
+    "paused": true,
+    "transaction": {
+     "id": "insurance-template",
+     "date": "2027-01-05",
+     "accountId": "checking",
+     "payee": "Insurance",
+     "memo": "",
+     "amount": -9000,
+     "status": "uncleared",
+     "splits": [
+      {
+       "categoryId": "home",
+       "amount": -9000
+      }
+     ]
+    }
+   }
+  ],
+  "loans": [
+   {
+    "accountId": "mortgage",
+    "annualRateBasisPoints": 500,
+    "categoryId": "house",
+    "monthlyFees": 0,
+    "monthlyPayment": 150000,
+    "payoffPlan": {
+     "acceptedMonthly": 150000,
+     "dueDay": 28,
+     "effectiveMonth": "2026-12",
+     "firstDueDate": "2026-12-28",
+     "fundFromCategory": true,
+     "mode": "monthly",
+     "sourceAccountId": "checking",
+     "version": 1
+    },
+    "rateHistory": []
+   }
+  ],
+  "investments": [
+   {
+    "accountId": "brokerA",
+    "source": "ibkr",
+    "sourceAccount": "U0000001",
+    "asOf": "2026-12-16",
+    "currency": "USD",
+    "rate": "1",
+    "total": 420000,
+    "positions": [
+     {
+      "symbol": "VTI",
+      "name": "VANGUARD TOTAL STOCK MKT",
+      "kind": "STK",
+      "currency": "USD",
+      "quantity": "10",
+      "price": "1",
+      "value": 300000,
+      "conid": "secret-conid-VTI",
+      "isin": "secret-isin",
+      "exchange": "NASDAQ"
+     },
+     {
+      "symbol": "AAPL",
+      "name": "APPLE INC",
+      "kind": "STK",
+      "currency": "USD",
+      "quantity": "10",
+      "price": "1",
+      "value": 120000,
+      "conid": "secret-conid-AAPL",
+      "isin": "secret-isin",
+      "exchange": "NASDAQ"
+     }
+    ],
+    "cash": [],
+    "values": [
+     [
+      "2026-12-16",
+      420000
+     ]
+    ],
+    "syncedAt": "2026-12-16T10:00:00.000Z"
+   },
+   {
+    "accountId": "brokerB",
+    "source": "ibkr",
+    "sourceAccount": "U0000001",
+    "asOf": "2026-12-16",
+    "currency": "USD",
+    "rate": "1",
+    "total": 50000,
+    "positions": [
+     {
+      "symbol": "VTI",
+      "name": "VANGUARD TOTAL STOCK MKT",
+      "kind": "STK",
+      "currency": "USD",
+      "quantity": "10",
+      "price": "1",
+      "value": 50000,
+      "conid": "secret-conid-VTI",
+      "isin": "secret-isin",
+      "exchange": "NASDAQ"
+     }
+    ],
+    "cash": [],
+    "values": [
+     [
+      "2026-12-16",
+      50000
+     ]
+    ],
+    "syncedAt": "2026-12-16T10:00:00.000Z"
+   }
+  ],
+  "flagNames": {
+   "red": "Reimburse"
+  },
+  "dateFormat": "dmy"
+ }
+}
