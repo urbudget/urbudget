@@ -73,6 +73,20 @@ it("S01: the README's words, in any order and either case, find the same receipt
   );
 });
 
+it("Request 57: the money-back words find the rows whose pills say them", () => {
+  setup("wallet");
+  const pills = () => dataRows().map((r) => [r.id.replace(/^reg-/, ""), r.querySelector(".reimburse-pill .pill-long")?.textContent ?? ""]);
+  search("Reimbursed");
+  // Paid back in full, and in part.
+  expect(pills().sort()).toEqual([["dinner", "Reimbursed"], ["hotel", expect.stringMatching(/40\.00.* reimbursed/)]]);
+  search("Reimbursement");
+  expect(pills()).toEqual([["payback", "Reimbursement"]]);
+  search("reimb");
+  expect(dataRows()).toHaveLength(3);
+  search("bistro reimbursed");
+  expect(pills()).toEqual([["dinner", "Reimbursed"]]);
+});
+
 it("opens on search's transaction without selecting it, with the matched line open", () => {
   const { filter } = registerHandoff({ kind: "focus", args: { accountId: "checking", transactionId: "legs", lineKeys: ["legs:1"] } });
   setup("checking", filter);

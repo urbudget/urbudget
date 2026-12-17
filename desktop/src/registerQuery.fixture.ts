@@ -6,6 +6,8 @@
  */
 import { lineBudgetAmount, splitRole } from "./accounting";
 import { subcategoryIndex } from "./categories";
+import { t as translate } from "./i18n";
+import { paysBack, reimbursedOf } from "./reimbursements";
 import type { RegisterMatches, RegisterPrepared, RegisterQuery, RegisterReads, QueryTerm } from "./registerReads";
 import type { Budget, Split, Transaction } from "./types";
 import { uncategorizedTest } from "./uncategorized";
@@ -182,7 +184,8 @@ type Side = {
   account: string; perLeg: boolean; amount: number; status: string; flag: string | null; payee: string; payeeFolded: string;
   memo: string; text: string; accounts: string[]; lines: Line[];
 };
-type Entry = { date: string; approved: boolean; split: boolean; template: boolean; sides: Side[] };
+/** Money back's derived terms: "Reimbursed" (money back for spending, in full or in part) and "Reimbursement" (pays something back). */
+type Entry = { date: string; approved: boolean; split: boolean; template: boolean; reimbursed: boolean; reimbursement: boolean; sides: Side[] };
 
 function index(b: Budget) {
   const f = formatOf(b);
@@ -244,7 +247,10 @@ function index(b: Budget) {
       });
       sides.push(side(t, a, true, legs.reduce((n, l) => n + l.amount, 0), status, null, "", date, [a, t.accountId], legs));
     }
-    return { date, approved: template ? false : t.approved !== false, split: t.splits.length > 1, template, sides };
+    // The rows the register labels (reimbursements.ts); a schedule's template pays nothing back.
+    const reimbursed = !template && reimbursedOf(b, t) !== null;
+    const reimbursement = !template && paysBack(b, t).length > 0;
+    return { date, approved: template ? false : t.approved !== false, split: t.splits.length > 1, template, reimbursed, reimbursement, sides };
   };
   const schedules = (b.schedules ?? []).filter((s) => s.nextDate);
   return {
@@ -285,7 +291,17 @@ function bounds(d: { preset: string; from?: string; to?: string }, today: string
   }
 }
 
-type Cond = { kind: string; scope?: string; op?: string; value?: number | string; text?: string; literal?: Literal; selector?: unknown; id?: string };
+type Cond = { kind: string; scope?: string; op?: string; value?: number | string; text?: string; literal?: Literal; derived?: Derived; selector?: unknown; id?: string };
+type Derived = { reimbursed: boolean; reimbursement: boolean };
+/** matcher.rs `Labels::now`: the labels' words in the language, with the English. */
+function labels() {
+  const words = (own: string[], english: string) =>
+    [...new Set([...own, english].map((w) => fold(w).trim()).filter(Boolean))];
+  return {
+    reimbursed: words([translate("Reimbursed"), translate("{amount} reimbursed", { amount: "" })], "Reimbursed"),
+    reimbursement: words([translate("Reimbursement")], "Reimbursement"),
+  };
+}
 function holds(op: string, a: number, v: number) {
   return op === "=" ? a === v : op === ">" ? a > v : op === "<" ? a < v : op === ">=" ? a >= v : a <= v;
 }
@@ -331,10 +347,17 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
     }
     groups.set(key, [...(groups.get(key) ?? []), c]);
   });
-  const all = [...groups.values(), ...literals.map((l) => [{ kind: "literal", literal: l }])];
+  const words = labels();
+  const derived = (l: Literal): Derived => ({
+    reimbursed: words.reimbursed.some((w) => w.includes(l.text)),
+    reimbursement: words.reimbursement.some((w) => w.includes(l.text)),
+  });
+  const all = [...groups.values(), ...literals.map((l) => [{ kind: "literal", literal: l, derived: derived(l) }])];
   const receipt = (c: Cond, e: Entry, s: Side) => {
     switch (c.kind) {
-      case "literal": return s.text.includes(c.literal!.text) || c.literal!.amount === Math.abs(s.amount);
+      case "literal":
+        return s.text.includes(c.literal!.text) || c.literal!.amount === Math.abs(s.amount)
+          || (c.derived!.reimbursed && e.reimbursed) || (c.derived!.reimbursement && e.reimbursement);
       case "payee": return s.payeeFolded.includes(c.text!);
       case "memo": return !s.perLeg && s.memo.includes(c.text!);
       case "account": return s.accounts.includes(c.id!);

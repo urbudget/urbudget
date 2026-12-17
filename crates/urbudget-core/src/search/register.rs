@@ -125,7 +125,7 @@ mod tests {
     fn prepare_query_and_release() {
         let reads = RegisterReads::default();
         let prepared = reads.prepare(&sample(), "token-1");
-        assert_eq!(prepared["ids"], json!(["other", "small", "mixed", "credit", "legs"]));
+        assert_eq!(prepared["ids"], json!(["other", "small", "mixed", "credit", "legs", "dinner", "hotel", "payback"]));
         assert_eq!(prepared["schedules"], json!(["electric"]));
         let handle = prepared["handle"].as_str().unwrap().to_owned();
         let reply = reads.query(&json!({"handle": handle, "query": {"text": "apples"}, "account": "", "today": "2026-12-17"})).unwrap();

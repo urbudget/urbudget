@@ -99,4 +99,39 @@ class RegisterIndexTest {
         // Search finds a line by its child's name.
         assertEquals(listOf("receipt"), index.matching(RegisterIndex.Filter(search = "groceries")).map { it.id })
     }
+
+    /**
+     * Request 57: where the shared matcher isn't asked (an engine without it), the register's own filter
+     * finds money back by the words its labels say, in the app's language and in English, as the matcher
+     * does on shared/fixtures/search-register.json: the dinner paid back in full and the hotel in part
+     * say Reimbursed, the deposit that pays them Reimbursement.
+     */
+    @Test fun ownFilterFindsMoneyBackByItsLabelsWords() = runTest {
+        val budget = JSONObject(java.io.File("../../shared/fixtures/search-register.json").readText()).getJSONObject("budget")
+        val before = Words.source
+        try {
+            Words.source = German
+            val index = RegisterIndex.build(budget)
+            suspend fun ids(search: String) = index.matching(RegisterIndex.Filter(search = search)).map { it.id }.toSet()
+            assertEquals(setOf("dinner", "hotel"), ids("Erstattet"))
+            assertEquals(setOf("payback"), ids("Erstattung"))
+            assertEquals(setOf("dinner", "hotel"), ids("reimbursed"))
+            assertEquals(setOf("payback"), ids("Reimbursement"))
+            assertEquals(setOf("dinner", "hotel", "payback"), ids("reimb"))
+            assertEquals(setOf("dinner"), ids("bistro erstattet"))
+            // On the Wallet's side too, and never a row that is neither.
+            assertEquals(setOf("dinner", "hotel", "payback"), index.matching(RegisterIndex.Filter(account = "wallet", search = "erstatt")).map { it.id }.toSet())
+            assertTrue(ids("reimb").none { it == "small" || it == "credit" })
+        } finally {
+            Words.source = before
+        }
+    }
+
+    /** German's strings by the ids in R, formatted as Android formats them. */
+    private object German : WordSource {
+        private val file = StringFile.of("values-de")
+        private val names: Map<Int, String> = Class.forName("${R::class.java.name}\$string").fields.associate { it.getInt(null) to it.name }
+        override fun text(id: Int, args: Array<out Any>): String = String.format(java.util.Locale.ROOT, file.strings.getValue(names.getValue(id)), *args)
+        override fun plural(id: Int, count: Int, args: Array<out Any>): String = error("no plurals here")
+    }
 }
