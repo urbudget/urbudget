@@ -2,6 +2,13 @@ package app.urbudget.nativeapp.ui
 
 import app.urbudget.nativeapp.BudgetEditGuard
 import app.urbudget.nativeapp.EngineCodes
+import app.urbudget.nativeapp.EnglishWords
+import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.StringFile
+import app.urbudget.nativeapp.WordSource
+import app.urbudget.nativeapp.Words
+import java.io.File
+import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -72,5 +79,36 @@ class CategoryReplacementTest {
         // Applied, it changes transactions too: the whole budget must be as it was.
         val applied = guard(JSONObject().put("type", "savePayeeRule").put("apply", true).put("rule", JSONObject().put("id", "r")))
         try { applied.verify(moved, null); fail("Expected a budget conflict") } catch (_: IllegalArgumentException) {}
+    }
+
+    /**
+     * Review 5, A5-09 (section 10): a month's figures before and after the delete are worded by the
+     * catalog's `change_from_to`, as the other before-and-after lines are, so in Arabic the arrow
+     * points from the old figure to the new one, right to left, and translators own it. Never a
+     * literal → in code.
+     */
+    @Test fun beforeAndAfterAreTheLanguagesOwnSoArabicPointsFromTheOldFigure() {
+        EnglishWords.install()
+        val (before, after) = money(50_000, "SAR") to money(52_500, "SAR")
+        assertEquals("$before → $after", beforeAndAfter(50_000, 52_500, "SAR"))
+        Words.source = Catalog("values-ar")
+        try {
+            assertEquals("\u2068$before\u2069 ← \u2068$after\u2069", beforeAndAfter(50_000, 52_500, "SAR"))
+        } finally {
+            EnglishWords.install()
+        }
+        val code = File("src/main/java/app/urbudget/nativeapp/ui/CategoryReplacement.kt").readText()
+        assertFalse("no arrow written in code", code.lines().any { !it.trimStart().startsWith("*") && !it.trimStart().startsWith("//") && "→" in it })
+    }
+
+    /** One language's strings by the ids in R, formatted as Android formats them. */
+    private class Catalog(folder: String) : WordSource {
+        private val file = StringFile.of(folder)
+        private val names: Map<Int, String> = listOf("string", "plurals")
+            .mapNotNull { runCatching { Class.forName("${R::class.java.name}\$$it") }.getOrNull() }
+            .flatMap { it.fields.toList() }.associate { it.getInt(null) to it.name }
+        override fun text(id: Int, args: Array<out Any>): String = String.format(Locale.ROOT, file.strings.getValue(names.getValue(id)), *args)
+        override fun plural(id: Int, count: Int, args: Array<out Any>): String =
+            String.format(Locale.ROOT, file.plurals.getValue(names.getValue(id)).let { it[if (count == 1) "one" else "other"] ?: it.getValue("other") }, *args)
     }
 }
