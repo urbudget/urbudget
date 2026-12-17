@@ -1027,6 +1027,12 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             if (answer == ReviewAnswer.MOVE) openPage("Account & sync")
         }
     }
+    // Later at a review saved nothing: said so, with the change kept for Try again (brief 01 wave 3).
+    LaunchedEffect(vm, toasts) {
+        vm.notSaved.collect { number ->
+            toasts.show(context.getString(R.string.review_not_saved), ToastAction(context.getString(R.string.page_try_again)) { vm.tryAgain(number) })
+        }
+    }
     val error = state.error ?: fileError ?: state.exportFailure
     if (error != null) AlertDialog(onDismissRequest = { vm.dismissError(); fileError = null }, title = { Text(stringResource(R.string.error_title)) },
         text = { Text(error) }, confirmButton = { TextButton({ vm.dismissError(); fileError = null }) { Text(stringResource(R.string.common_ok)) } }, containerColor = ur.surface)

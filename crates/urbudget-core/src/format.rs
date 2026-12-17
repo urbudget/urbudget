@@ -162,6 +162,27 @@ fn extras_in<'a>(get: impl Fn(&str) -> Option<&'a Value>, r: &mut Requirement) {
     }
 }
 
+/// The schema `budget`'s content requires, as [`required`] says, without the reasons: it stops at
+/// the first record that needs the newer one, the budget-level extras first.
+pub fn required_schema(budget: &Budget) -> u32 {
+    let mut r = Requirement::default();
+    extras_in(|k| budget.extra.get(k), &mut r);
+    let newer = |r: &Requirement| r.schema >= MAX_BUDGET_SCHEMA;
+    for a in &budget.accounts {
+        if newer(&r) { return r.schema; }
+        account(a, &mut r);
+    }
+    for c in &budget.categories {
+        if newer(&r) { return r.schema; }
+        category(c, &mut r);
+    }
+    for t in &budget.transactions {
+        if newer(&r) { return r.schema; }
+        transaction(t, &mut r);
+    }
+    r.schema
+}
+
 /// The schema `budget`'s content requires, and why. Reads every record: callers keep the answer
 /// for a revision rather than asking again for each edit.
 pub fn required(budget: &Budget) -> Requirement {
@@ -280,6 +301,7 @@ mod tests {
             let mut b = plain();
             edit(&mut b);
             assert_eq!(required(&b).schema, 3, "{name}");
+            assert_eq!(required_schema(&b), 3, "{name}: the early answer agrees");
             assert_eq!(reasons(&b), vec![reason], "{name}");
             // The same record written by a patch says the same.
             let patch = Patch::diff(&plain(), &b);
@@ -299,6 +321,7 @@ mod tests {
         b.categories[0].extra.insert("forecastTreatment".into(), json!("setAside"));
         b.categories[0].extra.insert("goal".into(), json!({"goal_type":"NEED"}));
         assert_eq!(required(&b), Requirement::default());
+        assert_eq!(required_schema(&b), 2);
         assert_eq!(required_by_patch(&Patch::diff(&sample(), &b)), Requirement::default());
     }
 

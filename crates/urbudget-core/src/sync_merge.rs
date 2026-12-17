@@ -26,11 +26,13 @@
 //! - A transaction's money (and a schedule's template) is compared without its lines' labels,
 //!   so a relabel never conflicts with a status or amount change; labels are reattached by line
 //!   identity, never by position alone.
-//! - A payee's or rule's category and subcategory are one pair: different parents are one
-//!   reviewed choice between complete pairs.
+//! - A payee's or rule's category and subcategory are one pair (03b's `merge_pair`, `take_pair`):
+//!   different parents are one reviewed choice between complete pairs, and a pair is always one
+//!   side's whole. Two payees with one name are one, the one `surviving` picks.
 //! - A record with loan evidence merges its money, date and loan metadata as one unit, a planned
 //!   loan its whole agreement, and a category's funding membership is one local-or-cloud choice
-//!   before any record merges (`funding`). Two claims on one scheduled occurrence are reviewed.
+//!   before any record merges (`funding`). Two claims on one scheduled occurrence are reviewed,
+//!   and so are a waiver against a payment, or two schedules, for one due period (`periods`).
 use crate::domain::{Account, AccountKind, Assignment, Budget, Category, Transaction};
 use crate::patch::Keyed;
 use crate::t;
@@ -43,6 +45,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 mod feature_tests;
 mod funding;
 mod labels;
+mod periods;
 
 /// The person's answers to conflicts: a conflict's key → "local" or "cloud". The key "*"
 /// answers every conflict that has no answer of its own.
@@ -380,6 +383,9 @@ struct Cx<'a> {
     /// The merged subcategory definitions, once the extras have merged: what makes a label valid
     /// when a line has no common ancestry.
     definitions: crate::subcategories::Index,
+    /// Transactions new since the base on one side only and kept by the record merge, by ID: the
+    /// only ones a loan coverage review can be about, so a merge without any skips that work.
+    added: HashMap<String, Side>,
 }
 impl Cx<'_> {
     /// The side the person chose. Without an answer the conflict is kept for them, and this
@@ -645,6 +651,9 @@ fn fields<T: Record>(
                     _ => lv,
                 }
             }
+            // A period's generated charge both devices made when they credited it: the same
+            // charge (one ID per loan, due date and component), dated by the earlier payment.
+            None if bv.is_none() && funding::same_generated_charge(id, &unit, &lv, &rv) => funding::earlier(&unit, lv, rv),
             // Labels and names settle without a question; money and parents still ask.
             None if labels::settles(kind.name, &unit) => match labels::settle(cx, kind.name, id, &unit, bv.as_deref(), &lv, &rv) {
                 Some(v) => v,
@@ -777,6 +786,14 @@ fn merge_list<T: Record>(
         kind.append,
     );
     let mut out = Vec::with_capacity(ids.len());
+    // A record pushes one entry or none: the candidate and the length before it.
+    let mut added: Option<(String, Side, usize)> = None;
+    fn noted(cx: &mut Cx, added: &mut Option<(String, Side, usize)>, len: usize) {
+        if let Some((id, side, before)) = added.take().filter(|a| len > a.2) {
+            debug_assert_eq!(len, before + 1);
+            cx.added.insert(id, side);
+        }
+    }
     for id in &ids {
         let b = base.zip(bi.get(id)).map(|(b, &i)| &b[i]);
         let l = li.get(id).map(|&i| &local[i]);
@@ -788,6 +805,11 @@ fn merge_list<T: Record>(
             (None, None, Some(x)) => removed(x, Side::Local),
             _ => None,
         };
+        // A transaction new on one side only, noted once it's kept (Cx::added).
+        noted(cx, &mut added, out.len());
+        if kind.name == TRANSACTION.name && b.is_none() && l.is_some() != r.is_some() {
+            added = Some((id.clone(), if l.is_some() { Side::Local } else { Side::Remote }, out.len()));
+        }
         let b = b.or(made_and_removed.as_ref());
         if let Some(pick) = three(b, l, r) {
             out.extend(pick.cloned());
@@ -851,6 +873,7 @@ fn merge_list<T: Record>(
             }
         }
     }
+    noted(cx, &mut added, out.len());
     Ok(out)
 }
 
@@ -1119,7 +1142,11 @@ fn keep_owners(cx: &mut Cx, list: &mut Value, b: Option<&Value>) {
     }
 }
 
-/// Payees both sides added under the same name are one payee: this side's.
+/// Payees that become two under one name in this merge (the other side added one with a name a
+/// payee here has) are one payee: the one whose whole default survives, by 03b's
+/// [`surviving`](crate::payee_rules::surviving) over this side's first. It keeps its own ID, its
+/// category and subcategory pair and its unknown fields; the others go. Names compare trimmed and
+/// without case.
 fn dedupe_payees(list: &mut Value, b: Option<&Value>, l: Option<&Value>) {
     let entries = |v: Option<&Value>| v.and_then(Value::as_array).cloned().unwrap_or_default();
     let id = |v: &Value| {
@@ -1135,12 +1162,39 @@ fn dedupe_payees(list: &mut Value, b: Option<&Value>, l: Option<&Value>) {
             .trim()
             .to_lowercase()
     };
-    let local = entries(l);
-    let names: HashSet<String> = local.iter().map(name).collect();
-    let known: HashSet<String> = local.iter().chain(entries(b).iter()).map(id).collect();
-    if let Some(list) = list.as_array_mut() {
-        list.retain(|p| known.contains(&id(p)) || !names.contains(&name(p)));
+    let here: HashSet<String> = entries(l).iter().map(id).collect();
+    let known: HashSet<String> = here.iter().cloned().chain(entries(b).iter().map(id)).collect();
+    let Some(list) = list.as_array_mut() else { return };
+    // Same-name groups: this side's payees first, then the other side's new ones.
+    let mut groups: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
+    for (i, p) in list.iter().enumerate() {
+        let group = groups.entry(name(p)).or_default();
+        if here.contains(&id(p)) {
+            group.0.push(i);
+        } else if !known.contains(&id(p)) {
+            group.1.push(i);
+        }
     }
+    let mut drop: HashSet<usize> = HashSet::new();
+    for (key, (mine, theirs)) in groups {
+        if mine.is_empty() || theirs.is_empty() {
+            continue;
+        }
+        let order: Vec<usize> = mine.into_iter().chain(theirs).collect();
+        let candidates: Vec<Value> = order.iter().map(|&i| {
+            let mut c = list[i].clone();
+            c["name"] = json!(key);
+            c
+        }).collect();
+        let keep = crate::payee_rules::surviving(&candidates, &key).map_or(order[0], |k| order[k]);
+        drop.extend(order.into_iter().filter(|&i| i != keep));
+    }
+    let mut index = 0;
+    list.retain(|_| {
+        let keep = !drop.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 /// What brokers report each account holds (`investments`), one entry per account. Nobody edits
@@ -1425,28 +1479,42 @@ fn insert_like<T: Record>(list: &mut Vec<T>, item: T, source: &[T]) {
 /// neither version has stays a reference that reads as the parent's own spending.
 fn restore_definitions(cx: &mut Cx, merged: &mut Budget, local: &Budget, remote: &Budget, categories: &mut BTreeSet<String>) {
     use crate::subcategories::{KEY, REFERENCE};
-    let named = |v: Option<&Value>| v.and_then(Value::as_str).map(str::to_owned);
-    let mut used: BTreeSet<String> = merged.transactions.iter().flat_map(|t| &t.splits)
-        .filter_map(|s| named(s.extra.get(REFERENCE))).collect();
-    for key in ["payees", "payeeRules"] {
-        used.extend(merged.extra.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(|r| named(r.get(REFERENCE))));
-    }
-    used.extend(merged.extra.get("schedules").and_then(Value::as_array).into_iter().flatten()
-        .flat_map(|s| s.pointer("/transaction/splits").and_then(Value::as_array).into_iter().flatten())
-        .filter_map(|split| named(split.get(REFERENCE))));
-    if used.is_empty() {
+    // The labels in use that no definition here answers, in ID order. Read in place: a labeled
+    // budget has a label on most lines and few, if any, that resolve to nothing.
+    let missing: BTreeSet<String> = {
+        fn named(v: Option<&Value>) -> Option<&str> {
+            v.and_then(Value::as_str)
+        }
+        let have: HashSet<&str> = merged.extra.get(KEY).and_then(Value::as_array).into_iter().flatten()
+            .filter_map(|d| d.get("id")?.as_str()).collect();
+        let mut missing: BTreeSet<&str> = BTreeSet::new();
+        let used = merged.transactions.iter().flat_map(|t| &t.splits).filter_map(|s| named(s.extra.get(REFERENCE)))
+            .chain(["payees", "payeeRules"].into_iter()
+                .flat_map(|key| merged.extra.get(key).and_then(Value::as_array).into_iter().flatten())
+                .filter_map(|r| named(r.get(REFERENCE))))
+            .chain(merged.extra.get("schedules").and_then(Value::as_array).into_iter().flatten()
+                .flat_map(|s| s.pointer("/transaction/splits").and_then(Value::as_array).into_iter().flatten())
+                .filter_map(|split| named(split.get(REFERENCE))));
+        for id in used {
+            if !have.contains(id) {
+                missing.insert(id);
+            }
+        }
+        missing.into_iter().map(str::to_owned).collect()
+    };
+    if missing.is_empty() {
         return;
     }
-    let ids = |list: Option<&Value>| -> Vec<(String, Value)> {
-        list.and_then(Value::as_array).into_iter().flatten()
-            .filter_map(|d| Some((d.get("id")?.as_str()?.to_owned(), d.clone()))).collect()
+    // Each side's definitions by ID, read once; only one brought back is copied.
+    let listed = |side: &'_ Budget| -> Vec<(String, usize)> {
+        side.extra.get(KEY).and_then(Value::as_array).into_iter().flatten().enumerate()
+            .filter_map(|(i, d)| Some((d.get("id")?.as_str()?.to_owned(), i))).collect()
     };
-    let have: HashSet<String> = ids(merged.extra.get(KEY)).into_iter().map(|(id, _)| id).collect();
-    for id in used.iter().filter(|id| !have.contains(*id)) {
-        for side in [local, remote] {
-            let source = ids(side.extra.get(KEY));
+    let sources = [(local, listed(local)), (remote, listed(remote))];
+    for id in &missing {
+        for (side, source) in &sources {
             let Some(at) = source.iter().position(|(d, _)| d == id) else { continue };
-            let definition = source[at].1.clone();
+            let definition = side.extra[KEY][source[at].1].clone();
             let list = merged.extra.entry(KEY).or_insert_with(|| json!([]));
             let Some(list) = list.as_array_mut() else { break };
             // After the nearest definition before it there that is here too.
@@ -1466,46 +1534,33 @@ fn restore_definitions(cx: &mut Cx, merged: &mut Budget, local: &Budget, remote:
 
 /// Brings back accounts and categories one side deleted while the merged budget still uses them.
 fn restore(cx: &mut Cx, merged: &mut Budget, local: &Budget, remote: &Budget) {
-    let mut accounts: BTreeSet<String> = BTreeSet::new();
-    let mut categories: BTreeSet<String> = BTreeSet::new();
-    let mut uses = |t: &Transaction| {
-        accounts.insert(t.account_id.clone());
-        accounts.extend(t.transfer_account_id.clone());
-        for s in &t.splits {
-            categories.extend(s.category_id.clone());
-            accounts.extend(crate::ledger::transfer(s).map(str::to_owned));
-        }
-    };
-    merged.transactions.iter().for_each(&mut uses);
-    crate::schedules::read(merged)
-        .unwrap_or_default()
-        .iter()
-        .for_each(|s| uses(&s.transaction));
-    categories.extend(merged.assignments.iter().map(|a| a.category_id.clone()));
-    for field in ["payees", "payeeRules", "loans"] {
-        for item in merged
-            .extra
-            .get(field)
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            // Payee defaults, import rules and loan terms all use categoryId. Loan terms
-            // additionally own an account; unknown extras are not modeled references.
-            categories.extend(
-                item.get("categoryId")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            );
-            if field == "loans" {
-                accounts.extend(
-                    item.get("accountId")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                );
+    // What the merged budget uses, read in place first: a few distinct IDs from every record.
+    let (mut accounts, mut categories): (BTreeSet<String>, BTreeSet<String>) = {
+        let mut accounts: HashSet<&str> = HashSet::new();
+        let mut categories: HashSet<&str> = HashSet::new();
+        let schedules = crate::schedules::read(merged).unwrap_or_default();
+        for t in merged.transactions.iter().chain(schedules.iter().map(|s| &s.transaction)) {
+            accounts.insert(&t.account_id);
+            accounts.extend(t.transfer_account_id.as_deref());
+            for s in &t.splits {
+                categories.extend(s.category_id.as_deref());
+                accounts.extend(crate::ledger::transfer(s));
             }
         }
-    }
+        categories.extend(merged.assignments.iter().map(|a| a.category_id.as_str()));
+        for field in ["payees", "payeeRules", "loans"] {
+            for item in merged.extra.get(field).and_then(Value::as_array).into_iter().flatten() {
+                // Payee defaults, import rules and loan terms all use categoryId. Loan terms
+                // additionally own an account; unknown extras are not modeled references.
+                categories.extend(item.get("categoryId").and_then(Value::as_str));
+                if field == "loans" {
+                    accounts.extend(item.get("accountId").and_then(Value::as_str));
+                }
+            }
+        }
+        let owned = |set: HashSet<&str>| set.into_iter().map(str::to_owned).collect();
+        (owned(accounts), owned(categories))
+    };
     restore_definitions(cx, merged, local, remote, &mut categories);
     // A retained payment category requires its card, and a retained on-budget card
     // requires its payment category. Follow those references after restoring records
@@ -1674,6 +1729,7 @@ fn merge_inner(
         notes: vec![],
         losses: vec![],
         definitions: Default::default(),
+        added: HashMap::new(),
     };
     // A category's loan funding membership is chosen as a whole before any record merges.
     let aligned = funding::membership(&mut cx, base, local, remote);
@@ -1751,7 +1807,8 @@ fn merge_inner(
         extra,
     };
     restore(&mut cx, &mut budget, local, remote);
-    funding::coverage(&mut cx, base, local, remote, &mut budget);
+    funding::coverage(&mut cx, &mut budget);
+    periods::coverage(&mut cx, base, local, remote, &mut budget);
     crate::forecast_treatment::after_merge(&mut budget.categories, &local.categories, &remote.categories, &mut cx.notes);
     // A broker account's balance follows the holdings that won and the deposits both sides
     // entered, whichever side wrote its market changes last.
@@ -1768,11 +1825,13 @@ fn merge_inner(
         }
     }
     // Distinct feature additions on two plain copies meet at the schema both need.
-    budget.schema_version = crate::format::floor(
+    // At the newest schema already, the content can't raise it: nothing more to read.
+    let at = crate::format::floor(
         original_local.schema_version.max(original_remote.schema_version),
         budget.schema_version,
-        crate::format::required(&budget).schema,
+        crate::format::DEFAULT_BUDGET_SCHEMA,
     );
+    budget.schema_version = if at >= crate::format::MAX_BUDGET_SCHEMA { at } else { at.max(crate::format::required_schema(&budget)) };
     if cx.conflicts.is_empty() {
         // The accepted graph is checked before anything is saved or published: the budget's
         // own rules, then loan records against what either version already had.

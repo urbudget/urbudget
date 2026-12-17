@@ -282,6 +282,82 @@ fn a29_same_name_payee_additions_keep_one_intact_default() {
     assert_eq!(merged.budget.extra["payees"], json!([{"id":"pl","name":"Bakery Street","categoryId":"food","subcategoryId":"sc-bakery","futureKey":1}]));
 }
 
+/// Brief 01 wave 3: the pairs go through 03b's `merge_pair` / `take_pair`, so a pair is always one
+/// side's whole and the two sides compare as 03b reads them: a category cleared to null on one
+/// device and removed on the other is the same choice, not a question.
+#[test]
+fn a29_pairs_merge_through_03bs_contract_and_stay_whole() {
+    let mut base = with_children();
+    base.extra.insert("payees".into(), json!([{"id":"p1","name":"Corner Café","categoryId":"food","subcategoryId":"sc-coffee"}]));
+    base.extra.insert("payeeRules".into(), json!([{"id":"r1","match":"CORNER","payee":"Corner Café","categoryId":"food","subcategoryId":"sc-coffee"}]));
+    // Both cleared the default, as two writers write it.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    for key in ["payees", "payeeRules"] {
+        local.extra[key][0]["categoryId"] = Value::Null;
+        local.extra[key][0].as_object_mut().unwrap().remove("subcategoryId");
+        let r = remote.extra[key][0].as_object_mut().unwrap();
+        r.remove("categoryId");
+        r.remove("subcategoryId");
+    }
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    for key in ["payees", "payeeRules"] {
+        let r = &merged.budget.extra[key][0];
+        assert_eq!((r.get("categoryId").and_then(Value::as_str), r.get("subcategoryId")), (None, None), "{key}");
+    }
+    // A child cleared here against a new child there under the same parent: step 4 keeps this
+    // device's whole pair (Food, no child) and lists the other; never a child from one side and
+    // a category from the other.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    for key in ["payees", "payeeRules"] {
+        local.extra[key][0].as_object_mut().unwrap().remove("subcategoryId");
+        remote.extra[key][0]["subcategoryId"] = json!("sc-tea");
+    }
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    for key in ["payees", "payeeRules"] {
+        let r = &merged.budget.extra[key][0];
+        assert_eq!((r["categoryId"].as_str(), r.get("subcategoryId")), (Some("food"), None), "{key}");
+    }
+    let mut kinds: Vec<&str> = merged.recovery.iter().map(|l| l.kind).collect();
+    kinds.sort();
+    assert_eq!(kinds, ["payee", "payeeRule"]);
+    // Without a base, an absent child is no clear: the other side's child comes with its category.
+    let merged = merge(None, &local, &remote, &Choices::new()).unwrap();
+    for key in ["payees", "payeeRules"] {
+        let r = &merged.budget.extra[key][0];
+        assert_eq!((r["categoryId"].as_str(), r["subcategoryId"].as_str()), (Some("food"), Some("sc-tea")), "{key}");
+    }
+}
+
+/// Same-name payees from the two sides: 03b's `surviving` picks the one with a default, this
+/// side's first, and it keeps its own whole pair and unknown fields.
+#[test]
+fn a29_same_name_payees_keep_the_one_surviving_picks() {
+    let base = with_children();
+    // This side's has no default; the other's has Food › Bakery: the other's survives whole.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    local.extra.insert("payees".into(), json!([{"id":"pl","name":"Bakery Street"}]));
+    remote.extra.insert("payees".into(), json!([{"id":"pr","name":" bakery street ","categoryId":"food","subcategoryId":"sc-bakery","futureKey":2}]));
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty());
+    assert_eq!(merged.budget.extra["payees"], json!([{"id":"pr","name":" bakery street ","categoryId":"food","subcategoryId":"sc-bakery","futureKey":2}]));
+    // Both with a default: this side's, as before.
+    remote.extra["payees"][0]["name"] = json!("BAKERY STREET");
+    local.extra["payees"][0]["categoryId"] = json!("dining");
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert_eq!(merged.budget.extra["payees"], json!([{"id":"pl","name":"Bakery Street","categoryId":"dining"}]));
+    // Payees both sides already had, and different names, are untouched.
+    let mut shared = base.clone();
+    shared.extra.insert("payees".into(), json!([{"id":"a","name":"Shop"},{"id":"b","name":"Shop"}]));
+    let (mut local, mut remote) = (shared.clone(), shared.clone());
+    local.extra["payees"].as_array_mut().unwrap().push(json!({"id":"c","name":"Market"}));
+    remote.extra["payees"].as_array_mut().unwrap().push(json!({"id":"d","name":"Kiosk","categoryId":"food"}));
+    let merged = merge(Some(&shared), &local, &remote, &Choices::new()).unwrap();
+    let ids: Vec<&str> = merged.budget.extra["payees"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["a", "b", "c", "d"]);
+}
+
 #[test]
 fn a_deleted_definition_still_named_by_a_merged_line_comes_back_with_a_note() {
     let mut base = with_children();
@@ -540,20 +616,30 @@ fn loan_payments_merge_money_date_and_allocation_as_one_unit() {
 fn x03_two_claims_on_one_occurrence_are_reviewed_and_fitting_partials_stay() {
     let base = with_schedule();
     assert_eq!(crate::loan_records::inspect(&base), vec![]);
-    // Two partial payments that together fit the 350.00 occurrence: both stay, no question.
-    let (mut local, mut remote) = (base.clone(), base.clone());
-    local.transactions.push(claim("partial-here", "2027-01-15", 15000));
-    remote.transactions.push(claim("partial-there", "2027-01-16", 20000));
-    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
-    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
-    assert_eq!(merged.budget.transactions.len(), base.transactions.len() + 2);
-    // The automatic entry here against a bank payment matched to the same occurrence there.
-    let (mut local, mut remote) = (base.clone(), base.clone());
+    // Two partial payments: both stay, no question, whether they fit the 350.00 occurrence or not.
+    for (here, there) in [(15000, 20000), (25000, 20000)] {
+        let (mut local, mut remote) = (base.clone(), base.clone());
+        local.transactions.push(claim("partial-here", "2027-01-15", here));
+        remote.transactions.push(claim("partial-there", "2027-01-16", there));
+        let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+        assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+        assert_eq!(merged.budget.transactions.len(), base.transactions.len() + 2);
+    }
     let mut entered = crate::loan_records::tests::transfer("scheduled:car-transfer:2027-01-18", "2027-01-18", 35000);
     entered.extra.insert("scheduleId".into(), json!("car-transfer"));
     entered.extra.insert("scheduledDate".into(), json!("2027-01-18"));
+    // The automatic entry here against a part payment there: two real payments, both stay (X13).
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    local.transactions.push(entered.clone());
+    remote.transactions.push(claim("part-1", "2027-01-17", 20000));
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    assert_eq!(merged.budget.transactions.len(), base.transactions.len() + 2);
+    // The automatic entry here against a bank payment matched to all of the occurrence there:
+    // the same money twice, one choice.
+    let (mut local, mut remote) = (base.clone(), base.clone());
     local.transactions.push(entered);
-    remote.transactions.push(claim("bank-1", "2027-01-17", 20000));
+    remote.transactions.push(claim("bank-1", "2027-01-17", 35000));
     let merged = merge_reviewed(Some(&base), &local, &remote, &ReviewedChoices::new()).unwrap();
     assert_eq!(merged.conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["coverage/car-transfer/2027-01-18"]);
     let c = &merged.conflicts[0];
@@ -588,4 +674,167 @@ fn x03_two_devices_adopt_a_loan_plan_and_subcategories_and_both_survive() {
     // Converges: the other device takes the result as it is.
     let again = merge(Some(m), m, m, &Choices::new()).unwrap();
     assert!(again.conflicts.is_empty());
+}
+
+fn waive(b: &mut Budget, id: &str, kind: &str, amount: i64) {
+    let loan = &mut b.extra.get_mut("loans").unwrap()[0];
+    let list = loan.as_object_mut().unwrap().entry("periodAdjustments").or_insert(json!([]));
+    list.as_array_mut().unwrap().push(json!({"version":1,"id":id,"kind":kind,"dueDate":"2027-01-20","component":"installment","amount":amount}));
+}
+fn adjustments(b: &Budget) -> Vec<String> {
+    b.extra["loans"][0].get("periodAdjustments").and_then(Value::as_array).into_iter().flatten()
+        .filter_map(|a| a["id"].as_str().map(str::to_owned)).collect()
+}
+
+/// Brief 01 wave 3 (2a's limits, `loan-records.md#merge` item 3): a waiver here against a full
+/// payment there is one reviewed choice for the due period; each answer keeps one side's claim
+/// and the result reads with no loan issue. A waiver and a payment that fit stay.
+#[test]
+fn x03_a_waiver_against_a_payment_for_one_due_period_is_reviewed() {
+    let base = with_schedule();
+    for (kind, label) in [("waiver", "Waived installment"), ("openingCredit", "Opening credit")] {
+        let (mut local, mut remote) = (base.clone(), base.clone());
+        waive(&mut local, "adj-1", kind, 35000);
+        remote.transactions.push(crate::loan_records::tests::transfer("pay-1", "2027-01-15", 35000));
+        let merged = merge_reviewed(Some(&base), &local, &remote, &ReviewedChoices::new()).unwrap();
+        assert_eq!(merged.conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["period/car/2027-01-20"], "{kind}");
+        let c = &merged.conflicts[0];
+        assert_eq!((c.kind, c.field.as_deref(), c.label.as_str(), c.about["date"].as_str()), ("loan", Some("coverage"), "Car loan", Some("2027-01-20")));
+        assert_eq!((c.local["type"].as_str(), c.local["entries"][0]["payee"].as_str(), c.local["entries"][0]["amount"].as_i64()), (Some("loanCoverage"), Some(label), Some(35000)));
+        assert_eq!(c.remote["entries"][0]["amount"].as_i64(), Some(-35000));
+        for (answer, waived, paid) in [("local", true, false), ("cloud", false, true)] {
+            let resolved = merge_reviewed(Some(&base), &local, &remote, &reviewed(&merged.conflicts, answer)).unwrap();
+            assert!(resolved.conflicts.is_empty(), "{:?}", resolved.conflicts);
+            let b = &resolved.budget;
+            assert_eq!(adjustments(b) == ["adj-1"], waived, "{kind} {answer}");
+            assert_eq!(b.transactions.iter().any(|t| t.id == "pay-1"), paid, "{kind} {answer}");
+            assert_eq!(crate::loan_records::inspect(b), vec![]);
+            // Converges: merged again with itself, nothing to ask.
+            assert!(merge(Some(b), b, b, &Choices::new()).unwrap().conflicts.is_empty());
+        }
+        // The other way round: the payment here, the waiver there.
+        let flipped = merge_reviewed(Some(&base), &remote, &local, &ReviewedChoices::new()).unwrap();
+        assert_eq!(flipped.conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["period/car/2027-01-20"]);
+    }
+    // A 150.00 waiver here and a 200.00 payment there fit the 350.00 minimum: both stay.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    waive(&mut local, "adj-1", "waiver", 15000);
+    remote.transactions.push(crate::loan_records::tests::transfer("pay-1", "2027-01-15", 20000));
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    assert_eq!(adjustments(&merged.budget), ["adj-1"]);
+    assert!(merged.budget.transactions.iter().any(|t| t.id == "pay-1"));
+    // Two plain payments beyond the minimum are confirmed partials: both stay, no question.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    local.transactions.push(crate::loan_records::tests::transfer("pay-here", "2027-01-14", 30000));
+    remote.transactions.push(crate::loan_records::tests::transfer("pay-there", "2027-01-15", 30000));
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    assert_eq!(merged.budget.transactions.len(), base.transactions.len() + 2);
+}
+
+/// Two schedules claiming one due period (one device posts the plan's schedule, the other pays
+/// the same installment through another schedule): one reviewed choice. Through one schedule it
+/// stays the occurrence review alone.
+#[test]
+fn x03_two_schedules_for_one_due_period_are_reviewed() {
+    let base = with_schedule();
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    let mut entered = crate::loan_records::tests::transfer("scheduled:car-transfer:2027-01-18", "2027-01-18", 35000);
+    entered.extra.insert("scheduleId".into(), json!("car-transfer"));
+    entered.extra.insert("scheduledDate".into(), json!("2027-01-18"));
+    local.transactions.push(entered);
+    let template = crate::loan_records::tests::transfer("template-2", "2027-01-19", 35000);
+    remote.extra["schedules"].as_array_mut().unwrap().push(json!({"id":"car-other","frequency":"monthly","nextDate":"2027-02-19","anchorDate":"2027-01-19","transaction":template}));
+    let mut other = crate::loan_records::tests::transfer("scheduled:car-other:2027-01-19", "2027-01-19", 35000);
+    other.extra.insert("loanAllocations".into(), json!([{"version":1,"loanAccountId":"car","kind":"installment","dueDate":"2027-01-20","amount":35000,
+        "scheduleId":"car-other","scheduledDate":"2027-01-19","scheduledAmount":35000}]));
+    remote.transactions.push(other);
+    let merged = merge_reviewed(Some(&base), &local, &remote, &ReviewedChoices::new()).unwrap();
+    assert_eq!(merged.conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["period/car/2027-01-20"]);
+    for (answer, kept, gone) in [("local", "scheduled:car-transfer:2027-01-18", "scheduled:car-other:2027-01-19"),
+                                 ("cloud", "scheduled:car-other:2027-01-19", "scheduled:car-transfer:2027-01-18")] {
+        let resolved = merge_reviewed(Some(&base), &local, &remote, &reviewed(&merged.conflicts, answer)).unwrap();
+        assert!(resolved.conflicts.is_empty(), "{:?}", resolved.conflicts);
+        let ids: Vec<&str> = resolved.budget.transactions.iter().map(|t| t.id.as_str()).collect();
+        assert!(ids.contains(&kept) && !ids.contains(&gone), "{ids:?}");
+    }
+    // Two partial payments through the two schedules that fit the minimum stay.
+    let (mut local, mut remote) = (base.clone(), base.clone());
+    local.transactions.push(claim("partial-here", "2027-01-15", 15000));
+    let mut part = crate::loan_records::tests::transfer("partial-there", "2027-01-16", 20000);
+    part.extra.insert("loanAllocations".into(), json!([{"version":1,"loanAccountId":"car","kind":"installment","dueDate":"2027-01-20","amount":20000,
+        "scheduleId":"car-other","scheduledDate":"2027-01-19","scheduledAmount":20000}]));
+    remote.extra["schedules"].as_array_mut().unwrap().push(json!({"id":"car-other","frequency":"monthly","nextDate":"2027-01-19","anchorDate":"2027-01-19","transaction":template_of(20000)}));
+    remote.transactions.push(part);
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+}
+fn template_of(amount: i64) -> Transaction {
+    crate::loan_records::tests::transfer("template-2", "2027-01-19", amount)
+}
+
+/// X13's race fixture, as the cross-device check builds it: a car loan with a 350.00 minimum,
+/// a plan from October and its linked schedule on the 18th.
+fn x13_base() -> Budget {
+    let b: Budget = serde_json::from_value(json!({
+        "schemaVersion": 2, "name": "X13", "currency": "USD",
+        "accounts": [{"id": "checking", "name": "Checking", "kind": "cash", "openingBalance": 500000, "archived": false},
+            {"id": "car", "name": "Loan car", "kind": "tracking", "openingBalance": -1200000, "archived": false}],
+        "categories": [{"id": "food", "name": "Food", "group": "Everyday", "target": 0}, {"id": "auto", "name": "Pay auto", "group": "Debt", "target": 0}],
+        "transactions": [], "assignments": []
+    })).unwrap();
+    steps(b, vec![json!({"method": "loanSavePlan", "params": {"accountId": "car",
+        "terms": {"categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": []},
+        "plan": {"version": 1, "effectiveMonth": "2026-10", "firstDueDate": "2026-10-20", "dueDay": 20, "mode": "monthly", "acceptedMonthly": 35000, "fundFromCategory": true, "sourceAccountId": "checking"},
+        "funding": [{"categoryId": "auto", "loanAccountIds": ["car"]}],
+        "schedule": {"id": "car-transfer", "firstDate": "2026-10-18", "amount": 35000}}})])
+}
+fn steps(b: Budget, list: Vec<Value>) -> Budget {
+    let mut b = crate::commands::apply_steps(b, list.into_iter().map(|s| serde_json::from_value(s).unwrap()).collect()).unwrap();
+    crate::format::raise_to_floor(&mut b, 2);
+    b
+}
+fn pay(id: &str, amount: i64, date: &str) -> Value {
+    json!({"method": "loanRecordPayment", "params": {"id": id, "loanAccountId": "car", "fromAccountId": "checking", "amount": amount, "date": date, "asOfDate": date,
+        "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2026-10-18"}}})
+}
+
+/// X13 (brief 01 wave 3, QA tooling's defect): a full posting raced offline against a 150.00
+/// part payment keeps both real payments, with no question: the schedule's own posting and a
+/// full payment entered by hand. The period shows the credit, one charge stays, and the result
+/// converges.
+#[test]
+fn x13_a_full_posting_raced_against_a_part_payment_keeps_both_payments() {
+    let base = x13_base();
+    assert_eq!(crate::loan_records::inspect(&base), vec![]);
+    let part = steps(base.clone(), vec![pay("partial-car-transfer", 15000, "2026-10-17")]);
+    for (kind, full, id) in [
+        ("schedule posting", json!({"method": "applySchedules", "params": {"through": "2026-10-18"}}), "scheduled:car-transfer:2026-10-18"),
+        ("entered payment", pay("full-car-transfer", 35000, "2026-10-18"), "full-car-transfer"),
+    ] {
+        let posted = steps(base.clone(), vec![full]);
+        // The device with the full posting syncs second, as in the check; then the other way.
+        for (local, remote) in [(&posted, &part), (&part, &posted)] {
+            let merged = merge_reviewed(Some(&base), local, remote, &ReviewedChoices::new()).unwrap();
+            assert!(merged.conflicts.is_empty(), "{kind}: {:?}", merged.conflicts.iter().map(|c| &c.key).collect::<Vec<_>>());
+            let m = &merged.budget;
+            for wanted in ["partial-car-transfer", id] {
+                assert!(m.transactions.iter().any(|t| t.id == wanted), "{kind}: {wanted} kept");
+            }
+            let charges = m.transactions.iter().filter(|t| t.id.starts_with(crate::loan_charges::CHARGE_PREFIX)).count();
+            assert_eq!(charges, 1, "{kind}: one charge");
+            assert_eq!(crate::loan_records::inspect(m), vec![], "{kind}");
+            // October's 350.00 is paid, the rest is credit; the loan lists the race for review.
+            let timeline = crate::loan_timeline::for_loan(m, "car", "2026-10-31").unwrap();
+            let october = timeline.installments.iter().find(|i| i.due_date == "2026-10-20").unwrap();
+            assert_eq!((october.required_remaining(), october.status), (0, crate::loan_timeline::Status::Covered), "{kind}");
+            let paid: i64 = timeline.applied.iter().map(|a| a.amount).sum();
+            assert_eq!(paid, 50000, "{kind}: both payments count");
+            assert!(timeline.repairs.iter().any(|r| matches!(r, crate::loan_timeline::Repair::CompetingCoverage { transaction_ids, .. }
+                if transaction_ids.iter().any(|t| t == "partial-car-transfer") && transaction_ids.iter().any(|t| t == id))), "{kind}: {:?}", timeline.repairs);
+            let again = merge(Some(m), m, m, &Choices::new()).unwrap();
+            assert!(again.conflicts.is_empty(), "{kind}: converges");
+        }
+    }
 }

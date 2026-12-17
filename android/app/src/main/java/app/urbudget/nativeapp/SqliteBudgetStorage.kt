@@ -71,14 +71,14 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
     override fun edit(steps: JSONArray, month: String, asOfMonth: String, approval: String?): BudgetEdit = traced("storage.edit") {
         // The storage's own token, not the shown one: a queued second tap would conflict with the first.
         val request = JSONObject().put("steps", steps)
-            .put("expectedToken", token).put("month", month).put("asOfMonth", asOfMonth).put("light", true)
+            .put("expectedToken", token).put("month", month).asOf(asOfMonth).put("light", true)
         approval?.let { request.put("approval", JSONObject().put("previewKey", it)) }
         val reply = NativeServices.call("edit_budget", request) as JSONObject
         update(reply)
         BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
     }
     override fun reviewEdit(steps: JSONArray, asOfMonth: String) =
-        NativeServices.call("edit_preview", JSONObject().put("steps", steps).put("expectedToken", token).put("asOfMonth", asOfMonth)) as JSONObject
+        NativeServices.call("edit_preview", JSONObject().put("steps", steps).put("expectedToken", token).put("asOfMonth", asOfMonth.take(7))) as JSONObject
     override fun reviewHistory(redo: Boolean) =
         NativeServices.call("history_peek", JSONObject().put("redo", redo).put("expectedToken", token)) as? JSONObject
     override fun query(method: String, params: JSONObject, revision: String?): Any? = traced("storage.query") {
@@ -93,12 +93,16 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
     override fun redoEdit(month: String, asOfMonth: String) = historyEdit(true, month, asOfMonth, null)
     override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?): BudgetEdit = traced("storage.historyEdit") {
         val request = JSONObject().put("patchOnly", true).put("expectedToken", token)
-            .put("month", month).put("asOfMonth", asOfMonth).put("light", true)
+            .put("month", month).asOf(asOfMonth).put("light", true)
         approval?.let { request.put("approval", JSONObject().put("previewKey", it)) }
         val reply = NativeServices.call(if (redo) "redo_budget" else "undo_budget", request) as JSONObject
         update(reply)
         BudgetEdit(reply.getJSONObject("patch"), reply.optJSONObject("summary"))
     }
+
+    /** The as-of month, and the day when [asOf] is one: the reply's totals are seen on it. */
+    private fun JSONObject.asOf(asOf: String): JSONObject =
+        put("asOfMonth", asOf.take(7)).also { if (asOf.length > 7) put("asOfDate", asOf) }
 
     override fun create(json: String) { createWithScope(json, false) }
     override fun createLocal(json: String) { createWithScope(json, true) }

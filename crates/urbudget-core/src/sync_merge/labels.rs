@@ -10,8 +10,9 @@
 //!   structure with distinct lines, else as the one line both have. A line whose parent changed
 //!   never inherits the old parent's label. A label change that finds no line (ambiguous
 //!   identity, or a move against a relabel of the old parent) leaves the whole unit to review.
-//! - **Payees and rules.** The `{categoryId, subcategoryId}` pair: under a shared parent the
-//!   child settles as above; different parents are one reviewed choice between complete pairs.
+//! - **Payees and rules.** The `{categoryId, subcategoryId}` pair, through 03b's `merge_pair` and
+//!   `take_pair`: under a shared parent the child settles as above; different parents are one
+//!   reviewed choice between complete pairs; the result is always one side's whole pair.
 //! - **Definitions.** Competing renames of one subcategory keep this device's name.
 //! - **No ancestry.** An absent label is not an intentional clear: a sole label wins, and of two
 //!   competing ones a valid one, then this device's.
@@ -255,7 +256,11 @@ fn lines(
     Some(out)
 }
 
-/// A payee's or rule's `[categoryId, subcategoryId]` both sides changed.
+/// A payee's or rule's `[categoryId, subcategoryId]` both sides changed. 03b's
+/// [`merge_pair`](crate::payee_rules::merge_pair) chooses between the two whole pairs, and the
+/// chosen one is copied whole ([`take_pair`](crate::payee_rules::take_pair)): fields never come
+/// from opposite sides. Different categories are one reviewed choice (`None`); within one
+/// category step 4 decides whose child stays, this device's on a tie.
 fn pair(
     cx: &mut Cx,
     kind: &'static str,
@@ -264,15 +269,40 @@ fn pair(
     lv: &[Option<Value>],
     rv: &[Option<Value>],
 ) -> Option<Vec<Option<Value>>> {
-    // Different parents, or a move against a relabel of the old parent: one reviewed choice.
-    if lv[0] != rv[0] {
-        return None;
+    use crate::payee_rules::{merge_pair, take_pair, PairMerge};
+    fn record(unit: &[Option<Value>]) -> Value {
+        let mut out = serde_json::Map::new();
+        for (key, value) in ["categoryId", REFERENCE].iter().zip(unit) {
+            if let Some(value) = value {
+                out.insert((*key).into(), value.clone());
+            }
+        }
+        Value::Object(out)
     }
-    let category = lv[0].as_ref().and_then(Value::as_str);
     fn present(v: &Option<Value>) -> Option<&Value> {
         v.as_ref().filter(|v| !v.is_null())
     }
-    let base = bv.filter(|b| b[0] == lv[0]).map(|b| present(&b[1]));
-    let chosen = label(cx, (kind, id), category, base, present(&lv[1]), present(&rv[1]));
-    Some(vec![lv[0].clone(), chosen])
+    let category = |v: &Option<Value>| v.as_ref().and_then(Value::as_str).map(str::to_owned);
+    let take_cloud = match merge_pair(bv.map(record).as_ref(), &record(lv), &record(rv)) {
+        PairMerge::Same => false,
+        PairMerge::Cloud => true,
+        // Different parents, or a move against a relabel of the old parent: one reviewed choice.
+        PairMerge::Review => return None,
+        // Only this device changed the pair (the other's equals the base): this device's.
+        PairMerge::Local if category(&lv[0]) != category(&rv[0]) => false,
+        // Both changed within one category: a change from the common base wins, an absent label
+        // is no clear without ancestry, and two different children keep this device's (the other
+        // is listed for recovery).
+        PairMerge::Local => {
+            let parent = category(&lv[0]);
+            let base = bv.filter(|b| category(&b[0]) == parent).map(|b| present(&b[1]));
+            let chosen = label(cx, (kind, id), parent.as_deref(), base, present(&lv[1]), present(&rv[1]));
+            chosen.as_ref() != present(&lv[1]) && chosen.as_ref() == present(&rv[1])
+        }
+    };
+    let (side, other) = if take_cloud { (rv, lv) } else { (lv, rv) };
+    let mut chosen = record(other);
+    take_pair(&mut chosen, &record(side));
+    // As the chosen side wrote its category (absent or null), with the child `take_pair` copied.
+    Some(vec![side[0].clone(), chosen.get(REFERENCE).cloned()])
 }
