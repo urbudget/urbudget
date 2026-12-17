@@ -61,6 +61,18 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
     var dating by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     val amount = when (choice) { "aside" -> aside; "balance" -> owed; else -> pad.cents ?: 0 }
+    // What the payment depends on as the sheet shows it (accounts.rs `payment_revision`), read for the
+    // account it's paid from: sent with it, so a card, source or payment category changed since is
+    // refused rather than paid. Nothing shows it, and until it's read ("") the payment goes without it.
+    var revision by remember { mutableStateOf("") }
+    LaunchedEffect(from) {
+        revision = ""
+        val asked = from
+        if (asked.isBlank()) return@LaunchedEffect
+        vm.query("cardPaymentPreview", JSONObject().put("cardId", cardId).put("fromId", asked), onError = {}) { preview ->
+            if (from == asked) revision = preview.optString("revision")
+        }
+    }
     retainEditorDraft(vm, "cardPayment", openedBudget, JSONObject().put("cardId", cardId).put("paymentId", paymentId).put("from", from).put("choice", choice).put("expression", pad.text).put("date", date).put("memo", memo))
     if (card == null) { close(); return }
     val pay = {
@@ -71,8 +83,10 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
             require(amount > 0) { Words[R.string.loan_payment_amount_required] }
             // A transfer with no category line, checked and recorded in the engine (accounts.rs card_payment):
             // not income, it uses up what's set aside. Dated ahead, it waits as a scheduled payment.
-            vm.runCommand("cardPayment", JSONObject().put("id", paymentId).put("cardId", cardId).put("fromId", from).put("amount", amount)
-                .put("date", date).put("memo", memo).put("status", "uncleared").put("through", LocalDate.now().toString()))
+            val payment = JSONObject().put("id", paymentId).put("cardId", cardId).put("fromId", from).put("amount", amount)
+                .put("date", date).put("memo", memo).put("status", "uncleared").put("through", LocalDate.now().toString())
+            if (revision.isNotBlank()) payment.put("revision", revision)
+            vm.runCommand("cardPayment", payment)
             toast(Words[R.string.card_paid_toast, money(amount, currency), card.text("name")], true)
         }.onSuccess { close() }.onFailure { error = it.message }
     }

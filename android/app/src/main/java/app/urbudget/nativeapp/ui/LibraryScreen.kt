@@ -82,15 +82,17 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val remote = entry.text("availability") in setOf("remote", "evicted")
         val missing = entry.optBoolean("missing") && !remote
         val account = entry.text("scope") == "account"
+        // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.
+        val updateRequired = entry.optBoolean("updateRequired") && !trashed
         var menu by remember { mutableStateOf(false) }
         Box {
-            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + "${entry.text("currency")} · ${stringResource(if (deletionConflict) R.string.library_deletion_conflict else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
+            ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (deletionConflict) R.string.library_deletion_conflict else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
-                onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
+                onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
                 trailing = if (current) ({ TagChip(stringResource(R.string.library_open_chip), fill = ur.accentSoft, color = ur.accent) }) else null, divider = divider)
             UrMenu(menu, { menu = false }) {
-                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = !state.busy && !missing && !trashed && !recovery,
+                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = !state.busy && !missing && !trashed && !recovery && !updateRequired,
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
                 if (!missing && !remote) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
                     menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }

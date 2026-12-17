@@ -161,6 +161,11 @@ class AssistantController(
 ) : ViewModel() {
     private val mutable = MutableStateFlow(AssistantState())
     val state = mutable.asStateFlow()
+    /**
+     * Brief 01: shows a card's review (a change that needs approval) and gives back its key once
+     * approved, or null (BudgetViewModel.approveReview). Unset, such a card stays as it was.
+     */
+    var reviewer: (suspend (JSONObject) -> String?)? = null
     /** The message being written for the open conversation. */
     val composer = AssistantComposer()
     /** Unsent messages of the conversations that aren't open, by conversation; "" is one not begun yet. */
@@ -743,7 +748,15 @@ class AssistantController(
      */
     fun apply(proposal: String, changed: () -> Unit) = onCard(proposal) { thread ->
         settle(thread, proposal, whole = true)
-        val outcome = call("assistant_apply_commit", proposalParams(thread, proposal)) as JSONObject
+        var outcome = call("assistant_apply_commit", proposalParams(thread, proposal)) as JSONObject
+        // One that needs the person's approval (the newer budget format, a protected reconciled
+        // entry) comes back as its review with nothing saved: approved, it's applied with its key;
+        // declined, the card stays as it was, to apply later.
+        while (true) {
+            val review = outcome.optJSONObject("review") ?: break
+            val key = reviewer?.invoke(review) ?: break
+            outcome = call("assistant_apply_commit", proposalParams(thread, proposal).put("approval", JSONObject().put("previewKey", key))) as JSONObject
+        }
         outcome.optJSONObject("proposal")?.let { showCard(thread, it) }
         if (outcome.optJSONObject("patch") != null) { saved(); changed() }
         // Which card the budget's Undo would take back, and what's waiting next, come with the conversation.
@@ -752,7 +765,14 @@ class AssistantController(
     /** Takes an applied card's change back. The core allows it only while that change is the budget's latest, and says so otherwise. */
     fun undoProposal(proposal: String, changed: () -> Unit) = onCard(proposal) { thread ->
         val token = (call("database_status") as JSONObject).optString("token")
-        val outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)) as JSONObject
+        var outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)) as JSONObject
+        // A protected change asks first, as the budget's own Undo does; declined, nothing moves.
+        while (true) {
+            val review = outcome.optJSONObject("review") ?: break
+            val key = reviewer?.invoke(review) ?: return@onCard
+            outcome = call("assistant_undo_commit", proposalParams(thread, proposal).put("expectedToken", token)
+                .put("approval", JSONObject().put("previewKey", key))) as JSONObject
+        }
         outcome.optJSONObject("proposal")?.let { showCard(thread, it) }
         saved(); changed()
         if (state.value.threadId == thread) loadThread(thread)

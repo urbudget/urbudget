@@ -3674,4 +3674,67 @@
     <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
     <string name="views_repair_open">Remove them and open</string>
     <string name="views_repair_delete">Delete view</string>
+    <!-- Brief 01 -->
+    <!-- Brief 01: the review of a change that needs approval (the newer budget format, protected reconciled entries). -->
+    <string name="review_not_saved">Not saved. Your change is still here to try again.</string>
+    <!-- Features that need the newer budget format, listed in "review_upgrade_features". -->
+    <string name="review_reason_subcategories">Subcategories</string>
+    <string name="review_reason_loan_plans">Loan payoff plans</string>
+    <string name="review_reason_loan_payments">Loan payment details</string>
+    <string name="review_reason_loan_history">Loan history</string>
+    <string name="review_reason_loan_pauses">Paused loan payments</string>
+    <string name="review_reason_reconciled">Asking before reconciled entries change</string>
+    <!-- %1$s: the budget's name. -->
+    <string name="review_title_upgrade">Upgrade %1$s?</string>
+    <string name="review_title_move">Move to the new sync first</string>
+    <string name="review_title_reconciled">Change reconciled entries?</string>
+    <!-- %1$s: the features, e.g. "Subcategories, Loan history". -->
+    <string name="review_upgrade_features">This change uses features that need a newer budget format: %1$s.</string>
+    <!-- %1$s: the budget's name. -->
+    <string name="review_upgrade_after">After the upgrade, %1$s can be edited only with this release of UrBudget or a later one.</string>
+    <string name="review_upgrade_advice">Update UrBudget on your other devices to keep syncing this budget. Undoing this change will not undo the format update.</string>
+    <string name="review_upgrade_later">A backup is made first. If one of your devices can\'t update yet, choose Later: the budget stays as it is and your change isn\'t saved, so you can make it again.</string>
+    <!-- %1$s: the budget's name. -->
+    <string name="review_old_sync">%1$s is synced with the old sync. Before it can use the newer format, your sync account needs to move to the new sync. The move is for your whole account: devices too old for the new sync stop syncing until they\'re updated.</string>
+    <!-- %1$s: the budget's name. -->
+    <string name="review_old_sync_until">Until then, %1$s stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Account &amp; sync, then Move to the new sync), then make your change again.</string>
+    <string name="review_reconciled_intro">This changes reconciled entries in an account that asks before they change.</string>
+    <!-- The two sides of a changed transfer. -->
+    <string name="review_side_outgoing">Outgoing side</string>
+    <string name="review_side_incoming">Incoming side</string>
+    <string name="review_no_payee">No payee</string>
+    <!-- %1$s: a changed entry's date, amount and status, e.g. "3 Dec 2026 · -90.00 SAR · Reconciled". -->
+    <string name="review_before">Before: %1$s</string>
+    <string name="review_after">After: %1$s</string>
+    <string name="review_deleted">Deleted</string>
+    <string name="review_none">None</string>
+    <!-- %1$s and %2$s: an account's balance before and after the change. -->
+    <string name="review_balance">Balance: %1$s to %2$s</string>
+    <string name="review_cleared">Cleared balance: %1$s to %2$s</string>
+    <string name="review_later">Later</string>
+    <string name="review_move">Move to the new sync…</string>
+    <string name="review_upgrade">Upgrade this budget</string>
+    <string name="review_save">Save the change</string>
+    <!-- What closing, reopening or retyping an account touches beyond it, said before it's saved. -->
+    <string name="review_impact_schedules">Scheduled transactions that use this account stay as they are.</string>
+    <!-- %1$s: the schedules' payees, e.g. "Rent, Gym". -->
+    <string name="review_impact_schedules_named">Scheduled transactions that use this account stay as they are: %1$s.</string>
+    <string name="review_impact_loan_terms">Its loan details are kept.</string>
+    <string name="review_impact_loan_off">Loan details won\'t be offered for this account type.</string>
+    <string name="review_impact_loan_on">Loan details will be offered for this account type.</string>
+    <!-- %1$s: the payment category's new name. -->
+    <string name="review_impact_payment_renamed">Its payment category is renamed %1$s.</string>
+    <string name="review_impact_payment_added">A payment category is added for it.</string>
+    <!-- %1$s: the account's name. -->
+    <string name="account_close_title">Close %1$s?</string>
+    <string name="account_reopen_title">Reopen %1$s?</string>
+    <string name="account_retype_title">Change the type of %1$s?</string>
+    <!-- F05: the account setting that has changes to its reconciled entries reviewed first. Same words as the sync conflict viewer's. -->
+    <string name="account_protect_reconciled">Ask before reconciled entries change</string>
+    <string name="account_protect_reconciled_help">Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.</string>
+    <!-- Older apps keep the setting but don't ask before reconciled entries change. -->
+    <string name="account_protect_reconciled_older">Older UrBudget apps don\'t ask first.</string>
+    <string name="account_protect_reconciled_upgrade">Turning this on needs a newer budget format. You\'ll be asked before the budget is upgraded.</string>
+    <!-- A budget in the library made by a newer UrBudget. -->
+    <string name="library_update_required">Update UrBudget on this device to open this budget. Your other budgets stay available.</string>
 </resources>
