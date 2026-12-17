@@ -247,7 +247,8 @@ private fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocke
     Box {
         ListRow(stringResource(R.string.guide_reminder_day), Modifier.testTag("learn-reminder-day"), value = day(at.day), onClick = { dayMenu = true }, divider = true)
         UrMenu(dayMenu, { dayMenu = false }) {
-            val first = WeekFields.of(locale).firstDayOfWeek
+            // The region's week, as Reports' weeks start (localeWeekStart), whatever the app's language.
+            val first = WeekFields.of(java.util.Locale.getDefault()).firstDayOfWeek
             (0L until 7L).map { first.plus(it) }.forEach { option ->
                 UrMenuItem(text = { Text(day(option)) },
                     trailingIcon = if (option == at.day) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null,

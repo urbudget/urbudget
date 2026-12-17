@@ -75,10 +75,11 @@ enum WidgetSync {
         var fresh: WidgetSnapshot?
         // The budget and window it's asked for. Either changed by the time it answers (another
         // budget opened, a new window chosen), the answer is of neither: dropped, and asked again.
-        let asked = (store.identity, store.generation, WidgetPrefs.load().billDays)
+        let window = WidgetPrefs.load()
+        let asked = (store.identity, store.generation, window.billDays)
         if let budget = store.budget {
             file.format = format(budget)
-            if let reply = try? await store.query("widgetSnapshot", ask()),
+            if let reply = try? await store.query("widgetSnapshot", ask(window)),
                let snapshot = await Task.detached(priority: .utility, operation: {
                    try? JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
                }).value {
@@ -150,10 +151,10 @@ enum WidgetSync {
     /// after midnight. What the app wrote last (its format, the assistant's parts) stays.
     nonisolated static func refreshInBackground() {
         guard var file = WidgetGroup.read(), file.snapshot != nil else { return }
-        let window = WidgetPrefs.load().billDays
+        let prefs = WidgetPrefs.load()
         do {
             try NativeCore.initialize(directory: BudgetRepository.directory())
-            let ask: JSON = ["method": "widgetSnapshot", "params": WidgetSync.ask(WidgetPrefs.load())]
+            let ask: JSON = ["method": "widgetSnapshot", "params": WidgetSync.ask(prefs)]
             let reply: JSON
             do {
                 reply = try NativeCore.service("query_budget", ask)
@@ -164,7 +165,7 @@ enum WidgetSync {
             }
             let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
             // Written by the app meanwhile, or asked for another window: what it has is newer.
-            guard WidgetGroup.read()?.writtenAt == file.writtenAt, WidgetPrefs.load().billDays == window else { return }
+            guard WidgetGroup.read()?.writtenAt == file.writtenAt, WidgetPrefs.load().billDays == prefs.billDays else { return }
             file.snapshot = snapshot
             file.format = format(snapshot)
             write(file)

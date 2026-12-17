@@ -285,7 +285,7 @@ final class WidgetModelTests: XCTestCase {
                                          payee: "Internet", scheduleId: "s90", payees: nil, pace: nil, daily: nil, coverable: nil, dueDate: "2026-12-18")
         let shown = WidgetNudge(nudge, late)
         XCTAssertEqual(shown.title, "Internet was due " + WidgetDates.dayMonth("2026-12-18", late.locale))
-        XCTAssertTrue(shown.detail.hasPrefix("Overdue · "))
+        XCTAssertEqual(shown.detail, "$90.00 short of what's due.")
         var old = nudge
         old.dueDate = nil
         XCTAssertEqual(WidgetNudge(old, late).title, "Internet is due " + WidgetDates.dayMonth("2026-12-19", late.locale))

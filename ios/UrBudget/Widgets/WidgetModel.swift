@@ -547,12 +547,11 @@ struct WidgetNudge: Identifiable {
             // Late, by the day it was due (B08); an earlier app's file never says so.
             if let due = n.dueDate, due < max(c.snapshot?.today ?? "", WidgetDates.iso(c.date)) {
                 title = c.t("\(payee) was due \(WidgetDates.dayMonth(due, c.locale))")
-                detail = c.t("Overdue · \(WidgetDates.shortDay(due, c.locale))") + " · " + c.t("\(amount) short")
             } else {
                 title = c.t("\(payee) is due \(day)")
-                detail = c.t("\(amount) short of what's due.")
             }
             short = c.t("\(payee) is \(amount) short")
+            detail = c.t("\(amount) short of what's due.")
             fix = c.t("Assign \(amount)")
             link = WidgetLink.assign(n.categoryId ?? "", amount: n.amount ?? 0)
             if askOn { ask = c.ask(c.t("Help me set money aside for \(payee) before \(day)")) }
