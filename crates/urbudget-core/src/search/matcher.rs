@@ -480,6 +480,8 @@ impl<'a> Compiled<'a> {
                 Term::Category { id: Some(id), subcategory, .. } => {
                     ("category".into(), index.category_at.get(id).map_or(Cond::Never, |c| Cond::Category(*c, subcategory.clone())))
                 }
+                // A child chosen without its category's id never matches (desktop `compile` had it so).
+                Term::Category { id: None, subcategory: Some(_), .. } => ("category".into(), Cond::Never),
                 Term::Category { value, id: None, .. } => ("category".into(), Cond::CategoryName(fold(value).into())),
                 Term::Status { value } => ("status".into(), Cond::Status(*value)),
                 Term::Flag { value } => ("flag".into(), Cond::Flag(value.to_lowercase().into())),
@@ -689,6 +691,7 @@ mod tests {
         // The child's name is searchable text, on its own line.
         assert_eq!(lines(json!({"text": "fruit"})), ["mixed:0"]);
         assert_eq!(lines(json!({"text": "category:fruit"})), ["mixed:0"]);
+        assert!(lines(json!({"terms": [{"field": "category", "value": "Groceries", "subcategory": {"mode": "none"}}]})).is_empty());
     }
 
     #[test]

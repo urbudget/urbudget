@@ -6,7 +6,8 @@
 //! - `intents` and `catalog/*.json`: the offline phrase catalog and question recognition.
 //! - `text`: discovery folding, an adapter until the matcher's `normalize` merges.
 //! - `query`, `normalize`, `matcher`: the transaction query (text, chips, dates), folding and
-//!   amount reading, and the one register matcher with its prepared index
+//!   amount reading, the one register matcher with its prepared index, and `register`, its reads
+//!   behind handles
 //!   (docs/plans/2026-12-17-search-review/register-contract.md).
 //!
 //! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
@@ -17,5 +18,6 @@ pub mod intents;
 pub mod matcher;
 pub mod normalize;
 pub mod query;
+pub mod register;
 pub mod registry;
 pub mod text;
