@@ -245,7 +245,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
             &required::<String>(p, "dimension")?,
             &required::<String>(p, "key")?,
-            crate::spending::LineSelector::read(p, "selector")?.as_ref(),
+            crate::spending::LineSelector::read(p, &required::<String>(p, "key")?)?.as_ref(),
         )?),
         // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
         "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),

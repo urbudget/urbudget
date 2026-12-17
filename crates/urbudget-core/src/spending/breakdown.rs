@@ -22,22 +22,43 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Which of a category's lines: all of them, its plain lines, or one child's. The same shape as
-/// `subcategories::Selector`, read strictly: unknown fields, null and blank IDs are refused.
+/// `subcategories::Selector` (`detail` defaults to `all`), read strictly: unknown fields, null
+/// and blank IDs are refused.
+///
+/// Requests can give it as `selector`, or as `subcategory` in the short form saved views and the
+/// assistant use, for the request's own category: `{"mode":"none"}` for the plain lines,
+/// `{"mode":"id","id":"sc-coffee"}` for one child. Absent means every line.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LineSelector {
     pub category_id: String,
+    #[serde(default)]
     pub detail: Detail,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subcategory_id: Option<String>,
 }
 impl LineSelector {
-    /// Reads `p[key]`: absent is no selector; anything else must be a valid selector object.
-    pub fn read(p: &Value, key: &str) -> Result<Option<Self>, String> {
-        match p.get(key) {
-            None => Ok(None),
-            Some(v) => serde_json::from_value(v.clone()).map(Some).map_err(|error| format!("Invalid subcategory choice: {error}")),
+    /// Reads `p.selector`, or `p.subcategory` for `parent`: absent is no selector; anything else
+    /// must be a valid selector (null, both at once, and unknown modes or fields are refused).
+    pub fn read(p: &Value, parent: &str) -> Result<Option<Self>, String> {
+        let invalid = |why: &str| format!("Invalid subcategory choice: {why}");
+        match (p.get("selector"), p.get("subcategory")) {
+            (None, None) => Ok(None),
+            (Some(_), Some(_)) => Err(invalid("give selector or subcategory, not both")),
+            (Some(v), None) => serde_json::from_value(v.clone()).map(Some).map_err(|error| invalid(&error.to_string())),
+            (None, Some(v)) => Self::short(parent, v).map(Some),
         }
+    }
+    /// The short form: `{"mode":"none"}` or `{"mode":"id","id":…}`, for `parent`.
+    pub fn short(parent: &str, v: &Value) -> Result<Self, String> {
+        let invalid = || "Invalid subcategory choice: use {\"mode\":\"none\"} or {\"mode\":\"id\",\"id\":\"…\"}".to_owned();
+        let o = v.as_object().ok_or_else(invalid)?;
+        let (detail, id) = match (o.get("mode").and_then(Value::as_str), o.len()) {
+            (Some("none"), 1) => (Detail::Plain, None),
+            (Some("id"), 2) => (Detail::Child, Some(o.get("id").and_then(Value::as_str).ok_or_else(invalid)?.to_owned())),
+            _ => return Err(invalid()),
+        };
+        Ok(Self { category_id: parent.to_owned(), detail, subcategory_id: id })
     }
     /// Refuses a selector that isn't for `parent`, an ID with `all` or `plain`, and a child that
     /// isn't one of `parent`'s definitions (archived ones are fine, for history). An unknown,
@@ -82,25 +103,37 @@ impl<'b> Children<'b> {
 }
 
 /// `subcategoryBreakdown` and `subcategoryCsv`: the report's filter and the parent.
-#[derive(Clone, Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Debug)]
 pub struct Request {
     pub from: String,
     pub to: String,
-    #[serde(default)]
     pub account_ids: Vec<String>,
-    #[serde(default)]
     pub category_ids: Vec<String>,
     pub parent_category_id: String,
-    #[serde(default)]
     pub selector: Option<LineSelector>,
+}
+/// `Request` as sent: the selector is read on its own (`LineSelector::read`).
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Sent {
+    from: String,
+    to: String,
+    #[serde(default)]
+    account_ids: Vec<String>,
+    #[serde(default)]
+    category_ids: Vec<String>,
+    parent_category_id: String,
+    #[serde(default, rename = "selector")]
+    _selector: Option<Value>,
+    #[serde(default, rename = "subcategory")]
+    _subcategory: Option<Value>,
 }
 impl Request {
     pub fn read(p: &Value) -> Result<Self, String> {
-        if p.get("selector").is_some_and(Value::is_null) {
-            return Err("Invalid subcategory choice: null".into());
-        }
-        serde_json::from_value(p.clone()).map_err(|error| format!("Invalid subcategory breakdown: {error}"))
+        let sent: Sent = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid subcategory breakdown: {error}"))?;
+        let Sent { from, to, account_ids, category_ids, parent_category_id, .. } = sent;
+        let selector = LineSelector::read(p, &parent_category_id)?;
+        Ok(Self { from, to, account_ids, category_ids, parent_category_id, selector })
     }
     fn filter(&self) -> Filter {
         Filter { from: self.from.clone(), to: self.to.clone(), account_ids: self.account_ids.clone(), category_ids: self.category_ids.clone() }

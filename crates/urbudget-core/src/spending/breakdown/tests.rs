@@ -66,10 +66,7 @@ fn a4_rows_lines_and_selectors_match_the_shared_expected_figures() {
     // Each selector: the same subtotal and lines from the breakdown and from report details.
     let filter = reports::Filter { from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec![] };
     for case in a4["selectors"].as_array().unwrap() {
-        let selector: LineSelector = match case["selector"].get("detail") {
-            Some(_) => serde_json::from_value(case["selector"].clone()).unwrap(),
-            None => serde_json::from_value(json!({"categoryId": "food", "detail": "all"})).unwrap(),
-        };
+        let selector: LineSelector = serde_json::from_value(case["selector"].clone()).unwrap();
         let mut p = october(&[], &[]);
         p["selector"] = serde_json::to_value(&selector).unwrap();
         let narrowed = breakdown(&b, &request(p)).unwrap();
@@ -251,6 +248,13 @@ fn the_reads_are_routed_and_malformed_requests_are_refused() {
     let narrowed = read("reportDetails", json!({"from": "2026-10", "to": "2026-10", "dimension": "category", "key": "food",
         "selector": {"categoryId": "food", "detail": "plain"}})).unwrap();
     assert_eq!(narrowed.as_array().unwrap().iter().map(|r| r["lineKey"].as_str().unwrap()).collect::<Vec<_>>(), ["a4-cash:0"]);
+    // The short form saved views and the assistant use reads the same.
+    let short = read("reportDetails", json!({"from": "2026-10", "to": "2026-10", "dimension": "category", "key": "food",
+        "subcategory": {"mode": "none"}})).unwrap();
+    assert_eq!(short, narrowed);
+    let mut p = october(&[], &[]);
+    p["subcategory"] = json!({"mode": "id", "id": "sc-coffee"});
+    assert_eq!(read("subcategoryBreakdown", p).unwrap()["selected"]["amount"], 500);
     // The old requests still work as they did.
     assert_eq!(read("reportDetails", json!({"from": "2026-10", "to": "2026-10", "dimension": "payee", "key": "Market"})).unwrap().as_array().unwrap().len(), 3);
     for bad in [
@@ -262,6 +266,13 @@ fn the_reads_are_routed_and_malformed_requests_are_refused() {
         json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "selector": {"categoryId": "food", "detail": "all", "x": 1}}),
         json!({"from": "2026-11", "to": "2026-10", "parentCategoryId": "food"}),
         json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "sc-coffee"}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": null}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": {"mode": "all"}}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": {"mode": "id"}}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": {"mode": "id", "id": "sc-lunch"}}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": {"mode": "none", "id": "sc-coffee"}}),
+        json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food", "subcategory": {"mode": "none"},
+            "selector": {"categoryId": "food", "detail": "plain"}}),
     ] {
         assert!(read("subcategoryBreakdown", bad.clone()).is_err(), "{bad}");
         assert!(read("subcategoryCsv", bad.clone()).is_err(), "{bad}");
