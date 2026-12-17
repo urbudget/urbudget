@@ -1,0 +1,2890 @@
+{
+  "contract": 2,
+  "catalogVersion": 1,
+  "capabilities": [
+    "assistant",
+    "cloudAccount",
+    "billing",
+    "bankSync",
+    "ibkr",
+    "updates",
+    "widgets",
+    "bankMessages",
+    "aiConnectors"
+  ],
+  "destinations": [
+    {
+      "id": "reports.overview",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Reports",
+      "aliases": [
+        "reports",
+        "report",
+        "overview",
+        "charts"
+      ]
+    },
+    {
+      "id": "report.spending.categories",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "Spending by category",
+      "aliases": [
+        "where did my money go",
+        "spending",
+        "spending report",
+        "spending by category",
+        "category report"
+      ]
+    },
+    {
+      "id": "report.spending.payees",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "Spending by payee",
+      "aliases": [
+        "spending by payee",
+        "who do i pay most",
+        "top payees"
+      ]
+    },
+    {
+      "id": "report.spending.trends",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "Spending over time",
+      "aliases": [
+        "spending over time",
+        "spending trend",
+        "monthly spending"
+      ]
+    },
+    {
+      "id": "report.spending.calendar",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "Spending calendar",
+      "aliases": [
+        "spending calendar",
+        "daily spending"
+      ]
+    },
+    {
+      "id": "report.income.incomeExpense",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "Income vs. spending",
+      "aliases": [
+        "income vs spending",
+        "income versus spending",
+        "am i spending less than i earn",
+        "income and expenses"
+      ]
+    },
+    {
+      "id": "report.income.sources",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Income sources",
+      "aliases": [
+        "income sources",
+        "where does my income come from"
+      ]
+    },
+    {
+      "id": "report.income.cashflow",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "categoryId",
+        "subcategoryId",
+        "accountId"
+      ],
+      "title": "In and out",
+      "aliases": [
+        "in and out",
+        "cash flow",
+        "cashflow"
+      ]
+    },
+    {
+      "id": "report.networth.networth",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Net worth over time",
+      "aliases": [
+        "net worth",
+        "net worth over time",
+        "what am i worth"
+      ]
+    },
+    {
+      "id": "report.networth.balances",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Net worth by account",
+      "aliases": [
+        "net worth by account",
+        "balances by account",
+        "account balances over time"
+      ]
+    },
+    {
+      "id": "report.balance.balance",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Balance sheet",
+      "aliases": [
+        "balance sheet",
+        "assets and liabilities",
+        "what do i own and owe"
+      ]
+    },
+    {
+      "id": "report.investments.performance",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "accountId"
+      ],
+      "title": "Investment performance",
+      "aliases": [
+        "investment performance",
+        "how are my investments doing",
+        "returns"
+      ]
+    },
+    {
+      "id": "report.investments.allocation",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Investment allocation",
+      "aliases": [
+        "allocation",
+        "asset allocation"
+      ]
+    },
+    {
+      "id": "report.investments.earnings",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to",
+        "accountId"
+      ],
+      "title": "Investment income and costs",
+      "aliases": [
+        "dividends",
+        "interest earned",
+        "investment income"
+      ]
+    },
+    {
+      "id": "report.forecast.forecast",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Forecast balances",
+      "aliases": [
+        "forecast",
+        "whats coming up",
+        "future balances"
+      ]
+    },
+    {
+      "id": "report.forecast.age",
+      "group": "goTo",
+      "area": "reports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Cash age",
+      "aliases": [
+        "cash age",
+        "age of money"
+      ]
+    },
+    {
+      "id": "budget.month",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Budget",
+      "aliases": [
+        "budget",
+        "go to month"
+      ]
+    },
+    {
+      "id": "budget.unassigned",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Unassigned",
+      "aliases": [
+        "ready to assign",
+        "unassigned",
+        "to be budgeted"
+      ]
+    },
+    {
+      "id": "budget.moves",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month",
+        "categoryId"
+      ],
+      "title": "Movement history",
+      "aliases": [
+        "movement history",
+        "money moves",
+        "recent changes"
+      ]
+    },
+    {
+      "id": "budget.moveMoney",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month",
+        "categoryId"
+      ],
+      "title": "Move money",
+      "aliases": [
+        "move money",
+        "move funds",
+        "cover overspending"
+      ]
+    },
+    {
+      "id": "budget.undo",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Undo",
+      "aliases": [
+        "undo"
+      ]
+    },
+    {
+      "id": "budget.redo",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Redo",
+      "aliases": [
+        "redo"
+      ]
+    },
+    {
+      "id": "budget.quickAssign",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Quick assign",
+      "aliases": [
+        "quick assign",
+        "auto assign",
+        "fund targets"
+      ]
+    },
+    {
+      "id": "budget.reduceOverfunding",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Reduce overfunding",
+      "aliases": [
+        "reduce overfunding",
+        "overfunded"
+      ]
+    },
+    {
+      "id": "budget.onlyAvailable",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month",
+        "categoryId"
+      ],
+      "title": "Only use available money",
+      "aliases": [
+        "only use available money",
+        "only available money"
+      ]
+    },
+    {
+      "id": "budget.snooze",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "categoryId",
+        "month"
+      ],
+      "title": "Snooze a target",
+      "aliases": [
+        "snooze",
+        "snooze target"
+      ]
+    },
+    {
+      "id": "budget.newGroup",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "New group",
+      "aliases": [
+        "new group",
+        "add group"
+      ]
+    },
+    {
+      "id": "budget.newCategory",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "group"
+      ],
+      "title": "New category",
+      "aliases": [
+        "new category",
+        "add category"
+      ]
+    },
+    {
+      "id": "budget.subcategories",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "categoryId"
+      ],
+      "title": "Manage subcategories",
+      "aliases": [
+        "subcategories",
+        "manage subcategories",
+        "add subcategory"
+      ]
+    },
+    {
+      "id": "budget.forecastTreatment",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "categoryId"
+      ],
+      "title": "Forecast treatment",
+      "aliases": [
+        "forecast treatment"
+      ]
+    },
+    {
+      "id": "budget.hiddenGroup",
+      "group": "goTo",
+      "area": "budget",
+      "kind": "page",
+      "platforms": [
+        "desktop"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Hidden categories",
+      "aliases": [
+        "hidden categories",
+        "hidden group"
+      ]
+    },
+    {
+      "id": "budget.category",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "categoryId"
+      ],
+      "optional": [
+        "month",
+        "subcategoryId"
+      ],
+      "title": "Category",
+      "aliases": []
+    },
+    {
+      "id": "budget.group",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "group"
+      ],
+      "optional": [
+        "month"
+      ],
+      "title": "Group",
+      "aliases": []
+    },
+    {
+      "id": "budget.categoryActivity",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "categoryId"
+      ],
+      "optional": [
+        "month",
+        "subcategoryId",
+        "from",
+        "to"
+      ],
+      "title": "Activity",
+      "aliases": []
+    },
+    {
+      "id": "budget.explain",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "categoryId",
+        "month"
+      ],
+      "title": "How it adds up",
+      "aliases": []
+    },
+    {
+      "id": "budget.target",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "categoryId"
+      ],
+      "optional": [
+        "month"
+      ],
+      "title": "Target",
+      "aliases": []
+    },
+    {
+      "id": "budget.categoryNote",
+      "group": "categories",
+      "area": "budget",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "categoryId"
+      ],
+      "optional": [],
+      "title": "Category note",
+      "aliases": []
+    },
+    {
+      "id": "accounts.add",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Add account",
+      "aliases": [
+        "add account",
+        "new account"
+      ]
+    },
+    {
+      "id": "accounts.closeReopen",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Close or reopen an account",
+      "aliases": [
+        "close account",
+        "reopen account",
+        "archive account"
+      ]
+    },
+    {
+      "id": "accounts.edit",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId",
+        "anchor"
+      ],
+      "title": "Edit account",
+      "aliases": [
+        "edit account",
+        "rename account"
+      ]
+    },
+    {
+      "id": "accounts.reconciledConfirm",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Confirm changes to reconciled entries",
+      "aliases": [
+        "confirm changes to reconciled entries",
+        "protect reconciled entries"
+      ]
+    },
+    {
+      "id": "accounts.register",
+      "group": "accounts",
+      "area": "accounts",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId"
+      ],
+      "optional": [],
+      "title": "Account",
+      "aliases": []
+    },
+    {
+      "id": "accounts.note",
+      "group": "accounts",
+      "area": "accounts",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId"
+      ],
+      "optional": [],
+      "title": "Account note",
+      "aliases": []
+    },
+    {
+      "id": "accounts.cardPayment",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Card payment",
+      "aliases": [
+        "card payment",
+        "credit card payment"
+      ]
+    },
+    {
+      "id": "accounts.payCard",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Pay a card",
+      "aliases": [
+        "pay card",
+        "pay credit card",
+        "pay off card"
+      ]
+    },
+    {
+      "id": "accounts.reconcile",
+      "group": "goTo",
+      "area": "accounts",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Reconcile",
+      "aliases": [
+        "reconcile",
+        "check against bank",
+        "checking against your bank"
+      ]
+    },
+    {
+      "id": "transactions.add",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId",
+        "categoryId",
+        "payee"
+      ],
+      "title": "Add transaction",
+      "aliases": [
+        "add transaction",
+        "add expense",
+        "new transaction",
+        "add purchase",
+        "record expense"
+      ]
+    },
+    {
+      "id": "transactions.addIncome",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Add income",
+      "aliases": [
+        "add income",
+        "record income",
+        "paycheck"
+      ]
+    },
+    {
+      "id": "transactions.transfer",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Transfer",
+      "aliases": [
+        "transfer",
+        "move between accounts"
+      ]
+    },
+    {
+      "id": "transactions.all",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Transactions",
+      "aliases": [
+        "transactions",
+        "register",
+        "all transactions"
+      ]
+    },
+    {
+      "id": "transactions.focus",
+      "group": "transactions",
+      "area": "transactions",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "transactionId"
+      ],
+      "optional": [
+        "accountId",
+        "lineKeys",
+        "revision"
+      ],
+      "title": "Transaction",
+      "aliases": []
+    },
+    {
+      "id": "transactions.query",
+      "group": "transactions",
+      "area": "transactions",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "text",
+        "filters",
+        "transactionIds",
+        "lineKeys",
+        "accountId",
+        "revision"
+      ],
+      "title": "Matching transactions",
+      "aliases": []
+    },
+    {
+      "id": "transactions.needsCategory",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Needs a category",
+      "aliases": [
+        "needs a category",
+        "uncategorized",
+        "uncategorised",
+        "no category"
+      ]
+    },
+    {
+      "id": "transactions.unapproved",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Unapproved",
+      "aliases": [
+        "unapproved",
+        "needs approval"
+      ]
+    },
+    {
+      "id": "transactions.flagged",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Flagged",
+      "aliases": [
+        "flagged",
+        "flags"
+      ]
+    },
+    {
+      "id": "transactions.splits",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Split transactions",
+      "aliases": [
+        "splits",
+        "split transactions"
+      ]
+    },
+    {
+      "id": "transactions.inflow",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Money in",
+      "aliases": [
+        "inflow",
+        "money in"
+      ]
+    },
+    {
+      "id": "transactions.outflow",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Money out",
+      "aliases": [
+        "outflow",
+        "money out"
+      ]
+    },
+    {
+      "id": "transactions.transfers",
+      "group": "goTo",
+      "area": "transactions",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Transfers",
+      "aliases": [
+        "transfers"
+      ]
+    },
+    {
+      "id": "transactions.savedView",
+      "group": "savedViews",
+      "area": "transactions",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "savedViewId"
+      ],
+      "optional": [],
+      "title": "Saved view",
+      "aliases": []
+    },
+    {
+      "id": "transactions.savedViewRepair",
+      "group": "savedViews",
+      "area": "transactions",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "savedViewId"
+      ],
+      "optional": [],
+      "title": "Repair saved view",
+      "aliases": []
+    },
+    {
+      "id": "payees.history",
+      "group": "payees",
+      "area": "payees",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "payee"
+      ],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Payee history",
+      "aliases": []
+    },
+    {
+      "id": "schedules.list",
+      "group": "goTo",
+      "area": "schedules",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Scheduled",
+      "aliases": [
+        "scheduled",
+        "scheduled transactions",
+        "schedules",
+        "recurring",
+        "bills"
+      ]
+    },
+    {
+      "id": "schedules.template",
+      "group": "bills",
+      "area": "schedules",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "scheduleId"
+      ],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Scheduled transaction",
+      "aliases": []
+    },
+    {
+      "id": "schedules.occurrence",
+      "group": "bills",
+      "area": "schedules",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "scheduleId",
+        "dueDate"
+      ],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Scheduled date",
+      "aliases": []
+    },
+    {
+      "id": "loans.details",
+      "group": "loans",
+      "area": "loans",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId"
+      ],
+      "optional": [],
+      "title": "Loan details",
+      "aliases": []
+    },
+    {
+      "id": "loans.setup",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Set up a payoff plan",
+      "aliases": [
+        "set up a plan",
+        "payoff plan",
+        "loan plan",
+        "plan"
+      ]
+    },
+    {
+      "id": "loans.editPlan",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Edit payoff plan",
+      "aliases": [
+        "edit plan",
+        "change payoff plan"
+      ]
+    },
+    {
+      "id": "loans.recordPayment",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Record a loan payment",
+      "aliases": [
+        "record payment",
+        "loan payment"
+      ]
+    },
+    {
+      "id": "loans.changePayment",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Change the monthly payment",
+      "aliases": [
+        "change monthly payment"
+      ]
+    },
+    {
+      "id": "loans.scenario",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Try a one-off payment",
+      "aliases": [
+        "one off payment",
+        "what if i pay more"
+      ]
+    },
+    {
+      "id": "loans.compare",
+      "group": "goTo",
+      "area": "loans",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Compare loans",
+      "aliases": [
+        "compare loans",
+        "debt payoff",
+        "avalanche",
+        "snowball"
+      ]
+    },
+    {
+      "id": "payees.rules",
+      "group": "goTo",
+      "area": "payees",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "payee"
+      ],
+      "title": "Payees & rules",
+      "aliases": [
+        "payees",
+        "payee rules",
+        "rules",
+        "payees and rules"
+      ]
+    },
+    {
+      "id": "payees.bankNames",
+      "group": "goTo",
+      "area": "payees",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "payee"
+      ],
+      "title": "Bank names",
+      "aliases": [
+        "bank names",
+        "bank descriptors",
+        "imported payee"
+      ]
+    },
+    {
+      "id": "settings.flagNames",
+      "group": "goTo",
+      "area": "payees",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Flag names",
+      "aliases": [
+        "flag names",
+        "rename flags"
+      ]
+    },
+    {
+      "id": "investments.holding",
+      "group": "holdings",
+      "area": "investments",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId",
+        "symbol"
+      ],
+      "optional": [],
+      "title": "Holding",
+      "aliases": []
+    },
+    {
+      "id": "investments.currencies",
+      "group": "holdings",
+      "area": "investments",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId"
+      ],
+      "optional": [],
+      "title": "Currency balances",
+      "aliases": []
+    },
+    {
+      "id": "investments.pending",
+      "group": "holdings",
+      "area": "investments",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "accountId"
+      ],
+      "optional": [],
+      "title": "Pending investment activity",
+      "aliases": []
+    },
+    {
+      "id": "imports.bankFile",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Import bank file",
+      "aliases": [
+        "import bank file",
+        "import statement",
+        "import csv",
+        "import ofx",
+        "import"
+      ]
+    },
+    {
+      "id": "imports.bankSync",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "bankSync"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Bank connections",
+      "aliases": [
+        "bank sync",
+        "bank connections",
+        "connect bank",
+        "linked accounts"
+      ]
+    },
+    {
+      "id": "imports.simplefin",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "bankSync"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "SimpleFIN",
+      "aliases": [
+        "simplefin"
+      ]
+    },
+    {
+      "id": "imports.ibkr",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "ibkr"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Interactive Brokers",
+      "aliases": [
+        "interactive brokers",
+        "ibkr",
+        "investments",
+        "broker"
+      ]
+    },
+    {
+      "id": "imports.ynab",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Import from YNAB",
+      "aliases": [
+        "ynab",
+        "import from ynab",
+        "ynab import"
+      ]
+    },
+    {
+      "id": "imports.syncConflicts",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Sync conflicts",
+      "aliases": [
+        "sync conflicts",
+        "conflicts"
+      ]
+    },
+    {
+      "id": "imports.bankMessages",
+      "group": "goTo",
+      "area": "imports",
+      "kind": "page",
+      "platforms": [
+        "android"
+      ],
+      "capabilities": [
+        "bankMessages"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Bank messages",
+      "aliases": [
+        "bank messages",
+        "bank texts",
+        "sms"
+      ]
+    },
+    {
+      "id": "account.settings",
+      "group": "goTo",
+      "area": "account",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Account",
+      "aliases": [
+        "account",
+        "my account",
+        "sign in",
+        "sign out"
+      ]
+    },
+    {
+      "id": "account.devices",
+      "group": "goTo",
+      "area": "account",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Devices",
+      "aliases": [
+        "devices",
+        "new phone",
+        "add device",
+        "pair device",
+        "several devices"
+      ]
+    },
+    {
+      "id": "account.recovery",
+      "group": "goTo",
+      "area": "account",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Recovery",
+      "aliases": [
+        "recovery",
+        "recovery key",
+        "lost device"
+      ]
+    },
+    {
+      "id": "account.moveSync",
+      "group": "goTo",
+      "area": "account",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Move to the new sync",
+      "aliases": [
+        "move to the new sync",
+        "new sync"
+      ]
+    },
+    {
+      "id": "account.sync",
+      "group": "goTo",
+      "area": "account",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Sync",
+      "aliases": [
+        "sync",
+        "syncing",
+        "sync settings"
+      ]
+    },
+    {
+      "id": "account.billing",
+      "group": "goTo",
+      "area": "account",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "billing"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Plan",
+      "aliases": [
+        "plan",
+        "manage account",
+        "manage subscription",
+        "subscription",
+        "billing"
+      ]
+    },
+    {
+      "id": "account.delete",
+      "group": "goTo",
+      "area": "account",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "cloudAccount"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Delete account",
+      "aliases": [
+        "delete account",
+        "close my account"
+      ]
+    },
+    {
+      "id": "library.open",
+      "group": "goTo",
+      "area": "library",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Budgets",
+      "aliases": [
+        "budgets",
+        "switch budget",
+        "budget library",
+        "open budget"
+      ]
+    },
+    {
+      "id": "library.create",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "New budget",
+      "aliases": [
+        "new budget",
+        "create budget"
+      ]
+    },
+    {
+      "id": "library.practice",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Practice budget",
+      "aliases": [
+        "practice",
+        "practice budget"
+      ]
+    },
+    {
+      "id": "library.freshStart",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Start over",
+      "aliases": [
+        "start over",
+        "make a fresh start",
+        "fresh start"
+      ]
+    },
+    {
+      "id": "library.trash",
+      "group": "goTo",
+      "area": "library",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Trash",
+      "aliases": [
+        "trash",
+        "restore budget",
+        "deleted budgets"
+      ]
+    },
+    {
+      "id": "data.backups",
+      "group": "goTo",
+      "area": "library",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Backups",
+      "aliases": [
+        "backups",
+        "backup history",
+        "restore backup"
+      ]
+    },
+    {
+      "id": "data.backupRetention",
+      "group": "goTo",
+      "area": "library",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Backup retention",
+      "aliases": [
+        "backup retention",
+        "keep backups",
+        "how many backups"
+      ]
+    },
+    {
+      "id": "export.register",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Export transactions",
+      "aliases": [
+        "export transactions",
+        "export csv",
+        "export register"
+      ]
+    },
+    {
+      "id": "export.report",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Export a report",
+      "aliases": [
+        "export report"
+      ]
+    },
+    {
+      "id": "export.ynabPlan",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Export the plan for YNAB",
+      "aliases": [
+        "export plan",
+        "plan csv",
+        "plan"
+      ]
+    },
+    {
+      "id": "export.ynab",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Export for YNAB",
+      "aliases": [
+        "export for ynab",
+        "ynab export"
+      ]
+    },
+    {
+      "id": "export.budget",
+      "group": "goTo",
+      "area": "library",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Full backup file",
+      "aliases": [
+        "export budget",
+        "full backup",
+        "backup file",
+        "export everything"
+      ]
+    },
+    {
+      "id": "settings.theme",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Theme",
+      "aliases": [
+        "theme",
+        "dark mode",
+        "light mode",
+        "appearance"
+      ]
+    },
+    {
+      "id": "settings.language",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Language",
+      "aliases": [
+        "language",
+        "change language"
+      ]
+    },
+    {
+      "id": "settings.currency",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Currency",
+      "aliases": [
+        "currency",
+        "change currency"
+      ]
+    },
+    {
+      "id": "settings.numberFormat",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Number format",
+      "aliases": [
+        "number format",
+        "decimal separator"
+      ]
+    },
+    {
+      "id": "settings.dateFormat",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Date format",
+      "aliases": [
+        "date format"
+      ]
+    },
+    {
+      "id": "settings.hideAmounts",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Hide amounts in the app",
+      "aliases": [
+        "hide amounts",
+        "privacy",
+        "privacy and data"
+      ]
+    },
+    {
+      "id": "settings.feedback",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "action",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Send feedback",
+      "aliases": [
+        "feedback",
+        "send feedback",
+        "contact support",
+        "report a problem"
+      ]
+    },
+    {
+      "id": "settings.shortcuts",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "page",
+      "platforms": [
+        "desktop"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Keyboard shortcuts",
+      "aliases": [
+        "keyboard shortcuts",
+        "shortcuts",
+        "hotkeys"
+      ]
+    },
+    {
+      "id": "settings.resetLayout",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "action",
+      "platforms": [
+        "desktop"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Reset layout",
+      "aliases": [
+        "reset layout"
+      ]
+    },
+    {
+      "id": "settings.updates",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop"
+      ],
+      "capabilities": [
+        "updates"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Updates",
+      "aliases": [
+        "updates",
+        "check for updates"
+      ]
+    },
+    {
+      "id": "settings.aiConnectors",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop"
+      ],
+      "capabilities": [
+        "aiConnectors"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "AI connectors",
+      "aliases": [
+        "ai connectors",
+        "mcp",
+        "connectors"
+      ]
+    },
+    {
+      "id": "settings.widgets",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "widgets"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Widgets",
+      "aliases": [
+        "widgets",
+        "home screen widget"
+      ]
+    },
+    {
+      "id": "settings.dueWithin",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Due within",
+      "aliases": [
+        "due within",
+        "bill warnings",
+        "short bill warnings"
+      ]
+    },
+    {
+      "id": "assistant.open",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "assistant"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Assistant",
+      "aliases": [
+        "assistant",
+        "ask the assistant",
+        "chat"
+      ]
+    },
+    {
+      "id": "assistant.settings",
+      "group": "goTo",
+      "area": "settings",
+      "kind": "setting",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [
+        "assistant"
+      ],
+      "required": [],
+      "optional": [],
+      "title": "Assistant settings",
+      "aliases": [
+        "assistant settings",
+        "api key"
+      ]
+    },
+    {
+      "id": "learn.home",
+      "group": "learn",
+      "area": "learn",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Learn",
+      "aliases": [
+        "learn",
+        "lessons",
+        "tutorial"
+      ]
+    },
+    {
+      "id": "learn.startHere",
+      "group": "learn",
+      "area": "learn",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Start here",
+      "aliases": [
+        "start here",
+        "getting started",
+        "get started"
+      ]
+    },
+    {
+      "id": "learn.item",
+      "group": "learn",
+      "area": "learn",
+      "kind": "learn",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "learnKind",
+        "learnId"
+      ],
+      "optional": [],
+      "title": "Learn",
+      "aliases": []
+    },
+    {
+      "id": "learn.milestones",
+      "group": "learn",
+      "area": "learn",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "First month",
+      "aliases": [
+        "first month",
+        "milestones"
+      ]
+    },
+    {
+      "id": "learn.checkin",
+      "group": "learn",
+      "area": "learn",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Weekly check-in",
+      "aliases": [
+        "weekly check in",
+        "check in",
+        "checkin",
+        "weekly review"
+      ]
+    },
+    {
+      "id": "learn.checkinReminder",
+      "group": "learn",
+      "area": "learn",
+      "kind": "setting",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "Check-in reminder",
+      "aliases": [
+        "check in reminder",
+        "checkin reminder"
+      ]
+    },
+    {
+      "id": "help.contextual",
+      "group": "learn",
+      "area": "learn",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "anchor"
+      ],
+      "title": "Help",
+      "aliases": [
+        "help",
+        "help on this page"
+      ]
+    },
+    {
+      "id": "attention.overview",
+      "group": "attention",
+      "area": "attention",
+      "kind": "page",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [],
+      "title": "What needs attention",
+      "aliases": [
+        "what needs attention",
+        "needs attention"
+      ]
+    },
+    {
+      "id": "budget.overspent",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Overspent categories",
+      "aliases": [
+        "overspent",
+        "overspent categories",
+        "overspending"
+      ]
+    },
+    {
+      "id": "budget.underfunded",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "month"
+      ],
+      "title": "Underfunded categories",
+      "aliases": [
+        "underfunded",
+        "underfunded categories"
+      ]
+    },
+    {
+      "id": "schedules.missed",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "scheduleId",
+        "accountId"
+      ],
+      "title": "Missed payments",
+      "aliases": [
+        "missed payments",
+        "overdue bills",
+        "missed bills",
+        "overdue"
+      ]
+    },
+    {
+      "id": "loans.repairs",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Loans to review",
+      "aliases": [
+        "loans to review",
+        "loan repairs",
+        "fix loan"
+      ]
+    },
+    {
+      "id": "bills.funding",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "from",
+        "to"
+      ],
+      "title": "Bills to fund",
+      "aliases": [
+        "bills to fund",
+        "unfunded bills"
+      ]
+    },
+    {
+      "id": "reports.forecast",
+      "group": "attention",
+      "area": "attention",
+      "kind": "filter",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [],
+      "optional": [
+        "accountId"
+      ],
+      "title": "Forecast gaps",
+      "aliases": [
+        "forecast gaps",
+        "incomplete forecast"
+      ]
+    },
+    {
+      "id": "sync.review",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "handle"
+      ],
+      "optional": [],
+      "title": "Sync to review",
+      "aliases": [
+        "sync to review",
+        "sync problems"
+      ]
+    },
+    {
+      "id": "imports.review",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "handle"
+      ],
+      "optional": [],
+      "title": "Imports to review",
+      "aliases": [
+        "imports to review",
+        "import problems"
+      ]
+    },
+    {
+      "id": "savedViews.repair",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "desktop",
+        "ios",
+        "android"
+      ],
+      "capabilities": [],
+      "required": [
+        "handle"
+      ],
+      "optional": [
+        "savedViewId"
+      ],
+      "title": "Saved views to repair",
+      "aliases": [
+        "saved views to repair",
+        "broken saved views"
+      ]
+    },
+    {
+      "id": "bankMessages.pending",
+      "group": "attention",
+      "area": "attention",
+      "kind": "record",
+      "platforms": [
+        "android"
+      ],
+      "capabilities": [
+        "bankMessages"
+      ],
+      "required": [
+        "handle"
+      ],
+      "optional": [],
+      "title": "Bank messages to review",
+      "aliases": [
+        "bank messages to review",
+        "pending bank messages"
+      ]
+    }
+  ]
+}
