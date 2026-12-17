@@ -499,7 +499,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                 openEditor("transaction", fill = fill.takeIf { it.length() > 0 })
             }
             AppLink.Scheduled -> { assistant = false; openPage("Scheduled") }
-            AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget(category = "__none"), 0) } }
+            AppLink.Uncategorized -> { assistant = false; leaveForm { morePage = ""; parentPage = ""; accountFilter = ""; openRegister(RegisterTarget.needsCategory(), 0) } }
             AppLink.Reports -> { assistant = false; openTab(3) }
             AppLink.Accounts -> { assistant = false; openTab(2) }
             // An account's own transactions, as tapping it on Accounts opens them; one that's gone opens Accounts.
@@ -542,7 +542,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             "lesson" -> guide.openLearn("minute")
             "tour" -> tour.request()
             "cover", "assign", "fund", "target" -> leaveForm { guide.budgetAsk = act; if (tab != 0 || morePage.isNotEmpty() || accountFilter.isNotEmpty() || categoryFilter.isNotEmpty()) openTab(0) }
-            "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget(category = "__none"), 0) }
+            "categorize" -> leaveForm { morePage = ""; parentPage = ""; openRegister(RegisterTarget.needsCategory(), 0) }
             "reconcile" -> act.accountId?.let { id -> state.budget?.row("accounts", id) }?.let { openEditor("reconcile", it) }
             "add" -> openEditor("transaction", fromGuide = true)
             "import" -> openEditor("bankImport")

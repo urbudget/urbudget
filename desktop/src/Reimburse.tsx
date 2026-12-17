@@ -210,15 +210,17 @@ export function ReimburseForm({
           void submit();
         }}
       >
+        {/* The expense, as a fact like the card payment's: when, where and what it was for above,
+            who and how much below. */}
         <div className="reimburse-expense">
+          <small>
+            {formatDate(expense.date)} · {accountName.get(expense.accountId) ?? ""} ·{" "}
+            <span>{categories.length > 1 ? t("Split") : categories[0]}</span>
+          </small>
           <span>
             <strong>{expense.payee || t("No payee")}</strong>
-            <small>
-              {formatDate(expense.date)} · {accountName.get(expense.accountId) ?? ""}
-            </small>
-            <small>{categories.length > 1 ? t("Split") : categories[0]}</small>
+            <b className="num">{money(details?.spent ?? -expense.amount)}</b>
           </span>
-          <b className="num negative">{money(expense.amount)}</b>
         </div>
         {details && details.reimbursements.length > 0 && (
           <section className="reimburse-so-far" aria-label={t("Reimbursed so far")}>
@@ -280,22 +282,13 @@ export function ReimburseForm({
           </p>
         ) : (
           <fieldset disabled={busy || !!retrySave} className="reimburse-fields">
-            {via === "new" && (
-              <label className="reimburse-account">
-                {t("Into account")}
-                <select value={receiver?.id ?? ""} onChange={(e) => setAccount(e.target.value)}>
-                  <option disabled value="">{t("Choose account")}</option>
-                  {targets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </label>
-            )}
             <fieldset className="pay-options">
               <legend>{t("How much came back?")}</legend>
               <label className={`pay-option${mode === "full" ? " chosen" : ""}`}>
                 <input type="radio" name="reimburse-amount" checked={mode === "full"} onChange={() => setMode("full")} />
                 <span>
                   <strong>{t("Full")}</strong>
-                  {reimbursed > 0 && <small>{t("Everything still to come back")}</small>}
+                  <small>{t("Everything still to come back")}</small>
                 </span>
                 <b className="num">{money(remaining)}</b>
               </label>
@@ -326,7 +319,8 @@ export function ReimburseForm({
               </label>
             </fieldset>
             <fieldset className="reimburse-money">
-              <legend>{t("Money in")}</legend>
+              {/* Over the fields themselves it would be a second label: there, only screen readers have it. */}
+              <legend className={candidates.length ? undefined : "sr-only"}>{t("Money in")}</legend>
               {candidates.length > 0 && (
                 <div className="segmented small" role="radiogroup" aria-label={t("Money in")}>
                   <button type="button" role="radio" aria-checked={source === "new"} className={source === "new" ? "selected" : ""} onClick={() => setSource("new")}>
@@ -364,6 +358,13 @@ export function ReimburseForm({
                 <>
                   <div className="form-grid">
                     <label>
+                      {t("Into account")}
+                      <select value={receiver?.id ?? ""} onChange={(e) => setAccount(e.target.value)}>
+                        <option disabled value="">{t("Choose account")}</option>
+                        {targets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>
+                    <label>
                       {t("Date")}
                       <DateInput value={date} onChange={setDate} />
                       {ahead && (
@@ -372,11 +373,11 @@ export function ReimburseForm({
                         </small>
                       )}
                     </label>
-                    {/* Who paid it back is a payee, picked or added as on the transaction form. */}
-                    <div className="field">
-                      <span>{t("From")}</span>
-                      <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
-                    </div>
+                  </div>
+                  {/* Who paid it back is a payee, picked or added as on the transaction form. */}
+                  <div className="field">
+                    <span>{t("From")}</span>
+                    <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
                   </div>
                   <label>
                     {t("Memo")}

@@ -59,7 +59,9 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
     }
   };
   const waivers = choices?.waivers ?? [];
-  if (!quote.repairs.length && !quote.reviews.length && !waivers.length) return null;
+  // The engine leaves `repairs` out when there are none.
+  const repairs = quote.repairs ?? [];
+  if (!repairs.length && !quote.reviews.length && !waivers.length) return null;
   return (
     <>
     {waivers.length > 0 && (
@@ -74,9 +76,9 @@ function LoanIssues({ quote, budget }: { quote: LoanRead; budget: Budget }) {
         ))}
       </ul>
     )}
-    {(quote.repairs.length > 0 || quote.reviews.length > 0) && (
+    {(repairs.length > 0 || quote.reviews.length > 0) && (
     <ul className="loan-issues" aria-label={t("Needs a look")}>
-      {quote.repairs.map((r, i) => (
+      {repairs.map((r, i) => (
         <li key={`r${i}`}>
           <span>{repairText(r)}</span>
           {r.kind === "missingCharge" && actions?.change && (

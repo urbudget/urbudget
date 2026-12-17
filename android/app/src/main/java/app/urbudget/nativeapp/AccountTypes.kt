@@ -153,60 +153,18 @@ internal object AccountTypes {
 internal data class AccountBadges(val approvals: Map<String, Int>, val uncategorized: Map<String, Int>)
 
 /**
- * Per-account marks, as the desktop's phone accounts list counts them: imported transactions not
- * yet approved, and (uncategorized.ts) money leaving the budget, dated today or earlier, with no
- * category, counted once for each budget account whose money it spends.
+ * Per-account marks: imported transactions not yet approved, and the engine's Needs-a-category set
+ * by the budget account whose money it spends ([needs], `needsCategory`), counted once for each.
  */
-internal suspend fun accountBadges(budget: JSONObject, today: String): AccountBadges {
+internal suspend fun accountBadges(budget: JSONObject, needs: Uncategorized.Counts?): AccountBadges {
     val context = currentCoroutineContext()
     context.ensureActive()
-    val accounts = budget.records("accounts")
-    val onBudget = accounts.associate { it.str("id") to AccountTypes.onBudget(it) }
-    val tracking = accounts.filter { !AccountTypes.onBudget(it) }.map { it.str("id") }.toSet()
-    val empty = budget.records("categories").filter { it.str("name") == "Uncategorized" || it.str("name") == "Uncategorized Transactions" }
-        .map { it.str("id") }.toHashSet().apply { add("local-uncategorized") }
     val approvals = HashMap<String, Int>()
-    val uncategorized = HashMap<String, Int>()
     val transactions = budget.optJSONArray("transactions") ?: JSONArray()
     for (i in 0 until transactions.length()) {
         if (i % 256 == 0) context.ensureActive()
         val t = transactions.optJSONObject(i) ?: continue
-        val account = t.str("accountId")
-        if (t.opt("approved") == false) approvals[account] = (approvals[account] ?: 0) + 1
-        if (t.str("date") > today) continue
-        val splits = t.optJSONArray("splits") ?: continue
-        val affected = HashSet<String>(2)
-        for (j in 0 until splits.length()) {
-            val s = splits.optJSONObject(j) ?: continue
-            if (!needsCategory(t, s, splits.length(), onBudget, empty)) continue
-            val owner = if (account in tracking) s.str("transferAccountId").ifBlank { t.str("transferAccountId") } else account
-            if (owner.isNotBlank()) affected.add(owner)
-        }
-        for (owner in affected) uncategorized[owner] = (uncategorized[owner] ?: 0) + 1
+        if (t.opt("approved") == false) approvals[t.str("accountId")] = (approvals[t.str("accountId")] ?: 0) + 1
     }
-    return AccountBadges(approvals, uncategorized)
-}
-
-/** One line of a transaction spends money out of the budget with no category (uncategorizedTest). */
-private fun needsCategory(t: JSONObject, s: JSONObject, lines: Int, onBudget: Map<String, Boolean>, empty: Set<String>): Boolean {
-    val self = onBudget[t.str("accountId")] ?: false
-    val peer = s.str("transferAccountId").ifBlank { t.str("transferAccountId") }
-    val amount = s.optLong("amount")
-    // The line's amount seen from the budget: categories only ever apply on the budget side.
-    val budgetAmount = if (peer.isBlank()) { if (self) amount else 0 } else {
-        val other = onBudget[peer] ?: false
-        if (self == other) 0 else if (self) amount else -amount
-    }
-    if (budgetAmount >= 0) return false
-    val category = s.str("categoryId")
-    return if (category.isBlank()) !leftUnassigned(t, s, lines) else category in empty
-}
-
-/** Money deliberately left in Unassigned (accounting.ts's leftUnassigned). */
-private fun leftUnassigned(t: JSONObject, s: JSONObject, lines: Int): Boolean {
-    val flag = s.opt("unassigned")
-    if (flag is Boolean) return flag
-    val source = s.optJSONObject("source") ?: if (lines == 1) t.optJSONObject("source") else null
-    val name = source?.str("category_name")
-    return name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.str("payee") == "Reconciliation adjustment"
+    return AccountBadges(approvals, needs?.byAccount.orEmpty())
 }

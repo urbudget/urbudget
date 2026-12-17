@@ -22,7 +22,7 @@ private struct AccountSection: Identifiable {
     var total: Int64
 }
 
-private func accountSections(budget: JSON, summary: JSON?) -> [AccountSection] {
+private func accountSections(budget: JSON, summary: JSON?, needs: Uncategorized.Counts?) -> [AccountSection] {
     let currency = budget.text("currency")
     var balances: [String: Int64]?
     if let summary {
@@ -30,7 +30,7 @@ private func accountSections(budget: JSON, summary: JSON?) -> [AccountSection] {
         for row in summary.rows("accounts") { values[row.text("id")] = row.long("balance") }
         balances = values
     }
-    let badges = AccountBadges(budget: budget)
+    let badges = AccountBadges(budget: budget, needs: needs)
     let loans = Set(budget.rows("loans").map { $0.text("accountId") })
     let all = budget.rows("accounts")
     func line(_ account: JSON) -> AccountLine {
@@ -61,14 +61,21 @@ struct AccountsModel {
     fileprivate var netWorth: Int64?
     fileprivate var sections: [AccountSection]
 
-    /// Worked out from the budget as it stands; the badges read every transaction, so off the main thread.
-    static func make(budget: JSON?, summary: JSON?) -> AccountsModel {
-        AccountsModel(netWorth: summary?.long("netWorth"), sections: budget.map { accountSections(budget: $0, summary: summary) } ?? [])
+    /// Worked out from the budget as it stands and the engine's Needs-a-category set read for it;
+    /// the approval badges read every transaction, so off the main thread.
+    static func make(budget: JSON?, summary: JSON?, needs: Uncategorized.Counts?) -> AccountsModel {
+        AccountsModel(netWorth: summary?.long("netWorth"), sections: budget.map { accountSections(budget: $0, summary: summary, needs: needs) } ?? [])
+    }
+
+    /// On the spot, only once the set has been read for this snapshot: else the load reads it.
+    @MainActor static func instant(_ store: BudgetStore) -> AccountsModel? {
+        NeedsCategoryKeep.counts(NeedsCategoryKeep.key(store)).map { make(budget: store.budget, summary: store.summary, needs: $0) }
     }
 
     @MainActor static func load(_ store: BudgetStore) async -> AccountsModel {
         let budget = store.budget, summary = store.summary
-        return await Task.detached(priority: .userInitiated) { make(budget: budget, summary: summary) }.value
+        let needs = await NeedsCategoryKeep.load(store)
+        return await Task.detached(priority: .userInitiated) { make(budget: budget, summary: summary, needs: needs) }.value
     }
 }
 
@@ -179,10 +186,10 @@ struct AccountsView: View {
             .tightTop()
             .readableWidth()
             .pageProgress(model)
-            // Worked out on the spot only when nothing at all was kept or made ahead: the badges
-            // read every transaction, a few milliseconds' work, so the tab never opens empty.
+            // Worked out on the spot only when nothing at all was kept or made ahead and the
+            // Needs-a-category set is already read for this snapshot (Budget reads it too).
             .loadPage(Self.page, version: store.pageVersion, into: $model,
-                      instant: { AccountsModel.make(budget: store.budget, summary: store.summary) }) { await AccountsModel.load(store) }
+                      instant: { AccountsModel.instant(store) }) { await AccountsModel.load(store) }
             .shrinksAddButton(addShrink)
             .refreshable {
                 store.foreground(force: true)
@@ -209,7 +216,7 @@ struct AccountsView: View {
             }
             .onAppear {
                 guard LaunchRoute.open != nil else { return }
-                let sections = model.value?.sections ?? AccountsModel.make(budget: store.budget, summary: store.summary).sections
+                let sections = model.value?.sections ?? AccountsModel.make(budget: store.budget, summary: store.summary, needs: NeedsCategoryKeep.counts(NeedsCategoryKeep.key(store))).sections
                 switch LaunchRoute.open {
                 case "register": launchPage = (sections.first?.lines.first?.id).map { .register($0) }
                 case "networth": launchPage = .netWorth

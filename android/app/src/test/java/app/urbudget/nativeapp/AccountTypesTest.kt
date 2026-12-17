@@ -78,11 +78,19 @@ class AccountTypesTest {
             {"id":"8","date":"2026-10-06","accountId":"cash","amount":-40,"payee":"Reconciliation adjustment","splits":[{"categoryId":null,"amount":-40}]},
             {"id":"9","date":"2026-10-06","accountId":"cash","amount":-30,"splits":[{"categoryId":null,"unassigned":true,"amount":-30}]}
           ]}""")
-        val badges = accountBadges(budget, "2026-10-21")
+        // What needs a category is the engine's set (needsCategory), read for the budget: never counted here.
+        val needs = Uncategorized.Counts(3, 1000, mapOf("cash" to 2, "card" to 1), listOf("1", "3", "6"), "2026-10-21")
+        val badges = accountBadges(budget, needs)
         assertEquals(mapOf("cash" to 1, "card" to 1), badges.approvals)
-        // 1: no category; 3: the import placeholder; 6: a tracking account's money taken from cash.
-        // 2 is categorized, 4 is income, 5 is in the future, 7 moves money within the budget, 8 and 9 are left unassigned.
         assertEquals(mapOf("cash" to 2, "card" to 1), badges.uncategorized)
+        // The row's label agrees with that set: 1: no category; 3: the import placeholder; 6: a tracking
+        // account's money taken from cash. 2 is categorized, 4 is income, 5 is in the future, 7 moves money
+        // within the budget, 8 and 9 are left unassigned.
+        val rule = Uncategorized(budget, "2026-10-21")
+        val transactions = budget.getJSONArray("transactions")
+        assertEquals(needs.ids, (0 until transactions.length()).map { transactions.getJSONObject(it) }.filter { rule.needs(it) }.map { it.getString("id") })
+        // Without the engine's answer, no marks: never a count of its own.
+        assertEquals(emptyMap<String, Int>(), accountBadges(budget, null).uncategorized)
     }
 
     /** The store writes `unassigned` from `source` on every read, so a copy without `source` answers the same. */
@@ -98,7 +106,12 @@ class AccountTypesTest {
             """"source":{"category_name":"Food"},"splits":[{"categoryId":null,"amount":-300}]}""")
         val light = budget(""""hasImportSource":true,"splits":[{"categoryId":null,"unassigned":true,"amount":-500}]}""",
             """"hasImportSource":true,"splits":[{"categoryId":null,"unassigned":false,"amount":-300}]}""")
-        assertEquals(mapOf("cash" to 1), accountBadges(whole, "2026-10-21").uncategorized)
-        assertEquals(accountBadges(whole, "2026-10-21"), accountBadges(light, "2026-10-21"))
+        fun marked(b: JSONObject): List<Boolean> {
+            val rule = Uncategorized(b, "2026-10-21")
+            val transactions = b.getJSONArray("transactions")
+            return (0 until transactions.length()).map { rule.needs(transactions.getJSONObject(it)) }
+        }
+        assertEquals(listOf(false, true), marked(whole))
+        assertEquals(marked(whole), marked(light))
     }
 }

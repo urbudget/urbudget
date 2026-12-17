@@ -1,0 +1,1100 @@
+{
+  "about": "The one Needs-a-category set (crates/urbudget-core/src/attention.rs needs_category, the needsCategory command): each budget's answer through asOfDate, as the engine gives it. Rust checks `read` is its answer; the desktop, iOS and Android check their row label's line rule marks exactly `read`'s transactions, and read its counts. The search review's seven measured cases come first. Synthetic data only.",
+  "asOfDate": "2026-12-17",
+  "cases": [
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -5000,
+            "date": "2026-12-14",
+            "id": "legs",
+            "memo": "",
+            "payee": "Legs",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": null,
+                "transferAccountId": "savings",
+                "transferStatus": "cleared"
+              },
+              {
+                "amount": -3000,
+                "categoryId": null,
+                "transferAccountId": "savings",
+                "transferStatus": "uncleared"
+              }
+            ],
+            "status": "cleared"
+          },
+          {
+            "accountId": "checking",
+            "amount": -2000,
+            "date": "2026-12-05",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": "food"
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "A two-leg move from Checking to Savings beside a categorized purchase",
+      "read": {
+        "amount": 0,
+        "asOfDate": "2026-12-17",
+        "byAccount": {},
+        "count": 0,
+        "transactions": []
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -5000,
+            "date": "2026-12-14",
+            "id": "legs",
+            "memo": "",
+            "payee": "Legs",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": null,
+                "transferAccountId": "savings",
+                "transferStatus": "cleared"
+              },
+              {
+                "amount": -3000,
+                "categoryId": null,
+                "transferAccountId": "savings",
+                "transferStatus": "uncleared"
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "Only the two-leg move",
+      "read": {
+        "amount": 0,
+        "asOfDate": "2026-12-17",
+        "byAccount": {},
+        "count": 0,
+        "transactions": []
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "tracking",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "savings",
+            "amount": 2000,
+            "date": "2026-12-17",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": 2000,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared",
+            "transferAccountId": "checking",
+            "transferStatus": "cleared"
+          }
+        ]
+      },
+      "name": "An outflow from Checking recorded on a tracking account",
+      "read": {
+        "amount": 2000,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "checking": 1
+        },
+        "count": 1,
+        "transactions": [
+          {
+            "accountId": "savings",
+            "amount": 2000,
+            "budgetAccountIds": [
+              "checking"
+            ],
+            "date": "2026-12-17",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 2000,
+                "lineKey": "small:0",
+                "ordinal": 0
+              }
+            ],
+            "transactionId": "small"
+          }
+        ]
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Uncategorized",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -2000,
+            "date": "2026-12-17",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": "food"
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "A placeholder named Uncategorized in an ordinary group",
+      "read": {
+        "amount": 2000,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "checking": 1
+        },
+        "count": 1,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": 2000,
+            "budgetAccountIds": [
+              "checking"
+            ],
+            "date": "2026-12-17",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 2000,
+                "lineKey": "small:0",
+                "ordinal": 0
+              }
+            ],
+            "transactionId": "small"
+          }
+        ]
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -2000,
+            "date": "2026-12-18",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "An expense missing a category dated tomorrow",
+      "read": {
+        "amount": 0,
+        "asOfDate": "2026-12-17",
+        "byAccount": {},
+        "count": 0,
+        "transactions": []
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -2000,
+            "date": "2026-12-17",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "An expense missing a category dated today",
+      "read": {
+        "amount": 2000,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "checking": 1
+        },
+        "count": 1,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": 2000,
+            "budgetAccountIds": [
+              "checking"
+            ],
+            "date": "2026-12-17",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 2000,
+                "lineKey": "small:0",
+                "ordinal": 0
+              }
+            ],
+            "transactionId": "small"
+          }
+        ]
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -2000,
+            "date": "2026-12-17",
+            "id": "small",
+            "memo": "",
+            "payee": "Small",
+            "splits": [
+              {
+                "amount": -2000,
+                "categoryId": null,
+                "unassigned": true
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "An expense deliberately assigned to Unassigned",
+      "read": {
+        "amount": 0,
+        "asOfDate": "2026-12-17",
+        "byAccount": {},
+        "count": 0,
+        "transactions": []
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -3000,
+            "date": "2026-12-17",
+            "id": "split",
+            "memo": "",
+            "payee": "Split",
+            "splits": [
+              {
+                "amount": -1000,
+                "categoryId": null
+              },
+              {
+                "amount": -500,
+                "categoryId": "home"
+              },
+              {
+                "amount": -1500,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "A split with two lines that need one, counted once",
+      "read": {
+        "amount": 2500,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "checking": 1
+        },
+        "count": 1,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": 2500,
+            "budgetAccountIds": [
+              "checking"
+            ],
+            "date": "2026-12-17",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 1000,
+                "lineKey": "split:0",
+                "ordinal": 0
+              },
+              {
+                "accountId": "checking",
+                "amount": 1500,
+                "lineKey": "split:2",
+                "ordinal": 2
+              }
+            ],
+            "transactionId": "split"
+          }
+        ]
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "card",
+            "amount": -5000,
+            "date": "2026-12-17",
+            "id": "opening",
+            "memo": "",
+            "payee": "Starting Balance",
+            "splits": [
+              {
+                "amount": -5000,
+                "categoryId": null
+              }
+            ],
+            "startingBalance": true,
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "A starting balance on a card",
+      "read": {
+        "amount": 0,
+        "asOfDate": "2026-12-17",
+        "byAccount": {},
+        "count": 0,
+        "transactions": []
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "tracking",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "savings",
+            "amount": 1000,
+            "date": "2026-12-17",
+            "id": "several",
+            "memo": "",
+            "payee": "Several",
+            "splits": [
+              {
+                "amount": 100,
+                "categoryId": "food",
+                "transferAccountId": "card"
+              },
+              {
+                "amount": 200,
+                "categoryId": null,
+                "transferAccountId": "checking"
+              },
+              {
+                "amount": 300,
+                "categoryId": null,
+                "transferAccountId": "checking"
+              },
+              {
+                "amount": 400,
+                "categoryId": null,
+                "transferAccountId": "card"
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "A tracking-side split that spends two budget accounts",
+      "read": {
+        "amount": 900,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "card": 1,
+          "checking": 1
+        },
+        "count": 1,
+        "transactions": [
+          {
+            "accountId": "savings",
+            "amount": 900,
+            "budgetAccountIds": [
+              "checking",
+              "card"
+            ],
+            "date": "2026-12-17",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 200,
+                "lineKey": "several:1",
+                "ordinal": 1
+              },
+              {
+                "accountId": "checking",
+                "amount": 300,
+                "lineKey": "several:2",
+                "ordinal": 2
+              },
+              {
+                "accountId": "card",
+                "amount": 400,
+                "lineKey": "several:3",
+                "ordinal": 3
+              }
+            ],
+            "transactionId": "several"
+          }
+        ]
+      }
+    },
+    {
+      "budget": {
+        "accounts": [
+          {
+            "archived": false,
+            "id": "checking",
+            "kind": "cash",
+            "name": "Checking",
+            "openingBalance": 100000
+          },
+          {
+            "archived": false,
+            "id": "savings",
+            "kind": "cash",
+            "name": "Savings",
+            "openingBalance": 0
+          },
+          {
+            "archived": false,
+            "id": "card",
+            "kind": "credit",
+            "name": "Card",
+            "openingBalance": 0
+          }
+        ],
+        "assignments": [],
+        "categories": [
+          {
+            "group": "Everyday",
+            "id": "food",
+            "name": "Groceries",
+            "target": 0
+          },
+          {
+            "group": "Everyday",
+            "id": "home",
+            "name": "Household",
+            "target": 0
+          },
+          {
+            "group": "Credit Card Payments",
+            "id": "card-payment",
+            "name": "Card",
+            "paymentAccountId": "card",
+            "target": 0
+          }
+        ],
+        "currency": "USD",
+        "name": "Needs a category",
+        "schemaVersion": 2,
+        "transactions": [
+          {
+            "accountId": "checking",
+            "amount": -700,
+            "date": "2026-12-01",
+            "id": "older",
+            "memo": "",
+            "payee": "Older",
+            "splits": [
+              {
+                "amount": -700,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          },
+          {
+            "accountId": "card",
+            "amount": -800,
+            "date": "2026-12-16",
+            "id": "newer",
+            "memo": "",
+            "payee": "Newer",
+            "splits": [
+              {
+                "amount": -800,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          },
+          {
+            "accountId": "checking",
+            "amount": 5000,
+            "date": "2026-12-17",
+            "id": "income",
+            "memo": "",
+            "payee": "Income",
+            "splits": [
+              {
+                "amount": 5000,
+                "categoryId": null
+              }
+            ],
+            "status": "cleared"
+          }
+        ]
+      },
+      "name": "Newest first, and spending on a card",
+      "read": {
+        "amount": 1500,
+        "asOfDate": "2026-12-17",
+        "byAccount": {
+          "card": 1,
+          "checking": 1
+        },
+        "count": 2,
+        "transactions": [
+          {
+            "accountId": "card",
+            "amount": 800,
+            "budgetAccountIds": [
+              "card"
+            ],
+            "date": "2026-12-16",
+            "lines": [
+              {
+                "accountId": "card",
+                "amount": 800,
+                "lineKey": "newer:0",
+                "ordinal": 0
+              }
+            ],
+            "transactionId": "newer"
+          },
+          {
+            "accountId": "checking",
+            "amount": 700,
+            "budgetAccountIds": [
+              "checking"
+            ],
+            "date": "2026-12-01",
+            "lines": [
+              {
+                "accountId": "checking",
+                "amount": 700,
+                "lineKey": "older:0",
+                "ordinal": 0
+              }
+            ],
+            "transactionId": "older"
+          }
+        ]
+      }
+    }
+  ]
+}
