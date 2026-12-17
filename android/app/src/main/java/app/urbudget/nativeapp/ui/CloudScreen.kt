@@ -569,8 +569,10 @@ private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolea
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(Money.joined(listOf(difference.text("label"), syncConflictField(difference.text("field")))), fontWeight = FontWeight.Bold)
             if (difference.optJSONObject("about")?.optBoolean("wholeBudget") == true) Text(stringResource(R.string.conflict_whole_budget_help))
-            Text(stringResource(R.string.conflict_this_device_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("local"), currency)))
-            Text(stringResource(R.string.conflict_cloud_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("remote"), currency)))
+            val local = stringResource(R.string.conflict_this_device_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("local"), currency))
+            val cloud = stringResource(R.string.conflict_cloud_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("remote"), currency))
+            Text(local, Modifier.spokenAmounts(local))
+            Text(cloud, Modifier.spokenAmounts(cloud))
             Choice(stringResource(R.string.conflict_keep), choices[difference.text("key")].orEmpty(), listOf("local" to stringResource(R.string.conflict_this_device), "cloud" to stringResource(R.string.conflict_cloud)), { choices = choices + (difference.text("key") to it) })
             }
             }

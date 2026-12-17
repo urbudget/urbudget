@@ -518,7 +518,8 @@ private fun SmsBalances(rows: List<SmsBalanceRow>, more: Int, currency: String) 
             Row(Modifier.fillMaxWidth().testTag("sms-balance:${row.account}"), verticalAlignment = Alignment.CenterVertically) {
                 Text(Money.own(row.name), Modifier.weight(1f).padding(end = 10.dp), style = MaterialTheme.typography.bodySmall,
                     color = ur.text2, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.sms_balance_change, money(row.before, currency), money(row.after, currency)), style = MaterialTheme.typography.bodySmall.merge(Tabular),
+                val change = stringResource(R.string.sms_balance_change, money(row.before, currency), money(row.after, currency))
+                Text(change, Modifier.spokenAmounts(change), style = MaterialTheme.typography.bodySmall.merge(Tabular),
                     fontWeight = FontWeight.SemiBold, color = if (row.after < 0 && row.before >= 0) ur.warning else ur.text, maxLines = 1)
             }
             // The bank's own figure, from the latest text in the review that gives one, against the budget at that text.
@@ -530,7 +531,7 @@ private fun SmsBalances(rows: List<SmsBalanceRow>, more: Int, currency: String) 
                     check.held != 0L && check.difference == check.held -> stringResource(R.string.sms_bank_held, figure, day, money(kotlin.math.abs(check.held), currency)) to ur.muted
                     else -> stringResource(R.string.sms_bank_differs, figure, day, money(kotlin.math.abs(check.difference), currency)) to ur.warning
                 }
-                Text(words, Modifier.fillMaxWidth().testTag("sms-bank-check:${row.account}"), style = MaterialTheme.typography.bodySmall, color = tone, maxLines = 2)
+                Text(words, Modifier.fillMaxWidth().testTag("sms-bank-check:${row.account}").spokenAmounts(words), style = MaterialTheme.typography.bodySmall, color = tone, maxLines = 2)
             }
         }
         if (more > 0) Text(countText(R.plurals.sms_balance_more, more), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -754,8 +755,8 @@ private fun SmsTransferChoice(group: List<SmsItem>, budget: JSONObject, accounts
         }
         // What moved, and when: each opens to check or change it.
         group.take(4).forEach { item ->
-            Text(listOfNotNull(Money.date(item.transaction?.text("date").orEmpty()), item.amount?.let { money(it, currency) }).joinToString(" · "),
-                Modifier.fillMaxWidth().clickable(role = Role.Button) { open(item.index) }.testTag("sms-transfer-row:${item.index}"),
+            val line = listOfNotNull(Money.date(item.transaction?.text("date").orEmpty()), item.amount?.let { money(it, currency) }).joinToString(" · ")
+            Text(line, Modifier.fillMaxWidth().clickable(role = Role.Button) { open(item.index) }.testTag("sms-transfer-row:${item.index}").spokenAmounts(line),
                 style = MaterialTheme.typography.bodyMedium.merge(Tabular), color = ur.text2)
         }
         if (group.size > 4) Text("+" + countText(R.plurals.sms_transaction_count, group.size - 4), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -797,7 +798,9 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Money.own(t.text("payee")), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(amount?.let { money(it, currency) } ?: (t.text("currency") + " " + t.text("writtenAmount")), Modifier.padding(start = 10.dp),
+                    // Without a budget amount yet, the text's own figure in its currency: masked as well while amounts are hidden.
+                    val shown = amount?.let { money(it, currency) } ?: (t.text("currency") + " " + if (AmountPrivacy.hidden) AmountPrivacy.MASK else t.text("writtenAmount"))
+                    Text(shown, Modifier.padding(start = 10.dp).spokenAmounts(shown),
                         style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = if ((amount ?: 0) > 0) ur.positive else if (amount == null) ur.muted else ur.text, maxLines = 1)
                 }
                 val account = names.accounts[t.text("accountId")]
@@ -847,9 +850,10 @@ private fun SmsTransactionRow(item: SmsItem, names: SmsRowNames, row: BankReview
                 // Unticked, there's nothing to ask: it won't be added either way.
                 if (row != null && !row.locked && ticked != false && decision != null && (decision == "review" || row.options.any { it.first.startsWith("match:") }))
                     SmsDecision(row, decision, enabled) { actions.decide(item.index, it) }
-                if (item.needs == "amount") SmsAmountField(currency, t.text("currency") + " " + t.text("writtenAmount")) { actions.enterAmount(item, it) }
+                if (item.needs == "amount") SmsAmountField(currency, t.text("currency") + " " + if (AmountPrivacy.hidden) AmountPrivacy.MASK else t.text("writtenAmount")) { actions.enterAmount(item, it) }
                 if (canDismiss) Box(Modifier.padding(top = 6.dp).testTag("sms-dont-add:${item.index}")) { SmallAction(stringResource(R.string.sms_dont_add), { actions.dismiss(item.index) }) }
-                if (showing) item.sources.forEach { Text(it.body, Modifier.padding(top = 4.dp), style = SmsBodyStyle, color = ur.text2) }
+                // The bank's words hold its figures: while amounts are hidden they stay behind their own eye.
+                if (showing) SmsBodies(item) { item.sources.forEach { Text(it.body, Modifier.padding(top = 4.dp), style = SmsBodyStyle, color = ur.text2) } }
             }
         }
     }
@@ -911,7 +915,8 @@ private fun SmsDecision(row: BankReviewRow, decision: String, enabled: Boolean, 
     } else Row(Modifier.fillMaxWidth().padding(top = 4.dp).heightIn(min = 48.dp).clip(shape).background(ur.surface2)
         .clickable(enabled, role = Role.Button) { open = true }.testTag("sms-decision").padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(Money.own(row.options.firstOrNull { it.first == decision }?.second.orEmpty()), Modifier.weight(1f),
+        val chosen = row.options.firstOrNull { it.first == decision }?.second.orEmpty()
+        Text(Money.own(chosen), Modifier.weight(1f).spokenAmounts(chosen),
             style = MaterialTheme.typography.bodyMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(stringResource(R.string.common_change), Modifier.padding(end = 4.dp), color = ur.accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
@@ -931,10 +936,10 @@ private fun SmsDecisionSheet(row: BankReviewRow, decision: String, close: () -> 
             ListCard { Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(Money.own(row.payee), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(row.amountText, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
+                    Text(row.amountText, Modifier.padding(start = 10.dp).spokenAmounts(row.amountText), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold,
                         color = if (row.amount > 0) ur.positive else ur.text, maxLines = 1)
                 }
-                if (row.detail.isNotEmpty()) Text(row.detail, style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (row.detail.isNotEmpty()) Text(row.detail, Modifier.spokenAmounts(row.detail), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             } }
             Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.options.filter { it.first != "review" && it.first != "skip" }.forEach { (id, name) ->
@@ -944,7 +949,7 @@ private fun SmsDecisionSheet(row: BankReviewRow, decision: String, close: () -> 
                         .selectable(chosen, role = Role.RadioButton) { choose(id) }.testTag("sms-decision-option:$id").padding(start = 8.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(chosen, null, Modifier.padding(horizontal = 8.dp), colors = RadioButtonDefaults.colors(selectedColor = ur.accent, unselectedColor = ur.muted))
-                        Text(Money.own(name), Modifier.padding(start = 4.dp), style = MaterialTheme.typography.bodyLarge, color = ur.text)
+                        Text(Money.own(name), Modifier.padding(start = 4.dp).spokenAmounts(name), style = MaterialTheme.typography.bodyLarge, color = ur.text)
                     }
                 }
             }
@@ -981,7 +986,7 @@ private fun SmsUnclearRow(item: SmsItem, index: Int, count: Int, enter: () -> Un
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // A skipped text is said by its reason; the assistant writes no note for it.
             Text(item.note.ifBlank { stringResource(smsSkipLabel(item.skip)) }, style = MaterialTheme.typography.bodyLarge.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Content), fontWeight = FontWeight.SemiBold, color = ur.text)
-            item.sources.forEach { Text(it.body, style = SmsBodyStyle, color = ur.text2, maxLines = 6, overflow = TextOverflow.Ellipsis) }
+            SmsBodies(item) { item.sources.forEach { Text(it.body, style = SmsBodyStyle, color = ur.text2, maxLines = 6, overflow = TextOverflow.Ellipsis) } }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SmallAction(stringResource(if (dismiss != null) R.string.sms_enter else R.string.sms_is_transaction), enter, primary = dismiss != null)
                 dismiss?.let { SmallAction(stringResource(R.string.sms_dismiss), it) }
@@ -998,11 +1003,23 @@ private fun SmsSources(item: SmsItem, accuracy: Int?) {
         if (item.template != null) Text(listOfNotNull(stringResource(R.string.sms_from_template),
             accuracy?.let { stringResource(R.string.sms_template_accuracy, Money.count(it.toLong())) }).joinToString(" "),
             Modifier.testTag("sms-from-template"), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        item.sources.forEach { source ->
-            Text(Money.own(source.sender) + " · " + Money.date(source.receivedDate), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-            Text(source.body, style = SmsBodyStyle, color = ur.text2)
-        }
+        SmsBodies(item) { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item.sources.forEach { source ->
+                Text(Money.own(source.sender) + " · " + Money.date(source.receivedDate), style = MaterialTheme.typography.bodySmall, color = ur.muted)
+                Text(source.body, style = SmsBodyStyle, color = ur.text2)
+            }
+        } }
     } }
+}
+
+/**
+ * A row's bank texts: the bank's words, figures and all. While amounts are hidden (AmountPrivacy) they
+ * are kept off the screen whole behind their own eye, never filtered; the reveal is this row's alone.
+ */
+@Composable
+private fun SmsBodies(item: SmsItem, content: @Composable () -> Unit) {
+    if (item.sources.isEmpty()) return
+    MaskedBlock(rememberAmountReveal(), stringResource(R.string.privacy_amount_hidden), stringResource(R.string.privacy_show_amounts)) { content() }
 }
 
 /**
