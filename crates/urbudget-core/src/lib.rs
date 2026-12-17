@@ -23,6 +23,7 @@ pub mod investments;
 pub mod ledger;
 pub mod loans;
 pub mod patch;
+pub mod payee_choice;
 pub mod positions_file;
 pub mod reimburse;
 pub mod reports;

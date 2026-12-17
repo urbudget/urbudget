@@ -1,0 +1,1550 @@
+{
+  "budget": {
+    "accounts": [
+      {
+        "archived": false,
+        "id": "checking",
+        "kind": "cash",
+        "name": "Checking",
+        "openingBalance": 300000
+      },
+      {
+        "archived": false,
+        "id": "card",
+        "kind": "credit",
+        "name": "Card",
+        "openingBalance": 0
+      },
+      {
+        "archived": false,
+        "id": "house",
+        "kind": "tracking",
+        "name": "House",
+        "openingBalance": 0
+      },
+      {
+        "archived": false,
+        "id": "broker",
+        "kind": "cash",
+        "name": "Broker cash",
+        "onBudget": false,
+        "openingBalance": 0
+      }
+    ],
+    "assignments": [],
+    "categories": [
+      {
+        "group": "Bills",
+        "id": "bills",
+        "name": "Bills & utilities",
+        "target": 0
+      },
+      {
+        "group": "Living",
+        "id": "groceries",
+        "name": "Groceries",
+        "target": 0
+      },
+      {
+        "group": "Living",
+        "id": "food",
+        "name": "Food & Drinks",
+        "target": 0
+      },
+      {
+        "group": "Living",
+        "id": "gifts",
+        "name": "Gifts",
+        "target": 0
+      },
+      {
+        "group": "Imported",
+        "id": "unc",
+        "name": "Uncategorized",
+        "target": 0
+      },
+      {
+        "group": "Credit card payments",
+        "id": "card-payment",
+        "name": "Card",
+        "paymentAccountId": "card",
+        "target": 0
+      }
+    ],
+    "currency": "SAR",
+    "name": "Payee choices",
+    "payees": [
+      {
+        "categoryId": "food",
+        "id": "p-cafe",
+        "name": "Corner Café",
+        "subcategoryId": "sc-coffee"
+      },
+      {
+        "categoryId": "food",
+        "id": "p-old",
+        "name": "Old Cafe",
+        "subcategoryId": "sc-old"
+      },
+      {
+        "categoryId": "bills",
+        "id": "p-wrong",
+        "name": "Wrong Parent",
+        "subcategoryId": "sc-coffee"
+      },
+      {
+        "categoryId": "__rta",
+        "id": "p-employer",
+        "name": "Employer"
+      },
+      {
+        "categoryId": "deleted-category",
+        "id": "p-gone",
+        "name": "Gone Shop"
+      },
+      {
+        "categoryId": "gifts",
+        "deleted": true,
+        "id": "p-deleted",
+        "name": "Lidl"
+      },
+      {
+        "categoryId": "gifts",
+        "id": "p-transfer",
+        "name": "Transfer : Savings"
+      },
+      {
+        "id": "p-plain",
+        "name": "No Default"
+      }
+    ],
+    "schemaVersion": 2,
+    "subcategories": [
+      {
+        "categoryId": "food",
+        "id": "sc-coffee",
+        "name": "Coffee"
+      },
+      {
+        "archived": true,
+        "categoryId": "food",
+        "id": "sc-old",
+        "name": "Old label"
+      }
+    ],
+    "transactions": [
+      {
+        "accountId": "checking",
+        "amount": -9000,
+        "date": "2026-11-02",
+        "id": "e1",
+        "memo": "",
+        "payee": "Electricity",
+        "splits": [
+          {
+            "amount": -9000,
+            "categoryId": "bills"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -4500,
+        "date": "2026-10-20",
+        "id": "m1",
+        "memo": "",
+        "payee": "Corner Market",
+        "splits": [
+          {
+            "amount": -4500,
+            "categoryId": "food"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "card",
+        "amount": -9000,
+        "date": "2026-11-11",
+        "id": "m2",
+        "memo": "",
+        "payee": "Corner Market",
+        "splits": [
+          {
+            "amount": -9000,
+            "categoryId": "groceries"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": 250000,
+        "date": "2026-10-25",
+        "id": "p1",
+        "memo": "",
+        "payee": "Employer",
+        "splits": [
+          {
+            "amount": 250000,
+            "categoryId": null
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": 250000,
+        "date": "2026-11-25",
+        "id": "p2",
+        "memo": "",
+        "payee": "Employer",
+        "splits": [
+          {
+            "amount": 250000,
+            "categoryId": null
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "card",
+        "amount": -2000,
+        "date": "2026-09-01",
+        "id": "a1",
+        "memo": "",
+        "payee": "Amazon",
+        "splits": [
+          {
+            "amount": -2000,
+            "categoryId": "gifts"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "card",
+        "amount": -3000,
+        "date": "2026-10-01",
+        "id": "a2",
+        "memo": "",
+        "payee": "Amazon",
+        "splits": [
+          {
+            "amount": -3000,
+            "categoryId": "gifts"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": 1500,
+        "date": "2026-11-01",
+        "id": "a3",
+        "memo": "",
+        "payee": "Amazon",
+        "splits": [
+          {
+            "amount": 1500,
+            "categoryId": null
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -1200,
+        "date": "2026-11-03",
+        "id": "s1",
+        "memo": "",
+        "payee": "Side Gig",
+        "splits": [
+          {
+            "amount": -1200,
+            "categoryId": null,
+            "unassigned": true
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "house",
+        "amount": -5000,
+        "date": "2026-11-04",
+        "id": "h1",
+        "memo": "",
+        "payee": "House Fund",
+        "splits": [
+          {
+            "amount": -5000,
+            "categoryId": null
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "broker",
+        "amount": -700,
+        "date": "2026-11-05",
+        "id": "b1",
+        "memo": "",
+        "payee": "Brokerage Fee",
+        "splits": [
+          {
+            "amount": -700,
+            "categoryId": "bills"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -8000,
+        "date": "2026-11-06",
+        "id": "c1",
+        "memo": "",
+        "payee": "Costco",
+        "splits": [
+          {
+            "amount": -6000,
+            "categoryId": "groceries"
+          },
+          {
+            "amount": -2000,
+            "categoryId": "gifts"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -300,
+        "date": "2026-11-07",
+        "id": "u1",
+        "memo": "",
+        "payee": "Mystery",
+        "splits": [
+          {
+            "amount": -300,
+            "categoryId": "unc"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -400,
+        "date": "2026-11-08",
+        "id": "w1",
+        "memo": "",
+        "payee": "Pending Shop",
+        "splits": [
+          {
+            "amount": -400,
+            "categoryId": null
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -100,
+        "date": "2026-11-09",
+        "id": "x1",
+        "memo": "",
+        "payee": "Card Thing",
+        "splits": [
+          {
+            "amount": -100,
+            "categoryId": "card-payment"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -100,
+        "date": "2026-10-09",
+        "id": "g1",
+        "memo": "",
+        "payee": "Gone Shop",
+        "splits": [
+          {
+            "amount": -100,
+            "categoryId": "gifts"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": 500,
+        "date": "2026-10-10",
+        "id": "r1",
+        "memo": "",
+        "payee": "Refund Place",
+        "splits": [
+          {
+            "amount": 500,
+            "categoryId": "groceries"
+          }
+        ],
+        "status": "cleared",
+        "transferAccountId": null,
+        "transferStatus": null
+      },
+      {
+        "accountId": "checking",
+        "amount": -1000,
+        "date": "2026-11-10",
+        "id": "t1",
+        "memo": "",
+        "payee": "Savings move",
+        "splits": [],
+        "status": "cleared",
+        "transferAccountId": "card",
+        "transferStatus": "cleared"
+      }
+    ]
+  },
+  "fixtureNotice": "Synthetic data only; no real account or person. `projection` is the engine's payeeChoices for `budget` (crates/urbudget-core/src/payee_choice.rs). Every editor runs `scenarios` against it.",
+  "normalize": [
+    [
+      "Corner  Market!",
+      "corner market"
+    ],
+    [
+      "  ELECTRICITY ",
+      "electricity"
+    ],
+    [
+      "Café-Bar #12",
+      "café bar 12"
+    ],
+    [
+      "SQ *BLUE-BOTTLE  #12",
+      "sq blue bottle 12"
+    ],
+    [
+      "مطعم البيك",
+      "مطعم البيك"
+    ],
+    [
+      "***",
+      ""
+    ],
+    [
+      "",
+      ""
+    ],
+    [
+      "Ünïcödé Straße 9",
+      "ünïcödé straße 9"
+    ]
+  ],
+  "projection": {
+    "contexts": {
+      "budget": {
+        "inflow": {
+          "amazon": {
+            "categoryId": "__rta",
+            "settled": false,
+            "source": "history"
+          },
+          "corner café": {
+            "categoryId": "food",
+            "settled": true,
+            "source": "default",
+            "subcategoryId": "sc-coffee"
+          },
+          "corner market": {
+            "categoryId": "groceries",
+            "settled": false,
+            "source": "history"
+          },
+          "electricity": {
+            "categoryId": "bills",
+            "settled": true,
+            "source": "history"
+          },
+          "employer": {
+            "categoryId": "__rta",
+            "settled": true,
+            "source": "default"
+          },
+          "gone shop": {
+            "categoryId": "gifts",
+            "settled": true,
+            "source": "history"
+          },
+          "old cafe": {
+            "categoryId": "food",
+            "childUnavailable": true,
+            "settled": true,
+            "source": "default"
+          },
+          "refund place": {
+            "categoryId": "groceries",
+            "settled": true,
+            "source": "history"
+          },
+          "side gig": {
+            "categoryId": "__rta",
+            "settled": true,
+            "source": "history"
+          },
+          "wrong parent": {
+            "categoryId": "bills",
+            "childUnavailable": true,
+            "settled": true,
+            "source": "default"
+          }
+        },
+        "outflow": {
+          "amazon": {
+            "categoryId": "gifts",
+            "settled": true,
+            "source": "history"
+          },
+          "corner café": {
+            "categoryId": "food",
+            "settled": true,
+            "source": "default",
+            "subcategoryId": "sc-coffee"
+          },
+          "corner market": {
+            "categoryId": "groceries",
+            "settled": false,
+            "source": "history"
+          },
+          "electricity": {
+            "categoryId": "bills",
+            "settled": true,
+            "source": "history"
+          },
+          "gone shop": {
+            "categoryId": "gifts",
+            "settled": true,
+            "source": "history"
+          },
+          "old cafe": {
+            "categoryId": "food",
+            "childUnavailable": true,
+            "settled": true,
+            "source": "default"
+          },
+          "refund place": {
+            "categoryId": "groceries",
+            "settled": true,
+            "source": "history"
+          },
+          "side gig": {
+            "categoryId": "__rta",
+            "settled": true,
+            "source": "history"
+          },
+          "wrong parent": {
+            "categoryId": "bills",
+            "childUnavailable": true,
+            "settled": true,
+            "source": "default"
+          }
+        }
+      }
+    },
+    "version": 1
+  },
+  "scenarios": [
+    {
+      "name": "B01: an untouched suggestion follows the corrected payee, then clears",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Brand new shop"
+        }
+      ]
+    },
+    {
+      "name": "B04: a manual choice survives a payee correction",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "categoryId": "gifts",
+          "do": "pick",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "manual"
+          },
+          "payee": "Brand new shop"
+        }
+      ]
+    },
+    {
+      "name": "Choosing the suggestion already shown makes it manual",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "categoryId": "bills",
+          "do": "pick",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "A manual Unassigned is kept",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "categoryId": "__rta",
+          "do": "pick",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "A manual clear stays cleared",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "do": "clear",
+          "expect": {
+            "categoryId": null,
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "Deleting the payee clears an untouched suggestion",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": ""
+        }
+      ]
+    },
+    {
+      "name": "Direction flips re-evaluate an untouched suggestion",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "suggested"
+          },
+          "payee": "Amazon"
+        },
+        {
+          "context": "budget",
+          "direction": "inflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "suggested"
+          },
+          "payee": "Amazon"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "suggested"
+          },
+          "payee": "Amazon"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Employer"
+        },
+        {
+          "context": "budget",
+          "direction": "inflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "suggested"
+          },
+          "payee": "Employer"
+        }
+      ]
+    },
+    {
+      "name": "A direction flip keeps a manual choice",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "suggested"
+          },
+          "payee": "Amazon"
+        },
+        {
+          "categoryId": "groceries",
+          "do": "pick",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "inflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "manual"
+          },
+          "payee": "Amazon"
+        }
+      ]
+    },
+    {
+      "name": "An account off the budget or a transfer has no suggestion",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "offBudget",
+          "direction": "outflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "transfer",
+          "direction": "outflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "An answer arriving after a manual clear changes nothing",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Electricity"
+        },
+        {
+          "do": "clear",
+          "expect": {
+            "categoryId": null,
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": null,
+            "provenance": "manual"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "A pending lookup is answered once the projection arrives",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "Typing drops a pending lookup and an out-of-order answer",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Electricity"
+        },
+        {
+          "do": "type",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Corner Market"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "Save resolves the name as typed and drops a stale suggestion",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "do": "type",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "save",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        },
+        {
+          "do": "type",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "save",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "loaded": false,
+          "payee": "Another new shop"
+        }
+      ]
+    },
+    {
+      "name": "Save & add another starts clean",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "categoryId": "gifts",
+          "do": "pick",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "manual"
+          }
+        },
+        {
+          "do": "reset",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        },
+        {
+          "do": "reset",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Brand new shop"
+        }
+      ]
+    },
+    {
+      "name": "A restored untouched suggestion is checked again and still follows the payee",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "do": "restore",
+          "draft": {
+            "categoryId": "bills",
+            "key": "budget|outflow|electricity",
+            "provenance": "suggested"
+          },
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Brand new shop"
+        }
+      ]
+    },
+    {
+      "name": "A restored suggestion the budget no longer gives is replaced",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "do": "restore",
+          "draft": {
+            "categoryId": "gifts",
+            "key": "budget|outflow|electricity",
+            "provenance": "suggested"
+          },
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "suggested"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "answer",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "suggested"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "A restored manual choice is kept",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "do": "restore",
+          "draft": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          },
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "An older draft with a category and no provenance is treated as deliberate",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "do": "restore",
+          "draft": {
+            "categoryId": "bills"
+          },
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "bills",
+            "provenance": "manual"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "An older empty draft takes suggestions",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "do": "restore",
+          "draft": {
+            "categoryId": null
+          },
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          }
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "An existing record keeps its category",
+      "opening": {
+        "categoryId": "gifts",
+        "provenance": "existing"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "existing"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "gifts",
+            "provenance": "existing"
+          },
+          "payee": "Brand new shop"
+        }
+      ]
+    },
+    {
+      "name": "A widget or import preset is kept",
+      "opening": {
+        "categoryId": "groceries",
+        "provenance": "preset"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "preset"
+          },
+          "payee": "Electricity"
+        },
+        {
+          "context": "budget",
+          "direction": "inflow",
+          "do": "reevaluate",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "preset"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "A split is kept",
+      "opening": {
+        "categoryId": null,
+        "provenance": "split"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "split"
+          },
+          "payee": "Electricity"
+        }
+      ]
+    },
+    {
+      "name": "Only an explicit saved default supplies an active child",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "food",
+            "provenance": "suggested",
+            "subcategoryId": "sc-coffee"
+          },
+          "payee": "Corner Café"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "food",
+            "provenance": "suggested"
+          },
+          "payee": "Old Cafe"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "groceries",
+            "provenance": "suggested"
+          },
+          "payee": "Corner Market"
+        }
+      ]
+    },
+    {
+      "name": "Unassigned for pay coming in, nothing for money out",
+      "opening": {
+        "categoryId": null,
+        "provenance": "none"
+      },
+      "steps": [
+        {
+          "context": "budget",
+          "direction": "inflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "suggested"
+          },
+          "payee": "Employer"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": "__rta",
+            "provenance": "suggested"
+          },
+          "payee": "Side Gig"
+        },
+        {
+          "context": "budget",
+          "direction": "outflow",
+          "do": "commit",
+          "expect": {
+            "categoryId": null,
+            "provenance": "none"
+          },
+          "payee": "Pending Shop"
+        }
+      ]
+    }
+  ]
+}

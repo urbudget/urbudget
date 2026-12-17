@@ -237,6 +237,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             optional(p, "limitToAvailable")?.unwrap_or(true),
         )?),
         "schedules" => encode(schedules::read(budget)?),
+        // Which category each editor fills in for a payee (B01, B04).
+        "payeeChoices" => encode(crate::payee_choice::projection(budget)),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot(budget, &required::<String>(p, "today")?)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
