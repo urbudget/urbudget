@@ -88,6 +88,17 @@ pub struct Arrears {
     pub total: i64,
     pub inflow: bool,
     pub projection_date: String,
+    /// Each occurrence it groups, oldest first, for a reader that shows them one by one on their
+    /// own due dates (the widgets). Not on the wire: `count`, `earliest` and `total` are.
+    #[serde(skip)]
+    pub missed: Vec<Missed>,
+}
+
+/// One occurrence an arrears group holds: its original due date and what remains of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub due_date: String,
+    pub remaining: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -211,10 +222,12 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         total: 0,
                         inflow: template.amount > 0,
                         projection_date: tomorrow.clone(),
+                        missed: vec![],
                     });
                     entry.count += 1;
                     entry.latest = date.clone();
                     entry.total = entry.total.saturating_add(remaining);
+                    entry.missed.push(Missed { due_date: date.clone(), remaining });
                 }
             } else {
                 let projection = calendar::parse_date(&date)
@@ -277,10 +290,12 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         total: 0,
                         inflow: false,
                         projection_date: tomorrow.clone(),
+                        missed: vec![],
                     });
                     entry.count += 1;
                     entry.latest = inst.due_date.clone();
                     entry.total = entry.total.saturating_add(required);
+                    entry.missed.push(Missed { due_date: inst.due_date.clone(), remaining: required });
                 }
                 // The current month's extra stays an item until its month ends.
                 if !(extra_live && planned > required) {
@@ -353,6 +368,7 @@ mod tests {
             source: Source::Schedule, schedule_id: Some("rent".into()), loan_account_id: None, category_id: Some("food".into()),
             count: 2, earliest: "2026-11-01".into(), latest: "2026-12-01".into(), total: 200000, inflow: false,
             projection_date: "2027-01-02".into(),
+            missed: vec![Missed { due_date: "2026-11-01".into(), remaining: 100000 }, Missed { due_date: "2026-12-01".into(), remaining: 100000 }],
         }]);
         let dates: Vec<_> = o.items.iter().map(|i| (i.due_date.as_str(), i.projection_date.as_str(), i.status)).collect();
         assert_eq!(dates, [("2027-01-01", "2027-01-02", Status::Open), ("2027-02-01", "2027-02-01", Status::Open), ("2027-03-01", "2027-03-01", Status::Open)]);

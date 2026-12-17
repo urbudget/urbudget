@@ -612,7 +612,13 @@ fn verdict(remaining: i64, reserved: i64) -> (Status, Option<i64>) {
 ///   with funding evidence in its month (an assignment or a posting): its month's Available less
 ///   what earlier open items hold. Without evidence it is unknown and keeps the carry it has.
 pub fn reservations(b: &Budget, context: &CalculationContext, through: &str) -> Result<Reservations, String> {
-    let occ = occurrences::read(b, context, through)?;
+    reserve(b, context, &occurrences::read(b, context, through)?)
+}
+
+/// [`reservations`] for a reader that has already read the occurrences with the same context
+/// (the widgets, which also need what `Reservation` leaves out): one walk serves both.
+pub fn reserve(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences) -> Result<Reservations, String> {
+    let through = occ.through.as_str();
     let as_of = context.as_of_month.clone();
     let last = through.get(..7).filter(|m| *m > as_of.as_str()).unwrap_or(&as_of).to_owned();
     let history = crate::engine::calculate_history_in(b, &last, context)?;
