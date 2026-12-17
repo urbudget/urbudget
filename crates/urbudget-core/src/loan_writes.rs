@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The changing methods this module answers (`commands::apply`).
-pub const METHODS: [&str; 12] = [
+pub const METHODS: [&str; 13] = [
     "loanSavePlan",
     "loanRecordPayment",
     "loanAllocate",
@@ -43,6 +43,7 @@ pub const METHODS: [&str; 12] = [
     "loanResume",
     "loanPostResidual",
     "loanReshapePayment",
+    "loanKeepCoverage",
 ];
 
 /// The payee of a generated charge: the same untranslated data text as the legacy rows.
@@ -129,7 +130,7 @@ pub fn derived_leg(payment: &str, line: usize) -> String {
     format!("{}{hex}", keys::LEG_PREFIX)
 }
 
-fn allocation(loan: &str, kind: AllocationKind, amount: i64, due: Option<&str>, costs: Vec<String>) -> Allocation {
+pub(crate) fn allocation(loan: &str, kind: AllocationKind, amount: i64, due: Option<&str>, costs: Vec<String>) -> Allocation {
     Allocation {
         version: records::VERSION,
         loan_account_id: loan.to_owned(),
@@ -248,7 +249,7 @@ pub fn generate(before: &Budget, b: &mut Budget, ids: &HashSet<String>) -> Resul
 /// The rows that would charge what is still missing of installment `due`: one per component,
 /// each under its contract ID, dated with the payment that first credited the installment and
 /// added just before it. Empty when anything already covers the period or a charge needs review.
-fn missing_components(b: &Budget, t: &Timeline, due: &str, now: &str) -> Vec<Transaction> {
+pub(crate) fn missing_components(b: &Budget, t: &Timeline, due: &str, now: &str) -> Vec<Transaction> {
     let loan = t.loan_account_id.as_str();
     let Some(inst) = t.installments.iter().find(|i| i.due_date == due) else { return vec![] };
     let (Some(first), Some(base)) = (inst.first_credit.as_deref(), inst.charge_base) else { return vec![] };
@@ -1145,6 +1146,10 @@ pub fn repair_charge(b: Budget, p: &Value) -> Result<Budget, String> {
             let (c, value) = generated(&b.transactions[index], loan, due).ok_or_else(invalid)?;
             let t = timeline(&b, loan, &horizon(&b, due))?;
             let credited = t.installments.iter().find(|i| i.due_date == due).is_some_and(|i| i.credited() > 0);
+            if waive && covered_without(&b, &l.record, index, due, c) {
+                // Nothing to waive: another saved charge or a waiver already covers the component.
+                return Err(invalid());
+            }
             if waive {
                 let id = waiver_id.filter(|id| id.starts_with(keys::ADJUSTMENT_PREFIX)).ok_or_else(invalid)?;
                 add_adjustment(&mut b, l.index, &Adjustment {
@@ -1157,14 +1162,94 @@ pub fn repair_charge(b: Budget, p: &Value) -> Result<Budget, String> {
                     reason: None,
                     extra: Map::new(),
                 })?;
-            } else if credited {
-                // A still-required estimate needs a replacement or a waiver (loan-records.md).
+            } else if credited && !covered_without(&b, &l.record, index, due, c) {
+                // A still-required estimate needs a replacement or a waiver (loan-records.md): a
+                // replacement is another saved charge of the same component (a statement the
+                // person confirmed, as in a charge overlap), or a waiver already saved.
                 return Err(t!("Choose a replacement or waive this charge before removing it."));
             }
             b.transactions.remove(index);
         }
     }
     finish(&before, b)
+}
+
+/// Whether one component of an installment stays covered without the row at `index`: another
+/// saved charge of that component, or a waiver or opening credit for it.
+pub(crate) fn covered_without(b: &Budget, record: &LoanRecord, index: usize, due: &str, c: ChargeComponent) -> bool {
+    let mut without = b.clone();
+    without.transactions.remove(index);
+    ChargeIndex::new(&without).component_charged(&record.account_id, due, c) > 0
+        || record.period_adjustments.iter().any(|a| a.due_date == due && component_of(a.component) == Some(c))
+}
+
+// ---------- loanKeepCoverage ----------
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KeepCoverage {
+    pub loan_account_id: String,
+    pub schedule_id: String,
+    pub scheduled_date: String,
+    /// The payment the person says covers the occurrence.
+    pub transaction_id: String,
+    pub as_of_date: String,
+}
+
+/// The saved allocations that credit exactly what `applied` credits, without any schedule
+/// occurrence: each installment's part, then principal. Cost lines stay with the first
+/// installment part; a payment whose costs would have no installment is refused.
+pub(crate) fn plain_allocations(loan: &str, applied: &loan_timeline::Applied, costs: Vec<String>) -> Result<Vec<Allocation>, String> {
+    let mut out: Vec<Allocation> = applied.installments.iter().filter(|(_, (r, e))| r + e > 0)
+        .map(|(due, (r, e))| allocation(loan, AllocationKind::Installment, r + e, Some(due), vec![])).collect();
+    match out.first_mut() {
+        Some(first) => first.cost_leg_ids = costs,
+        None if !costs.is_empty() => return Err(invalid()),
+        None => {}
+    }
+    if applied.principal > 0 {
+        out.push(allocation(loan, AllocationKind::PrincipalOnly, applied.principal, None, vec![]));
+    }
+    Ok(out)
+}
+
+/// `loanKeepCoverage`: answers a `competingCoverage` repair (a full posting raced a partial): the
+/// chosen payment keeps the occurrence, and every other payment that also consumed it keeps
+/// exactly the installments and principal it credits now, saved explicitly without the
+/// occurrence (plan 9.6: "strip match and occurrence metadata from duplicates"). Both real
+/// payments stay; nothing is deleted.
+pub fn keep_coverage(b: Budget, p: &Value) -> Result<Budget, String> {
+    let req: KeepCoverage = params("loanKeepCoverage", p)?;
+    valid_day(&req.as_of_date)?;
+    let l = loan(&b, &req.loan_account_id)?;
+    l.plan()?;
+    let t = timeline(&b, l.id(), &req.as_of_date)?;
+    let competing = t.repairs.iter().find_map(|r| match r {
+        Repair::CompetingCoverage { schedule_id, scheduled_date, transaction_ids }
+            if *schedule_id == req.schedule_id && *scheduled_date == req.scheduled_date => Some(transaction_ids.clone()),
+        _ => None,
+    });
+    let Some(ids) = competing else {
+        // Already answered (a retry) when the chosen payment still consumes it; otherwise refused.
+        return if t.installments.iter().filter_map(|i| i.occurrence.as_ref())
+            .any(|o| o.schedule_id == req.schedule_id && o.scheduled_date == req.scheduled_date && o.covered > 0) { Ok(b) } else { Err(invalid()) };
+    };
+    if !ids.contains(&req.transaction_id) {
+        return Err(invalid());
+    }
+    let mut b = b;
+    for other in ids.iter().filter(|id| **id != req.transaction_id) {
+        for applied in t.applied.iter().filter(|a| &a.transaction_id == other) {
+            let index = b.transactions.iter().position(|x| &x.id == other).ok_or_else(invalid)?;
+            let at = owner(&b.transactions[index], l.id(), applied.leg_id.as_deref())?;
+            let costs: Vec<String> = owner_allocations(&b.transactions[index], at).iter()
+                .filter_map(|a| records::parse_versioned::<Allocation>(a).valid())
+                .filter(|a| a.loan_account_id == l.id()).flat_map(|a| a.cost_leg_ids).collect();
+            let list = plain_allocations(l.id(), applied, costs)?.iter().map(|a| json!(a)).collect();
+            b = reallocate(b, other, l.id(), applied.leg_id.as_deref(), list)?;
+        }
+    }
+    Ok(b)
 }
 
 // ---------- loanConfirmPayoff ----------

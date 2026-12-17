@@ -707,8 +707,17 @@ impl Timeline {
         }
         let (due, credited, charged) = self.start().ok_or(Unavailable::Incomplete)?;
         let first = First { payment: (regular - credited).max(0).saturating_add(lump), credited, charged };
-        let projection = loans::project_installments(owed, &self.terms, &due, regular, first)
+        let mut projection = loans::project_installments(owed, &self.terms, &due, regular, first)
             .map_err(|_| Unavailable::NotAmortizing)?;
+        // A missed installment is paid from the as-of day, never on a day already past (plan 9.8:
+        // an overdue amount sits at the first projection point); later installments keep their
+        // own due dates. Each row's amount stays its installment's, so only the dates move.
+        for row in projection.schedule.iter_mut().take_while(|r| r.date < self.as_of_date) {
+            row.date = self.as_of_date.clone();
+        }
+        if let Some(row) = projection.schedule.last() {
+            projection.payoff_date = row.date.clone();
+        }
         let last = projection.schedule.last().map_or(0, |r| r.payment);
         Ok((Estimate {
             regular_monthly: regular,

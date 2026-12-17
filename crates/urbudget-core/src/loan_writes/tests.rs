@@ -623,3 +623,66 @@ fn every_typed_write_is_one_engine_method() {
         assert!(run_method(base(json!({})), m, &json!({})).is_err(), "{m} refuses empty params");
     }
 }
+
+// ---------- Brief 06: the answers the payoff screens give ----------
+
+/// X13's race: a $150 part against the January transfer, then the full $350 posting from another
+/// device. Both stay; one competing-coverage repair.
+fn raced() -> Budget {
+    let b = run(&linked("car-transfer", 35000), "loanRecordPayment", json!({"id": "part", "loanAccountId": "car", "fromAccountId": "cash",
+        "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
+        "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}})).unwrap();
+    let mut raced = b.clone();
+    let mut full = transfer("scheduled:car-transfer:2027-01-18", "2027-01-18", 35000);
+    full.extra.insert("scheduleId".into(), json!("car-transfer"));
+    full.extra.insert("scheduledDate".into(), json!("2027-01-18"));
+    raced.transactions.push(full);
+    raced
+}
+
+#[test]
+fn keeping_one_payment_for_a_raced_occurrence_strips_it_from_the_other_and_keeps_both_payments() {
+    let b = raced();
+    let t = tl(&b, "2027-01-19");
+    assert_eq!(t.repairs, vec![Repair::CompetingCoverage { schedule_id: "car-transfer".into(), scheduled_date: "2027-01-18".into(),
+        transaction_ids: vec!["part".into(), "scheduled:car-transfer:2027-01-18".into()] }]);
+    let keep = |id: &str| run(&b, "loanKeepCoverage", json!({"loanAccountId": "car", "scheduleId": "car-transfer",
+        "scheduledDate": "2027-01-18", "transactionId": id, "asOfDate": "2027-01-19"}));
+    for id in ["part", "scheduled:car-transfer:2027-01-18"] {
+        let kept = keep(id).unwrap();
+        assert_eq!(records::inspect(&kept), vec![], "{id}: valid records");
+        let after = tl(&kept, "2027-01-19");
+        assert!(after.repairs.iter().all(|r| !matches!(r, Repair::CompetingCoverage { .. })), "{id}: {:?}", after.repairs);
+        // Nothing moved: the same payments, the same balance, January covered the same way.
+        assert_eq!(kept.transactions.len(), b.transactions.len(), "{id}");
+        assert_eq!((after.balance, after.installments[0].required_remaining()), (t.balance, t.installments[0].required_remaining()), "{id}");
+        assert_eq!(after.installments[0].occurrence.as_ref().unwrap().remaining, 0, "{id}: nothing to enter again");
+        // A retry changes nothing.
+        let again = run(&kept, "loanKeepCoverage", json!({"loanAccountId": "car", "scheduleId": "car-transfer",
+            "scheduledDate": "2027-01-18", "transactionId": id, "asOfDate": "2027-01-19"})).unwrap();
+        assert_eq!(again, kept, "{id}: retry");
+    }
+    // Only a payment in the competing set can be kept.
+    assert!(keep("other").is_err());
+}
+
+#[test]
+fn an_estimate_a_confirmed_statement_replaces_can_be_removed_without_a_waiver() {
+    let b = pay(&base(json!({})), "pay", "2027-01-20", 45000);
+    let delete = json!({"loanAccountId": "car", "dueDate": "2027-01-20", "action": "delete", "transactionId": JAN_INTEREST});
+    // Still required: a replacement or a waiver first.
+    assert!(run(&b, "loanRepairCharge", delete.clone()).is_err());
+    let mut both = b.clone();
+    let mut stmt = charge_row("car", "2027-01-20", ChargeComponent::Interest, 6000, "2027-01-21", "2027-01-21T00:00:00.000Z");
+    stmt.id = "stmt-jan".into();
+    stmt.extra.insert(keys::LOAN_CHARGE.into(), json!({"version": 1, "loanAccountId": "car", "dueDate": "2027-01-20", "source": "statement", "interest": 6000}));
+    both.transactions.push(stmt);
+    let kept = run(&both, "loanRepairCharge", delete.clone()).unwrap();
+    assert!(tl(&kept, "2027-01-21").repairs.is_empty());
+    assert!(kept.transactions.iter().any(|t| t.id == "stmt-jan"));
+    // Waiving what a statement already covers would count it twice: refused.
+    let mut waive = delete.clone();
+    waive["waive"] = json!(true);
+    waive["waiverId"] = json!("adj-twice");
+    assert!(run(&both, "loanRepairCharge", waive).is_err());
+}
