@@ -38,6 +38,13 @@ pub struct Opened {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct SourcesSet {
+    /// The context key of the session's last open or refresh, as `Opened` gave it.
+    pub context_key: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Resolved {
     pub valid: bool,
     pub destination: SearchDestination,
@@ -67,6 +74,8 @@ struct Session {
     sources: Mutex<ClientSources>,
     latest: AtomicU64,
     language: Mutex<(String, u32)>,
+    /// The context key of the last open or refresh (`search_sources` returns it).
+    context_key: Mutex<String>,
 }
 
 impl Session {
@@ -154,6 +163,7 @@ impl Sessions {
             sources: Mutex::new(sources),
             latest: AtomicU64::new(0),
             language: Mutex::new((context.language.clone(), 1)),
+            context_key: Mutex::new(context.key()),
         });
         {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
@@ -239,16 +249,18 @@ impl Sessions {
         }
         let state = Session::state(&s.lock());
         let epoch = s.epoch(&context.language);
+        *s.context_key.lock().unwrap_or_else(|e| e.into_inner()) = context.key();
         Ok(Opened { session: s.id.clone(), context_key: context.key(), language_epoch: epoch, budget: state })
     }
 
     /// The client's saved views and attention summary. A summary that isn't typed as promised
     /// is refused, never read as all clear; the session keeps what it had.
-    pub fn set_sources(&self, session: &str, sources: ClientSources) -> Result<(), String> {
+    pub fn set_sources(&self, session: &str, sources: ClientSources) -> Result<SourcesSet, String> {
         checked(&sources)?;
         let s = self.get(session)?;
         *s.sources.lock().unwrap_or_else(|e| e.into_inner()) = sources;
-        Ok(())
+        let context_key = s.context_key.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Ok(SourcesSet { context_key })
     }
 
     /// Revalidates a destination at selection against the current budget: access, identity,
@@ -320,13 +332,14 @@ impl Sessions {
 
 /// The copy a session indexes, read by `read` under the store lock, which ends before this
 /// returns: the open budget only when the context names it with access to private rows and the
-/// library doesn't say a newer UrBudget made it. The practice budget lives in the client and
-/// comes with the request (`practice`); nothing is read from the store for it.
+/// library doesn't say a newer UrBudget made it. A practice budget that lives in the client comes
+/// with the request (`practice`) and nothing is read from the store; one kept in the library (the
+/// desktop's) is the open budget, read as for `Open`.
 pub fn copy_for(db: &crate::Database, library: &crate::Library, context: &SearchContext, practice: Option<Budget>,
     read: impl FnOnce(&mut urbudget_core::store::Store) -> Result<Budget, String>) -> Result<Option<Budget>, String> {
     match context.access {
-        Access::Practice => return Ok(practice),
-        Access::Open => {}
+        Access::Practice if practice.is_some() => return Ok(practice),
+        Access::Open | Access::Practice => {}
         Access::UpdateRequired | Access::NoBudget => return Ok(None),
     }
     let Some(identity) = context.budget.as_ref() else { return Ok(None) };

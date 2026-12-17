@@ -191,3 +191,18 @@ fn a_malformed_attention_summary_is_refused_and_never_read_as_all_clear() {
     assert!(best.related.iter().any(|r| r.destination.as_ref().is_some_and(|d| d.key.0 == "sync.review" && d.args.handle.as_deref() == Some("h1"))));
     assert_ne!(a.summary, "nothingNeedsAttention");
 }
+
+/// Contract section 1: `search_sources` answers with the context key of the session's last open or
+/// refresh, so a client keeps binding pages to it.
+#[test]
+fn new_sources_answer_with_the_sessions_context_key() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let session = ready(&s, &ctx, sample());
+    assert_eq!(s.set_sources(&session, ClientSources::default()).unwrap().context_key, ctx.key());
+    let later = context("t2");
+    let refreshed = s.refresh(&session, &later, None, None, || Ok(Some(sample()))).unwrap();
+    assert_ne!(refreshed.context_key, ctx.key());
+    assert_eq!(s.set_sources(&session, ClientSources::default()).unwrap().context_key, refreshed.context_key);
+    assert!(s.set_sources("nobody", ClientSources::default()).unwrap_err().starts_with(errors::NO_SESSION));
+}

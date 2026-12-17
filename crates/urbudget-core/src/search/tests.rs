@@ -448,3 +448,20 @@ fn s04_attention_and_needs_a_category_come_from_the_shared_reads() {
     assert!(answer(&page).partial);
     assert_ne!(answer(&page).summary, "nothingNeedsAttention");
 }
+
+/// S14: holdings' broker identifiers (`conid`, `isin`) are never indexed: the fixture's fake
+/// values find nothing, while the symbol and name still do.
+#[test]
+fn s14_holding_identifiers_are_never_searchable() {
+    let env = Env::new(engine(), "2026-12", "2026-12-17");
+    for text in ["secret", "secret-conid-VTI", "conid"] {
+        let page = env.ask(text);
+        let budget_rows: Vec<String> = page.groups.iter().filter(|g| g.kind.private()).flat_map(|g| g.hits.iter().map(|h| h.key.clone()))
+            .chain(page.best.iter().map(|b| b.key.clone()).filter(|k| ["holding:", "transaction:", "payee:", "account:", "category:", "schedule:", "loan:"].iter().any(|p| k.starts_with(p))))
+            .collect();
+        assert!(budget_rows.is_empty(), "{text}: {budget_rows:?}");
+    }
+    let vti = env.ask("vti");
+    let found: Vec<String> = vti.best.iter().map(|b| b.key.clone()).chain(keys(&vti, GroupKind::Holdings)).collect();
+    assert!(found.iter().any(|k| k.starts_with("holding:")), "{found:?}");
+}

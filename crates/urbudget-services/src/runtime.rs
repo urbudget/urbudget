@@ -1051,11 +1051,22 @@ mod tests {
         let page = call(&runtime, "search_query", json!({"context":ctx,"request":{"session":opened["session"],"request":1,"text":"shop"}})).unwrap();
         assert!(!page.to_string().contains("transaction:tx"), "{page}");
         runtime.library.lock().set_update_required(&id, false).unwrap();
-        // The practice budget comes with the request; nothing is read from the store.
+        // A practice budget kept in the library (the desktop's) is the open budget: read as for Open.
+        let kept = search_context(&id, &token, "practice");
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":kept,"expectedToken":token})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        assert_eq!(runtime.search.wait(&session, std::time::Duration::from_secs(5)).unwrap(), urbudget_core::search::contract::SourceState::Complete);
+        let page = call(&runtime, "search_query", json!({"context":kept,"request":{"session":session,"request":1,"text":"shop"}})).unwrap();
+        assert!(page.to_string().contains("transaction:tx"), "{page}");
+        // New sources answer with the session's context key (contract section 1).
+        let set = call(&runtime, "search_sources", json!({"session":session,"sources":{"savedViews":[]}})).unwrap();
+        assert_eq!(set, json!({"contextKey": opened["contextKey"]}));
+        // A practice budget that lives in the client comes with the request; nothing is read from the store.
         let practice = urbudget_core::guide::practice::practice_budget("2026-10", "2026-10-20", None).unwrap();
         let ctx = search_context("practice", &json!("practice"), "practice");
         let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"budget":practice})).unwrap();
         assert_ne!(opened["budget"], "unavailable");
+        assert_eq!(call(&runtime, "search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
     }
 
     #[test]
@@ -1548,9 +1559,10 @@ impl Runtime {
                     || crate::search::copy_for(&self.db, &self.library, &context, practice, |s| s.working_copy(expected.as_deref())))?;
                 value(opened)
             }
-            "search_sources" => { self.search.set_sources(&text("session")?, field(&p, "sources")?)?; Ok(Value::Null) }
+            "search_sources" => value(self.search.set_sources(&text("session")?, field(&p, "sources")?)?),
             "search_resolve" => value(self.search.resolve(&text("session")?, &field(&p, "context")?, field(&p, "destination")?)?),
             "search_close" => { self.search.close(&text("session")?); Ok(Value::Null) }
+            // `platform` is accepted; the whole registry comes back and each entry names its platforms.
             "search_registry" => value(crate::search::registry_export()),
             // The rows as stored, heavy extras and all. `load_budget` resets the draft, which would
             // hide any drift between the two from a test looking for it.
