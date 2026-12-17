@@ -59,6 +59,9 @@ class ForecastTreatmentTest {
             .contains("You typed everyday spending of ${Money.format(120000, "USD")} a month"))
         assertEquals("Kept as Everyday spending, but not used now: the Forecast leaves out hidden categories.",
             forecastTreatmentHelp(read().put("saved", "everyday").put("suppressed", "hidden"), "everyday", "USD"))
+        // A planned loan pays from the category: its payment is the Forecast's one outflow there.
+        assertEquals("Kept as Everyday spending, but not used now: a loan's payoff plan pays from this category and already counts in the Forecast.",
+            forecastTreatmentHelp(read().put("saved", "everyday").put("suppressed", "loan"), "everyday", "USD"))
     }
 
     @Test fun theReadsAskAboutTheTargetAsItWouldBeSaved() {

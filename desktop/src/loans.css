@@ -226,6 +226,9 @@
 .loan-funding { color: var(--muted); }
 .loan-issues { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
 .loan-issues li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+/* An issue's answers: a row of choices, or one line per charge or payment to choose between. */
+.loan-choices { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+ul.loan-choices { list-style: none; margin: 0; padding-inline-start: 12px; display: grid; gap: 2px; flex-basis: 100%; }
 .loan-applied { margin: 8px 0; padding-inline-start: 18px; font-size: 13px; }
 .loan-plan-form { display: grid; gap: 10px; }
 .loan-plan-form h3, .loan-try-title { margin: 4px 0 0; font-size: 14px; }

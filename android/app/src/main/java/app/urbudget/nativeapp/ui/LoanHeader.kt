@@ -80,7 +80,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     val type = AccountTypes.infer(account, balance)
     val loanType = account.text("kind") == "tracking" && AccountTypes.isLoanType(type)
     val archived = account.optBoolean("archived")
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     val page = rememberLoanQuote(vm, budget, accountId, on = terms != null)
     val quote = page.value
     if (terms == null) {
@@ -112,7 +112,7 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
     LoanFacts(money(maxOf(0L, owed), currency), Money.ltr("${rateText(rateIn(terms, today.take(7)))}%"), money(LoanQuote.payment(quote, terms, plan), currency),
         LoanQuote.payoff(quote), if (quote == null) "" else LoanQuote.interest(quote, currency), modifier) {
         val open = quote?.optJSONObject("firstOpen")
-        if (quote != null && quote.text("basis") == "plan" && open != null && !paidOff)
+        if (quote != null && quote.text("basis") == "plan" && open != null)
             Text(LoanQuote.installment(open, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: ""),
                 style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2)
         if (paidOff && owed < 0) Text(stringResource(R.string.payoff_credit, money(-owed, currency)), style = MaterialTheme.typography.bodySmall, color = ur.text2)
@@ -199,7 +199,7 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
         val planRow = open != null && owed > 0
         ListRow(stringResource(R.string.loan_monthly_payment), value = money(LoanQuote.payment(quote, terms, plan), currency), divider = planRow || (!linked && !targeted))
         val due = quote?.optJSONObject("firstOpen")
-        if (quote != null && quote.text("basis") == "plan" && due != null && quote.text("unavailable") != "paidOff")
+        if (quote != null && quote.text("basis") == "plan" && due != null)
             Text(LoanQuote.installment(due, currency) + (LoanQuote.funding(quote, currency)?.let { " $it" } ?: ""),
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = if (due.optBoolean("overdue")) ur.warning else ur.muted)
         if (planRow) ListRow(stringResource(if (linked) R.string.target_edit_plan else R.string.payoff_set_up_plan), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges,
@@ -275,16 +275,20 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
     var costText by remember { mutableStateOf("") }
     var component by remember { mutableStateOf("interest") }
     val cost = if (costText.isBlank()) 0L else runCatching { amountValue(costText) }.getOrNull()
-    val today = remember { LocalDate.now().toString() }
+    val today = rememberLoanDay()
     // A payment dated ahead goes to the next installment with no choices: a matched or itemized
     // payment is entered when it's paid (loan_writes.rs).
     val ahead = date > today
     val quote = rememberLoanQuote(vm, budget, loanId, on = planned).value
     // The engine's preview of this payment, for a planned loan without costs split out.
     val shown = pad.cents ?: 0L
+    // L03: once the month's installment is paid, a payment is extra principal unless the person
+    // picks the next installment here (loanRecordPayment's `match`).
+    val nextDue = quote?.optJSONObject("firstOpen")?.text("dueDate")?.ifEmpty { null }?.takeIf { planned && !ahead }
+    val counts = LoanQuote.entryMatch(match, nextDue, date)
     val ask = if (!planned || shown <= 0 || from.isBlank() || (!ahead && cost != 0L)) null
         else LoanQuote.ask(loanId, today, JSONObject().put("amount", shown).put("date", date).put("id", paymentId).put("from", from)
-            .apply { if (match.isNotEmpty() && !ahead) put("match", match) }).toString()
+            .apply { if (counts.isNotEmpty() && !ahead) put("match", counts) }).toString()
     val applied = rememberPage(vm, "loanPaymentPreview", loanId to ask, budget, ask) {
         if (ask == null) null else { delay(150); vm.await("loanPaymentPreview", JSONObject(ask)).getOrThrow() }
     }.let { if (it.current) it.value else null }
@@ -310,10 +314,10 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
             // had none; a plan's category is never relinked by one payment.
             val missing = !planned && terms.text("categoryId") !in categoryNames
             val name = loan.text("name")
-            vm.recordLoanPayment(LoanQuote.paymentParams(paymentId, loanId, from, amount, date, LocalDate.now().toString(), category,
-                if (chooses) match else "", costs, component), relink = if (missing) category else null) {
+            vm.recordLoanPayment(LoanQuote.paymentParams(paymentId, loanId, from, amount, date, today, category,
+                if (chooses) counts else "", costs, component), relink = if (missing) category else null) {
                 close()
-                toast(if (date > LocalDate.now().toString()) Words[R.string.loan_paid_toast_date, money(amount, currency), name, Money.date(date)]
+                toast(if (date > today) Words[R.string.loan_paid_toast_date, money(amount, currency), name, Money.date(date)]
                     else Words[R.string.loan_paid_toast, money(amount, currency), name], true)
             }
         }.onFailure { error = it.message }
@@ -337,8 +341,9 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
                 quote?.optJSONObject("firstOpen")?.let { Text(LoanQuote.installment(it, currency), style = MaterialTheme.typography.bodySmall, color = ur.text2) }
                 if (ahead) Text(stringResource(R.string.payoff_dated_ahead), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 else {
-                    Choice(stringResource(R.string.payoff_counts_toward), match, listOf("" to stringResource(R.string.payoff_next_installment),
-                        "principal" to stringResource(R.string.payoff_extra_principal))) { match = it }
+                    val first = if (nextDue != null && LoanQuote.early(nextDue, date)) nextDue to stringResource(R.string.payoff_next_installment_on, Money.date(nextDue))
+                        else "" to stringResource(R.string.payoff_next_installment)
+                    Choice(stringResource(R.string.payoff_counts_toward), counts, listOf(first, "principal" to stringResource(R.string.payoff_extra_principal))) { match = it }
                     Field(costText, { costText = it }, stringResource(R.string.payoff_of_which_costs, currency), numeric = true, ltr = true)
                     if (cost == null) FormError(stringResource(R.string.loan_amounts_format))
                 }

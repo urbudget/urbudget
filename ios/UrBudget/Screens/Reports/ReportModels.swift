@@ -714,6 +714,8 @@ struct ReportForecastRow: Identifiable, Hashable, Sendable {
     var balanceNegative: Bool
     /// "due 17 Dec" or "3 due since 10 Oct" for money already due, else nil.
     var due: String?
+    /// A planned loan payment's loan: the row opens its payoff plan (brief 06).
+    var loanAccountId: String?
     var id: String { key }
 }
 
@@ -2955,7 +2957,8 @@ extension ReportMath {
                                      detail: [Money.date(item.date), other].filter { !$0.isEmpty }.joined(separator: " · "),
                                      amount: ctx.money(item.amount), amountPositive: item.amount >= 0, balance: ctx.money(plan.balances[i]),
                                      balanceNegative: plan.balances[i] < 0,
-                                     due: (item.event?.dueDate ?? item.planned?.dueDate).map { dueLabel($0, item.event?.count ?? item.planned?.count ?? 1) })
+                                     due: (item.event?.dueDate ?? item.planned?.dueDate).map { dueLabel($0, item.event?.count ?? item.planned?.count ?? 1) },
+                                     loanAccountId: item.planned.flatMap { $0.kind == "loan" ? $0.loanAccountId : nil })
         }
         // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
         let dueNow = data.dueNow.map { d -> ReportForecastDueRow in

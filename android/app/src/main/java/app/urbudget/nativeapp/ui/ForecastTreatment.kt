@@ -33,7 +33,11 @@ internal fun forecastTreatmentHelp(read: JSONObject, choice: String, currency: S
     val saved = read.optString("saved")
     val suppressed = read.optString("suppressed")
     if (saved.isNotEmpty() && suppressed.isNotEmpty()) {
-        return Words[if (suppressed == "schedule") R.string.forecast_treatment_dormant_schedule else R.string.forecast_treatment_dormant_hidden, forecastTreatmentName(saved)]
+        return Words[when (suppressed) {
+            "schedule" -> R.string.forecast_treatment_dormant_schedule
+            "loan" -> R.string.forecast_treatment_dormant_loan
+            else -> R.string.forecast_treatment_dormant_hidden
+        }, forecastTreatmentName(saved)]
     }
     val why = Words[when (read.optString("automaticReason")) {
         "savingsGroup" -> R.string.forecast_treatment_why_savings

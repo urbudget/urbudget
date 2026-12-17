@@ -56,7 +56,7 @@ export type Installment = {
 };
 export type Review =
   | { kind: "nextInstallment"; transactionId: string; dueDate: string }
-  | { kind: "lateScheduledExtra"; [key: string]: unknown }
+  | { kind: "lateScheduledExtra"; transactionId: string; dueDate: string }
   | { kind: "openOccurrence"; dueDate: string; scheduleId: string; scheduledDate: string }
   | { kind: "unknownCharge"; transactionId: string };
 export type Repair =
@@ -242,19 +242,20 @@ export function repairText(r: Repair) {
 export function reviewText(r: Review) {
   switch (r.kind) {
     case "nextInstallment":
-      return t("A payment went to the next installment, due {date}. Keep it there or count it as extra principal.", { date: formatDate(r.dueDate) });
+      return t("A payment may be for the next installment, due {date}. It counts as extra principal until you choose.", { date: formatDate(r.dueDate) });
     case "openOccurrence":
       return t("The transfer due {date} hasn't been recorded yet.", { date: formatDate(r.scheduledDate) });
     case "unknownCharge":
       return t("A charge on this loan doesn't say which month it's for.");
-    default:
-      return t("A scheduled extra payment is late.");
+    case "lateScheduledExtra":
+      return t("A scheduled transfer for the installment due {date} came after it, with more than it needed.", { date: formatDate(r.dueDate) });
   }
 }
 /** The next installment's state, as a sentence: upcoming, part paid, paid, late or waived. */
 export function installmentText(i: Installment) {
   const due = formatDate(i.dueDate);
-  const left = Math.max(0, i.required - i.waived - i.creditedRequired);
+  // `required` is the minimum less any waiver (loan_timeline.rs).
+  const left = Math.max(0, i.required - i.creditedRequired);
   if (i.status === "covered") return t("The installment due {date} is paid.", { date: due });
   if (i.status === "skipped") return t("The installment due {date} is waived.", { date: due });
   if (i.overdue) return t("Late: {amount} was due {date}.", { amount: money(left), date: due });
@@ -298,5 +299,62 @@ export function plannedLoanPaid(b: Pick<Budget, "loans">, tx: Transaction): stri
   return legs.length === 1 ? planned(legs[0].transferAccountId) : undefined;
 }
 
+/**
+ * Whether a row is a planned loan's generated estimate (loan_charges.rs contract IDs on a loan with
+ * a plan). The engine still decides what removing it takes (loanRepairChoices' `estimate`).
+ */
+export const isLoanEstimate = (b: Pick<Budget, "loans">, tx: Transaction) => tx.id.startsWith("loan-charge:") && !!planOf(b, tx.accountId);
+
 /** A new waiver's ID: made before its preview and kept on retry. */
 export const adjustmentId = () => `adj-${crypto.randomUUID()}`;
+
+/** One typed write an answer makes (loan_views.rs `Write`); `needsId` takes a fresh `adj-` ID. */
+export type LoanWrite = { method: string; params: Record<string, unknown>; needsId?: string };
+export type ChargePart = "interest" | "fees" | "escrow" | "unclassified" | "installment";
+/** `loanRepairChoices`: what each repair and review can be answered with, as typed writes. */
+export type RepairChoices = {
+  loanAccountId: string;
+  asOfDate: string;
+  waivers: { id: string; dueDate: string; component: ChargePart; amount: number; restore: LoanWrite }[];
+  missing: { dueDate: string; components: { component: ChargePart; amount: number; waive: LoanWrite[] }[]; waiveAll?: LoanWrite[] }[];
+  overlaps: {
+    dueDate: string;
+    component: ChargePart;
+    charges: { transactionId: string; date: string; amount: number; source: "generated" | "statement" | "sibling"; remove?: LoanWrite; reassign: boolean }[];
+  }[];
+  coverage: { scheduleId: string; scheduledDate: string; amount: number; payments: { transactionId: string; date: string; amount: number; keep: LoanWrite }[] }[];
+  lateExtras: { transactionId: string; dueDate: string; extra: number; principal: LoanWrite; nextDueDate?: string; next?: LoanWrite }[];
+  estimate?: { transactionId: string; dueDate: string; component: ChargePart; amount: number; required: boolean; remove: LoanWrite };
+};
+
+/** The answers to a planned loan's repairs and reviews, and its waivers (loanRepairChoices). */
+export function useRepairChoices(budget: Budget, accountId: string, on: boolean, transactionId?: string) {
+  const asOfDate = today();
+  const page = usePageData<RepairChoices>(
+    "loanRepairChoices",
+    [accountId, transactionId ?? ""],
+    on ? (signal) => api.loanRead<RepairChoices>(budget, "loanRepairChoices", { loanAccountId: accountId, asOfDate, ...(transactionId ? { transactionId } : {}) }, signal) : null,
+    [budget, asOfDate],
+  );
+  return { choices: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "" };
+}
+
+/** The writes with the fresh `adj-` IDs they ask for, made once for this attempt. */
+export const withIds = (writes: LoanWrite[]) =>
+  writes.map((w) => (w.needsId ? { method: w.method, params: { ...w.params, [w.needsId]: adjustmentId() } } : { method: w.method, params: w.params }));
+
+/** A charge part's name, as a noun in a sentence ("Waive the interest"). */
+export function partName(c: ChargePart) {
+  switch (c) {
+    case "interest":
+      return t("interest");
+    case "fees":
+      return t("fees");
+    case "escrow":
+      return t("escrow");
+    case "unclassified":
+      return t("other charges");
+    case "installment":
+      return t("installment");
+  }
+}

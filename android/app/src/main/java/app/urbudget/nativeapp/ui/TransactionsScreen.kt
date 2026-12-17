@@ -349,6 +349,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     var bulk by remember { mutableStateOf<String?>(null) }
     var bulkCategory by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // A planned loan's estimated charge, chosen alone to delete: the engine says what removing it takes (brief 06).
+    var removingEstimate by remember { mutableStateOf<JSONObject?>(null) }
     // The expense whose money back is being recorded, from the selection's More.
     var reimbursing by remember { mutableStateOf<String?>(null) }
     var showAllScheduled by remember { mutableStateOf(false) }
@@ -718,7 +720,10 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 category = { bulkCategory = true },
                 cleared = { withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "status", "cleared", accountFilter)); selected = emptySet() } },
                 flag = { value -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "flag", value, accountFilter)); selected = emptySet() } },
-                delete = { confirmDelete = true },
+                delete = {
+                    val estimate = chosen().singleOrNull()?.let { budget.row("transactions", it) }?.takeIf { LoanQuote.isEstimate(budget, it) }
+                    if (estimate != null) removingEstimate = estimate else confirmDelete = true
+                },
                 more = { bulk = "payee" }, flags = flags, modifier = Modifier.heldBack(page))
         }
     } })
@@ -736,6 +741,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         children = ChildOffer(null, bulkTakesChild(budget, chosen())) { id, child ->
             withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter, child)); selected = emptySet() }; bulkCategory = false
         }) { bulkCategory = false }
+    removingEstimate?.let { t ->
+        LoanEstimateSheet(t.text("id"), t.text("accountId"), budget, vm, removed = { selected = emptySet() }) { removingEstimate = null }
+    }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(countText(R.plurals.delete_transactions_title, selected.size)) },
         text = { Text(stringResource(R.string.delete_transactions_message)) }, containerColor = ur.surface,
         confirmButton = { TextButton({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "delete", "", accountFilter)); selected = emptySet() }; confirmDelete = false }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
@@ -1149,6 +1157,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     var repeatMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // Deleting a planned loan's estimated charge asks what removing it takes instead (brief 06).
+    var removingEstimate by remember { mutableStateOf(false) }
     var picker by remember { mutableStateOf<String?>(null) }
     var splitPicker by remember { mutableStateOf<Int?>(null) }
     var flagMenu by remember { mutableStateOf(false) }
@@ -1434,7 +1444,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     }
                 }
                 FormError(error)
-                if (original != null && saveOverride == null) TextButton({ confirmDelete = true }, Modifier.align(Alignment.CenterHorizontally)) {
+                if (original != null && saveOverride == null) TextButton({ if (LoanQuote.isEstimate(budget, original)) removingEstimate = true else confirmDelete = true },
+                    Modifier.align(Alignment.CenterHorizontally)) {
                     Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.transaction_delete), color = ur.negative, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.height(24.dp))
@@ -1488,6 +1499,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm, onDeleted = { deleted ->
         if (deleted == original?.text("id")) cancel()
     }) { reimbursing = null } }
+    if (removingEstimate && original != null) LoanEstimateSheet(original.text("id"), original.text("accountId"), budget, vm, removed = { cancel() }) { removingEstimate = false }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.

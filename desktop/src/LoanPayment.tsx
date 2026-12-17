@@ -96,7 +96,12 @@ export function LoanPaymentForm({
   const ahead = date > asOfDate;
   const chooses = planned && !ahead;
   if (!chooses) cost = 0;
-  const ask = { accountId: loan.id, asOfDate, amount: shown, date, id: paymentId, from, ...(chooses && match ? { match } : {}) };
+  // L03: once the installment for the payment's month is paid, a payment is extra principal unless
+  // the person says here that it pays the next installment (loanRecordPayment's `match`).
+  const nextDue = chooses ? quote?.firstOpen?.dueDate : undefined;
+  const early = !!nextDue && !!date && nextDue.slice(0, 7) > date.slice(0, 7);
+  const counts = early ? (match === nextDue ? nextDue : "principal") : match === "principal" ? "principal" : "";
+  const ask = { accountId: loan.id, asOfDate, amount: shown, date, id: paymentId, from, ...(chooses && counts ? { match: counts } : {}) };
   const preview = usePageData<LoanRead>(
     "loanPaymentPreview",
     [loan.id, JSON.stringify(ask)],
@@ -139,7 +144,7 @@ export function LoanPaymentForm({
               id: paymentId,
               categoryId: category,
               planned,
-              ...(chooses && match ? { match } : {}),
+              ...(chooses && counts ? { match: counts } : {}),
               ...(chooses && cost > 0 ? { costs: [{ component, amount: cost }] } : {}),
             });
           } catch (err) {
@@ -205,8 +210,10 @@ export function LoanPaymentForm({
           <div className="form-grid">
             <label>
               {t("Counts toward")}
-              <select aria-label={t("Counts toward")} value={match} onChange={(e) => setMatch(e.target.value)}>
-                <option value="">{t("The next installment due")}</option>
+              <select aria-label={t("Counts toward")} value={counts} onChange={(e) => setMatch(e.target.value)}>
+                {early && nextDue
+                  ? <option value={nextDue}>{t("The next installment, due {date}", { date: formatDate(nextDue) })}</option>
+                  : <option value="">{t("The next installment due")}</option>}
                 <option value="principal">{t("Extra principal only")}</option>
               </select>
             </label>
