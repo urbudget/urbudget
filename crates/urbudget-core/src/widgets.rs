@@ -526,9 +526,7 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
     let warnings = bill_warnings(&due, day, options.bill_nudge_days);
     let payees = quick_payees(b, day, &sides, &names);
     // The one Needs-a-category set (attention.rs): its payees, newest first.
-    let needs: Vec<String> = crate::attention::needs_category(b, today)?.transactions.iter()
-        .filter_map(|n| b.transactions.iter().find(|t| t.id == n.transaction_id).map(|t| t.payee.clone()))
-        .collect();
+    let needs = needs_payees(b, &crate::attention::needs_category(b, today)?);
     let spending = Spending {
         assigned: categories.iter().filter(|c| !c.payment).map(|c| c.assigned).sum(),
         spent: days.last().copied().unwrap_or(0),
@@ -571,6 +569,25 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
         more_bills,
         more_bill_warnings: warnings.len().saturating_sub(MOST_BILL_NUDGES),
     })
+}
+
+/// The payee of each transaction in the Needs-a-category set, in the set's order (Request 57,
+/// review 7 A7-F3). One pass over the transactions finds them all: a search per entry read the
+/// whole budget once for each, so the widget grew with transactions × entries. An id saved twice
+/// gives its first transaction's payee, as that search did.
+fn needs_payees(b: &Budget, needs: &crate::attention::NeedsCategory) -> Vec<String> {
+    let mut payees: HashMap<&str, Option<&str>> = needs.transactions.iter().map(|n| (n.transaction_id.as_str(), None)).collect();
+    let mut left = payees.len();
+    for t in &b.transactions {
+        if left == 0 {
+            break;
+        }
+        if let Some(payee @ None) = payees.get_mut(t.id.as_str()) {
+            *payee = Some(t.payee.as_str());
+            left -= 1;
+        }
+    }
+    needs.transactions.iter().filter_map(|n| payees.get(n.transaction_id.as_str()).copied().flatten().map(str::to_owned)).collect()
 }
 
 /// The accounts that aren't archived with their balances, and the budget's own added up.
@@ -1380,6 +1397,91 @@ mod tests {
         let nudge = s.nudges.iter().find(|n| n.kind == "needsCategory").unwrap();
         assert_eq!(nudge.count, Some(2));
         assert_eq!(nudge.payees, vec!["Fuel stop".to_owned(), "Hardware store".to_owned()]);
+    }
+
+    /// Every budget in shared/fixtures (needs-category.json's cases among them), and the search
+    /// sample, by name.
+    fn shared_budgets() -> Vec<(String, Budget)> {
+        fn walk(v: &Value, path: String, out: &mut Vec<(String, Budget)>) {
+            match v {
+                Value::Object(o) => {
+                    if ["transactions", "categories", "accounts"].iter().all(|k| o.get(*k).is_some_and(Value::is_array)) {
+                        if let Ok(b) = serde_json::from_value::<Budget>(v.clone()) {
+                            out.push((path.clone(), b));
+                        }
+                    }
+                    for (k, x) in o {
+                        walk(x, format!("{path}/{k}"), out);
+                    }
+                }
+                Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, format!("{path}/{i}"), out)),
+                _ => {}
+            }
+        }
+        let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<_> = std::fs::read_dir(format!("{root}/shared/fixtures")).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.push(format!("{root}/docs/plans/2026-12-17-search-review/search-sample.json").into());
+        files.sort();
+        let mut out = Vec::new();
+        for file in files {
+            let value: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            walk(&value, file.file_name().unwrap().to_string_lossy().into_owned(), &mut out);
+        }
+        out
+    }
+
+    /// Request 57 (review 7, A7-F3): the payees come from one pass over the transactions, and
+    /// the snapshot says exactly what a search of the transactions for each entry said: on every
+    /// shared fixture and on a larger budget kept out of date order. An id saved twice (which the
+    /// snapshot refuses) still gives its first transaction's payee, as that search did.
+    #[test]
+    fn needs_a_category_payees_match_a_search_per_entry_on_the_shared_fixtures() {
+        // The widget's lookup before the fix.
+        let searched = |b: &Budget, needs: &crate::attention::NeedsCategory| -> Vec<String> {
+            needs.transactions.iter()
+                .filter_map(|n| b.transactions.iter().find(|t| t.id == n.transaction_id).map(|t| t.payee.clone()))
+                .collect()
+        };
+        let mut budgets = shared_budgets();
+        let fixture_cases = budgets.iter().filter(|(name, _)| name.starts_with("needs-category.json/cases/")).count();
+        assert_eq!(fixture_cases, 11, "needs-category.json's cases are all read");
+        let mut twice = base();
+        twice["transactions"][10]["id"] = json!("u1");
+        budgets.push(("one id saved twice".into(), budget(twice)));
+        let mut larger = base();
+        let rows = larger["transactions"].as_array_mut().unwrap();
+        for n in 0..600 {
+            let category = (n % 3 != 0).then_some("groceries");
+            rows.push(tx(&format!("x{n}"), &format!("2026-{:02}-{:02}", 1 + n % 12, 1 + (n * 7) % 28), "checking", &format!("Payee {}", n % 7), -100 - n as i64, category));
+        }
+        budgets.push(("600 more, out of date order".into(), budget(larger)));
+
+        let (mut read, mut cases, mut entries) = (0, 0, 0);
+        for (name, b) in &budgets {
+            let mut days = vec!["2026-12-17".to_owned()];
+            days.extend(b.transactions.iter().map(|t| t.date.clone()).max().filter(|d| d != "2026-12-17"));
+            for day in &days {
+                let needs = crate::attention::needs_category(b, day).unwrap();
+                let expected = searched(b, &needs);
+                assert_eq!(needs_payees(b, &needs), expected, "{name} on {day}");
+                let Ok(s) = snapshot(b, day) else { continue };
+                read += 1;
+                assert_eq!(s.needs_category, expected.len(), "{name} on {day}");
+                let nudge = |all: &[Nudge]| all.iter().find(|n| n.kind == "needsCategory").cloned();
+                let before = nudges(0, &s.month, parse(day).unwrap(), &[], &[], &expected);
+                assert_eq!(nudge(&s.nudges), nudge(&before), "{name} on {day}");
+                if name.starts_with("needs-category.json/") && day == "2026-12-17" {
+                    cases += 1;
+                }
+                entries += expected.len();
+            }
+        }
+        assert_eq!(cases, fixture_cases, "every needs-category.json case has a snapshot");
+        assert!(read > fixture_cases && entries > 300, "{read} snapshots, {entries} entries");
+        let (_, twice) = &budgets[budgets.len() - 2];
+        assert!(snapshot(twice, "2026-12-17").is_err());
+        assert_eq!(needs_payees(twice, &crate::attention::needs_category(twice, "2026-12-17").unwrap()), ["Fuel stop", "Fuel stop"]);
     }
 
     #[test]
