@@ -121,9 +121,10 @@ fn replace_draft(db: State<'_, Database>, budget: Budget) -> Result<Applied, Str
 }
 /// Commits the window's draft. `approval` is the key of the review the person saw, for an edit
 /// that needs one (`edit_review`); without it such an edit is refused and nothing changes.
+/// `history` says the draft is the window's own Undo or Redo (`Store::commit_history`).
 #[tauri::command(async)]
-fn commit_budget(db: State<'_, Database>, expected_token: String, approval: Option<edit_review::Approval>) -> Result<Status, String> {
-    db.store()?.approved(approval, |s| s.commit(&expected_token))
+fn commit_budget(db: State<'_, Database>, expected_token: String, approval: Option<edit_review::Approval>, history: Option<bool>) -> Result<Status, String> {
+    db.store()?.approved(approval, |s| if history == Some(true) { s.commit_history(&expected_token) } else { s.commit(&expected_token) })
 }
 /// The review of committing the window's draft with `patch` applied to it, without committing.
 #[tauri::command(async)]
@@ -363,6 +364,12 @@ fn account_create(db: State<'_, Database>, patch: Option<Patch>, account: urbudg
 #[tauri::command(async)]
 fn account_update(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<Patch, String> {
     db.change(patch, |b| urbudget_core::accounts::update(b, change))
+}
+/// The card payment form's sources and figures, with the `revision` its payment sends back so a
+/// card, source or payment category changed meanwhile is refused (`accounts::card_payment_preview`).
+#[tauri::command(async)]
+fn card_payment_preview(db: State<'_, Database>, patch: Option<Patch>, card_id: String, from_id: Option<String>, month: Option<String>) -> Result<urbudget_core::accounts::CardPaymentPreview, String> {
+    db.read(patch, |b| urbudget_core::accounts::card_payment_preview(b, &card_id, from_id.as_deref(), month.as_deref()))
 }
 #[tauri::command(async)]
 fn account_update_preview(db: State<'_, Database>, patch: Option<Patch>, change: urbudget_core::accounts::AccountUpdate) -> Result<urbudget_core::accounts::Impact, String> {
@@ -745,6 +752,7 @@ pub fn run() {
             account_create,
             account_update,
             account_update_preview,
+            card_payment_preview,
             auto_assign_preview,
             preview_auto_assign_result,
             underfunded_preview,

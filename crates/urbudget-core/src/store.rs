@@ -247,6 +247,9 @@ pub struct Store {
     approval: Option<Approval>,
     /// The as-of day the review of an edit binds, while `edit_steps` runs.
     review_day: Option<String>,
+    /// The draft `commit_history` commits is a window's Undo or Redo: its history as it was, so
+    /// lines it restores are not checked as new choices.
+    replaying: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -692,6 +695,7 @@ impl Store {
             backup_preferences: path.with_file_name("backup-settings.json"),
             approval: None,
             review_day: None,
+            replaying: false,
         })
     }
 
@@ -1015,6 +1019,17 @@ impl Store {
         self.commit_inner(expected_token, true, None, None, None)
     }
 
+    /// `commit` of a draft a window made by stepping through its own history (Undo or Redo):
+    /// records as they were saved before, so a line restored with a choice that no longer holds
+    /// (an unknown or crossed subcategory) is put back as it was, as the native Undo replays it.
+    /// Everything else is checked as for `commit`, the review of protected entries included.
+    pub fn commit_history(&mut self, expected_token: &str) -> Result<Status> {
+        self.replaying = true;
+        let result = self.commit_inner(expected_token, true, None, None, None);
+        self.replaying = false;
+        result
+    }
+
     /// Runs `f` with `approval` for every edit it commits: the key of the review the person saw
     /// (`edit_review`). Without one, an edit that needs approval is refused and changes nothing.
     pub fn approved<T>(&mut self, approval: Option<Approval>, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -1147,8 +1162,10 @@ impl Store {
                     }
                 }
                 let mut diff = Patch::diff(&cache.persisted, &cache.draft);
-                // The window's draft is refused, never changed behind it.
-                crate::subcategories::check_patch(&cache.persisted, &cache.draft, &diff, crate::subcategories::Mode::Draft)?;
+                // The window's draft is refused, never changed behind it. Its own history is replayed.
+                if !self.replaying {
+                    crate::subcategories::check_patch(&cache.persisted, &cache.draft, &diff, crate::subcategories::Mode::Draft)?;
+                }
                 let incoming = cache.draft.schema_version;
                 let (schema, adopts) = self.review_edit(&diff, incoming)?;
                 let cache = self.cache.as_mut().expect("cache loaded");
@@ -1527,12 +1544,27 @@ impl Store {
     /// `save` for an edit the person makes: refused without the approvals it needs, as every
     /// other edit is (`edit_review`).
     pub fn save_reviewed(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        self.save_reviewed_inner(budget, expected_token, false)
+    }
+
+    /// `save_reviewed` of a complete budget an app sends as a new edit (a native save that also
+    /// changes heavy extras): its subcategory choices are checked as `commit_edit` checks them.
+    /// Undo and Redo replay history through `save_reviewed` unchecked.
+    pub fn save_checked(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        self.save_reviewed_inner(budget, expected_token, true)
+    }
+
+    fn save_reviewed_inner(&mut self, budget: &Budget, expected_token: &str, check: bool) -> Result<Status> {
         validate(budget)?;
         self.check_sync_writable()?;
         // Refused, it leaves the draft as it was, so this reloads only a cache that is behind.
         self.current(expected_token)?;
         let (light, _) = split(budget.clone());
-        let patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &light);
+        let persisted = &self.cache.as_ref().expect("cache loaded").persisted;
+        let patch = Patch::diff(persisted, &light);
+        if check {
+            crate::subcategories::check_patch(persisted, &light, &patch, crate::subcategories::Mode::Check)?;
+        }
         let (schema, _) = self.review_edit(&patch, budget.schema_version)?;
         self.save_at(budget, expected_token, schema, false)
     }

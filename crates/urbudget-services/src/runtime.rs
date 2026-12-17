@@ -234,6 +234,30 @@ mod tests {
     }
 
     #[test]
+    fn a_native_save_that_changes_heavy_extras_still_checks_subcategory_choices() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        budget.categories.push(serde_json::from_value(json!({"id":"fun","name":"Fun","group":"Living","target":0})).unwrap());
+        budget.extra.insert("subcategories".into(), json!([{"id":"sc-games","categoryId":"fun","name":"Games"}]));
+        budget.extra.insert("sourceExport".into(), json!({"data":{"server_knowledge":7}}));
+        budget.transactions.push(urbudget_core::test_support::purchase());
+        call(&runtime, "save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
+        let token = runtime.load().unwrap()["token"].as_str().unwrap().to_owned();
+        // A crossed pair (Food with Fun's child) in a save that also changes the heavy extras.
+        let mut crossed = budget.clone();
+        crossed.extra.insert("sourceExport".into(), json!({"data":{"server_knowledge":8}}));
+        crossed.transactions[0].splits[0].extra.insert("subcategoryId".into(), json!("sc-games"));
+        let refused = call(&runtime, "save_budget", json!({"budget":crossed,"expectedToken":token,"ackOnly":true})).unwrap_err();
+        assert_eq!(refused, t!("This subcategory isn't available here. Choose another or clear it."));
+        assert_eq!(runtime.load().unwrap()["token"], token.as_str(), "nothing was saved");
+        // The same save with a valid choice goes through.
+        let mut valid = crossed.clone();
+        valid.transactions[0].splits[0].extra.remove("subcategoryId");
+        call(&runtime, "save_budget", json!({"budget":valid,"expectedToken":token,"ackOnly":true})).unwrap();
+    }
+
+    #[test]
     fn save_without_heavy_extras_still_takes_the_full_path() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, mut budget, token) = imported_budget(folder.path());
@@ -1087,7 +1111,8 @@ impl Runtime {
             (edit.status, changed.then_some(edit.inverse))
         } else {
             let (before, _) = store.saved()?;
-            let saved = store.save_reviewed(budget, expected)?;
+            // A new edit, so its choices are checked as `edit_whole` checks them.
+            let saved = store.save_checked(budget, expected)?;
             (saved, (&before != budget).then(|| crate::patch::Patch::diff(budget, &before)))
         }))?;
         // Return the revision acknowledged by this transaction, while its Store/history locks
@@ -1228,6 +1253,13 @@ impl Runtime {
         reply["patch"] = Self::patch_reply(patch, p)?;
         reply["summary"] = value(summary)?;
         Ok(reply)
+    }
+
+    /// A refusal the person can answer by reviewing the edit (`edit_review`): one without an
+    /// approval it needs, or with one given for another review.
+    fn needs_review(error: &str) -> bool {
+        [crate::edit_review::CONFIRM_UPGRADE, crate::edit_review::CONFIRM_RECONCILED, crate::edit_review::STALE_PREVIEW]
+            .iter().any(|code| error.starts_with(code))
     }
 
     /// The review of the next Undo (or Redo) without doing it: a read-only peek at the head of that
@@ -1389,7 +1421,15 @@ impl Runtime {
                 if !result["patch"].is_null() {
                     let patch = serde_json::from_value(result["patch"].clone()).map_err(|e| e.to_string())?;
                     let budget = self.db.store()?.full_draft(Some(patch))?;
-                    self.save(&budget, &token)?;
+                    // A change that needs the person's approval (the newer budget format, or
+                    // protected reconciled entries) comes back as its review, with the card as it
+                    // was and nothing saved: the app shows it and applies again with its key.
+                    if let Err(error) = self.save_approved(&budget, &token, approval(&p)?) {
+                        if !Self::needs_review(&error) { return Err(error); }
+                        result["review"] = value(self.db.store()?.preview_budget(&token, budget)?)?;
+                        result["patch"] = Value::Null;
+                        return Ok(result);
+                    }
                     result["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, text("threadId")?, text("proposalId")?, assistant::proposals::Status::Applied, None)?;
                     let snapshot = self.load()?;
                     let changed = snapshot["token"].as_str() != Some(&token);
@@ -1414,7 +1454,14 @@ impl Runtime {
                 });
                 if !permitted { return Err(t!("The budget changed after this proposal. Use the budget's undo history to review later changes.")); }
                 assistant::verify_undo_proposal(&self.db, &self.assistant, &thread, &proposal)?;
-                let snapshot = self.undo_redo(false, Some(expected), approval(&p)?)?;
+                // As for applying it: an Undo that needs approval comes back as its review
+                // (`history_peek`), with nothing moved, to be made again with its key.
+                let snapshot = match self.undo_redo(false, Some(expected.clone()), approval(&p)?) {
+                    Err(error) if Self::needs_review(&error) => {
+                        return Ok(json!({"review": self.history_peek(false, &json!({"expectedToken": expected}))?}));
+                    }
+                    other => other?,
+                };
                 let marked = assistant::dispatch("assistant_mark", json!({"threadId":thread,"proposalId":proposal,"status":"undone"}), &self.db, &self.assistant, &self.simplefin, &self.cloud).await?;
                 Ok(json!({"snapshot":snapshot,"proposal":marked}))
             }
