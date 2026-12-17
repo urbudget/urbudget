@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./bridge";
 import { Modal } from "./forms";
-import { CategoryPicker, READY_TO_ASSIGN } from "./ui";
+import { CategoryPicker, Placeholder, READY_TO_ASSIGN } from "./ui";
 import { errorText, money } from "./format";
 import { STALE_PREVIEW, engineCode } from "./engineCodes";
 import type { CategoryReplacementPreview, ReplacementFigures } from "./engineReads";
@@ -130,7 +130,7 @@ export function DeleteCategory({
         }}
       >
         {!shown ? (
-          <p className="muted">{t("Checking what uses it…")}</p>
+          <Placeholder height={48} />
         ) : used ? (
           <>
             <p>{t("It has {what}.", { what: moves })}</p>
