@@ -1,0 +1,15 @@
+//! Search UrBudget (Request 57): one read-only search for every client, from typed words, chips
+//! and related links to typed destinations (docs/plans/2026-12-17-app-wide-search.md, section 5).
+//!
+//! - `contract`: the wire types (context, request, page, hit, destination).
+//! - `registry`: every destination key, its platforms, capabilities and arguments.
+//! - `intents` and `catalog/*.json`: the offline phrase catalog and question recognition.
+//! - `text`: discovery folding, an adapter until the matcher's `normalize` merges.
+//!
+//! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
+//! saved views); the shared-reads agent owns the Needs-a-category and attention reads. This
+//! module calls them through the thin adapters named in each file.
+pub mod contract;
+pub mod intents;
+pub mod registry;
+pub mod text;

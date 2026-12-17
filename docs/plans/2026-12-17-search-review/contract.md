@@ -1,0 +1,120 @@
+# Search UrBudget · Engine contract
+
+Request 57 · [Plan](../2026-12-17-app-wide-search.md) · [Tracker](tracker.md) · Rust types: [`search/contract.rs`](../../../crates/urbudget-core/src/search/contract.rs), [`search/registry.rs`](../../../crates/urbudget-core/src/search/registry.rs) · Registry export: [`shared/fixtures/search-destinations.json`](../../../shared/fixtures/search-destinations.json)
+
+This is what the desktop, iOS and Android search interfaces build against. The Rust types are the source of truth; every JSON key is camelCase. Contract version **1** (`CONTRACT_VERSION`). The matcher agent's `ResolvedQuery` (transaction membership, amounts, saved views) and the shared-reads agent's attention and Needs-a-category reads plug in behind this contract without changing its shapes; where an adapter stands in for them it is named below.
+
+## 1. Calls
+
+The same method names and parameters on every client. Phones call them through `Runtime::dispatch` (`urbudget_service` on iOS, `NativeBridge.service` on Android): every `search_*` method is in the dispatcher's independent branch and never waits for the command queue. Desktop calls Tauri commands of the same names (`invoke("search_query", {...})`, argument names as below).
+
+| Method | Params | Returns | Notes |
+| --- | --- | --- | --- |
+| `search_open` | `contract: 1`, `context: SearchContext`, `sources?: ClientSources`, desktop `patch?: Patch`, phones `expectedToken?: string` | `Opened` | Prepares a session for `context.scene`, replacing that scene's previous one. **Desktop: run it through the bridge queue** (it reads `Store::snapshot_draft(patch)`, so it must be ordered with draft writes). Phones read `Store::working_copy(expectedToken)`. The store lock is released before indexing; the index is published only if the session still wants that budget identity. App and Learn answer at once; the budget source reports `loading` until its index is ready. |
+| `search_query` | `context: SearchContext`, `request: SearchRequest` | `SearchPage` | Independent of the save queue on desktop (its own invocation) and of the command lock on phones. Never copies the ledger. A newer request in the same session supersedes an older running one (its page comes back with `superseded: true`, or `SEARCH_STALE_REQUEST:` if it arrives after). |
+| `search_refresh` | `session`, `context`, `patch?: Patch` (records changed since the prepared revision), `baseToken?: string` (the token the patch is relative to), desktop `draftPatch?: Patch`, phones `expectedToken?` | `Opened` | After an edit, undo, import or sync. With `patch` and a `baseToken` equal to the prepared token, only the changed records and their names are reindexed and cached answers dropped. Otherwise (a revision gap, or no patch) the session rebuilds once from the store. A new `contextKey` comes back. |
+| `search_sources` | `session`, `sources: ClientSources` | `{contextKey}` | Saved-view names and ids, and the client's attention summary. Replaces the previous ones. |
+| `search_resolve` | `session`, `context`, `destination: SearchDestination` | `Resolved` | Revalidation at selection: access, budget identity, capability and record ids against the current saved revision. Open only when `valid`; otherwise refresh results in place. |
+| `search_close` | `session` | `null` | Releases the index and all private state (lock, access loss, profile switch, budget close or replacement, memory pressure, 60 s in the background on phones). |
+| `search_registry` | `platform` | `Export` | The registry and English aliases, as in `shared/fixtures/search-destinations.json`. No budget needed. |
+
+```text
+Opened   { session, contextKey, languageEpoch, budget: SourceState }
+Resolved { valid: bool, destination: SearchDestination, reason?: "access" | "budget" | "missing" | "capability" | "stale" }
+```
+
+**Error prefixes** (untranslated; match them): `SEARCH_NO_SESSION:` open a new session · `SEARCH_STALE_REQUEST:` drop the reply · `SEARCH_STALE_CONTEXT:` the context's budget identity differs from the prepared one, call `search_refresh` · `SEARCH_VERSION:` contract mismatch · `SEARCH_BAD_DESTINATION:` arguments don't fit the key's spec (a bug).
+
+**Binding.** Every `SearchPage` carries `session`, `request`, `contextKey` and `languageEpoch`. Show a page only if all four are the ones of your latest request. A cursor is valid only with the same session, context key and text. A language change bumps `languageEpoch` and rebuilds the Learn and phrase catalogs; earlier replies are refused even after switching back.
+
+## 2. Request types
+
+`SearchContext` (one per request; its `key()` is the `contextKey`):
+
+| Field | Meaning |
+| --- | --- |
+| `scene` | Scene, activity window or webview window id. One session each. |
+| `profile` | Local profile id, `""` for the default. |
+| `budget?` | `{id, token, draftGeneration}`: library id, committed save token, desktop's draft counter (phones send 0). Absent with no budget open. |
+| `access` | `open`, `practice`, `updateRequired` (from `Listing.updateRequired`; no private rows, answers or calculations), `noBudget`. |
+| `platform` | `desktop`, `ios`, `android`. |
+| `capabilities` | From `registry::CAPABILITIES`: `assistant`, `cloudAccount`, `billing`, `bankSync`, `ibkr`, `updates`, `widgets`, `bankMessages`, `aiConnectors`. |
+| `handlers` | `[{key, title?, breadcrumb?}]`: the destinations this client opens, with its own visible title in the UI language. Search shows these titles, never the registry's English ones. |
+| `language` | UI language code captured with the request. |
+| `attentionRevision?` | The `ClientAttentionState.sourceRevision` last sent. |
+| `formatting` | `{dateFormat?, decimal?}` overrides; absent ones come from the budget. |
+| `privacy` | `{hideAmounts}`. While true, rows carry no memo excerpt (only `matched: "memo"`). Amounts still match and are still returned: mask them yourself. |
+| `calculation` | `CalculationContext` `{viewMonth, asOfMonth, asOfDate}`: the viewed month for category figures, the local day for relative dates and due windows. |
+| `page` | `{page, accountId?, categoryId?}`: where search opened, for contextual suggestions and tie-breaking. |
+
+`SearchRequest`: `session`, `request` (strictly increasing), `text`, `link?: QueryLink`, `scope` (`all`, `transactions`, `budget`, `goTo`, `learn`), `filters?: FilterChip[]`, `pageSize?`, `group?: GroupKind` (expand one group), `cursor?`.
+
+`FilterChip` (tagged by `kind`): `dateRange {from, to}` inclusive days · `account {accountId}` · `category {categoryId, subcategoryId?, plain}` · `payeeIs {payee}` exact spelling · `inflow` · `outflow` · `split` · `transfer` · `needsCategory` · `unapproved` · `flagged`. *Adapter:* the matcher agent's `ResolvedQuery` carries the full filter model (receipt and split amounts, strict and inclusive bounds, status, flags); chips map onto it when it merges.
+
+`QueryLink {intent, subject?, period?}`: a follow-up that runs as a query (a category's **Spending this month**). Typing the equivalent question resolves to the same link, so both give one answer from one read.
+
+## 3. Page types
+
+`SearchPage`: `contract`, `session`, `request`, `contextKey`, `languageEpoch`, `interpretation`, `best?: SearchHit`, `groups: Group[]`, `sources: SourceStatus[]`, `suggestions?: Suggestion[]`, `nextCursor?`, `superseded?`.
+
+- **`interpretation`** `{intent?, subject?, period?, filters?, terms?, catalogVersion}`: what was understood. Show the resolved period's two endpoints.
+- **`best`**: the best match. An `answer` row for a recognized question with one subject and a complete source; a `choices` row (its `choices` are rows) when the person must pick an account, receipt, category path, loan or holding; otherwise the top row. The rest of the results stay visible.
+- **`groups`** in display order. Kinds: `payees`, `transactions`, `savedViews`, `categories`, `accounts`, `bills`, `loans`, `holdings`, `attention`, `goTo`, `learn`. In All each shows up to three rows after the best match (`more` says there are more; `total` when known). `seeAll` on Transactions is the temporary register view with the same scope. Each group has its own `state`.
+- **`sources`**: `app`, `learn`, `budget`, `savedViews`, `attention`, each `loading`, `complete`, `partial` or `unavailable`. Distinguish loading, no matches and an unavailable source; never show an all-clear from a partial or unavailable source.
+- **`suggestions`** (tagged by `kind`), never applied without a choice: `correction {text, replaces}` (typos only for longer names; never amounts or identifiers) · `period {period, phrase}` (`Maple last month` offers November 1–30) · `date {day, month, year?, phrase, dateFormat}` (`03/04` read in the budget's format, never a guessed year or swapped order) · `filter {chip, phrase}`.
+
+`SearchHit`: `key` (`{kind}:{id}`, stable within a revision; Learn keys include the kind, so `term:unassigned` ≠ `lesson:unassigned`), `kind`, `reason` (`intent`, `filter`, `exact`, `prefix`, `words`, `alias`), `title`, `fields`, `answer?`, `choices?`, `destination?`, `related?`.
+
+`HitFields` (ids and raw values only; format and mask on the client): `date`, `accountId`, `categoryId`, `subcategoryId`, `path` (group, category, child), `ordinal` (duplicate names), `amount` (hundredths, as the register shows it), `available`, `month`, `count`, `lines` (`[{lineKey, categoryId?, subcategoryId?, amount}]`), `matched` (`name`, `payee`, `memo`, `category`, `account`, `amount`, `date`, `note`, `text`), `excerpt` (only while amounts are visible), `inactive` (hidden, archived, closed, paused), `labels` (`section`, `status`, `flag`, `valuationDate`, `symbol`, `kind`...).
+
+`Answer`: `intent`, `subject?`, `period?`, `asOf`, `figures: [{role, amount?, count?, date?, subject?, detail?}]`, `summary` (a sentence id), `transactions` (saved ids), `lines`, `partial?`. Figures come from the same read as the answer's destination. **Sentence ids** the client words in its own catalog:
+
+| `summary` | Figures | Example English |
+| --- | --- | --- |
+| `spentAcross` | `spent`, `count` | 64.20 spent across 3 transactions |
+| `availableIn` | `available`, `assigned`, `activity` (`month` on the period) | 135.80 available in December |
+| `availableInParent` | same, subject a child | 40.00 available in Food & Drinks |
+| `balanceOf` | `balance` | Checking: 1,000.00 |
+| `payeeChoice` | `detail` = today's source (`savedDefault`, `history`, `none`); `subject` rows for the saved categories | Today Maple Market gets Groceries (its saved default). Its receipts were saved in Groceries and Household. |
+| `refunds` | one `amount` row per credit, `subject` its category | 2 refunds this month |
+| `billsDue` | `count`, `total`, rows per occurrence (`date`, `amount`, `subject`), `arrears` rows | 1 bill due 17–24 Dec |
+| `shortBills` | `count`, rows (`short`, `date`, `subject`) | 1 bill is short |
+| `noShortBills` | `count` = 0, complete source only | No short bills in the next 7 days |
+| `linkedEntry` / `noLinkedEntry` | `date` (due date), `amount` | Rent on 1 Dec: linked entry · No linked entry found |
+| `loanPayoff` | `date` (payoff), `count` (payments left), `amount` (regular monthly) | Paid off in March 2041, 172 payments |
+| `planlessLoan` | `balance`, optional `estimate` date | No payoff plan: monthly requirement unavailable |
+| `loanOwed` | per loan: `required`, `arrears`, `extra` | 1,200.00 due this month, 0 overdue, 100.00 optional extra |
+| `holdingValue` | `value`, `date` (valuation day) | VTI in Brokerage A: 12,345.00 on 16 Dec |
+| `attention` | one row per group: `count` (absent if unknown), `detail` = availability | 2 overspent · 1 overdue bill |
+
+`SearchDestination {key, args}`: `key` is a registered id; `args` (`DestinationArgs`) are typed: `accountId`, `categoryId`, `subcategoryId`, `group`, `month`, `from`, `to` (inclusive days), `transactionId`, `lineKeys`, `transactionIds`, `payee` (exact spelling), `scheduleId`, `dueDate`, `symbol`, `savedViewId`, `learnKind` + `learnId`, `anchor`, `attentionKind` + `handle`, `filters`, `text`, `revision` (the token ids were read at). **Never route by a label, raw text or list position.**
+
+`Related {role, destination?, link?, title?}`: a link under a row. Roles: `spendingThisMonth`, `howItAddsUp`, `activity`, `target`, `definition`, `lesson`, `payeeHistory`, `payeeRules`, `cardPayment`, `scenario`, `recordPayment`, `setUpPlan`, `schedule`, `register`, `reimbursedBy`, `reimburses`, `explainCategory`.
+
+## 4. Destination registry
+
+`registry::SPECS` holds every destination of the plan's coverage table: id, `group`, `area`, `kind` (`page`, `setting`, `action`, `filter`, `record`, `learn`), `platforms`, `capabilities`, `required` and `optional` args, English `title`. Aliases in every language are in the phrase catalog. `registry::check` refuses a key it doesn't know and arguments its spec doesn't take.
+
+- **Route test on each client.** Read `shared/fixtures/search-destinations.json`. For every destination whose `platforms` include yours: a handler exists, or the destination needs a capability your build lists as excluded (with the reason in the test). A missing handler fails the build. Add the fixture to your test bundle (`ios/project.yml` test resources, Android `src/test/resources` or a path read, desktop import).
+- **Platform differences in the registry.** Android has no `payees.bankNames`, `export.ynabPlan` or `export.ynab`; `imports.bankMessages` is Android's alone. Desktop alone: `budget.hiddenGroup`, `settings.shortcuts`, `settings.resetLayout`, `settings.updates`, `settings.aiConnectors`. Phones alone: `settings.widgets`, `settings.dueWithin`, `learn.checkinReminder`. "Move funds" and "Move money" are the one key `budget.moveMoney`.
+- **Actions** (`kind: action`) open a reviewable form or picker; search never runs them, and existing confirmations and editor guards apply.
+- **Records** (`kind: record`) are only reached from a row with their ids: `budget.category`, `budget.categoryActivity`, `budget.explain`, `budget.target`, `accounts.register`, `transactions.focus` (inspection only: scroll anchor, highlight, expanded lines; never bulk selection or an editor), `transactions.query` (temporary register view; zero ids mean an empty view, never the whole register), `payees.history` (exact payee), `schedules.template`, `schedules.occurrence`, `loans.details`, `investments.holding`, `transactions.savedView`, `attention.group`.
+- **Learn items** open through `learn.item {learnKind, learnId}` with kinds `lesson`, `term`, `tour`, `form`, `task`. A preview never records progress, reveals a quiz answer or starts practice.
+
+## 5. Privacy rules the engine applies
+
+- Only the active budget is indexed. With `access` `updateRequired` or `noBudget`, a page has no budget rows, answers, calculations or attention groups: app destinations and Learn only. Searching never opens a writable store, writes, migrates or upgrades.
+- **Allowlisted fields only** (`search::index`): transaction date, account, payee (receipt and split), memo (receipt, split and transfer-leg), amount, status, flag colour and approval; category, group and subcategory names (hidden categories and archived children included, marked inactive); account names, sections and notes; category notes; saved payee names; schedule payee, account, amount, frequency, next date and paused flag; loan accounts; holdings' visible name and symbol, account and valuation date; custom flag names; `moneyMoves` as typed records; `importedPayee` only for clients that show bank names (desktop and iOS). Never `source`, `sourceExport`, `bankImportIds`, raw bank or SMS payloads, assistant chats, backups, attachments, credentials, sync secrets, holdings' `conid`, `isin`, `figi` or `exchange`, or any other `extra` key.
+- No network, assistant call, system indexing, disk history, analytics, sync or write. Raw queries and command arguments are never logged or put in errors.
+- Hide amounts: memo excerpts are withheld (`matched: "memo"` only). Answers carry figures, never formatted prose, so the client masks them before first paint.
+
+## 6. Adapters until the other search agents merge
+
+| Adapter | Stands in for | Where |
+| --- | --- | --- |
+| `search::text::fold` | the matcher's `search::normalize` | discovery folding for names, phrases and Learn |
+| `search::adapter::matching_transactions` | the matcher's `ResolvedQuery` membership and matched lines | the Transactions group and See all |
+| `contract::ClientAttentionGroup`, `ClientAttentionState` | the shared-reads agent's type of the same name | attention answer |
+| `search::adapter::needs_category` | the shared-reads Needs-a-category read | the `needsCategory` filter count |
+
+At merge each becomes a call into the owner's module; the wire shapes above stay.
