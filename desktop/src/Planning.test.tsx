@@ -1,53 +1,62 @@
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { today, type Budget, type LoanProjection, type LoanTerms } from "./types";
 import { monthName } from "./format";
 
-/** loans.rs's projection, simplified: monthly interest on the balance, then the payment (the
- * first with the one-off `lump`). */
-function project(balance: number, terms: LoanTerms, start: string, extra: number, lump = 0): LoanProjection {
-  const schedule: LoanProjection["schedule"] = [];
-  const [y, m] = start.split("-").map(Number);
-  while (balance > 0) {
-    if (schedule.length >= 1200) throw new Error("This payment takes more than 100 years to repay the loan.");
-    const interest = Math.round((balance * terms.annualRateBasisPoints * 10) / 1200000);
-    const once = schedule.length ? 0 : lump;
-    const payment = Math.min(terms.monthlyPayment + extra + once, balance + interest + terms.monthlyFees);
-    if (payment <= interest + terms.monthlyFees) throw new Error("Payment does not cover monthly interest and fees. Increase the payment.");
-    balance -= payment - interest - terms.monthlyFees;
-    const d = new Date(y, m - 1 + schedule.length, 1);
-    const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-    schedule.push({ date, payment, interest, fees: terms.monthlyFees, principal: payment - interest - terms.monthlyFees, balance });
-  }
-  return {
-    months: schedule.length,
-    totalInterest: schedule.reduce((n, r) => n + r.interest, 0),
-    totalFees: schedule.reduce((n, r) => n + r.fees, 0),
-    payoffDate: schedule.at(-1)?.date ?? start,
-    schedule,
-  };
+/** A loanSchedule read as the engine gives it (shared/fixtures/loan-payoff.json's figures). */
+const rows = (months: number, interest: number, payoffDate: string, last: number): LoanProjection => ({
+  months,
+  totalInterest: interest,
+  totalFees: 0,
+  payoffDate,
+  schedule: Array.from({ length: months }, (_, i) => ({
+    date: `${2027 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}-20`,
+    payment: i === months - 1 ? last : 35000,
+    interest: 0,
+    fees: 0,
+    principal: 0,
+    balance: Math.max(0, 1200000 - (i + 1) * 35000),
+  })),
+});
+const estimate = (regular: number, months: number, interest: number, payoffDate: string, last: number, solved?: number) => ({
+  regularMonthly: regular, firstDueDate: "2027-01-20", firstRemaining: regular, payoffDate, paymentsLeft: months, lastAmount: last,
+  remainingInterest: interest, remainingFees: 0, ...(solved ? { solvedMonthly: solved } : {}),
+});
+const quote = (over: Record<string, unknown> = {}) => ({
+  loanAccountId: "loan", asOfDate: today(), basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
+  estimate: estimate(35000, 38, 119675, "2030-02-20", 24675), funded: null, remaining: null, reviews: [], repairs: [],
+  ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x", ...over,
+});
+const CURRENT = rows(38, 119675, "2030-02-20", 24675);
+/** The engine's answers for the planner's reads: the saved figures, and each what-if. */
+function engine(method: string, params: Record<string, unknown>) {
+  const scenario = params.scenario as { acceptedMonthly?: number; payoffBy?: string; lump?: number } | undefined;
+  if (method !== "loanSchedule") throw new Error(`unexpected ${method}`);
+  if (!scenario) return { quote: quote(), current: CURRENT };
+  if (scenario.payoffBy === "2028-12-20")
+    return { quote: quote({ estimate: estimate(53185, 24, 76437, "2028-12-20", 53182, 53185) }), current: CURRENT, projected: rows(24, 76437, "2028-12-20", 53182) };
+  if (scenario.acceptedMonthly === 45000)
+    return { quote: quote({ estimate: estimate(45000, 29, 91147, "2029-05-20", 31147) }), current: CURRENT, projected: rows(29, 91147, "2029-05-20", 31147) };
+  if (scenario.acceptedMonthly === 100)
+    return { quote: quote({ estimate: undefined, unavailable: "notAmortizing" }), current: CURRENT };
+  return { quote: quote(), current: CURRENT, projected: CURRENT };
 }
-const api = vi.hoisted(() => ({
-  projectLoan: vi.fn(),
-  loanPaymentByDate: vi.fn(),
-  recordLoanPayment: vi.fn(),
-}));
+const api = vi.hoisted(() => ({ loanRead: vi.fn(), loanChange: vi.fn() }));
 vi.mock("./bridge", () => ({ api }));
 import { LoanPlanner, span } from "./LoanPlanner";
-import { nextPayment, parseRate, parseRateChange, percent, rateIn, rateText, useProjection } from "./Planning";
+import { LoanActionsContext, parseRate, parseRateChange, percent, rateIn, rateText } from "./Planning";
 import { configureFormat } from "./format";
 
 afterEach(cleanup);
 beforeEach(() => {
   vi.clearAllMocks();
-  api.projectLoan.mockImplementation(async (b: number, t: LoanTerms, s: string, e: number, l = 0) => project(b, t, s, e, l));
-  api.loanPaymentByDate.mockResolvedValue(150000);
+  api.loanRead.mockImplementation(async (_b: Budget, method: string, params: Record<string, unknown>) => engine(method, params));
 });
 const terms: LoanTerms = {
   accountId: "loan",
   categoryId: "c",
   annualRateBasisPoints: 600,
-  monthlyPayment: 100000,
+  monthlyPayment: 35000,
   monthlyFees: 0,
   rateHistory: [],
 };
@@ -56,7 +65,7 @@ const budget: Budget = {
   name: "Test",
   currency: "SAR",
   accounts: [
-    { id: "cash", name: "Checking", kind: "cash", openingBalance: 500000, archived: false },
+    { id: "cash", name: "Checking", kind: "cash", openingBalance: 5000000, archived: false },
     { id: "loan", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -1200000, archived: false },
   ],
   categories: [{ id: "c", name: "Car payment", group: "Bills", target: 0 }],
@@ -88,129 +97,51 @@ it("reads and writes rates with the budget's decimal mark", () => {
   }
 });
 
-it("projects from today until this month's payment is in, then from next month", () => {
-  expect(nextPayment(budget, "loan", "2026-10-19")).toBe("2026-10-19");
-  const paid: Budget = {
-    ...budget,
-    transactions: [
-      {
-        id: "p",
-        date: "2026-10-02",
-        accountId: "cash",
-        payee: "",
-        memo: "",
-        amount: -100000,
-        status: "cleared",
-        splits: [{ categoryId: "c", amount: -100000 }],
-        transferAccountId: "loan",
-        transferStatus: "cleared",
-      },
-    ],
-  };
-  expect(nextPayment(paid, "loan", "2026-10-19")).toBe("2026-11-01");
-});
-
-it("tries an extra payment, a one-off and a payoff date without changing anything", async () => {
-  const close = vi.fn();
-  render(<LoanPlanner budget={budget} account={budget.accounts[1]} terms={terms} balance={-1200000} close={close} />);
-  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
-  // The current plan: 12,000 at 6% and 1,000 a month.
-  await waitFor(() => expect(within(dialog).getAllByRole("table")[0].textContent).toContain("1 year 1 month"));
-  expect(api.projectLoan).toHaveBeenCalledWith(1200000, terms, expect.any(String), 0, 0);
-
-  fireEvent.change(within(dialog).getByLabelText("Extra each month"), { target: { value: "500" } });
-  await waitFor(() => expect(within(dialog).getByText("Time saved")).toBeTruthy());
-  expect(api.projectLoan).toHaveBeenCalledWith(1200000, terms, expect.any(String), 50000, 0);
-  const saved = within(dialog).getByText("Interest saved").nextElementSibling!.textContent;
-  expect(saved).toBe("128.85 SAR");
-  expect(within(dialog).getByRole("columnheader", { name: "With changes" })).toBeTruthy();
-
-  // With this month's payment still to come, a one-off now goes in with it, after its interest.
-  fireEvent.change(within(dialog).getByLabelText("One-off payment"), { target: { value: "2000" } });
-  await waitFor(() => expect(api.projectLoan).toHaveBeenCalledWith(1200000, terms, expect.any(String), 50000, 200000));
-
-  // A payoff date gives the payment that does it, tried as the extra.
-  fireEvent.change(within(dialog).getByLabelText("Pay off by"), { target: { value: "2027-06-30" } });
-  fireEvent.blur(within(dialog).getByLabelText("Pay off by"));
-  await waitFor(() => expect(within(dialog).getByRole("status").textContent).toContain("pay 1,500.00 SAR a month: 500.00 SAR more than now"));
-  expect(api.loanPaymentByDate).toHaveBeenCalledWith(1200000, terms, expect.any(String), "2027-06-30", 200000);
-  expect((within(dialog).getByLabelText("Extra each month") as HTMLInputElement).value).toBe("500.00");
-
-  // The schedule lists every payment of the plan being tried.
-  expect(within(dialog).getByText(/Payment schedule \(\d+ payments\)/)).toBeTruthy();
-  expect(api.recordLoanPayment).not.toHaveBeenCalled();
-});
-
-it("adds the month's interest before a one-off payment, as recording one does", async () => {
-  render(<LoanPlanner budget={budget} account={budget.accounts[1]} terms={terms} balance={-1200000} close={() => {}} />);
-  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
-  const paidOff = () => within(dialog).getByText("Paid off", { selector: "span" }).nextElementSibling!.textContent;
-  // 12,000 at 6%, this month's payment still to come: paying 12,000 leaves the month's 60 of
-  // interest for that payment to clear.
-  fireEvent.change(within(dialog).getByLabelText("One-off payment"), { target: { value: "12000" } });
-  await waitFor(() => expect(paidOff()).toBe(monthName(today().slice(0, 7))));
-  fireEvent.change(within(dialog).getByLabelText("One-off payment"), { target: { value: "12060" } });
-  await waitFor(() => expect(paidOff()).toBe("Now"));
-});
-
-it("says when the payment doesn't cover the interest", async () => {
+function planner(close = vi.fn(), actions = { record: vi.fn(), plan: vi.fn(), details: vi.fn(), setup: vi.fn(), change: vi.fn(), compare: vi.fn() }) {
   render(
-    <LoanPlanner
-      budget={budget}
-      account={budget.accounts[1]}
-      terms={{ ...terms, monthlyPayment: 1000 }}
-      balance={-1200000}
-      close={() => {}}
-    />,
+    <LoanActionsContext.Provider value={actions}>
+      <LoanPlanner budget={budget} account={budget.accounts[1]} terms={terms} balance={-1200000} close={close} />
+    </LoanActionsContext.Provider>,
   );
-  await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/does not cover monthly interest/));
+  return actions;
+}
+
+it("shows the engine's figures and tries more each month without saving anything", async () => {
+  planner();
+  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
+  await waitFor(() => expect(within(dialog).getByText("Time left").nextElementSibling?.textContent).toBe("3 years 2 months"));
+  expect(api.loanRead).toHaveBeenCalledWith(budget, "loanSchedule", { accountId: "loan", asOfDate: today() }, expect.anything());
+  fireEvent.change(within(dialog).getByLabelText("Extra each month"), { target: { value: "100" } });
+  // The what-if is the engine's: the saved 350 plus 100 a month.
+  await waitFor(() =>
+    expect(api.loanRead).toHaveBeenCalledWith(budget, "loanSchedule", { accountId: "loan", asOfDate: today(), scenario: { acceptedMonthly: 45000, lump: 0 } }, expect.anything()),
+  );
+  await waitFor(() => expect(within(dialog).getByText("Interest saved").nextElementSibling?.textContent).toBe("285.28 SAR"));
+  expect(within(dialog).getByText("Time saved").nextElementSibling?.textContent).toBe("9 months");
+  expect(within(dialog).getByText("Paid off", { selector: ".loan-savings span" }).nextElementSibling?.textContent).toBe(monthName("2029-05"));
+  expect(api.loanChange).not.toHaveBeenCalled();
 });
 
-it("only shows a projection or error for the current loan inputs", async () => {
-  const pending: { resolve: (value: LoanProjection) => void; reject: (error: Error) => void }[] = [];
-  api.projectLoan.mockImplementation(() => new Promise<LoanProjection>((resolve, reject) => pending.push({ resolve, reject })));
-  const { result, rerender } = renderHook(({ owed, extra }) => useProjection("loan", owed, terms, "2026-10-20", extra), {
-    initialProps: { owed: 1200000, extra: 0 },
-  });
-  await waitFor(() => expect(pending).toHaveLength(1));
-  const base = project(1200000, terms, "2026-10-20", 0);
-  await act(async () => pending[0].resolve(base));
-  expect(result.current.projection).toBe(base);
-
-  rerender({ owed: 1200000, extra: 50000 });
-  expect(result.current).toEqual({ projection: null, error: "" });
-  await waitFor(() => expect(pending).toHaveLength(2));
-  rerender({ owed: 1100000, extra: 50000 });
-  await waitFor(() => expect(pending).toHaveLength(3));
-  await act(async () => pending[1].resolve(base));
-  expect(result.current).toEqual({ projection: null, error: "" });
-  await act(async () => pending[2].reject(new Error("Current projection failed")));
-  expect(result.current.error).toBe("Current projection failed");
-  // Never the last projection beside the error.
-  expect(result.current.projection).toBeNull();
-
-  rerender({ owed: 1100000, extra: 60000 });
-  expect(result.current).toEqual({ projection: null, error: "" });
-  await waitFor(() => expect(pending).toHaveLength(4));
-  rerender({ owed: 0, extra: 60000 });
-  await act(async () => pending[3].resolve(base));
-  expect(result.current).toEqual({ projection: null, error: "" });
+it("asks the engine for the payment that pays it off by a date", async () => {
+  planner();
+  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
+  await waitFor(() => expect(within(dialog).getByText("Time left")).toBeTruthy());
+  fireEvent.change(within(dialog).getByLabelText("Pay off by"), { target: { value: "2028-12-20" } });
+  await waitFor(() => expect(within(dialog).getByRole("status").textContent).toContain("531.85"));
+  expect(api.loanRead).toHaveBeenCalledWith(budget, "loanSchedule", expect.objectContaining({ scenario: { payoffBy: "2028-12-20", lump: 0 } }), expect.anything());
 });
 
-it("does not label an old required payment with a newly selected payoff date", async () => {
-  render(<LoanPlanner budget={budget} account={budget.accounts[1]} terms={terms} balance={-1200000} close={() => {}} />);
-  const date = screen.getByLabelText("Pay off by");
-  fireEvent.change(date, { target: { value: "2027-06-30" } });
-  fireEvent.blur(date);
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("pay 1,500.00 SAR"));
-
-  let resolve!: (amount: number) => void;
-  api.loanPaymentByDate.mockImplementation(() => new Promise<number>((done) => { resolve = done; }));
-  fireEvent.change(date, { target: { value: "2027-03-31" } });
-  fireEvent.blur(date);
-  expect(screen.queryByRole("status")).toBeNull();
-  await waitFor(() => expect(api.loanPaymentByDate).toHaveBeenLastCalledWith(1200000, terms, expect.any(String), "2027-03-31", 0));
-  await act(async () => resolve(200000));
-  expect(screen.getByRole("status").textContent).toContain("pay 2,000.00 SAR");
-  expect(screen.getByRole("status").textContent).toContain(monthName("2027-03"));
+it("says when a what-if never pays the loan off, and opens the plan with a what-if", async () => {
+  const actions = planner();
+  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
+  await waitFor(() => expect(within(dialog).getByText("Time left")).toBeTruthy());
+  fireEvent.change(within(dialog).getByLabelText("Extra each month"), { target: { value: "100" } });
+  await waitFor(() => expect(within(dialog).getByRole("button", { name: "Set up a plan like this" })).toBeTruthy());
+  expect(within(dialog).getByRole("button", { name: "Compare debts" })).toBeTruthy();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Compare debts" }));
+  expect(actions.compare).toHaveBeenCalled();
+  api.loanRead.mockImplementation(async (_b: Budget, method: string, params: Record<string, unknown>) =>
+    engine(method, { ...params, scenario: params.scenario ? { acceptedMonthly: 100 } : undefined }));
+  fireEvent.change(within(dialog).getByLabelText("Extra each month"), { target: { value: "200" } });
+  await waitFor(() => expect(within(dialog).getByText("This payment doesn't cover the interest, so the loan is never paid off.")).toBeTruthy());
 });

@@ -1,38 +1,107 @@
-import { useMemo } from "react";
-import { ChartSpline, HandCoins, Landmark } from "lucide-react";
+import { useState } from "react";
+import { ChartSpline, CircleCheck, HandCoins, Landmark } from "lucide-react";
 import { accountType, isLoanType, typeName } from "./accounts";
-import { money, monthName } from "./format";
+import { errorText, money } from "./format";
+import { loanTerms, owedOn, percent, rateIn, useLoanActions } from "./Planning";
 import {
-  loanTerms,
-  nextPayment,
-  owedOn,
-  percent,
-  rateIn,
-  useLoanActions,
-  useProjection,
-  type Projection,
-} from "./Planning";
+  installmentText,
+  payoffText,
+  planOf,
+  repairText,
+  reviewText,
+  unavailableText,
+  useLoanQuote,
+  type LoanRead,
+} from "./loanQuote";
 import { today, type Account, type Budget, type Category, type LoanTerms } from "./types";
-import { t, tc } from "./i18n";
+import { t } from "./i18n";
+import { ReviewDeclined } from "./EditReview";
 import "./loans.css";
 
-// Nothing while the projection is worked out (a few ms): "—" says it can't be.
-const payoff = (owed: number, plan: Projection) =>
-  owed === 0 ? tc("status", "Paid off") : plan.projection ? monthName(plan.projection.payoffDate.slice(0, 7), "short") : plan.error ? "—" : "";
+/**
+ * What needs a look on a loan (Request 36), each with what fixes it: a payment that came without
+ * its interest, an estimate no longer needed, a payment that went to the next installment. Every
+ * fix is a typed write with brief 01's review; nothing is fixed by itself.
+ */
+function LoanIssues({ quote }: { quote: LoanRead }) {
+  const actions = useLoanActions();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const loan = quote.loanAccountId;
+  const run = (method: string, params: Record<string, unknown>, done: string) => async () => {
+    if (!actions?.change || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await actions.change(method, params, done);
+    } catch (e) {
+      if (!(e instanceof ReviewDeclined)) setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (!quote.repairs.length && !quote.reviews.length) return null;
+  return (
+    <ul className="loan-issues" aria-label={t("Needs a look")}>
+      {quote.repairs.map((r, i) => (
+        <li key={`r${i}`}>
+          <span>{repairText(r)}</span>
+          {r.kind === "missingCharge" && actions?.change && (
+            <button className="link-button" disabled={busy}
+              onClick={run("loanRepairCharge", { loanAccountId: loan, dueDate: r.dueDate, action: "addEstimate" }, t("Added the estimated charges."))}>
+              {t("Add estimate")}
+            </button>
+          )}
+          {r.kind === "unneededCharge" && actions?.change && (
+            <button className="link-button" disabled={busy}
+              onClick={run("loanRepairCharge", { loanAccountId: loan, dueDate: r.dueDate, action: "delete", transactionId: r.transactionId }, t("Removed the estimate."))}>
+              {t("Remove estimate")}
+            </button>
+          )}
+        </li>
+      ))}
+      {quote.reviews.map((r, i) => (
+        <li key={`v${i}`}>
+          <span>{reviewText(r)}</span>
+          {r.kind === "nextInstallment" && actions?.change && (
+            <>
+              <button className="link-button" disabled={busy}
+                onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: r.dueDate }, t("Kept it for the next installment."))}>
+                {t("Keep for next installment")}
+              </button>
+              <button className="link-button" disabled={busy}
+                onClick={run("loanRematch", { transactionId: r.transactionId, loanAccountId: loan, match: "principal" }, t("Counted it as extra principal."))}>
+                {t("Count as extra principal")}
+              </button>
+            </>
+          )}
+        </li>
+      ))}
+      {error && <li className="form-error" role="alert">{error}</li>}
+    </ul>
+  );
+}
+
+/** What the plan has set aside and still needs (brief 07's funding), when the loan funds from its category. */
+const funding = (q: LoanRead | undefined) =>
+  q && q.funded !== null && q.remaining !== null
+    ? t("{funded} set aside · {remaining} still needed", { funded: money(q.funded), remaining: money(q.remaining) })
+    : "";
 
 /**
- * Where a loan stands, over its register: what's owed, the rate and payment, when it's paid
- * off and the interest still to pay, with buttons to record a payment and plan paying it off.
- * A debt account without loan details asks for them instead.
+ * Where a loan stands, over its register: what's owed, the rate and payment, when it's paid off
+ * and the interest still to pay, from the engine's quote for today (loanSummary), with buttons to
+ * record a payment and open the planner. A debt account without loan details asks for them.
  */
 export function LoanHeader({ budget, account, balance }: { budget: Budget; account: Account; balance: number }) {
   const actions = useLoanActions();
   const terms = loanTerms(budget, account.id);
+  const plan = planOf(budget, account.id);
   const type = accountType(account, balance);
   const loanType = account.kind === "tracking" && isLoanType(type);
-  const owed = owedOn(balance);
-  const start = useMemo(() => nextPayment(budget, account.id), [budget.transactions, account.id]);
-  const plan = useProjection(account.id, owed, terms, start);
+  const { quote, error } = useLoanQuote(budget, account.id, !!terms);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState("");
   if (!terms) {
     if (!loanType || account.archived || !actions) return null;
     return (
@@ -48,17 +117,34 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
       </div>
     );
   }
+  // What the quote says is owed; the register's balance until it's in.
+  const owed = quote ? quote.owed : owedOn(balance);
+  const paidOff = quote?.unavailable === "paidOff";
+  const linked = plan?.linkedScheduleId ? budget.schedules?.find((s) => s.id === plan.linkedScheduleId) : undefined;
   const charges = !terms.monthlyFees
     ? t("Interest is added to the loan with the first payment each month.")
     : type === "mortgage"
       ? t("Interest and escrow are added to the loan with the first payment each month.")
       : t("Interest and fees are added to the loan with the first payment each month.");
+  const confirm = async () => {
+    if (!actions?.change || confirming) return;
+    setConfirming(true);
+    setConfirmError("");
+    try {
+      await actions.change("loanConfirmPayoff", { loanAccountId: account.id, asOfDate: today() }, t("Confirmed {account} is paid off.", { account: account.name }));
+    } catch (e) {
+      if (!(e instanceof ReviewDeclined)) setConfirmError(errorText(e));
+    } finally {
+      setConfirming(false);
+    }
+  };
+  const problem = quote?.unavailable && !paidOff ? unavailableText(quote.unavailable) : error;
   return (
     <section className="loan-header" aria-label={t("Loan")}>
       <dl className="loan-facts">
         <div>
           <dt>{t("Owed")}</dt>
-          <dd>{money(owed)}</dd>
+          <dd>{money(Math.max(0, owed))}</dd>
         </div>
         <div>
           <dt>{t("Rate")}</dt>
@@ -66,35 +152,51 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
         </div>
         <div>
           <dt>{t("Payment")}</dt>
-          <dd>{money(terms.monthlyPayment)}</dd>
+          <dd>{money(quote?.estimate?.regularMonthly ?? plan?.acceptedMonthly ?? terms.monthlyPayment)}</dd>
         </div>
         <div>
           <dt>{t("Paid off")}</dt>
-          <dd>{payoff(owed, plan)}</dd>
+          <dd>{payoffText(quote)}</dd>
         </div>
         <div>
           <dt>{t("Interest to pay")}</dt>
-          <dd>{plan.projection ? money(plan.projection.totalInterest) : !owed ? money(0) : plan.error ? "—" : ""}</dd>
+          <dd>{quote?.estimate ? money(quote.estimate.remainingInterest) : paidOff ? money(0) : quote ? "—" : ""}</dd>
         </div>
       </dl>
-      {actions && owed > 0 && (
+      {quote && quote.basis === "plan" && quote.firstOpen && !paidOff && (
+        <p className={quote.firstOpen.overdue ? "loan-status warning-text" : "loan-status"} role="status">
+          {installmentText(quote.firstOpen)}
+          {funding(quote) && <span className="loan-funding"> {funding(quote)}</span>}
+        </p>
+      )}
+      {paidOff && owed < 0 && (
+        <p className="loan-status" role="status">
+          {t("{amount} more was paid than owed: a credit on this loan.", { amount: money(-owed) })}
+        </p>
+      )}
+      {quote && <LoanIssues quote={quote} />}
+      {actions && (owed > 0 || (paidOff && linked && !linked.paused)) && (
         <div className="loan-actions">
-          {!account.archived && (
+          {!account.archived && owed > 0 && (
             <button className="primary" onClick={() => actions.record(account)}>
               <HandCoins size={15} aria-hidden /> {t("Record payment")}
             </button>
           )}
-          <button className="secondary" onClick={() => actions.plan(account)}>
-            <ChartSpline size={15} aria-hidden /> {t("Payoff planner")}
-          </button>
+          {owed > 0 && (
+            <button className="secondary" onClick={() => actions.plan(account)}>
+              <ChartSpline size={15} aria-hidden /> {t("Payoff planner")}
+            </button>
+          )}
+          {paidOff && linked && !linked.paused && actions.change && (
+            <button className="primary" disabled={confirming} onClick={() => void confirm()}>
+              <CircleCheck size={15} aria-hidden /> {t("Confirm paid off")}
+            </button>
+          )}
         </div>
       )}
+      {confirmError && <p className="form-error" role="alert">{confirmError}</p>}
       <p className="loan-note">
-        {plan.error ? (
-          <span className="warning-text">{plan.error}</span>
-        ) : (
-          <span>{charges}</span>
-        )}
+        {problem ? <span className="warning-text">{problem}</span> : <span>{charges}</span>}
         {actions && (
           <button className="link-button" onClick={() => actions.details(account)}>
             {t("Edit loan details")}
@@ -132,9 +234,10 @@ function CategoryLoan({
   onSaved: (message: string) => void;
 }) {
   const actions = useLoanActions();
-  const owed = owedOn(balance);
-  const start = useMemo(() => nextPayment(budget, account.id), [budget.transactions, account.id]);
-  const plan = useProjection(account.id, owed, terms, start);
+  const { quote } = useLoanQuote(budget, account.id, true);
+  const plan = planOf(budget, account.id);
+  const owed = quote ? quote.owed : owedOn(balance);
+  const linkedGoal = category.goal?.goal_type === "LOAN";
   const targeted = category.target === terms.monthlyPayment && category.goal?.goal_type === "DEBT";
   // A monthly debt payment target (TargetFields' "Monthly debt payment"), as the target editor saves one.
   const useAsTarget = () => {
@@ -153,6 +256,7 @@ function CategoryLoan({
       }),
     );
   };
+  const open = actions?.setup ?? actions?.plan;
   return (
     <section className="loan-category" aria-label={t("{account} loan", { account: account.name })}>
       <h3>
@@ -161,17 +265,22 @@ function CategoryLoan({
       <dl className="detail-list">
         <div>
           <dt>{t("Still owed")}</dt>
-          <dd>{money(owed)}</dd>
+          <dd>{money(Math.max(0, owed))}</dd>
         </div>
         <div>
           <dt>{t("Paid off")}</dt>
-          <dd>{payoff(owed, plan)}</dd>
+          <dd>{payoffText(quote)}</dd>
         </div>
         <div>
           <dt>{t("Monthly payment")}</dt>
-          <dd>{money(terms.monthlyPayment)}</dd>
+          <dd>{money(quote?.estimate?.regularMonthly ?? plan?.acceptedMonthly ?? terms.monthlyPayment)}</dd>
         </div>
       </dl>
+      {quote?.basis === "plan" && quote.firstOpen && quote.unavailable !== "paidOff" && (
+        <p className={quote.firstOpen.overdue ? "help warning-text" : "help"}>
+          {installmentText(quote.firstOpen)} {funding(quote)}
+        </p>
+      )}
       {actions && (
         <div className="button-row">
           {!account.archived && owed > 0 && (
@@ -186,17 +295,26 @@ function CategoryLoan({
           )}
         </div>
       )}
-      {category.goal?.goal_type === "LOAN" ? (
-        // A linked goal's target is the plan: edit the plan, never replace it with a payment target.
-        actions && owed > 0 && (
-          <button className="link-button" onClick={() => actions.plan(account)}>
+      {linkedGoal || plan ? (
+        // The plan sets what the category asks for: edit the plan, never a payment target beside it.
+        open && owed > 0 && (
+          <button className="link-button" onClick={() => open(account)}>
             {t("Edit plan")}
           </button>
         )
-      ) : !targeted && (
-        <button className="link-button" onClick={useAsTarget}>
-          {t("Use this payment as target")}
-        </button>
+      ) : (
+        <>
+          {open && owed > 0 && (
+            <button className="link-button" onClick={() => open(account)}>
+              {t("Set up payoff plan")}
+            </button>
+          )}
+          {!targeted && (
+            <button className="link-button" onClick={useAsTarget}>
+              {t("Use this payment as target")}
+            </button>
+          )}
+        </>
       )}
     </section>
   );

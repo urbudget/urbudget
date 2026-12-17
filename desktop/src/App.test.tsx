@@ -41,7 +41,13 @@ vi.mock("./useBudget", async (importOriginal) => ({
 vi.mock("./bridge", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./bridge")>();
   const projection = { months: 13, totalInterest: 41234, totalFees: 0, payoffDate: "2027-10-01", schedule: [] };
-  return { ...actual, api: { ...actual.api, projectLoan: vi.fn(async () => projection), export: vi.fn(), exportRecoveryDraft: vi.fn() } };
+  // The engine's loan quote (loanSummary) and planner read (loanSchedule), brief 06.
+  const quote = { loanAccountId: "loan", asOfDate: "2026-10-20", basis: "terms", state: "ready", balance: 1200000, owed: 1200000,
+    estimate: { regularMonthly: 100000, firstDueDate: "2026-11-01", firstRemaining: 100000, payoffDate: "2027-10-01", paymentsLeft: 13,
+      lastAmount: 41234, remainingInterest: 41234, remainingFees: 0 },
+    funded: null, remaining: null, reviews: [], repairs: [], ids: { loanAccountId: "loan" }, incomplete: false, previewKey: "lp1:x" };
+  const loanRead = vi.fn(async (_b: unknown, method: string) => (method === "loanSchedule" ? { quote, current: projection } : quote));
+  return { ...actual, api: { ...actual.api, loanRead, export: vi.fn(), exportRecoveryDraft: vi.fn() } };
 });
 // What App tells automatic updates is safe to interrupt.
 const automatic = vi.hoisted(() => ({ safe: null as (() => boolean) | null, install: vi.fn(), offer: false }));

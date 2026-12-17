@@ -6,9 +6,9 @@
  */
 import { api } from "./bridge";
 import { usePageData } from "./ui";
-import { formatDate, money } from "./format";
-import { today, type Budget, type LoanProjection, type LoanTerms } from "./types";
-import { msg, t } from "./i18n";
+import { formatDate, money, monthName } from "./format";
+import { today, type Budget, type LoanProjection, type LoanTerms, type Transaction } from "./types";
+import { msg, t, tc } from "./i18n";
 
 export type PlanMode = "required" | "monthly" | "deadline";
 /** `loans[].payoffPlan` (loan_records.rs). Unknown keys are kept by the engine. */
@@ -159,6 +159,59 @@ export function useLoanSchedule(budget: Budget, accountId: string, on: boolean, 
   return { read: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "", stale: page.data };
 }
 
+/** The loan's quote alone (loanSummary), for the header and the category's loan card. */
+export function useLoanQuote(budget: Budget, accountId: string, on: boolean) {
+  const asOfDate = today();
+  const page = usePageData<LoanRead>(
+    "loanQuote",
+    accountId,
+    on ? (signal) => api.loanRead<LoanRead>(budget, "loanSummary", { accountId, asOfDate }, signal) : null,
+    [budget, asOfDate],
+  );
+  return { quote: page.current && !page.error ? page.data : undefined, error: on ? (page.error ?? "") : "" };
+}
+
+/** "Paid off" only for a confirmed payoff today; else the estimate's month, "—" when there's none. */
+export function payoffText(q: LoanRead | undefined) {
+  if (!q) return "";
+  if (q.unavailable === "paidOff") return tc("status", "Paid off");
+  return q.estimate ? monthName(q.estimate.payoffDate.slice(0, 7), "short") : "—";
+}
+
+/** Brief 07's funding reservations (funding.rs), for one loan: its installments and linked transfers. */
+export type Reservation = {
+  key: { kind: "loan"; loanAccountId: string; dueDate: string } | { kind: "schedule"; scheduleId: string; dueDate: string };
+  source: string;
+  categoryId?: string;
+  dueDate: string;
+  remaining: number;
+  reserved: number;
+  status: "funded" | "short" | "unknown";
+  shortfall?: number;
+  overdue: boolean;
+};
+export function useLoanReservations(budget: Budget, accountId: string, plan: PayoffPlan | undefined) {
+  const asOfDate = today();
+  const [y, m] = asOfDate.split("-").map(Number);
+  const through = new Date(Date.UTC(y, m + 2, 0)).toISOString().slice(0, 10);
+  const on = !!plan?.fundFromCategory;
+  const page = usePageData<{ items: Reservation[] }>(
+    "fundingReservations",
+    [accountId, through],
+    on ? (signal) => api.loanRead<{ items: Reservation[] }>(budget, "fundingReservations", { asOfDate, through }, signal) : null,
+    [budget, asOfDate],
+  );
+  const mine = (r: Reservation) =>
+    r.key.kind === "loan" ? r.key.loanAccountId === accountId : !!plan?.linkedScheduleId && r.key.scheduleId === plan.linkedScheduleId;
+  return on && page.current && !page.error ? (page.data?.items ?? []).filter(mine) : [];
+}
+export function reservationText(r: Reservation) {
+  const due = formatDate(r.dueDate);
+  if (r.status === "funded") return t("{date}: {amount} set aside", { date: due, amount: money(r.remaining) });
+  if (r.status === "short") return t("{date}: {short} short of {amount}", { date: due, short: money(r.shortfall ?? r.remaining - r.reserved), amount: money(r.remaining) });
+  return t("{date}: {amount}, not known yet", { date: due, amount: money(r.remaining) });
+}
+
 /** Why a loan has no estimate, as a sentence. */
 const UNAVAILABLE: Record<Unavailable, string> = {
   noLoan: msg("Add the loan's details to see when it's paid off."),
@@ -234,6 +287,15 @@ export function draftPlan(
   }
   if (choice.mode !== "deadline") delete plan.payoffBy;
   return plan;
+}
+
+/** The planned loan a saved transaction pays, whole or as a split's transfer line: the payments
+ * whose lines the review sheet (LoanReshape.tsx) can change. */
+export function plannedLoanPaid(b: Pick<Budget, "loans">, tx: Transaction): string | undefined {
+  const planned = (id?: string | null) => (id && planOf(b, id) ? id : undefined);
+  if (tx.transferAccountId) return tx.amount < 0 && tx.splits.length <= 1 ? planned(tx.transferAccountId) : undefined;
+  const legs = tx.splits.filter((s) => s.transferAccountId);
+  return legs.length === 1 ? planned(legs[0].transferAccountId) : undefined;
 }
 
 /** A new waiver's ID: made before its preview and kept on retry. */

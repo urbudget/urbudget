@@ -355,7 +355,7 @@ fn record_loan_payment(
 /// every entry point, read from the draft as the phones read theirs.
 #[tauri::command(async)]
 fn loan_read(db: State<'_, Database>, patch: Option<Patch>, method: String, params: serde_json::Value) -> Result<serde_json::Value, String> {
-    let reads = ["loanSummary", "loanPlanPreview", "loanPaymentPreview"];
+    let reads = ["loanSummary", "loanPlanPreview", "loanPaymentPreview", "fundingReservations"];
     if !reads.contains(&method.as_str()) && !urbudget_core::loan_views::METHODS.contains(&method.as_str()) {
         return Err(format!("Unknown engine method: {method}"));
     }

@@ -1,19 +1,37 @@
 import { useState } from "react";
 import { HandCoins } from "lucide-react";
+import { api } from "./bridge";
 import { Modal } from "./forms";
-import { CategoryPicker, DateInput } from "./ui";
-import { editableAmount, errorText, evaluateAmount, money } from "./format";
+import { CategoryPicker, DateInput, usePageData } from "./ui";
+import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { owedOn } from "./Planning";
+import { installmentText, planOf, reviewText, useLoanQuote, type LoanRead } from "./loanQuote";
 import { accountType } from "./accounts";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type LoanTerms, type Transaction } from "./types";
 import { t } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 
+/** A loan payment to record (loanRecordPayment): `match` and `costs` only for a planned loan. */
+export type LoanPaymentRequest = {
+  terms: LoanTerms;
+  from: string;
+  amount: number;
+  date: string;
+  id: string;
+  /** This payment's category only: it never changes the loan's or its plan's (Request 36). */
+  categoryId: string;
+  match?: string;
+  costs?: { component: "interest" | "fees" | "escrow"; amount: number }[];
+  planned: boolean;
+};
+
 /**
- * Recording a loan payment: a transfer from a budget account to the loan, spending its payment
- * category (loans.rs's record). The month's interest and fees go onto the loan with its first
- * payment that month.
+ * Recording a loan payment: a transfer from a budget account to the loan, spending a category
+ * (loan_writes.rs's loanRecordPayment). A planned loan shows the engine's preview of which
+ * installment it pays and what's owed after, and can count it as extra principal or carry the
+ * interest and fees paid with it as their own line; without a plan the month's interest and
+ * fees go onto the loan with its first payment that month.
  */
 export function LoanPaymentForm({
   budget,
@@ -29,7 +47,7 @@ export function LoanPaymentForm({
   /** Working balances by account id. */
   balances: Map<string, { balance: number }>;
   close: () => void;
-  record: (payment: { terms: LoanTerms; from: string; amount: number; date: string; id: string }) => Promise<void>;
+  record: (payment: LoanPaymentRequest) => Promise<void>;
 }) {
   // Stable across a retry, so a save that failed late records one payment, not two.
   const [paymentId] = useState(id);
@@ -51,6 +69,10 @@ export function LoanPaymentForm({
   );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const planned = !!planOf(budget, loan.id);
+  const [match, setMatch] = useState("");
+  const [costText, setCostText] = useState("");
+  const [component, setComponent] = useState<"interest" | "fees" | "escrow">("interest");
   const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
   let shown = 0;
   try {
@@ -59,7 +81,24 @@ export function LoanPaymentForm({
     // Shown as 0.00 until the amount reads as money.
   }
   const source = sources.find((a) => a.id === from);
-  const owed = owedOn(balances.get(loan.id)?.balance ?? loan.openingBalance);
+  const { quote } = useLoanQuote(budget, loan.id, planned);
+  const owed = quote ? Math.max(0, quote.owed) : owedOn(balances.get(loan.id)?.balance ?? loan.openingBalance);
+  let cost = 0;
+  try {
+    cost = costText.trim() ? evaluateAmount(costText) : 0;
+  } catch {
+    cost = -1;
+  }
+  // The engine's preview of this payment, for a planned loan without costs split out.
+  const asOfDate = today();
+  const ask = { accountId: loan.id, asOfDate, amount: shown, date, id: paymentId, from, ...(match ? { match } : {}) };
+  const preview = usePageData<LoanRead>(
+    "loanPaymentPreview",
+    [loan.id, JSON.stringify(ask)],
+    planned && shown > 0 && date && from && !cost && !retrySave ? (signal) => api.loanRead<LoanRead>(budget, "loanPaymentPreview", ask, signal) : null,
+    [budget],
+  );
+  const applied = preview.current && !preview.error ? preview.data : undefined;
   const charges = !terms.monthlyFees
     ? t("The month's interest is added to the loan with its first payment that month.")
     : accountType(loan) === "mortgage"
@@ -84,9 +123,20 @@ export function LoanPaymentForm({
             if (value <= 0) throw new Error(t("Enter an amount to pay."));
             if (!category) throw new Error(t("Choose the category the payment comes from."));
             if (!date) throw new Error(t("Choose a date."));
+            if (cost < 0 || cost >= value) throw new Error(t("Enter interest and fees as less than the payment."));
             setBusy(true);
             setError("");
-            await record({ terms: { ...terms, categoryId: category }, from: source.id, amount: value, date, id: paymentId });
+            await record({
+              terms: { ...terms, categoryId: category },
+              from: source.id,
+              amount: value,
+              date,
+              id: paymentId,
+              categoryId: category,
+              planned,
+              ...(planned && match ? { match } : {}),
+              ...(planned && cost > 0 ? { costs: [{ component, amount: cost }] } : {}),
+            });
           } catch (err) {
             if (err instanceof AppliedChangeError) setRetrySave(() => err.retrySave);
             setError(errorText(err));
@@ -101,9 +151,10 @@ export function LoanPaymentForm({
           </div>
           <div>
             <span>{t("Monthly payment")}</span>
-            <strong className="num">{money(terms.monthlyPayment)}</strong>
+            <strong className="num">{money(quote?.estimate?.regularMonthly ?? terms.monthlyPayment)}</strong>
           </div>
         </div>
+        {planned && quote?.firstOpen && <p className="loan-status">{installmentText(quote.firstOpen)}</p>}
         <fieldset disabled={busy || !!retrySave} style={{ border: 0, padding: 0, margin: 0, minWidth: 0, display: "contents" }}>
         <div className="form-grid">
           <label>
@@ -142,13 +193,52 @@ export function LoanPaymentForm({
             />
           </div>
         </div>
+        {planned && (
+          <div className="form-grid">
+            <label>
+              {t("Counts toward")}
+              <select aria-label={t("Counts toward")} value={match} onChange={(e) => setMatch(e.target.value)}>
+                <option value="">{t("The next installment due")}</option>
+                <option value="principal">{t("Extra principal only")}</option>
+              </select>
+            </label>
+            <label>
+              {t("Of which interest and fees")}
+              <span className="inline-fields">
+                <PrivateAmountInput aria-label={t("Interest and fees paid with it")} inputMode="decimal" placeholder={editableAmount(0)} value={costText} onChange={(e) => setCostText(e.target.value)} />
+                <select aria-label={t("Charge type")} value={component} onChange={(e) => setComponent(e.target.value as "interest" | "fees" | "escrow")}>
+                  <option value="interest">{t("Interest")}</option>
+                  <option value="fees">{t("Fees")}</option>
+                  <option value="escrow">{t("Escrow")}</option>
+                </select>
+              </span>
+            </label>
+          </div>
+        )}
         </fieldset>
+        {applied?.payment && (
+          <ul className="loan-applied" role="status" aria-label={t("Where this payment goes")}>
+            {Object.entries(applied.payment.applied.installments).map(([due, [required, extra]]) => (
+              <li key={due}>
+                {extra
+                  ? t("{required} for the installment due {date}, {extra} extra", { required: money(required), extra: money(extra), date: formatDate(due) })
+                  : t("{required} for the installment due {date}", { required: money(required), date: formatDate(due) })}
+              </li>
+            ))}
+            {applied.payment.applied.principal > 0 && <li>{t("{amount} extra principal", { amount: money(applied.payment.applied.principal) })}</li>}
+            <li>{t("Owed after: {amount}", { amount: money(Math.max(0, applied.owed)) })}</li>
+            {applied.payment.reviews.map((r, i) => <li key={i} className="warning-text">{reviewText(r)}</li>)}
+          </ul>
+        )}
+        {planned && cost > 0 && (
+          <p className="help">{t("The {amount} of interest and fees is its own line, spending the category; the rest goes to the loan.", { amount: money(cost) })}</p>
+        )}
         <p className="help">
           {t("Recorded as a transfer from {from} to {loan}, spending the category.", {
             from: source?.name ?? t("the account you choose"),
             loan: loan.name,
           })}{" "}
-          {charges}
+          {planned ? t("The category is for this payment only; the plan keeps its own.") : charges}
         </p>
         {error && <p className="form-error">{error}</p>}
         <div className="modal-actions">

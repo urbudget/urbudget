@@ -12,7 +12,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowLeftRight, ArrowUp, CalendarClock, CheckCheck, ChevronDown, ChevronRight, CircleCheck, Copy, CornerDownLeft, CreditCard, HandCoins, Info, Landmark, Pause, Pencil, Play, SkipForward, Trash2 } from "lucide-react";
 import { transferView, type TransferView } from "./transfers";
 import { api } from "./bridge";
 import { errorText, exactMoney, formatDate, money, tone } from "./format";
@@ -24,7 +24,8 @@ import { useAmountsHidden } from "./ui/privacy";
 import { compile, linePair, type Term } from "./search";
 import { byAdded } from "./order";
 import { getPref, usePref } from "./prefs";
-import { frequencies } from "./Planning";
+import { frequencies, useLoanActions } from "./Planning";
+import { plannedLoanPaid } from "./loanQuote";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
@@ -573,6 +574,7 @@ export function Register({
   // The expense whose Reimburse dialog is open, and a row's right-click menu.
   const [reimbursing, setReimbursing] = useState<string | null>(null);
   const [rowMenu, setRowMenu] = useState<{ key: string; x: number; y: number } | null>(null);
+  const loanActions = useLoanActions();
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
   const [cursor, setCursor] = useState<string | null>(null);
@@ -2072,6 +2074,10 @@ export function Register({
           const items: MenuItem[] = [{ label: t("Edit"), icon: <Pencil size={14} />, hint: "Enter", onSelect: () => startEdit(r) }];
           if (!r.reverse && reimbursable(budget, tx))
             items.push({ label: t("Reimburse…"), icon: <HandCoins size={14} />, onSelect: () => setReimbursing(tx.id) });
+          // A planned loan payment's lines change shape only in the payment-lines review (brief 06).
+          const paidLoan = plannedLoanPaid(budget, tx);
+          if (paidLoan && loanActions?.reshape)
+            items.push({ label: t("Review payment lines…"), icon: <Landmark size={14} />, onSelect: () => loanActions.reshape!(tx.id, paidLoan) });
           for (const expense of r.pays) {
             const payee = payeeOf(expense);
             if (payee !== null && onOpenTransfer)
