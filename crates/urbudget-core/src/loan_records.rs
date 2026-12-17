@@ -1153,6 +1153,22 @@ pub fn validate_write(before: Option<&Budget>, after: &Budget) -> Result<(), Str
     Ok(())
 }
 
+/// The check for a sync merge's result (brief 01): as [`validate_write`], with an issue tolerated
+/// when either merged version already had it, or when it is legacy damage needing repair. A
+/// combination that newly breaks a record (a membership the two versions only made together, a
+/// reference the other side removed) is refused, and the merge asks for a whole version instead.
+pub fn validate_merge(sides: [&Budget; 2], after: &Budget) -> Result<(), String> {
+    let issues = inspect(after);
+    if let Some(issue) = issues.iter().find(|i| i.severity == Severity::Unsupported) {
+        return Err(message(after, issue));
+    }
+    let earlier: HashSet<(IssueCode, String)> = sides.iter().flat_map(|b| inspect(b)).map(|i| (i.code, i.subject)).collect();
+    match issues.iter().find(|i| i.severity != Severity::Repair && !earlier.contains(&(i.code, i.subject.clone()))) {
+        Some(issue) => Err(message(after, issue)),
+        None => Ok(()),
+    }
+}
+
 /// Issues for one loan account, for the repair view and for read results.
 pub fn issues_for(b: &Budget, account: &str) -> Vec<Issue> {
     inspect(b).into_iter().filter(|i| i.loan_account_id.as_deref() == Some(account)).collect()

@@ -475,6 +475,43 @@ mod tests {
     fn saved_budget(runtime: &Runtime) -> Value {
         call(runtime, "saved_budget", json!({})).unwrap()["budget"].clone()
     }
+    /// Brief 01 wave 2a's case table (history depth): a sync's save (another connection, as the
+    /// sync engine writes) clears Undo and Redo and carries the floor; a sync with nothing new
+    /// writes nothing and keeps them.
+    #[test]
+    fn a_sync_save_clears_history_and_an_unchanged_sync_keeps_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        budget.transactions.push(urbudget_core::test_support::purchase());
+        call(&runtime, "save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        let once = call(&runtime, "edit_budget", memo_edit("One", &token)).unwrap();
+        call(&runtime, "edit_budget", memo_edit("Two", &once["token"])).unwrap();
+        let path = runtime.db.store().unwrap().status().unwrap().database_path;
+        let id = runtime.db.store().unwrap().id().to_owned();
+        let depth = || { let h = runtime.history.lock().unwrap(); (h[&id].undo.len(), h[&id].redo.len()) };
+        let file = || {
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            (storage, schema)
+        };
+        assert_eq!((depth(), file()), ((2, 0), (3, None)));
+        // Unchanged: nothing is written, history stays.
+        let before = runtime.load().unwrap()["token"].clone();
+        assert_eq!((depth(), runtime.load().unwrap()["token"].clone()), ((2, 0), before));
+        // The sync engine saves a merged version that brought labels.
+        let mut other = urbudget_core::store::Store::open_budget(std::path::Path::new(&path), &id).unwrap();
+        let (mut merged, status) = other.saved().unwrap();
+        merged.extra.insert("subcategories".into(), json!([{"id":"sc-coffee","categoryId":"food","name":"Coffee"}]));
+        merged.transactions[0].splits[0].extra.insert("subcategoryId".into(), json!("sc-coffee"));
+        merged.schema_version = 3;
+        other.save_synced(&merged, &status.token, 7, &merged).unwrap();
+        runtime.load().unwrap();
+        assert_eq!((depth(), file()), ((0, 0), (4, Some(3))));
+    }
+
     fn memo_edit(memo: &str, token: &Value) -> Value {
         json!({"steps":[{"method":"workflow","params":{"action":{"type":"bulk","ids":["tx"],"operation":"memo","value":memo}}}],
             "expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"})

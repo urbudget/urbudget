@@ -23,6 +23,7 @@ const KINDS: Record<SyncConflict["kind"], string> = {
   loan: msg("Loan"),
   budget: msg("Budget"),
   setting: msg("Setting"),
+  subcategory: msg("Subcategory"),
 };
 const FIELDS: Record<string, string> = {
   budgetVersion: msg("Whole budget version"),
@@ -66,6 +67,11 @@ const FIELDS: Record<string, string> = {
   dateFormat: msg("Date format"),
   categoryOrder: msg("Category order"),
   groupOrder: msg("Group order"),
+  subcategoryId: msg("Subcategory"),
+  funding: msg("Loans paid from this category"),
+  coverage: msg("Scheduled loan payment"),
+  payoffPlan: msg("Payoff plan"),
+  confirmReconciledChanges: msg("Ask before reconciled entries change"),
 };
 const MONEY = new Set(["target", "openingBalance", "creditLimit", "monthlyPayment", "monthlyFees"]);
 const DATES = new Set(["date", "nextDate", "anchorDate"]);
@@ -93,6 +99,9 @@ const fieldLabel = (field: string) =>
 
 type Money = {
   amount?: number | null;
+  /** A loan payment's date and what it pays, which go with its money (sync_merge.rs). */
+  date?: string;
+  loans?: { loan: string; dueDate: string | null; amount: number | null; charge: unknown }[];
   lines?: { category: string | null; transfer: string | null; amount: number }[];
   transfer?: string | null;
   payee?: string;
@@ -118,10 +127,39 @@ function moneyLine(m: Money, currency?: string, exact = false) {
       : lines[0]
         ? where(lines[0])
         : "";
-  return [m.account, typeof m.amount === "number" ? amountIn(m.amount, currency, exact) : "", to,
+  const loans = (m.loans ?? []).map((l) =>
+    [l.loan, l.dueDate ? `${t("Due date")}: ${formatDate(l.dueDate)}` : "", typeof l.amount === "number" ? amountIn(l.amount, currency, exact) : ""]
+      .filter(Boolean)
+      .join(" · "),
+  );
+  return [m.date ? formatDate(m.date) : "", m.account, typeof m.amount === "number" ? amountIn(m.amount, currency, exact) : "", to,
     m.status ? t(WORDS[m.status] ?? m.status) : "",
     m.transferStatus ? t("Transfer status: {status}", {status:t(WORDS[m.transferStatus] ?? m.transferStatus)}) : "",
-  ].filter(Boolean).join(" · ");
+  ].filter(Boolean).join(" · ") + loans.map((l) => "\n" + l).join("");
+}
+
+/** A loan's decision as one side has it: which loans a category pays, which entries pay one
+ *  scheduled payment, or a payoff plan's agreement. Null for any other value. */
+function loanValue(v: unknown, currency?: string, exact = false): string | null {
+  const typed = v as { type?: string } | null;
+  if (typed?.type === "loanFunding") {
+    const f = v as { categories: { name: string; loans: string[] }[] };
+    return f.categories
+      .map((c) => (c.loans.length ? `${c.name}: ${list(c.loans)}` : t("{category}: no loans", { category: c.name })))
+      .join("\n");
+  }
+  if (typed?.type === "loanCoverage") {
+    const c = v as { entries: { payee: string; date: string; account: string; amount: number }[] };
+    return c.entries.map((e) => [e.payee, formatDate(e.date), e.account, amountIn(e.amount, currency, exact)].filter(Boolean).join(" · ")).join("\n");
+  }
+  if (typed?.type === "loanPlan") {
+    const p = v as { hasPlan: boolean; category?: string | null; monthlyPayment?: number | null; acceptedMonthly?: number | null; fundFromCategory?: boolean };
+    if (!p.hasPlan) return t("No payoff plan");
+    const monthly = p.acceptedMonthly ?? p.monthlyPayment;
+    return [typeof monthly === "number" ? t("{amount} a month", { amount: amountIn(monthly, currency, exact) }) : "",
+      p.fundFromCategory && p.category ? t("Paid from {category}", { category: p.category }) : ""].filter(Boolean).join(" · ") || t("Payoff plan");
+  }
+  return null;
 }
 
 /**
@@ -144,6 +182,8 @@ export function shownValue(c: SyncConflict, v: unknown, currency?: string, exact
     return v == null ? t("Deleted") : changed.length ? t("Edited: {fields}", { fields: list(changed.map(fieldLabel)) }) : t("Edited");
   }
   if (v == null) return c.field === "flag" ? t("No flag") : t("None");
+  const loan = loanValue(v, currency, exact);
+  if (loan != null) return loan;
   if (c.kind === "transaction" && c.field === "amount") return moneyLine(v as Money, currency, exact);
   if (c.kind === "schedule" && c.field === "transaction") {
     const m = v as Money;

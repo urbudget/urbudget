@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp
 
 import app.urbudget.nativeapp.ui.describeSyncConflict
+import app.urbudget.nativeapp.ui.syncConflictField
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,5 +34,27 @@ class SyncConflictSummaryTest {
         assertTrue(text.contains("Food: " + Money.format(-1200, "USD")))
         assertNotEquals(Money.format(-1200, "USD"), Money.format(-1200, "SAR"))
         assertFalse(text.contains(Money.format(-1200, "SAR")))
+    }
+    /** Requests 35 and 36: subcategory paths, payee pairs and loan decisions read as words. */
+    @Test fun subcategoryPathsAndLoanDecisionsReadAsWords() {
+        EnglishWords.install()
+        val line = JSONObject("""{"account":"Card","amount":-1200,"lines":[{"category":"Food › Coffee","transfer":null,"amount":-1200}],"transfer":null}""")
+        assertTrue(describeSyncConflict(line, "USD").contains("Food › Coffee: " + Money.format(-1200, "USD")))
+        assertEquals("Food › Bakery", describeSyncConflict("Food › Bakery"))
+        val payment = JSONObject("""{"date":"2027-01-16","account":"Checking","amount":-35000,"lines":[],"transfer":"Car loan","loans":[{"loan":"Car loan","dueDate":"2027-01-20","amount":35000,"charge":null}]}""")
+        val paid = describeSyncConflict(payment, "USD")
+        assertTrue(paid.contains(Money.date("2027-01-16")))
+        assertTrue(paid, paid.contains("Car loan · Due date: " + Money.date("2027-01-20") + " · " + Money.format(35000, "USD")))
+        val funding = JSONObject("""{"type":"loanFunding","categories":[{"name":"Auto","loans":["Car loan","Zed loan"]}]}""")
+        assertEquals("Auto: Car loan, Zed loan", describeSyncConflict(funding))
+        assertEquals("Auto: no loans", describeSyncConflict(JSONObject("""{"type":"loanFunding","categories":[{"name":"Auto","loans":[]}]}""")))
+        val coverage = JSONObject("""{"type":"loanCoverage","date":"2027-01-18","entries":[{"payee":"Bank","date":"2027-01-17","account":"Checking","amount":-20000}]}""")
+        assertEquals("Bank · " + Money.date("2027-01-17") + " · Checking · " + Money.format(-20000, "USD"), describeSyncConflict(coverage, "USD"))
+        val plan = JSONObject("""{"type":"loanPlan","hasPlan":true,"category":"Auto","monthlyPayment":35000,"acceptedMonthly":50000,"mode":"monthly","fundFromCategory":true}""")
+        assertEquals(Money.format(50000, "USD") + " a month · Paid from Auto", describeSyncConflict(plan, "USD"))
+        assertEquals("No payoff plan", describeSyncConflict(JSONObject("""{"type":"loanPlan","hasPlan":false}""")))
+        assertEquals("Loans paid from this category", syncConflictField("funding"))
+        assertEquals("Subcategory", syncConflictField("subcategoryId"))
+        assertEquals("memo", syncConflictField("memo"))
     }
 }
