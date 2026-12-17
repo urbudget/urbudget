@@ -52,7 +52,7 @@ When a PR exists, add its link to each request's details.
 | Brief | Wave | Agent / branch | Status | Integrated at | Notes |
 | --- | --- | --- | --- | --- | --- |
 | 01 storage, sync, F05 | 1 | wave-1 agent: format floor, storage protocol 4, adoption, update-required access, patches, edit review envelope, F05 core | in progress | — | |
-| 02 accounts | 1 | wave-1 agent: whole brief on all platforms | in progress | — | |
+| 02 accounts | 1 | wave-1 agent: whole brief on all platforms | wave 1 merged; open: 05 lifecycle impact UI, 01 edit boundary, card-payment revision from clients, competing-name review (01) | — | |
 | 03a subcategories and entry | 1 | two wave-1 agents: Rust core + client read models; B01/B04 provenance + editor split identity | in progress | — | |
 | 03b rules, reimbursements, conversion | 2 | — | not started | — | |
 | 04 imports | 2 | — | not started | — | |
@@ -60,7 +60,7 @@ When a PR exists, add its link to each request's details.
 | 06 payoff screens | 3 | — | not started | — | |
 | 07 funding and Forecast | 1 | wave-1 agent: F11/B06 and F08 on all platforms | in progress | — | |
 | 08 reports, views, read tools | 1 | wave-1 agent: spending visitor and F07 saved views | in progress | — | |
-| 09 widgets and reminders | 1 | wave-1 agent: F18, snapshot contract (F19, B08), phones | in progress | — | |
+| 09 widgets and reminders | 1 | wave-1 agent: F18, snapshot contract (F19, B08), phones | wave 1 merged; wave 2 pending (07 funding, 05 occurrences, 03a/03b usual pair) | — | |
 | 10 privacy | 1 | wave-1 agent: steps 1–4 on all platforms | in progress | — | |
 | UI references | 1 | wave-1 agent: baseline captures and reference map | in progress | — | |
 
@@ -68,6 +68,8 @@ When a PR exists, add its link to each request's details.
 
 | When | Merged | Result |
 | --- | --- | --- |
+| 2026-12-17 | 02 wave 1 (`worktree-agent-a6bbaa63f059725b8`, 6 commits) at `b68210d6` | Conflict only in Android default strings (kept both blocks). Agent: Rust 1,067 (1 expected i18n), desktop 1,205 (13 expected catalog), Android 622 (1 expected), iOS 423. Report `reports/02-wave1.md`. |
+| 2026-12-17 | 09 wave 1 (`worktree-agent-aa032231a450a3e41`, 8 commits) at `7f6faf8b` | Clean merge. Agent: Rust 1,064, iOS 423, Android 622 with 1 expected missing-translation failure (13 Brief 09 keys). Report `reports/09-wave1.md`. |
 
 ## Decisions and discrepancies
 
@@ -115,7 +117,7 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | A19 | 01 | unexecuted | — | — | Not started |
 | A20 | 03a | unexecuted | — | — | Not started |
 | A21 | 08 | unexecuted | — | — | Not started |
-| A22 | 09 | unexecuted | — | — | Not started |
+| A22 | 09 | unexecuted | — | — | Old-snapshot part passed; The usual/Quick add wait on 03a/03b. |
 | A23 | 03b | unexecuted | — | — | Not started |
 | A24 | 08 | unexecuted | — | — | Not started |
 | A25 | 08 | unexecuted | — | — | Not started |
@@ -130,12 +132,12 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | A34 | 08 | unexecuted | — | — | Not started |
 | A35 | 01 | unexecuted | — | — | Not started |
 | A36 | 03a | unexecuted | — | — | Not started |
-| C01 | 02 | unexecuted | — | — | Not started |
-| C02 | 02 | unexecuted | — | — | Not started |
-| C03 | 02 | unexecuted | — | — | Not started |
-| C04 | 02 | unexecuted | — | — | Not started |
-| C05 | 02 | unexecuted | — | — | Not started |
-| C06 | 02 | unexecuted | — | — | Not started |
+| C01 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Shared fixture `shared/fixtures/accounts.json` c01 on all four. |
+| C02 | 02 | passed | b68210d6 (agent) | Rust, desktop, iOS; Android helper only | 300/−300/0/credit on create and setup. Android form and sign-preview capture unexecuted. |
+| C03 | 02 | passed | b68210d6 (agent) | Rust, desktop, iOS; Android helper only | Zero income, 300 reserve used, stale source refused. Android sheet on device unexecuted. |
+| C04 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Within-section moves, cross-section refused. YNAB refresh order unexecuted. |
+| C05 | 02 | passed | b68210d6 (agent) | Rust, desktop, iOS | One patch rename + clear limit, undo. Competing-name sync review not built (01 wave 2). |
+| C06 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | iOS loan entry fixed. |
 | L01 | 06 | unexecuted | — | — | Not started |
 | L02 | 05 | unexecuted | — | — | Not started |
 | L03 | 05 | unexecuted | — | — | Not started |
@@ -156,7 +158,7 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | X06 | 07 | unexecuted | — | — | Not started |
 | X07 | 10 | unexecuted | — | — | Not started |
 | X08 | 05 | unexecuted | — | — | Not started |
-| X09 | 09 | unexecuted | — | — | Not started |
+| X09 | 09 | unexecuted | — | — | Unit coverage only; full scenario pending. |
 | X10 | 01 | unexecuted | — | — | Not started |
 | X11 | 08 | unexecuted | — | — | Not started |
 | X12 | 08 | unexecuted | — | — | Not started |
@@ -164,10 +166,10 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | X14 | 05 | unexecuted | — | — | Not started |
 | X15 | 07 | unexecuted | — | — | Not started |
 | X16 | 04 | unexecuted | — | — | Not started |
-| X17 | 09 | unexecuted | — | — | Not started |
+| X17 | 09 | unexecuted | — | — | Nine bills, fifth occurrence, window, old cache passed; funding parts wait on 07. |
 | X18 | 01 | unexecuted | — | — | Not started |
 | X19 | 01 | unexecuted | — | — | Not started |
-| X20 | 02 | unexecuted | — | — | Not started |
+| X20 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | Type survives Fresh Start; screen capture unexecuted. |
 | X21 | 05 | unexecuted | — | — | Not started |
 | X22 | 05 | unexecuted | — | — | Not started |
 | X23 | 01 | unexecuted | — | — | Not started |
@@ -175,14 +177,14 @@ Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row nam
 | B02 | 07 | unexecuted | — | — | Not started |
 | B03 | 04 | unexecuted | — | — | Not started |
 | B04 | 03a | unexecuted | — | — | Not started |
-| B05 | 02 | unexecuted | — | — | Not started |
+| B05 | 02 | passed | b68210d6 (agent) | Rust, desktop, Android, iOS unit | 17 fixture contexts. |
 | B06 | 07 | unexecuted | — | — | Not started |
-| B07 | 09 | unexecuted | — | — | Not started |
-| B08 | 09 | unexecuted | — | — | Not started |
+| B07 | 09 | unexecuted | — | — | Unknown case passed; known/partial wait on 07 reservations. |
+| B08 | 09 | passed | 7f6faf8b (agent) | Rust, iOS, Android unit | Rust 90 SAR Dec 18 case; iOS/Android decoding tests. Device rendering not checked. |
 | F05 | 01 | unexecuted | — | — | Not started |
 | F07 | 08 | unexecuted | — | — | Not started |
 | F08 | 07 | unexecuted | — | — | Not started |
 | F11 | 07 | unexecuted | — | — | Not started |
 | F16 | 10 | unexecuted | — | — | Not started |
-| F18 | 09 | unexecuted | — | — | Not started |
-| F19 | 09 | unexecuted | — | — | Not started |
+| F18 | 09 | passed | 7f6faf8b (agent) | iOS, Android unit | Next-occurrence math, DST, TZ, single request. Delivery on device unexecuted. |
+| F19 | 09 | passed | 7f6faf8b (agent) | Rust, iOS, Android unit | 3/7/14 boundaries, invalid values refused. |
