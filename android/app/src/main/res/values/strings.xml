@@ -4249,6 +4249,8 @@
     <string name="search_related_reimbursed_by">Reimbursed by</string>
     <string name="search_related_reimburses">Reimburses</string>
     <string name="search_related_explain_category">Explain this category</string>
+    <string name="search_related_moves">Moves this month</string>
+    <string name="search_related_pay_card">Pay the card</string>
     <!-- What search understood: both ends of the period, as days. -->
     <string name="search_period">From %1$s to %2$s</string>
     <!-- Suggestions beside the results; nothing changes until one is chosen. -->
@@ -4305,6 +4307,16 @@
     <string name="search_answer_planless_loan">No payoff plan: monthly requirement unavailable</string>
     <string name="search_answer_loan_owed">%1$s due this month, %2$s overdue, %3$s optional extra</string>
     <string name="search_answer_holding_value">%1$s: %2$s on %3$s</string>
+    <!-- How a category's available adds up this month: carried in, assigned, activity, available. -->
+    <string name="search_answer_how_it_adds_up">%1$s carried in, %2$s assigned, %3$s activity: %4$s available</string>
+    <!-- A credit card's payment category beside what the card owes. -->
+    <string name="search_answer_card_payment">%1$s set aside for the %2$s owed</string>
+    <string name="search_answer_card_payment_short">%1$s set aside for the %2$s owed: %3$s short</string>
+    <string name="search_answer_short_bills_unknown">Some bills from %1$s to %2$s couldn\'t be checked, so some may be short</string>
+    <!-- A loan's balance before trying an extra payment, and its planned monthly payment when it has a plan. -->
+    <string name="search_answer_extra_payment">%1$s still owed, %2$s a month by its plan</string>
+    <string name="search_answer_extra_payment_planless">%1$s still owed</string>
+    <string name="search_answer_nothing_needs_attention">Nothing needs your attention</string>
     <!-- One attention group in an answer, with the count the budget's own read (or the client's source) gives; "—" stands for a count not known. -->
     <plurals name="search_attention_overspent">
         <item quantity="one">%1$s overspent category</item>

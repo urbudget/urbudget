@@ -205,6 +205,7 @@ internal val NativeSearch = NativeSearchService { method, params -> NativeServic
 @Stable
 internal class SearchController(private val scope: CoroutineScope, private val service: () -> SearchService? = ::searchService,
                                 clock: () -> Long = SystemClock::elapsedRealtime, private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO) {
+    private companion object { const val BUILD_WAITS = 120; const val BUILD_WAIT_MS = 250L }
     var shown by mutableStateOf(false); private set
     var text by mutableStateOf("")
     var scopeChoice by mutableStateOf(SearchScope.All)
@@ -306,8 +307,17 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     /** Amounts were hidden or shown: the context changes, and every reveal ends. */
     fun privacyChanged() { revealed.clear(); if (session != null && shown) refresh() }
 
+    /** The engine's id for the open budget, from the phone's own identity (App.kt: its library id); asked once per budget, as a session opens. */
+    var engineId: () -> String? = { place.budgetId }
+    private var engineIdFor: Pair<String, String?>? = null
+    private fun engineBudget(): String? {
+        val mine = place.budgetId ?: return null
+        engineIdFor?.takeIf { it.first == mine }?.let { return it.second }
+        return engineId().also { engineIdFor = mine to it }
+    }
+
     fun context(): SearchContext = SearchContext(
-        scene = "main", profile = profile, budget = place.budgetId?.let { BudgetIdentity(it, place.revision.orEmpty()) }, access = place.access,
+        scene = "main", profile = profile, budget = engineBudget()?.let { BudgetIdentity(it, place.revision.orEmpty()) }, access = place.access,
         capabilities = SearchWire.CAPABILITIES, handlers = SearchRoutes.HANDLERS.map { HandlerInfo(it, titles[it]) }, language = language,
         hideAmounts = AmountPrivacy.hidden, viewMonth = place.month, asOfDate = LocalDate.now().toString(), page = place.page,
         pageAccount = place.account, pageCategory = place.category, dateFormat = place.dateFormat,
@@ -344,24 +354,31 @@ internal class SearchController(private val scope: CoroutineScope, private val s
             if (!immediately) delay(120)
             loading = true
             val ask = text; val within = scopeChoice; val follow = link
-            val result = withContext(io) {
-                runCatching {
-                    val open = ensureSession() ?: return@runCatching null
-                    val (number, request) = open.next(ask, within, follow) ?: return@runCatching null
-                    open.query(number, request)
+            // While the budget's index is still being built the page says so, and asks again until
+            // it's ready (about 30 s at most); Learn and Go to answer meanwhile.
+            var waits = 0
+            while (true) {
+                val result = withContext(io) {
+                    runCatching {
+                        val open = ensureSession() ?: return@runCatching null
+                        val (number, request) = open.next(ask, within, follow) ?: return@runCatching null
+                        open.query(number, request)
+                    }
                 }
-            }
-            loading = false
-            result.onSuccess { reply ->
-                if (reply != null) { page = reply; unavailable = false; groupRows = null; if (expanded != null) expand(expanded!!) }
-                else if (session == null) unavailable = true
-            }.onFailure { failure ->
-                val message = failure.message.orEmpty()
-                when {
-                    message.startsWith(SearchWire.STALE_CONTEXT) -> { session?.let { s -> withContext(io) { runCatching { s.refresh(context()) } } }; search(immediately = true) }
-                    message.startsWith(SearchWire.NO_SESSION) -> { session = null; openedFor = null; search(immediately = true) }
-                    else -> { unavailable = true; page = null }
+                loading = false
+                result.onSuccess { reply ->
+                    if (reply != null) { page = reply; unavailable = false; groupRows = null; if (expanded != null) expand(expanded!!) }
+                    else if (session == null) unavailable = true
+                }.onFailure { failure ->
+                    val message = failure.message.orEmpty()
+                    when {
+                        message.startsWith(SearchWire.STALE_CONTEXT) -> { session?.let { s -> withContext(io) { runCatching { s.refresh(context()) } } }; search(immediately = true) }
+                        message.startsWith(SearchWire.NO_SESSION) -> { session = null; openedFor = null; search(immediately = true) }
+                        else -> { unavailable = true; page = null }
+                    }
                 }
+                if (result.getOrNull()?.source("budget") != SourceState.Loading || ++waits > BUILD_WAITS) break
+                delay(BUILD_WAIT_MS)
             }
         }
     }
@@ -735,7 +752,27 @@ private val RelatedTitles = mapOf(
     "cardPayment" to R.string.search_related_card_payment, "scenario" to R.string.search_related_scenario, "recordPayment" to R.string.search_related_record_payment,
     "setUpPlan" to R.string.search_related_set_up_plan, "schedule" to R.string.search_related_schedule, "register" to R.string.search_related_register,
     "reimbursedBy" to R.string.search_related_reimbursed_by, "reimburses" to R.string.search_related_reimburses, "explainCategory" to R.string.search_related_explain_category,
+    "moves" to R.string.search_related_moves, "payCard" to R.string.search_related_pay_card,
 )
+
+/**
+ * A subject the engine names by id (`SubjectRef`), in this budget's words: categories and accounts
+ * from the budget's own names, a payee or a holding by itself; null when the budget doesn't know it.
+ */
+internal fun subjectName(search: SearchController, subject: org.json.JSONObject?): String? {
+    subject ?: return null
+    val names = search.place.names
+    fun id(key: String) = subject.optString(key).takeIf { it.isNotEmpty() }
+    return when (subject.optString("kind")) {
+        "category" -> id("categoryId")?.let(names::get)
+        "subcategory" -> id("subcategoryId")?.let(names::get) ?: id("categoryId")?.let(names::get)
+        "account", "loan" -> id("accountId")?.let(names::get)
+        "payee" -> id("payee")
+        "holding" -> id("symbol")
+        "group" -> id("group")
+        else -> null
+    } ?: subject.optString("name").takeIf { it.isNotEmpty() }
+}
 
 /** A figure: masked while amounts are hidden (read as "Amount hidden"), shown on its own tap until search closes or the app goes away. */
 @Composable
@@ -767,11 +804,14 @@ private fun HitCard(search: SearchController, hit: SearchHit, currency: String, 
             if (hit.answer == null) hit.fields.amount?.let { Spacer(Modifier.width(8.dp)); Amount(search, "${hit.key}:amount", it, currency) }
                 ?: hit.fields.available?.let { Spacer(Modifier.width(8.dp)); Amount(search, "${hit.key}:available", it, currency) }
         }
-        // Choices: never applied without a tap on one.
+        // Choices: never applied without a tap on one. The tap asks the question about that one
+        // (its `answer` link); a choice without one opens its record.
         if (hit.choices.isNotEmpty()) {
             Text(stringResource(R.string.search_choose_one), Modifier.padding(start = 60.dp, bottom = 4.dp), color = ur.muted, style = MaterialTheme.typography.labelMedium)
             hit.choices.forEach { choice ->
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(choice.destination?.let { d -> Modifier.clickable(role = Role.Button) { search.open(d) } } ?: Modifier)
+                val asks = choice.related.firstOrNull { it.role == "answer" && it.link != null }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).then(asks?.let { r -> Modifier.clickable(role = Role.Button) { search.follow(r) } }
+                    ?: choice.destination?.let { d -> Modifier.clickable(role = Role.Button) { search.open(d) } } ?: Modifier)
                     .padding(start = 60.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(Money.own(choice.title), Modifier.weight(1f), color = ur.accent, style = MaterialTheme.typography.bodyMedium)
                     Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(16.dp), tint = ur.accent)
@@ -835,38 +875,63 @@ private fun subtitle(search: SearchController, hit: SearchHit): String {
     return parts.joinToString(" · ")
 }
 
+/**
+ * The sentence ids [answerText] words, with the figure roles each reads (the engine's answers.rs).
+ * A sentence id not here would show only its row's title: the device check against the engine
+ * (SearchEngineDeviceTest) fails on one, and on a role the engine no longer sends.
+ */
+internal val AnswerRoles: Map<String, List<String>> = mapOf(
+    "spentAcross" to listOf("spent", "count"), "availableIn" to listOf("available"), "availableInParent" to listOf("available"),
+    "balanceOf" to listOf("balance"), "howItAddsUp" to listOf("carried", "assigned", "activity", "available"), "payeeChoice" to listOf("today"),
+    "refunds" to listOf("count"), "cardPayment" to listOf("available", "owed", "short"), "billsDue" to listOf("total"), "shortBills" to listOf("count"),
+    "noShortBills" to emptyList(), "shortBillsUnknown" to emptyList(), "linkedEntry" to listOf("due"), "noLinkedEntry" to listOf("due"),
+    "loanPayoff" to listOf("payoff", "paymentsLeft"), "planlessLoan" to emptyList(), "loanOwed" to listOf("totalRequired", "totalArrears", "totalExtra"),
+    "extraPayment" to listOf("balance"), "holdingValue" to listOf("value"), "attention" to emptyList(), "nothingNeedsAttention" to emptyList(),
+)
+
 /** An answer's sentence, worded here from its id and figures; amounts masked while hidden (the sentence's own figure revealed with it). */
 @Composable
 private fun answerText(search: SearchController, answer: Answer, hit: SearchHit, currency: String): String {
     val key = "${hit.key}:answer"
     fun money(cents: Long?): String = cents?.let { if (AmountPrivacy.hidden && !search.revealedAt(key)) AmountPrivacy.MASK else Money.exact(it, currency) } ?: ""
-    val subject = answer.subject?.optString("name")?.takeIf { it.isNotEmpty() } ?: hit.title
+    val subject = subjectName(search, answer.subject) ?: hit.title
     val count = { role: String -> answer.figure(role)?.count ?: answer.figures.firstNotNullOfOrNull { it.count } ?: 0 }
+    fun period(): Pair<String, String> = (answer.period?.from?.let(Money::date).orEmpty()) to (answer.period?.to?.let(Money::date).orEmpty())
     return when (answer.summary) {
         "spentAcross" -> countText(R.plurals.search_answer_spent_across, count("count"), money(answer.figure("spent")?.amount))
         "availableIn", "availableInParent" -> stringResource(R.string.search_answer_available_in, money(answer.figure("available")?.amount),
             if (answer.summary == "availableIn") answer.period?.from?.take(7)?.let(::monthName) ?: subject else subject)
         "balanceOf" -> stringResource(R.string.search_answer_balance_of, subject, money(answer.figure("balance")?.amount))
         "payeeChoice" -> {
-            val today = answer.figures.firstOrNull { it.detail != null }
-            val gets = today?.subject?.optString("name").orEmpty()
+            val today = answer.figure("today")
+            val gets = subjectName(search, today?.subject).orEmpty()
             val head = when (today?.detail) {
                 "savedDefault" -> stringResource(R.string.search_answer_payee_default, subject, gets)
                 "history" -> stringResource(R.string.search_answer_payee_history, subject, gets)
                 else -> stringResource(R.string.search_answer_payee_none, subject)
             }
-            val saved = answer.figures.mapNotNull { it.subject?.optString("name")?.takeIf { n -> n.isNotEmpty() } }.distinct()
+            val saved = answer.figures.filter { it.role == "saved" }.mapNotNull { subjectName(search, it.subject) }.distinct()
             if (saved.isEmpty()) head else head + " " + stringResource(R.string.search_answer_payee_saved_in, saved.joinToString(", "))
         }
-        "refunds" -> countText(R.plurals.search_answer_refunds, answer.figures.count { it.amount != null })
-        "billsDue" -> countText(R.plurals.search_answer_bills_due, count("count"), answer.period?.let { "${Money.date(it.from)} – ${Money.date(it.to)}" }.orEmpty())
+        "refunds" -> countText(R.plurals.search_answer_refunds, count("count"))
+        "billsDue" -> countText(R.plurals.search_answer_bills_due, count("total"), answer.period?.let { "${Money.date(it.from)} – ${Money.date(it.to)}" }.orEmpty())
         "shortBills" -> countText(R.plurals.search_answer_short_bills, count("count"))
-        "noShortBills" -> stringResource(R.string.search_answer_no_short_bills, answer.period?.from?.let(Money::date).orEmpty(), answer.period?.to?.let(Money::date).orEmpty())
+        "noShortBills" -> stringResource(R.string.search_answer_no_short_bills, period().first, period().second)
+        "shortBillsUnknown" -> stringResource(R.string.search_answer_short_bills_unknown, period().first, period().second)
         "linkedEntry", "noLinkedEntry" -> stringResource(if (answer.summary == "linkedEntry") R.string.search_answer_linked_entry else R.string.search_answer_no_linked_entry,
             subject, answer.figures.firstNotNullOfOrNull { it.date }?.let(Money::date).orEmpty())
         "loanPayoff" -> countText(R.plurals.search_answer_loan_payoff, count("count"), answer.figures.firstNotNullOfOrNull { it.date }?.take(7)?.let(::monthLabel).orEmpty())
         "planlessLoan" -> stringResource(R.string.search_answer_planless_loan)
-        "loanOwed" -> stringResource(R.string.search_answer_loan_owed, money(answer.figure("required")?.amount ?: 0), money(answer.figure("arrears")?.amount ?: 0), money(answer.figure("extra")?.amount ?: 0))
+        "loanOwed" -> stringResource(R.string.search_answer_loan_owed, money(answer.figure("totalRequired")?.amount ?: 0), money(answer.figure("totalArrears")?.amount ?: 0), money(answer.figure("totalExtra")?.amount ?: 0))
+        "extraPayment" -> answer.figure("regularMonthly")?.amount?.let { stringResource(R.string.search_answer_extra_payment, money(answer.figure("balance")?.amount ?: 0), money(it)) }
+            ?: stringResource(R.string.search_answer_extra_payment_planless, money(answer.figure("balance")?.amount ?: 0))
+        "howItAddsUp" -> stringResource(R.string.search_answer_how_it_adds_up, money(answer.figure("carried")?.amount ?: 0), money(answer.figure("assigned")?.amount ?: 0),
+            money(answer.figure("activity")?.amount ?: 0), money(answer.figure("available")?.amount ?: 0))
+        "cardPayment" -> (answer.figure("short")?.amount ?: 0).let { short ->
+            if (short > 0) stringResource(R.string.search_answer_card_payment_short, money(answer.figure("available")?.amount ?: 0), money(answer.figure("owed")?.amount ?: 0), money(short))
+            else stringResource(R.string.search_answer_card_payment, money(answer.figure("available")?.amount ?: 0), money(answer.figure("owed")?.amount ?: 0))
+        }
+        "nothingNeedsAttention" -> stringResource(R.string.search_answer_nothing_needs_attention)
         "holdingValue" -> stringResource(R.string.search_answer_holding_value, subject, money(answer.figure("value")?.amount), answer.figures.firstNotNullOfOrNull { it.date }?.let(Money::date).orEmpty())
         // One part per group, in the engine's order and with its counts: none is counted here.
         "attention" -> answer.figures.mapNotNull { attentionText(it.role, it.count) }.joinToString(" · ").ifEmpty { hit.title }

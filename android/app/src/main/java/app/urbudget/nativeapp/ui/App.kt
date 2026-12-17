@@ -709,6 +709,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val identityNow = state.budgetIdentity
     val revisionNow = state.budgetRevision
     SideEffect {
+        // The engine knows a budget by its library id (the store's own), not by the database path the
+        // phone's state keeps; asked as a session opens, off the main thread.
+        search?.engineId = { engineBudgetId() }
         search?.savedViews = {
             val budgetNow = vm.state.value.budget
             if (identityNow == null || budgetNow == null) emptyList() else {
@@ -721,10 +724,11 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             }
         }
         search?.attention = {
-            if (identityNow == null) null else {
+            val libraryId = engineBudgetId()
+            if (identityNow == null || libraryId == null) null else {
                 val waiting = runCatching { app.urbudget.nativeapp.SmsInbox.get(appContext).pendingCount(identityNow) }.getOrNull()
                 if (waiting == null || waiting == 0) null
-                else app.urbudget.nativeapp.search.ClientAttention(searchProfile, identityNow, revisionNow.orEmpty(), java.time.Instant.now().toString(),
+                else app.urbudget.nativeapp.search.ClientAttention(searchProfile, libraryId, revisionNow.orEmpty(), java.time.Instant.now().toString(),
                     listOf(app.urbudget.nativeapp.search.ClientAttention.Group("bankMessages", "complete", waiting, "bankMessages.pending", "bankMessages")))
             }
         }
@@ -1492,3 +1496,7 @@ private fun syncState(status: JSONObject?): Int {
         else -> R.string.sync_status_attention
     }
 }
+
+/** The open budget's library id, the id the engine's search knows it by (`library_snapshot`'s `activeId`). */
+private fun engineBudgetId(): String? =
+    runCatching { (NativeServices.call("library_snapshot") as JSONObject).optString("activeId").ifEmpty { null } }.getOrNull()
