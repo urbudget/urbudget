@@ -201,7 +201,7 @@ function index(b: Budget) {
     const amount = lineBudgetAmount(t, s, onBudget);
     return amount === null ? s.unassigned === true : splitRole(t, s, amount) === "income";
   };
-  const line = (t: Transaction, s: Split, ordinal: number, direction: number, legMemo: string | null, status: string | null, flag: string | null, template: boolean): Line => {
+  const line = (t: Transaction, s: Split, ordinal: number, direction: number, legMemo: string | null, status: string | null, flag: string | null): Line => {
     const resolved = children.resolve(t, s);
     const child = resolved.kind === "valid" ? resolved.subcategory.id : null;
     const ownPayee = s.payee || null;
@@ -212,7 +212,7 @@ function index(b: Budget) {
     const amount = s.amount * direction;
     const peerName = peer && (peerId || direction < 0) ? (accountName.get(peer) ?? "") : "";
     return {
-      ordinal, amount, child, needs: !template && needs(t, s), unassigned: unassigned(t, s),
+      ordinal, amount, child, needs: needs(t, s), unassigned: unassigned(t, s),
       category: s.categoryId && categoryName.has(s.categoryId) ? s.categoryId : null,
       peer: peerId ? peer : null, transfer: !!peerId || !!t.transferAccountId, payee: ownPayee, payeeFolded, memo, status, flag,
       text: [payeeFolded, memo, s.categoryId ? (categoryName.get(s.categoryId) ?? "") : "", childName(child), peerName, plain(amount, f)].join("\n"),
@@ -230,17 +230,17 @@ function index(b: Budget) {
     const source = t.transferSource as { memo?: unknown; flag_color?: unknown } | null | undefined;
     const sides = [side(t, t.accountId, false, t.amount, status, flagOf(t.flag), t.memo, date,
       t.transferAccountId ? [t.accountId, t.transferAccountId] : [t.accountId],
-      t.splits.map((s, i) => line(t, s, i, 1, null, null, null, template)))];
+      t.splits.map((s, i) => line(t, s, i, 1, null, null, null)))];
     if (t.transferAccountId)
       sides.push(side(t, t.transferAccountId, false, -t.amount, template ? "uncleared" : (t.transferStatus ?? "uncleared"), flagOf(source?.flag_color),
-        typeof source?.memo === "string" ? source.memo : t.memo, date, [t.transferAccountId, t.accountId], t.splits.map((s, i) => line(t, s, i, -1, null, null, null, template))));
+        typeof source?.memo === "string" ? source.memo : t.memo, date, [t.transferAccountId, t.accountId], t.splits.map((s, i) => line(t, s, i, -1, null, null, null))));
     const reached: string[] = [];
     for (const s of t.splits) if (s.transferAccountId && !reached.includes(s.transferAccountId) && s.transferAccountId !== t.transferAccountId) reached.push(s.transferAccountId);
     for (const a of reached) {
       const legs = t.splits.flatMap((s, i) => {
         if (s.transferAccountId !== a) return [];
         const from = s.transferSource as { memo?: unknown; flag_color?: unknown } | null | undefined;
-        return [line(t, s, i, -1, typeof from?.memo === "string" ? from.memo : t.memo, template ? "uncleared" : (s.transferStatus ?? "uncleared"), flagOf(from?.flag_color), template)];
+        return [line(t, s, i, -1, typeof from?.memo === "string" ? from.memo : t.memo, template ? "uncleared" : (s.transferStatus ?? "uncleared"), flagOf(from?.flag_color))];
       });
       sides.push(side(t, a, true, legs.reduce((n, l) => n + l.amount, 0), status, null, "", date, [a, t.accountId], legs));
     }
@@ -352,7 +352,7 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
   const onLines = (c: Cond, s: Side) =>
     c.kind === "status" || c.kind === "flag" ? s.perLeg
       : !(c.kind === "never" || c.kind === "approval" || c.kind === "split" || ((c.kind === "amount" || c.kind === "inflow" || c.kind === "outflow") && c.scope === "receipt"));
-  const onLine = (c: Cond, e: Entry, s: Side, l: Line) => {
+  const onLine = (c: Cond, s: Side, l: Line) => {
     switch (c.kind) {
       case "literal": return l.text.includes(c.literal!.text) || c.literal!.amount === Math.abs(l.amount);
       case "payee": return l.payeeFolded.includes(c.text!);
@@ -368,7 +368,8 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
       case "unassigned": return l.unassigned;
       case "categoryName":
         return (!!l.category && (ix.categoryName.get(l.category) ?? "").includes(c.text!)) || (!!l.child && fold(ix.children.get(l.child)?.name ?? "").includes(c.text!));
-      case "needs": return l.needs && !e.template && e.date <= today;
+      // Any date, and schedules too: a count's own list adds its day and leaves schedules out.
+      case "needs": return l.needs;
       case "status": return !!l.status && statusHolds(c.text!, l.status);
       case "flag": return s.perLeg && flagHolds(c.text!, l.flag);
       case "amount": return c.scope === "split" && holds(c.op!, Math.abs(l.amount), c.value as number);
@@ -391,7 +392,7 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
     if (!open.length) return { side: s, lines: null };
     const candidates = s.lines.length ? s.lines : [{ ordinal: 0, amount: s.amount, category: null, child: null, unassigned: false, needs: false, peer: null,
       transfer: s.accounts.length > 1, payee: null, payeeFolded: "", memo: "", text: "", status: null, flag: null }];
-    const matched = candidates.filter((l) => open.every((g) => g.some((c) => onLine(c, e, s, l)))).map((l) => l.ordinal);
+    const matched = candidates.filter((l) => open.every((g) => g.some((c) => onLine(c, s, l)))).map((l) => l.ordinal);
     if (!matched.length) return null;
     if (!s.lines.length) return { side: s, lines: [] };
     return { side: s, lines: matched.length === s.lines.length ? null : matched };

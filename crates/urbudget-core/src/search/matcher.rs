@@ -56,8 +56,6 @@ struct Entry {
     approved: bool,
     /// More than one line as saved.
     split: bool,
-    /// A schedule's template: never "needs a category" (it hasn't happened).
-    template: bool,
     sides: Vec<Side>,
 }
 
@@ -324,7 +322,7 @@ impl Reader<'_> {
         let mut accounts = vec![own];
         accounts.extend(peer);
         let lines: Vec<Line> = t.splits.iter().enumerate()
-            .map(|(i, s)| self.line(t, s, i, 1, None, None, None, template))
+            .map(|(i, s)| self.line(t, s, i, 1, None, None, None))
             .collect();
         sides.push(self.side(t, own, false, t.amount, status, receipt_flag, &t.memo, date, accounts, lines, &plain));
 
@@ -333,7 +331,7 @@ impl Reader<'_> {
             let memo = t.extra.get("transferSource").and_then(|s| s.get("memo")).and_then(Value::as_str).unwrap_or(&t.memo).to_owned();
             let flag = flag_of(t.extra.get("transferSource").and_then(|s| s.get("flag_color")));
             let status = if template { Cleared::Uncleared } else { t.transfer_status.unwrap_or(Cleared::Uncleared) };
-            let lines = t.splits.iter().enumerate().map(|(i, s)| self.line(t, s, i, -1, None, None, None, template)).collect();
+            let lines = t.splits.iter().enumerate().map(|(i, s)| self.line(t, s, i, -1, None, None, None)).collect();
             sides.push(self.side(t, other, false, -t.amount, status, flag, &memo, date, vec![other, own], lines, &plain));
         }
 
@@ -353,12 +351,12 @@ impl Reader<'_> {
                 let memo = from.and_then(|x| x.get("memo")).and_then(Value::as_str).unwrap_or(&t.memo).to_owned();
                 let flag = flag_of(from.and_then(|x| x.get("flag_color")));
                 let status = if template { Cleared::Uncleared } else { ledger::status(s) };
-                self.line(t, s, i, -1, Some(memo), Some(status), flag, template)
+                self.line(t, s, i, -1, Some(memo), Some(status), flag)
             }).collect();
             let amount: i64 = legs.iter().map(|l| l.amount).sum();
             sides.push(self.side(t, account, true, amount, status, None, "", date, vec![account, own], legs, &plain));
         }
-        Entry { date: date.into(), approved, split: t.splits.len() > 1, template, sides }
+        Entry { date: date.into(), approved, split: t.splits.len() > 1, sides }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -376,7 +374,7 @@ impl Reader<'_> {
     /// and flag.
     #[allow(clippy::too_many_arguments)]
     fn line(&self, t: &Transaction, s: &Split, ordinal: usize, direction: i64, leg_memo: Option<String>, status: Option<Cleared>,
-        flag: Option<Box<str>>, template: bool) -> Line {
+        flag: Option<Box<str>>) -> Line {
         let category = s.category_id.as_deref().and_then(|c| self.index.category_at.get(c).copied());
         let child = self.children.line_child(self.lines, t, s).and_then(|d| self.index.child_at.get(&d.id).copied());
         let own_payee = s.extra.get("payee").and_then(Value::as_str).filter(|p| !p.is_empty());
@@ -396,7 +394,7 @@ impl Reader<'_> {
             category,
             child,
             unassigned: self.unassigned(t, s),
-            needs_category: !template && ledger::needs_category(self.b, t, s),
+            needs_category: ledger::needs_category(self.b, t, s),
             peer: peer.filter(|_| peer_id.is_some()),
             transfer: peer_id.is_some() || t.transfer_account_id.is_some(),
             payee: own_payee.map(Into::into),
@@ -460,7 +458,6 @@ struct Compiled<'a> {
     account: Option<u32>,
     from: Option<&'a str>,
     to: Option<&'a str>,
-    today: &'a str,
     /// AND across groups, OR within one.
     groups: Vec<Vec<Cond>>,
 }
@@ -505,7 +502,7 @@ impl<'a> Compiled<'a> {
         let mut groups: Vec<Vec<Cond>> = groups.into_iter().map(|(_, g)| g).collect();
         groups.extend(q.literals.iter().map(|l| vec![Cond::Literal(l.clone())]));
         let account = (!q.account.is_empty()).then(|| index.account_at.get(&q.account).copied().unwrap_or(u32::MAX));
-        Compiled { index, account, from: q.from.as_deref(), to: q.to.as_deref(), today: &q.today, groups }
+        Compiled { index, account, from: q.from.as_deref(), to: q.to.as_deref(), groups }
     }
 
     /// The side `entry` matches on, with its matched lines (None: all of them).
@@ -534,10 +531,10 @@ impl<'a> Compiled<'a> {
         if side.lines.is_empty() {
             // A receipt without lines (a whole transfer) has only its own fields.
             let pseudo = self.pseudo(side, entry);
-            return open.iter().all(|g| g.iter().any(|c| self.line(c, entry, side, &pseudo))).then_some((side, Some(vec![])));
+            return open.iter().all(|g| g.iter().any(|c| self.line(c, side, &pseudo))).then_some((side, Some(vec![])));
         }
         let matched: Vec<u32> = side.lines.iter()
-            .filter(|l| open.iter().all(|g| g.iter().any(|c| self.line(c, entry, side, l))))
+            .filter(|l| open.iter().all(|g| g.iter().any(|c| self.line(c, side, l))))
             .map(|l| l.ordinal)
             .collect();
         if matched.is_empty() {
@@ -581,7 +578,7 @@ impl<'a> Compiled<'a> {
         }
     }
     /// Whether one line meets a condition with its own fields.
-    fn line(&self, c: &Cond, entry: &Entry, side: &Side, l: &Line) -> bool {
+    fn line(&self, c: &Cond, side: &Side, l: &Line) -> bool {
         match c {
             Cond::Literal(lit) => l.text.contains(lit.text.as_str()) || lit.amount.is_some_and(|a| a == l.amount.abs()),
             Cond::PayeeContains(f) => l.payee_folded.contains(&**f),
@@ -597,7 +594,9 @@ impl<'a> Compiled<'a> {
             Cond::Unassigned => l.unassigned,
             Cond::CategoryName(f) => l.category.is_some_and(|c| self.index.categories[c as usize].folded.contains(&**f))
                 || l.child.is_some_and(|c| self.index.children[c as usize].folded.contains(&**f)),
-            Cond::NeedsCategory => l.needs_category && !entry.template && &*entry.date <= self.today,
+            // Any date, schedules too, as the desktop's chip always has: a count's own list adds
+            // `dates` through its day and leaves schedules out (register-contract.md section 2).
+            Cond::NeedsCategory => l.needs_category,
             Cond::Status(s) => l.status.is_some_and(|x| status(*s, x)),
             Cond::Flag(f) => side.per_leg && flag(f, l.flag.as_deref()),
             Cond::Amount(AmountScope::Split, op, v) => op.holds(l.amount.abs(), *v),
@@ -717,10 +716,13 @@ mod tests {
         assert_eq!(run(&b, "gone", json!({})).0.count, 0);
     }
 
-    /// The review's category count probe: distinct receipts that need a category through today.
+    /// The chip is `ledger::needs_category`'s line rule on any date, schedules included; through
+    /// today it is the review's category count probe.
     #[test]
-    fn needs_a_category_follows_the_ledger_through_today() {
-        let count = |b: &Budget| run(b, "", json!({"terms": [{"field": "categorization", "value": "needed"}]})).0.count;
+    fn needs_a_category_follows_the_ledger() {
+        let chip = json!({"terms": [{"field": "categorization", "value": "needed"}]});
+        let through_today = json!({"terms": [{"field": "categorization", "value": "needed"}], "dates": {"preset": "custom", "to": "2026-12-17"}});
+        let count = |b: &Budget, q: &Value| run(b, "", q.clone()).0.count;
         let only_small = |date: &str| {
             let mut b = sample();
             b.transactions.retain(|t| t.id == "small");
@@ -728,22 +730,49 @@ mod tests {
             b.transactions[0].splits[0].category_id = None;
             b
         };
-        assert_eq!(count(&sample()), 0, "original sample");
+        assert_eq!(count(&sample(), &chip), 0, "original sample");
         let mut legs = sample();
         legs.transactions.retain(|t| t.id == "legs");
-        assert_eq!(count(&legs), 0, "the two-leg move between budget accounts");
-        assert_eq!(count(&only_small("2026-12-17")), 1, "missing a category today");
-        assert_eq!(count(&only_small("2026-12-18")), 0, "missing a category tomorrow");
+        assert_eq!(count(&legs, &chip), 0, "the two-leg move between budget accounts");
+        assert_eq!(count(&only_small("2026-12-17"), &through_today), 1, "missing a category today");
+        assert_eq!(count(&only_small("2026-12-18"), &through_today), 0, "missing a category tomorrow, through today");
+        assert_eq!(count(&only_small("2026-12-18"), &chip), 1, "missing a category tomorrow, the plain chip");
         let mut chosen = only_small("2026-12-17");
         chosen.transactions[0].splits[0].extra.insert("unassigned".into(), json!(true));
-        assert_eq!(count(&chosen), 0, "deliberately Unassigned");
+        assert_eq!(count(&chosen, &chip), 0, "deliberately Unassigned");
         let mut placeholder = sample();
         placeholder.transactions.retain(|t| t.id == "small");
         placeholder.transactions[0].date = "2026-12-17".into();
         placeholder.categories.iter_mut().find(|c| c.id == "food").unwrap().name = "Uncategorized".into();
-        assert_eq!(count(&placeholder), 1, "a placeholder named Uncategorized");
-        // The schedule's template never counts, though it's dated today.
-        assert_eq!(run(&only_small("2026-12-18"), "", json!({"terms": [{"field": "categorization", "value": "needed"}]})).0.schedule_count, 0);
+        assert_eq!(count(&placeholder, &chip), 1, "a placeholder named Uncategorized");
+        // A schedule whose template has no category: the plain chip finds it; a count leaves it out.
+        let mut scheduled = only_small("2026-12-17");
+        scheduled.extra.get_mut("schedules").unwrap()[0]["transaction"]["splits"][0]["categoryId"] = Value::Null;
+        assert_eq!(run(&scheduled, "", chip).0.schedule_count, 1);
+    }
+
+    /// A Needs-a-category count opens the register on the chip through its day, entered only
+    /// (desktop `needsCategoryOn`): exactly the engine's one set, receipts and lines.
+    #[test]
+    fn a_count_opens_exactly_the_engines_set() {
+        let path = format!("{}/../../shared/fixtures/needs-category.json", env!("CARGO_MANIFEST_DIR"));
+        let fixture: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let day = fixture["asOfDate"].as_str().unwrap();
+        for case in fixture["cases"].as_array().unwrap() {
+            let b: Budget = serde_json::from_value(case["budget"].clone()).unwrap();
+            let index = RegisterIndex::prepare(&b);
+            let query: Query = serde_json::from_value(json!({"text": "", "terms": [{"field": "categorization", "value": "needed"}],
+                "dates": {"preset": "custom", "to": day}})).unwrap();
+            let q = ResolvedQuery::resolve(&query, "", day, index.format()).unwrap();
+            let mut found: Vec<(String, Vec<String>)> = keys(&index.hits(&q, &index.query(&q)));
+            let mut expected: Vec<(String, Vec<String>)> = case["read"]["transactions"].as_array().unwrap().iter().map(|t| (
+                t["transactionId"].as_str().unwrap().to_owned(),
+                t["lines"].as_array().unwrap().iter().map(|l| l["lineKey"].as_str().unwrap().to_owned()).collect(),
+            )).collect();
+            found.sort();
+            expected.sort();
+            assert_eq!(found, expected, "{}", case["name"]);
+        }
     }
 
     #[test]

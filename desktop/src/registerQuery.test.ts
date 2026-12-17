@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fixture from "../../shared/fixtures/search-register.json";
+import needsFixture from "../../shared/fixtures/needs-category.json";
 import { fold, matchRegister, registerStandIn } from "./registerQuery.fixture";
 import { members, type RegisterQuery } from "./registerReads";
 import type { Budget } from "./types";
@@ -48,5 +49,28 @@ describe("the register matcher's stand-in gives Rust's answers", () => {
   it("reads a bitset", () => {
     expect(members(btoa(String.fromCharCode(0b101, 0, 0b10000000)))).toEqual([0, 2, 23]);
     expect(members("")).toEqual([]);
+  });
+});
+
+describe("a Needs-a-category count's list is exactly the engine's set", () => {
+  // shared/fixtures/needs-category.json is the engine's own answer (attention.rs). The count opens
+  // the register on the chip, dated through the day, entered only (Register's needsCategoryOn);
+  // the plain chip also finds what's dated later and schedules.
+  for (const c of needsFixture.cases)
+    it(c.name, () => {
+      const b = c.budget as unknown as Budget;
+      const m = matchRegister(b, { text: "", terms: [{ field: "categorization", value: "needed" }], dates: { preset: "custom", to: needsFixture.asOfDate } }, "", needsFixture.asOfDate);
+      const byId = (list: { id: string; lines: string[] }[]) => Object.fromEntries(list.map((h) => [h.id, [...h.lines].sort()]));
+      expect(byId(m.hits)).toEqual(byId(c.read.transactions.map((t) => ({ id: t.transactionId, lines: t.lines.map((l) => l.lineKey) }))));
+    });
+
+  it("the plain chip finds spending dated later, and schedules", () => {
+    const tomorrow = needsFixture.cases.find((c) => c.name === "An expense missing a category dated tomorrow")!;
+    const b = structuredClone(tomorrow.budget) as unknown as Budget;
+    const chip = { text: "", terms: [{ field: "categorization" as const, value: "needed" as const }] };
+    expect(matchRegister(b, chip, "", needsFixture.asOfDate).hits.map((h) => h.id)).toEqual(b.transactions.map((t) => t.id));
+    const template = { ...b.transactions[0], id: "template" };
+    b.schedules = [{ id: "monthly", nextDate: "2026-12-20", anchorDate: "2026-12-20", frequency: "monthly", paused: false, transaction: template } as unknown as NonNullable<Budget["schedules"]>[number]];
+    expect(matchRegister(b, chip, "", needsFixture.asOfDate).schedules.map((h) => h.id)).toEqual(["monthly"]);
   });
 });
