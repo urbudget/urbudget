@@ -393,6 +393,16 @@ const linesById = (keys: string[]) => {
   }
   return out;
 };
+/** Each row's place in a prepared index's ids, kept per rows and index: clearing the search and
+ * typing again finds them here instead of looking every row up by id again. */
+const rowPlaces = new WeakMap<readonly { t: Transaction }[], { of: Map<string, number>; at: Int32Array }>();
+const placesOf = (rows: readonly { t: Transaction }[], of: Map<string, number>) => {
+  const kept = rowPlaces.get(rows);
+  if (kept?.of === of) return kept.at;
+  const at = Int32Array.from(rows, (r) => of.get(r.t.id) ?? -1);
+  rowPlaces.set(rows, { of, at });
+  return at;
+};
 
 export function TransactionsPage({
   budget,
@@ -818,8 +828,8 @@ export function Register({
     ...filters.reportQuery, from: from || "0000-01-01", to: to || "9999-12-31",
   }) : null, [budget.transactions, budget.accounts, budget.categories, filters.reportQuery, from, to]);
   // Each row's place in the matcher's answers, worked out once per prepare rather than looked up
-  // by id on every keystroke.
-  const places = useMemo(() => (match.places ? Int32Array.from(indexed, (r) => match.places!.get(r.t.id) ?? -1) : null), [indexed, match.places]);
+  // by id on every keystroke (placesOf keeps them while the search is empty).
+  const places = useMemo(() => (match.places ? placesOf(indexed, match.places) : null), [indexed, match.places]);
   // A receiving leg's row shows when its own line matched; other rows when their receipt did.
   const rows = useMemo(
     () =>
