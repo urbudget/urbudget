@@ -448,6 +448,7 @@ export function AccountForm({
             </label>
             <p className="help">
               {t("Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.")}
+              {` ${t("Older UrBudget apps don't ask first.")}`}
               {protect && !(initial.confirmReconciledChanges === true) && budget && budget.schemaVersion < 3
                 ? ` ${t("Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.")}`
                 : ""}
