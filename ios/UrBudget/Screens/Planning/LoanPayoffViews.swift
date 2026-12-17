@@ -26,6 +26,27 @@ enum LoanQuote {
         return .object(params)
     }
 
+    /// What every screen calls "Owed" (A6-F8): the quote's, which adds the estimated interest and
+    /// fees of paid installments with no saved charge to the register's balance; that balance until
+    /// the quote is in.
+    static func owed(_ quote: JSON?, balance: Int64) -> Int64 {
+        quote.map { $0.long("owed") } ?? max(0, -balance)
+    }
+
+    /// Why "Owed" is more than the register's balance: the estimate it includes, nil when there's none.
+    static func owedIncludes(_ quote: JSON?, _ currency: String) -> String? {
+        guard let estimated = quote?.long("estimatedCharges"), estimated > 0 else { return nil }
+        let amount = money(estimated, currency)
+        return String(localized: "Includes \(amount) of estimated interest and fees.")
+    }
+
+    /// What a previewed payment brings with it (its installments' interest and fees), nil when nothing.
+    static func chargesAdded(_ payment: JSON, _ currency: String) -> String? {
+        guard payment.long("charges") > 0 else { return nil }
+        let amount = money(payment.long("charges"), currency)
+        return String(localized: "Interest and fees added: \(amount)")
+    }
+
     /// Why a loan has no estimate, as a sentence.
     static func unavailable(_ code: String) -> String {
         switch code {

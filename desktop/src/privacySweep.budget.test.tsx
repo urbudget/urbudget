@@ -170,7 +170,7 @@ it("masks a linked loan goal's parts in the inspector, its percent funded kept",
   const car = { id: "car", name: "Car loan", kind: "tracking", accountType: "autoLoan", openingBalance: -BIG, archived: false } as Budget["accounts"][number];
   const target: EffectiveTarget = {
     kind: "loan", amount: BIG, loanIds: ["car"], active: true, snoozed: false, edit: "plan", paid: 0, arrears: SMALL, required: BIG,
-    scheduledExtra: SMALL, unscheduledExtra: SMALL, otherScheduled: 0, heldForEarlier: BIG, heldUntil: "2026-09-20", free: SMALL,
+    scheduledExtra: SMALL, unscheduledExtra: SMALL, earlierScheduledExtra: SMALL, otherScheduled: 0, heldForEarlier: BIG, heldUntil: "2026-09-20", free: SMALL,
     unmetRequired: SMALL, unmetOptional: 0, overdue: true, queue: [], loans: [],
   } as EffectiveTarget;
   const row: CategorySummary = { id: "auto", assigned: SMALL, activity: 0, available: SMALL, carried: 0, needed: BIG, targetFundingRequired: BIG,

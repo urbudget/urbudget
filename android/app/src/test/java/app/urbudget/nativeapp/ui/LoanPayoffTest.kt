@@ -84,6 +84,31 @@ class LoanPayoffTest {
         assertEquals("100.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
     }
 
+    /**
+     * A6-F8: the visual review's Auto Loan on December 17, as the engine reads it (loan_reads.rs
+     * `review_auto_loan`): every screen's "Owed" is the quote's 8,083.45, not the register's
+     * 8,043.92, and says what's in it; Pay's preview says what the payment brings with it.
+     */
+    @Test fun owedIsTheQuotesWithTheEstimateItIncludesNamed() {
+        val quote = JSONObject().put("basis", "plan").put("balance", 804_392L).put("owed", 808_345L).put("estimatedCharges", 3953L)
+        // The header, the category card, the planner and Pay all take it from here.
+        assertEquals(808_345L, LoanQuote.owed(quote, -804_392L))
+        assertEquals("Includes 39.53 of estimated interest and fees.", LoanQuote.owedIncludes(quote, "USD"))
+        // The register's balance only until the quote is in, and nothing to say without an estimate.
+        assertEquals(804_392L, LoanQuote.owed(null, -804_392L))
+        assertNull(LoanQuote.owedIncludes(quote.copyJson().put("estimatedCharges", 0), "USD"))
+        assertNull(LoanQuote.owedIncludes(null, "USD"))
+        // The planner's total cost: what's owed and the interest still to pay, as on every client.
+        assertEquals(860_970L, LoanQuote.owed(quote, -804_392L) + 52_625L)
+
+        val preview = JSONObject().put("owed", 780_043L).put("payment", JSONObject().put("amount", 32_000L).put("charges", 3698L))
+        val payment = preview.getJSONObject("payment")
+        assertEquals("Interest and fees added: 36.98", LoanQuote.chargesAdded(payment, "USD"))
+        // Owed after = owed − the payment + what it brings with it.
+        assertEquals(preview.getLong("owed"), LoanQuote.owed(quote, 0) - payment.getLong("amount") + payment.getLong("charges"))
+        assertNull(LoanQuote.chargesAdded(payment.copyJson().put("charges", 0), "USD"))
+    }
+
     /** A loan's reservations are its installments' and its linked transfer's, never another loan's. */
     @Test fun aLoanShowsOnlyItsOwnReservations() {
         fun item(key: JSONObject, status: String) = JSONObject().put("key", key).put("dueDate", key.getString("dueDate")).put("remaining", 35_000).put("reserved", 20_000).put("status", status)

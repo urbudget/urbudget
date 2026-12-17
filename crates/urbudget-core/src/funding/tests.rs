@@ -124,11 +124,72 @@ fn an_open_450_schedule_makes_the_gap_700_or_600_once_its_optional_part_is_dropp
     scheduled(&mut b, "2027-01-20");
     let feb = row(&b, "2027-02", "2027-02", Some("2027-02-05"));
     let e = effective(&feb);
-    assert_eq!((e.arrears, e.scheduled_extra, e.required, e.other_scheduled), (35000, 20000, 35000, 0));
+    // January's open 450 asks for its 100 beyond the minimum on top of February's plan, and
+    // February's own 450 schedule holds February's 100 (A6-F74: not one 200 "scheduled extra").
+    assert_eq!((e.arrears, e.earlier_scheduled_extra, e.required, e.scheduled_extra, e.other_scheduled), (35000, 10000, 35000, 10000, 0));
     assert_eq!(feb.needed, 70000);
     // Skipping January's occurrence leaves its minimum open and drops its scheduled extra.
     scheduled(&mut b, "2027-02-20");
     assert_eq!(row(&b, "2027-02", "2027-02", Some("2027-02-05")).needed, 60000);
+}
+
+/// This month's parts of a linked target: what's paid and what's still open of the plan's cost.
+fn plan_parts(e: &EffectiveTarget) -> i64 {
+    e.paid + e.required + e.scheduled_extra + e.unscheduled_extra
+}
+
+/// A6-F74: the review's shared category (Student & Personal Loans) on December 17. One loan's
+/// plan is 250.00 on a 185.00 minimum, entered by its 250.00 transfer due December 20; the other's
+/// 150.00 minimum is due on the 28th, and November's was missed. The category holds 320.00.
+#[test]
+fn a6_f74_a_shared_categorys_parts_add_up_to_its_plan_and_earlier_months_come_on_top() {
+    let mut b = budget("2026-12");
+    b.accounts.push(Account { extra: Default::default(), id: "boat".into(), name: "Boat".into(),
+        kind: AccountKind::Tracking, opening_balance: -420_000, archived: false });
+    let loans = b.extra.get_mut("loans").unwrap();
+    loans[0]["monthlyPayment"] = json!(18500);
+    loans[0]["payoffPlan"] = json!({"version": 1, "effectiveMonth": "2026-12", "firstDueDate": "2026-12-20", "dueDay": 20,
+        "mode": "monthly", "acceptedMonthly": 25000, "fundFromCategory": true, "sourceAccountId": "cash",
+        "linkedScheduleId": "car-transfer", "firstScheduleDate": "2026-12-20"});
+    loans.as_array_mut().unwrap().push(json!({"accountId": "boat", "categoryId": "auto", "annualRateBasisPoints": 790,
+        "monthlyPayment": 15000, "monthlyFees": 0, "rateHistory": [], "payoffPlan": {"version": 1, "effectiveMonth": "2026-11",
+        "firstDueDate": "2026-11-28", "dueDay": 28, "mode": "required", "acceptedMonthly": 15000, "fundFromCategory": true,
+        "sourceAccountId": "cash"}}));
+    b.extra.insert("schedules".into(), json!([{
+        "id": "car-transfer", "nextDate": "2026-12-20", "anchorDate": "2026-12-20", "frequency": "monthly",
+        "paused": false, "transaction": transfer("template", "2026-12-20", 25000)
+    }]));
+    b.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra
+        .insert("goal".into(), json!({"goal_type": "LOAN", "loanAccountIds": ["boat", "car"]}));
+    assign(&mut b, "2026-12", "auto", 32000);
+    let r = row(&b, "2026-12", "2026-12", Some("2026-12-17"));
+    let e = effective(&r);
+    // The plan is December's 250 + 150; its parts are 335 of minimums and the scheduled 65.
+    assert_eq!((e.amount, e.paid, e.required, e.scheduled_extra, e.unscheduled_extra), (40000, 0, 33500, 6500, 0));
+    assert_eq!(plan_parts(e), e.amount);
+    // November's missed 150 comes on top: 550 asked in all, 230 more than the 320 held, and
+    // the 320 covers November first, so 170 of December's 400.
+    assert_eq!((e.arrears, e.earlier_scheduled_extra), (15000, 0));
+    assert_eq!((r.needed, r.target_funding_required, r.target_funding_funded), (23000, 40000, 17000));
+    // Paying 100 of December's own: still 400 for the month, its parts still add up.
+    b.transactions.push(transfer("part", "2026-12-17", 10000));
+    let r = row(&b, "2026-12", "2026-12", Some("2026-12-17"));
+    let e = effective(&r);
+    assert_eq!((e.amount, e.paid, plan_parts(e)), (40000, 10000, 40000));
+}
+
+/// A6-F74: an earlier month's open 450 schedule asks for its extra 100 on top of February's plan;
+/// February's parts add up to February's 450 alone.
+#[test]
+fn a6_f74_an_earlier_months_open_schedule_is_not_part_of_this_months_plan() {
+    let mut b = budget("2027-02");
+    assign(&mut b, "2027-01", "auto", 20000);
+    scheduled(&mut b, "2027-01-20");
+    let feb = row(&b, "2027-02", "2027-02", Some("2027-02-05"));
+    let e = effective(&feb);
+    assert_eq!((e.amount, plan_parts(e)), (45000, 45000));
+    assert_eq!((e.arrears, e.earlier_scheduled_extra), (35000, 10000));
+    assert_eq!(e.arrears + e.earlier_scheduled_extra + plan_parts(e) - e.paid - feb.available, feb.needed);
 }
 
 #[test]
@@ -390,7 +451,7 @@ fn x14_a_missed_january_needs_600_600_and_700_in_february_on_the_shared_fixture(
         let e = effective(&r);
         assert_eq!((r.needed, e.arrears, r.available), (needed, arrears, 20000), "{name}");
         // The engine's due through February (05's 800/800/900) less the 200 carried.
-        assert_eq!(e.arrears + e.scheduled_extra + e.required + e.unscheduled_extra - r.available, needed, "{name}");
+        assert_eq!(e.arrears + e.earlier_scheduled_extra + e.scheduled_extra + e.required + e.unscheduled_extra - r.available, needed, "{name}");
         let mut b = b.clone();
         b.extra.remove("calculationAsOfMonth");
         let f = crate::reports::forecast(&b, today, through).unwrap();

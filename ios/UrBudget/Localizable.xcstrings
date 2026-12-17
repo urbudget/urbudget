@@ -268762,6 +268762,18 @@
         }
       }
     },
+    "Includes %@ of estimated interest and fees.": {
+      "comment": "Under a loan's Owed: %@ of it is estimated interest and fees not saved in its register yet."
+    },
+    "Interest and fees added: %@": {
+      "comment": "A previewed loan payment's line: %@ of interest and fees comes with it and is saved with it."
+    },
+    "On top of this month's plan": {
+      "comment": "Under Unpaid from earlier months, in a category's loan plan: it isn't part of the plan's amount above."
+    },
+    "Paid this month": {
+      "comment": "The part of this month's loan plan already paid, under Loan plan in a category."
+    },
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {

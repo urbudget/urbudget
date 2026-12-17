@@ -203,3 +203,20 @@ it("lists the late installments first, and colours a later line only when it's s
   ]);
   expect(lines.map((l) => l.classList.contains("warning-text"))).toEqual([true, false, false]);
 });
+
+it("works out the total cost from the engine's Owed, as the other clients do (A6-F8)", async () => {
+  // The visual review's Auto Loan: 8,043.92 in the register, 8,083.45 owed with October's estimate.
+  const owed = { ...quote, basis: "plan", balance: 804392, owed: 808345, estimatedCharges: 3953 };
+  const current = { months: 27, totalInterest: 52625, totalFees: 0, payoffDate: "2029-02-05", schedule: [] };
+  api.loanRead.mockImplementation(async (_b: Budget, method: string) => {
+    if (method === "loanSchedule") return { quote: owed, current };
+    if (method === "fundingReservations") return { items: [] };
+    throw new Error(method);
+  });
+  provide(actions(), <LoanPlanner budget={budget} account={budget.accounts[1]} terms={terms} balance={-804392} close={vi.fn()} />);
+  const dialog = screen.getByRole("dialog", { name: "Payoff planner · Car loan" });
+  await waitFor(() => expect(within(dialog).getByText("Owed").nextElementSibling?.textContent).toBe("8,083.45 SAR"));
+  expect(dialog.textContent).toContain("Includes 39.53 SAR of estimated interest and fees.");
+  const total = await within(dialog).findByRole("row", { name: /Total cost/ });
+  expect(total.textContent).toContain("8,609.70 SAR");
+});
