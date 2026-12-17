@@ -154,8 +154,8 @@ struct ReimburseSheet: View {
                     Notice(text: String(localized: "Reimbursed in full"), tone: "positive", icon: "checkmark.circle.fill")
                         .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
                 } else {
-                    destination
                     amountSections(currency)
+                    destination
                     moneyIn(currency)
                 }
             } else if let loadError {
@@ -351,6 +351,7 @@ struct ReimburseSheet: View {
         }
     }
 
+    /// A new deposit or money in already recorded, asked only when there's recorded money to choose.
     @ViewBuilder private var destination: some View {
         if !candidates.isEmpty {
             Section {
@@ -363,20 +364,6 @@ struct ReimburseSheet: View {
                 .listRowInsets(EdgeInsets())
             } header: {
                 Text("Money in")
-            }
-        }
-        if !existing {
-            Section {
-                NavigationLink(value: ReimburseRoute.account) {
-                    Label {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Into account").font(.subheadline).foregroundStyle(.secondary)
-                            Text(account.isEmpty ? String(localized: "Choose account") : accountName(account))
-                                .font(.body.weight(.semibold)).foregroundStyle(Color.urAccent)
-                        }
-                    } icon: { Image(systemName: "building.columns").foregroundStyle(Color.urAccent) }
-                }
-                .listRowBackground(Color.urAccent.opacity(0.12))
             }
         }
     }
@@ -407,7 +394,13 @@ struct ReimburseSheet: View {
                 }
                 .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             }
+            // The account it comes into is an ordinary row beside the date, as Pay card's is.
             Section {
+                NavigationLink(value: ReimburseRoute.account) {
+                    PlanningPickerRow(icon: "building.columns", label: String(localized: "Into account"),
+                                      value: account.isEmpty ? nil : accountName(account),
+                                      placeholder: String(localized: "Choose account"))
+                }
                 DayField(iso: $date, latest: Dates.today) {
                     Label("Date", systemImage: "calendar")
                 }
