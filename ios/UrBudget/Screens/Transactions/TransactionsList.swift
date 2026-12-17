@@ -574,16 +574,10 @@ struct TransactionsList: View {
             }
     }
 
-    /// The register with the sheets that record or change one thing. Kept apart from `body` so
-    /// the compiler checks two shorter chains (a long one times out on older Xcodes).
+    /// The register with the sheets that record or change one thing. Kept apart from `body`, and
+    /// `withEditors` from it, so the compiler checks shorter chains (a long one times out on older Xcodes).
     private var withSheets: some View {
-        decorated
-            .cover(item: $editing) { TransactionEditor(request: $0) }
-            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
-            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
-            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
-            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
-            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
+        withEditors
             .sheet(item: $reshaping) { LoanReshapeSheet(request: $0) }
             .sheet(item: $removingEstimate) { LoanEstimateSheet(request: $0) }
             .sheet(item: $editingSchedule) { ScheduleEditor(schedule: $0.value) }
@@ -591,6 +585,17 @@ struct TransactionsList: View {
             .assistant($asking)
             .sheet(item: $accountForm) { AccountForm(request: $0) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
+    }
+
+    /// The register with its transaction editor and the payment, reimbursement and loan sheets.
+    private var withEditors: some View {
+        decorated
+            .cover(item: $editing) { TransactionEditor(request: $0) }
+            .navigationDestination(item: $jump) { TransactionsList(target: $0) }
+            .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
+            .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
+            .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
+            .sheet(item: Binding(get: { recordingLoan.map { IdentifiedText(value: $0) } }, set: { recordingLoan = $0?.value })) { loanPayment($0.value) }
     }
 
     var body: some View {
