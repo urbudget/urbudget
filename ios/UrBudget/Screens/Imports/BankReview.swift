@@ -33,6 +33,8 @@ struct BankReviewRow: Identifiable, Sendable {
     var transferSure = false
     /// Money in that may be a refund of a purchase: what it's of ("Refund of Shop · 23.99 on 7 Oct 2026 · Shopping").
     var refund: String?
+    /// On a planned loan's own account, the installment a lender's charge is the statement for, and the estimate it replaces.
+    var statement: String?
     /// Why the engine suggests what it does (`bank_import::reason`), and the suggestion itself.
     var reason = ""
     var suggested = ""
@@ -41,7 +43,7 @@ struct BankReviewRow: Identifiable, Sendable {
     /// no longer be a transfer with is forgotten.
     func decision(_ chosen: String?) -> String {
         if locked { return "skip" }
-        if let chosen, chosen.hasPrefix("transfer:"), !options.contains(where: { $0.id == chosen }) { return initial }
+        if let chosen, chosen.hasPrefix("transfer:") || chosen == "schedule", !options.contains(where: { $0.id == chosen }) { return initial }
         return chosen ?? initial
     }
 }
@@ -247,6 +249,10 @@ enum BankReview {
                     }
                 }
             }
+            // A schedule's occurrence not entered yet: the person says whether this is it, after adding it plainly.
+            if !duplicate && row["scheduleLink"].isObject, let at = options.firstIndex(where: { $0.id == "new" }) {
+                options.insert(BankReviewOption(id: "schedule", label: BankStatementText.scheduleLink(row["scheduleLink"])), at: at + 1)
+            }
             let bankPayee = row.text("payee")
             let renamed = row.text("rename")
             let rename: String? = !renamed.trimmingCharacters(in: .whitespaces).isEmpty && renamed != bankPayee ? renamed : nil
@@ -267,6 +273,7 @@ enum BankReview {
                 transfer: duplicate ? nil : set.transfer, transferSure: set.transferSure,
                 refund: duplicate || !row["refundOf"].isObject ? nil : BankStatementText.refund(row["refundOf"], categories: categoryNames, currency: currency,
                                                                                                subcategories: subcategoryNames),
+                statement: duplicate || !row["statementCharge"].isObject ? nil : BankStatementText.statementCharge(row["statementCharge"], currency: currency),
                 reason: row.text("matchReason"), suggested: row.text("suggestedAction")))
         }
         return prepared
@@ -357,6 +364,10 @@ struct BankReviewItem: View {
             // Imported, a refund takes its purchase's category when it has none.
             if let refund = row.refund {
                 Label(refund, systemImage: "arrow.uturn.backward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(2)
+            }
+            // Imported, a lender's charge is its installment's statement, in the estimate's place.
+            if let statement = row.statement {
+                Label(statement, systemImage: "building.columns").font(.footnote.weight(.semibold)).foregroundStyle(Color.urAccent).lineLimit(3)
             }
             if !row.detail.isEmpty {
                 Text(row.detail).font(.footnote).foregroundStyle(Color.secondary).lineLimit(2)

@@ -164,3 +164,39 @@ fn comdirect_accounts_each_by_its_heading_and_columns() {
     s.structure.source = Some("Umsätze Visa-Karte (Kreditkarte)".into());
     assert_eq!(rows(&s), [("2026-10-15".into(), "AMAZON EU".into(), -2399)]);
 }
+
+/// A18: the categories a bank writes beside its rows (Danske's Kategori and Underkategori,
+/// Boursorama's Catégorie and Catégorie Parente) are the bank's words, not the budget's. With no
+/// payee rule, an import infers no category or subcategory from them, even when the budget has
+/// categories and subcategories of the very same names.
+#[test]
+fn a_banks_own_categories_give_no_category_and_no_subcategory() {
+    use urbudget_core::bank_import::{apply, Choice};
+    use urbudget_core::domain::Category;
+    use urbudget_core::subcategories::child_of;
+    for (file, currency, pairs) in [
+        ("dk-danske", "DKK", &[("Mad & drikke", "Café og restaurant"), ("Bolig", "Husleje"), ("Dagligvarer", "Supermarked")][..]),
+        ("fr-boursorama", "EUR", &[("Vie quotidienne", "Alimentation"), ("Voyages", "Hôtels"), ("Banque", "Frais bancaires")][..]),
+    ] {
+        let mut b = budget(currency);
+        let mut children = vec![];
+        for (i, (parent, child)) in pairs.iter().enumerate() {
+            b.categories.push(Category { extra: Default::default(), id: format!("c{i}"), name: parent.to_string(), group: "Living".into(), target: 0 });
+            children.push(serde_json::json!({"id": format!("sc-{i}"), "categoryId": format!("c{i}"), "name": child}));
+        }
+        b.extra.insert("subcategories".into(), serde_json::Value::Array(children));
+        let csv = text(&csv_name(file));
+        let layout = bank_csv::layout(&b, "main", &csv, None).unwrap();
+        let order = layout.date_format.unwrap_or_else(|| "ymd".into());
+        let rows = bank_import::preview(&b, "main", &csv, "csv", &order, layout.flip_signs).unwrap();
+        assert!(rows.iter().all(|r| r.category_id.is_none()), "{file}: {:?}", rows.iter().map(|r| &r.category_id).collect::<Vec<_>>());
+        let saved = apply(b.clone(), "main", rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect()).unwrap();
+        let named: std::collections::HashSet<String> = b.categories.iter().map(|c| c.id.clone()).collect();
+        for t in &saved.transactions {
+            for s in &t.splits {
+                assert_eq!(child_of(s), None, "{file}: {} has a child", t.payee);
+                assert!(!s.category_id.as_ref().is_some_and(|c| named.contains(c)), "{file}: {} took a category from the bank's", t.payee);
+            }
+        }
+    }
+}

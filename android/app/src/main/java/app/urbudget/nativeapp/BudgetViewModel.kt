@@ -381,10 +381,13 @@ class BudgetViewModel internal constructor(application: Application, private val
                 if ((guard != null || NativeServicePolicy.review(method)) && !request.has("expectedToken")) shown.budgetRevision?.let { request.put("expectedToken", it) }
                 if (!canInvoke()) return
                 invoked = true
-                val result = if (NativeServicePolicy.coalesce(method)) {
+                var result = if (NativeServicePolicy.coalesce(method)) {
                     val scope = if (NativeServicePolicy.budgetRead(method)) "${shown.budgetIdentity}:${shown.budgetRevision}" else ""
                     NativeServices.read(method, request, scope)
                 } else NativeServices.call(method, request)
+                // An import that needs the person's approval (F05) saves nothing and comes back as its
+                // review: shown, and sent again with its key once approved; declined, nothing is saved.
+                if (method in EditReview.reviewedImports) result = EditReview.untilApproved(result, request, askReview) { NativeServices.call(method, it) }
                 if (method in setOf("sync_now", "sync_resolve")) syncReport = result as? JSONObject
                 if (NativeServicePolicy.replaces(method)) replacing.set(true)
                 if (!independent) publish(repository.load())

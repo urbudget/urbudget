@@ -40,12 +40,13 @@ actor BudgetRepository {
     /// made with the review's key (`approve`) or let go (`release`).
     struct ReviewNeeded: Error { var review: JSON }
     /// The edit waiting on its review: what it was planned on, its steps and as-of month, or the
-    /// history method of an Undo or Redo.
+    /// history method of an Undo or Redo, or the import service and its request (`importService`).
     private struct Held {
         var base: JSON
         var plan: [JSON]
         var asOf: String
         var history: String?
+        var service: (method: String, request: JSON)?
     }
     private var held: Held?
 
@@ -272,6 +273,12 @@ actor BudgetRepository {
     /// underneath is a conflict, as for any edit.
     func approve(_ key: String) throws -> BudgetSnapshot {
         guard let edit = held else { return snapshot() }
+        if let service = edit.service {
+            var request = service.request
+            request["approval"] = ["previewKey": .string(key)]
+            held = nil
+            return try imported(service.method, request, base: edit.base)
+        }
         let reply: JSON
         do {
             if let method = edit.history {
@@ -367,6 +374,25 @@ actor BudgetRepository {
         } catch where Self.isConflict(error) {
             throw Conflict(snapshot: try load())
         }
+    }
+
+    /// A bank connection's or brokerage's import (`simplefin_import`, `ibkr_apply`, `ibkr_import`),
+    /// committed like `commitService`. One that needs the person's approval (F05) saves nothing and
+    /// answers with its review: it's held, to be made again with the review's key (`approve`).
+    func importService(_ method: String, _ params: JSON) throws -> BudgetSnapshot {
+        held = nil
+        var request = params
+        if !request.has("expectedToken") && !token.isEmpty { request["expectedToken"] = .string(token) }
+        return try imported(method, request, base: current ?? [:])
+    }
+
+    private func imported(_ method: String, _ request: JSON, base: JSON) throws -> BudgetSnapshot {
+        let (reply, snapshot) = try commitService(method, request)
+        if reply["review"].isObject {
+            held = Held(base: base, plan: [], asOf: Dates.currentMonth, service: (method, request))
+            throw ReviewNeeded(review: reply["review"])
+        }
+        return snapshot
     }
 
     /// Services that put a whole other budget in the open one's place.
@@ -665,6 +691,13 @@ final class BudgetStore {
             return try await Task.detached(priority: .userInitiated) { try NativeCore.service(method, params) }.value
         }
         return try await perform { repository in try await repository.commitService(method, params) }
+    }
+
+    /// A bank connection's or brokerage's import, in the edit queue. One that needs the person's
+    /// approval (F05) shows its review first: approved, it's made with the review's key; declined,
+    /// nothing is saved and `ReviewDeclined` is thrown.
+    func importService(_ method: String, _ params: JSON) async throws {
+        try await perform { repository in ((), try await repository.importService(method, params)) }
     }
 
     /// Called after every change this app commits; sync hooks in here.

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { MessageSquareText, Undo2 } from "lucide-react";
-import { api, type BankRow, type MatchReason, type RefundOf } from "./bridge";
+import { Landmark, MessageSquareText, Undo2 } from "lucide-react";
+import { api, type BankRow, type MatchReason, type RefundOf, type StatementCharge } from "./bridge";
 import { subcategoryIndex } from "./categories";
 import { placeholder } from "./bankNames";
 import { unassignedLine } from "./accounting";
@@ -177,6 +177,20 @@ export function refundText(refund: RefundOf, budget: Budget) {
   return `${of}${category ? ` · ${category}` : ""}${category && child && child.categoryId === refund.categoryId ? ` › ${child.name}` : ""}`;
 }
 
+/** Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027"). */
+export function scheduleLinkLabel(link: NonNullable<BankRow["scheduleLink"]>) {
+  const date = formatDate(link.scheduledDate);
+  return link.payee
+    ? t("Add as the scheduled {payee} due {date}", { payee: link.payee, date })
+    : t("Add as the scheduled transaction due {date}", { date });
+}
+
+/** What a lender's row on a planned loan's account becomes, imported as new: its installment's statement. */
+export function statementChargeText(charge: StatementCharge) {
+  const of = t("The lender's charge for the installment due {date}", { date: formatDate(charge.dueDate) });
+  return charge.replaces.length ? `${of} · ${t("replaces the estimate of {amount}", { amount: money(charge.estimated) })}` : of;
+}
+
 /**
  * The review of transactions bound for one account, from a bank file or from bank sync: what
  * each row does (add it, match an existing transaction, or skip it), then one import.
@@ -248,6 +262,7 @@ export function ImportReview({
     if (outdated(r)) return "review";
     const selected = choices[r.id];
     if (selected?.startsWith("match:") && !r.candidates.includes(selected.slice(6))) return "review";
+    if (selected === "schedule" && !r.scheduleLink) return "review";
     // An account chosen for it that it can no longer be a transfer with.
     if (selected?.startsWith("transfer:") && !offered(r).some((a) => a.id === selected.slice(9))) return defaultChoice(r);
     return selected ?? defaultChoice(r);
@@ -388,6 +403,11 @@ export function ImportReview({
                         <Undo2 size={11} aria-hidden /> {refundText(r.refundOf, budget)}
                       </small>
                     )}
+                    {r.statementCharge && !r.duplicate && (
+                      <small className="refund-note">
+                        <Landmark size={11} aria-hidden /> {statementChargeText(r.statementCharge)}
+                      </small>
+                    )}
                   </td>
                   <td className="num">{money(r.amount)}</td>
                   <td>
@@ -409,6 +429,8 @@ export function ImportReview({
                           r.duplicate
                             ? { id: "separate", label: t("Add as a separate transaction") }
                             : { id: "new", label: transferLabel ? t("Add as a transfer") : (plainLabel ?? t("Add as a new transaction")) },
+                          // A schedule's occurrence not entered yet: the person says whether this is it.
+                          ...(r.scheduleLink && !r.duplicate ? [{ id: "schedule", label: scheduleLinkLabel(r.scheduleLink) }] : []),
                           ...offered(r).map((a): Option => ({
                             id: `transfer:${a.id}`,
                             label: r.amount > 0

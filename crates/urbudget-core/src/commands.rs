@@ -329,6 +329,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "categoryReplacementPreview" => crate::category_replace::preview(budget, p),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
+        // Whether The usual's subcategory still holds when its widget button is tapped (widgets.rs).
+        "widgetUsualChild" => crate::widgets::usual_child_request(budget, p),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
         "guideTip" => encode(crate::guide::tip(
             budget,
@@ -539,7 +541,7 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
             // Every read has an arm here, so mobile and the desktop's loan_read reach it.

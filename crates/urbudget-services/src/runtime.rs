@@ -179,6 +179,52 @@ mod tests {
         assert_eq!(call(&runtime, "simplefin_holdings", json!({})).unwrap()["token"], before["token"]);
     }
 
+    /// A bank connection's import that would change a protected reconciled entry (here the
+    /// lender's statement replacing a reconciled estimate) comes back as its review with nothing
+    /// saved (F05); imported again with the review's key, it saves. A brokerage's import takes the
+    /// same path (`save_reviewed`).
+    #[test]
+    fn a_bank_connection_import_needing_approval_returns_its_review_and_saves_with_its_key() {
+        use urbudget_core::bank_import::{review, BankTransaction};
+        use urbudget_core::domain::{Budget, Cleared};
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let initial = runtime.load().unwrap();
+        let b: Budget = serde_json::from_value(json!({
+            "schemaVersion": 2, "name": "Loan", "currency": "USD", "transactions": [], "assignments": [],
+            "accounts": [{"id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 5_000_000, "archived": false},
+                {"id": "car", "name": "Car loan", "kind": "tracking", "openingBalance": -1_200_000, "archived": false, "simplefin": {"id": "sf-car"}}],
+            "categories": [{"id": "auto", "name": "Auto", "group": "Bills", "target": 0, "goal": {"goal_type": "LOAN", "loanAccountIds": ["car"]}}],
+            "loans": [{"accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [],
+                "payoffPlan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20, "mode": "monthly",
+                    "acceptedMonthly": 45000, "fundFromCategory": true, "sourceAccountId": "cash"}}]
+        })).unwrap();
+        let mut b = urbudget_core::commands::apply(b, "loanRecordPayment", &json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash",
+            "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"})).unwrap().budget;
+        for t in b.transactions.iter_mut() {
+            t.status = Cleared::Reconciled;
+            if t.transfer_account_id.is_some() { t.transfer_status = Some(Cleared::Reconciled); }
+        }
+        urbudget_core::reconciled::set(b.accounts.iter_mut().find(|a| a.id == "car").unwrap(), true);
+        let saved = call(&runtime, "save_budget", json!({"budget": b, "expectedToken": initial["token"]})).unwrap();
+        let rows = review(&b, "car", vec![BankTransaction { fit: "int".into(), date: "2027-01-21".into(), payee: "INTEREST".into(),
+            memo: String::new(), amount: -6000, transfer_account_id: None }]).unwrap();
+        assert!(rows[0].statement_charge.is_some());
+        let mut p = json!({"account": "car", "through": "2027-01-21", "expectedToken": saved["token"],
+            "choices": [{"row": rows[0], "action": "new", "matchId": null}]});
+        let asked = call(&runtime, "simplefin_import", p.clone()).unwrap();
+        let key = asked["review"]["previewKey"].as_str().unwrap().to_owned();
+        assert!(!asked["review"]["reconciled"].is_null());
+        assert_eq!(runtime.load().unwrap()["token"], saved["token"], "nothing saved");
+        p["approval"] = json!({"previewKey": key});
+        let imported = call(&runtime, "simplefin_import", p).unwrap();
+        assert_ne!(imported["token"], saved["token"]);
+        let charges: Vec<&Value> = imported["budget"]["transactions"].as_array().unwrap().iter()
+            .filter(|t| t["accountId"] == "car" && t["amount"] == -6000).collect();
+        assert_eq!(charges.len(), 1);
+        assert_eq!(charges[0]["loanCharge"]["source"], "statement");
+    }
+
     #[test]
     fn assignment_and_schedule_extensions_survive_native_save_reopen_and_scheduled_posting() {
         let folder = tempfile::tempdir().unwrap();
@@ -1292,6 +1338,18 @@ impl Runtime {
         Ok(reply)
     }
 
+    /// An import's save (bank connection, brokerage): the snapshot once saved, or, when the change
+    /// needs the person's approval (the newer budget format, protected reconciled entries), its
+    /// review with nothing saved: `{review}`. The app shows it and imports again with its key as
+    /// `approval`.
+    fn save_reviewed(&self, budget: domain::Budget, token: &str, approved: Option<crate::edit_review::Approval>) -> Result<Value, String> {
+        match self.save_approved(&budget, token, approved) {
+            Ok(_) => self.load(),
+            Err(error) if Self::needs_review(&error) => Ok(json!({"review": value(self.db.store()?.preview_budget(token, budget)?)?})),
+            Err(error) => Err(error),
+        }
+    }
+
     /// A refusal the person can answer by reviewing the edit (`edit_review`): one without an
     /// approval it needs, or with one given for another review.
     fn needs_review(error: &str) -> bool {
@@ -1667,10 +1725,10 @@ impl Runtime {
             "simplefin_import" => {
                 let token = optional::<String>(&p, "expectedToken")?.unwrap_or(self.db.store()?.status()?.token);
                 if self.db.store()?.status()?.token != token { return Err(t!("CONFLICT: The budget changed. Refresh the bank review before importing.")); }
+                let approved = approval(&p)?;
                 let patch = simplefin::dispatch(method, p, &self.db, &self.simplefin).await?;
                 let budget = self.db.store()?.full_draft(Some(serde_json::from_value(patch).map_err(|e| e.to_string())?))?;
-                self.save(&budget, &token)?;
-                self.load()
+                self.save_reviewed(budget, &token, approved)
             }
             "simplefin_sync" => {
                 let expected = optional::<String>(&p, "expectedToken")?;
@@ -1700,12 +1758,12 @@ impl Runtime {
             "ibkr_apply" | "ibkr_import" => {
                 let token = optional::<String>(&p, "expectedToken")?.unwrap_or(self.db.store()?.status()?.token);
                 if self.db.store()?.status()?.token != token { return Err(t!("CONFLICT: The budget changed. Sync with Interactive Brokers again.")); }
+                let approved = approval(&p)?;
                 let patch: crate::patch::Patch = serde_json::from_value(ibkr::dispatch(method, p, &self.db, &self.ibkr).await?).map_err(|e| e.to_string())?;
                 // A sync that brought nothing new saves nothing.
                 if patch.is_empty() { return self.load(); }
                 let budget = self.db.store()?.full_draft(Some(patch))?;
-                self.save(&budget, &token)?;
-                self.load()
+                self.save_reviewed(budget, &token, approved)
             }
             m if m.starts_with("ibkr_") => ibkr::dispatch(m, p, &self.db, &self.ibkr).await,
             "ynab_tokens" | "forget_ynab_token" | "ynab_plans" | "sync_ynab" | "accept_ynab_import" | "resolve_ynab" => ynab_capture::dispatch(method, p, &self.db, &self.pending_import).await,

@@ -462,7 +462,7 @@ internal class ComingUpWidget : UrWidget() {
 
     @Composable
     private fun BillRow(s: WidgetScope, bill: WidgetBill) {
-        val link = if (bill.status == "short" && bill.categoryId != null) AppLink.Assign(bill.categoryId, bill.short) else AppLink.Scheduled
+        val link = bill.link
         Row(GlanceModifier.fillMaxWidth().padding(bottom = 6.dp).clickable(s.open(link)), verticalAlignment = Alignment.CenterVertically) {
             // The day it was due, which a late bill keeps.
             val tile = bill.dueDate ?: bill.date

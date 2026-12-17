@@ -584,6 +584,179 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(arabic.percent(76), "\u{2066}76%\u{2069}")
     }
 
+    // MARK: Brief 09 wave 2 (Requests 48, 49, 35, 36)
+
+    private func decode<T: Decodable>(_ type: T.Type, _ text: String) throws -> T {
+        try JSONDecoder().decode(type, from: Data(text.utf8))
+    }
+
+    /// What wave 2 adds to the file (a loan's bill, The usual's and Recent's subcategory, a loan's
+    /// envelope) reads, round-trips, and a file an earlier app wrote, or one restored with an older
+    /// backup, still reads without it (A22, X17's older cache).
+    func testLoanBillsSubcategoriesAndLoanEnvelopesDecodeAndEarlierFilesStillRead() throws {
+        let loanBill = try decode(WidgetSnapshot.Bill.self, """
+            {"date":"2026-12-20","dueDate":"2026-12-20","payee":"Car loan","amount":10000,"categoryId":"auto","categoryName":"Auto",
+             "status":"short","short":10000,"fundingStatus":"short","shortfall":10000,"loanAccountId":"car"}
+            """)
+        XCTAssertNil(loanBill.scheduleId)
+        XCTAssertEqual(loanBill.loanAccountId, "car")
+        let earlierBill = try decode(WidgetSnapshot.Bill.self, """
+            {"scheduleId":"s1","date":"2026-12-20","payee":"Rent","amount":10000,"categoryId":"rent","status":"funded","short":0}
+            """)
+        XCTAssertNil(earlierBill.loanAccountId)
+        XCTAssertNil(earlierBill.dueDate)
+
+        let usual = try decode(WidgetSnapshot.Usual.self, """
+            {"payee":"Blue Bottle","amount":450,"accountId":"card","categoryId":"food","categoryName":"Food & Drinks","count":3,
+             "subcategoryId":"sc-coffee","subcategoryName":"Coffee"}
+            """)
+        XCTAssertEqual([usual.subcategoryId, usual.subcategoryName], ["sc-coffee", "Coffee"])
+        // The button carries the child it showed, for the app to check again.
+        XCTAssertEqual(AddUsualIntent(usual).subcategory, "sc-coffee")
+        let earlierUsual = try decode(WidgetSnapshot.Usual.self, """
+            {"payee":"Kiosk","amount":450,"accountId":"card","categoryId":"food","categoryName":"Food & Drinks","count":3}
+            """)
+        XCTAssertNil(earlierUsual.subcategoryId)
+        XCTAssertNil(AddUsualIntent(earlierUsual).subcategory)
+
+        let recent = try decode(WidgetSnapshot.Recent.self, """
+            {"id":"t","date":"2026-12-17","payee":"Shop","amount":-100,"accountId":"card","accountName":"Card",
+             "categoryName":"Food & Drinks","subcategoryName":"Coffee","split":false}
+            """)
+        XCTAssertEqual(recent.subcategoryName, "Coffee")
+
+        var file = WidgetSample.file()
+        let fuel = try XCTUnwrap(file.snapshot?.categories.firstIndex { $0.id == "fuel" })
+        file.snapshot?.categories[fuel].loan = true
+        file.snapshot?.upcoming.append(loanBill)
+        file.snapshot?.usuals = [usual, earlierUsual]
+        file.snapshot?.recent = [recent]
+        let again = try JSONDecoder().decode(WidgetFile.self, from: JSONEncoder().encode(file))
+        XCTAssertEqual(again, file)
+        // The sample, which has none of these, is what an earlier app's file looks like.
+        XCTAssertTrue(WidgetSample.file().snapshot?.categories.allSatisfy { $0.loan == nil } ?? false)
+    }
+
+    /// A short bill opens Assign; a loan plan's own payment, which Scheduled doesn't list, opens the
+    /// loan's account; the rest open Scheduled, as before.
+    func testALoanPaymentOpensItsLoan() {
+        func bill(schedule: String?, loan: String?, status: String) -> WidgetSnapshot.Bill {
+            .init(scheduleId: schedule, loanAccountId: loan, date: "2026-12-20", payee: "Car loan", amount: 10000, categoryId: "auto",
+                  categoryName: "Auto", status: status, short: status == "short" ? 4000 : 0)
+        }
+        XCTAssertEqual(bill(schedule: nil, loan: "car", status: "funded").link, WidgetLink.account("car"))
+        XCTAssertEqual(bill(schedule: nil, loan: "car", status: "short").link, WidgetLink.assign("auto", amount: 4000))
+        XCTAssertEqual(bill(schedule: "car-transfer", loan: "car", status: "funded").link, WidgetLink.scheduled)
+        XCTAssertEqual(bill(schedule: "s1", loan: nil, status: "later").link, WidgetLink.scheduled)
+    }
+
+    /// Paths read as the app's ("Food & Drinks › Coffee"), and a loan's envelope has no share for
+    /// the day and isn't in Safe to spend unless chosen by name.
+    func testPathsAndLoanEnvelopes() throws {
+        let plain = sample()
+        XCTAssertEqual(plain.path("Food & Drinks", "Coffee"), subcategoryPath("Food & Drinks", "Coffee"))
+        XCTAssertEqual(plain.path("Food & Drinks", "Coffee"), "\u{2068}Food & Drinks\u{2069} › \u{2068}Coffee\u{2069}")
+        XCTAssertEqual(plain.path("Food & Drinks", nil), "Food & Drinks")
+        XCTAssertEqual(plain.path("Food & Drinks", ""), "Food & Drinks")
+        let fuel = try XCTUnwrap(plain.snapshot?.category("fuel"))
+        XCTAssertNotNil(plain.daily(fuel))
+        let loaned = sample { s in
+            for index in s.categories.indices where s.categories[index].id == "fuel" { s.categories[index].loan = true }
+        }
+        XCTAssertNil(loaned.daily(try XCTUnwrap(loaned.snapshot?.category("fuel"))))
+        XCTAssertEqual(loaned.safeCategories().map(\.id), ["groceries", "dining", "coffee"])
+        let unmarked = sample { s in
+            for index in s.categories.indices { s.categories[index].everyday = false; s.categories[index].loan = s.categories[index].id == "fuel" }
+        }
+        XCTAssertFalse(unmarked.safeCategories().contains { $0.id == "fuel" })
+        XCTAssertEqual(loaned.safeCategories(show: .pinned, pinned: ["fuel"]).map(\.id), ["fuel"])
+        // Nor is it Left to spend's own pick, though it may be chosen.
+        let busiest = sample { s in
+            for index in s.categories.indices where s.categories[index].id == "fuel" { s.categories[index].purchases = 99; s.categories[index].loan = true }
+        }
+        XCTAssertNotEqual(busiest.spendCategory(nil)?.id, "fuel")
+        XCTAssertEqual(busiest.spendCategory("fuel")?.id, "fuel")
+    }
+
+    /// X06 through the engine the app runs: the Forecast's B02 fixture with December's money, as
+    /// the widgets decode it; the same rows widgets.rs pins (x06_the_shared_forecast_fixture_on_the_widgets).
+    func testTheEnginesBillsCarryLoansAndTheSharedFunding() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "forecast-due-now", withExtension: "json"))
+        var budget = try JSON.parse(Data(contentsOf: url))["budget"]
+        budget["assignments"] = [["month": "2026-12", "categoryId": "phone", "amount": 10000],
+                                 ["month": "2026-12", "categoryId": "rent", "amount": 100000],
+                                 ["month": "2026-12", "categoryId": "auto", "amount": 20000]]
+        let reply = try NativeCore.engine("widgetSnapshot", budget: budget, params: ["today": "2026-12-17", "billNudgeDays": 7])
+        let snapshot = try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+        let rows = snapshot.upcoming.map {
+            [$0.scheduleId ?? "-", $0.loanAccountId ?? "-", $0.date, $0.dueDate ?? "", String($0.amount), $0.status, $0.fundingStatus ?? "", String($0.shortfall ?? -1)]
+                .joined(separator: " ")
+        }
+        XCTAssertEqual(rows, [
+            "phone - 2026-12-17 2026-10-10 5000 funded funded 0",
+            "phone - 2026-12-17 2026-11-10 5000 funded funded 0",
+            "phone - 2026-12-17 2026-12-10 5000 short short 5000",
+            "rent - 2026-12-17 2026-12-17 100000 funded funded 0",
+            "car-transfer car 2026-12-20 2026-12-20 35000 short short 15000",
+            "- car 2026-12-20 2026-12-20 10000 short short 10000",
+        ])
+        let warned = snapshot.nudges.filter { $0.kind == "billShort" }.map { "\($0.scheduleId ?? "-") \($0.dueDate ?? "") \($0.amount ?? 0)" }
+        XCTAssertEqual(warned, ["phone 2026-12-10 5000", "car-transfer 2026-12-20 15000"])
+        let context = WidgetContext(file: WidgetFile(language: "en", snapshot: snapshot), prefs: WidgetPrefs(), date: WidgetDates.day("2026-12-17")!)
+        XCTAssertEqual(context.upcomingBills.count, 6)
+        XCTAssertEqual(context.upcomingBills.last?.link, WidgetLink.assign("auto", amount: 10000))
+        XCTAssertEqual(context.upcomingBills.last?.payee, "Car loan")
+        let auto = try XCTUnwrap(snapshot.category("auto"))
+        XCTAssertEqual(auto.loan, true)
+        XCTAssertNil(context.daily(auto))
+        XCTAssertNil(snapshot.category("phone")?.loan)
+        // The calendar has each loan payment once, and the move to savings not at all.
+        let days = (snapshot.agenda ?? []).filter { $0.payee == "Car loan" }.map { "\($0.date) \($0.amount) \($0.short)" }
+        XCTAssertEqual(days, ["2026-12-20 35000 true", "2026-12-20 10000 true", "2027-01-20 35000 false", "2027-01-20 10000 false"])
+        XCTAssertFalse((snapshot.agenda ?? []).contains { $0.amount == 20000 })
+    }
+
+    /// B07 through the engine: 100 left in December, a 70 claim on the 31st and a 90 bill on
+    /// 1 January, seen on 30 December. Unknown with no January money; 40 short with 20 assigned;
+    /// covered by 60 (widgets.rs b07_a_january_bill_seen_on_december_30_is_known_partial_or_unknown).
+    func testB07ADecember30BillAcrossTheMonthEnd() throws {
+        func snapshot(january: Int64?) throws -> WidgetSnapshot {
+            func schedule(_ id: String, _ date: String, _ amount: Int64) -> JSON {
+                ["id": .string(id), "nextDate": .string(date), "anchorDate": .string(date), "frequency": "never", "paused": false,
+                 "transaction": ["id": .string("t-" + id), "date": .string(date), "accountId": "checking", "payee": .string("Payee " + id), "memo": "",
+                                 "amount": .int(-amount), "status": "cleared", "splits": [["categoryId": "bills", "amount": .int(-amount)]],
+                                 "transferAccountId": .null, "transferStatus": .null]]
+            }
+            var assignments: [JSON] = [["month": "2026-12", "categoryId": "bills", "amount": 10000]]
+            if let january { assignments.append(["month": "2027-01", "categoryId": "bills", "amount": .int(january)]) }
+            let budget: JSON = ["schemaVersion": 2, "name": "Bills", "currency": "SAR",
+                                "accounts": [["id": "checking", "name": "Checking", "kind": "cash", "openingBalance": 30000, "archived": false]],
+                                "categories": [["id": "bills", "name": "Bills", "group": "Bills", "target": 0]],
+                                "assignments": .array(assignments), "transactions": [],
+                                "schedules": [schedule("dec", "2026-12-31", 7000), schedule("jan", "2027-01-01", 9000)]]
+            let reply = try NativeCore.engine("widgetSnapshot", budget: budget, params: ["today": "2026-12-30", "billNudgeDays": 7])
+            return try JSONDecoder().decode(WidgetSnapshot.self, from: reply.data())
+        }
+        func jan(_ s: WidgetSnapshot) -> String {
+            guard let bill = s.upcoming.first(where: { $0.scheduleId == "jan" }) else { return "missing" }
+            return "\(bill.status) \(bill.short) \(bill.fundingStatus ?? "") \(bill.shortfall.map(String.init) ?? "nil")"
+        }
+        let unknown = try snapshot(january: nil)
+        XCTAssertEqual(jan(unknown), "later 0 unknown nil")
+        XCTAssertFalse(unknown.nudges.contains { $0.kind == "billShort" })
+        let partial = try snapshot(january: 2000)
+        XCTAssertEqual(jan(partial), "short 4000 short 4000")
+        XCTAssertEqual(partial.nudges.filter { $0.kind == "billShort" }.map { $0.amount }, [4000])
+        let covered = try snapshot(january: 6000)
+        XCTAssertEqual(jan(covered), "funded 0 funded 0")
+        // How the widget says it: "Next month" while unknown, the shortfall once it's known.
+        let on30 = WidgetDates.day("2026-12-30")!
+        let c = WidgetContext(file: WidgetFile(language: "en", snapshot: partial), prefs: WidgetPrefs(), date: on30)
+        XCTAssertEqual(c.billStatus(try XCTUnwrap(partial.upcoming.first { $0.scheduleId == "jan" })).0, c.money(4000) + " short")
+        let u = WidgetContext(file: WidgetFile(language: "en", snapshot: unknown), prefs: WidgetPrefs(), date: on30)
+        XCTAssertEqual(u.billStatus(try XCTUnwrap(unknown.upcoming.first { $0.scheduleId == "jan" })).0, "Next month")
+    }
+
     /// A stack of widgets turns to the one that matters.
     func testRelevanceFollowsWhatNeedsAttention() {
         let context = sample()
@@ -680,6 +853,46 @@ final class UsualPurchasesTests: XCTestCase {
         await UsualPurchases.add(payee: "Bakery", amount: 620, account: "gone", category: groceries, store: store)
         XCTAssertEqual(WidgetPrefs.load().added?.failed, true)
         XCTAssertEqual(store.budget?.rows("transactions").count, before)
+    }
+}
+
+extension UsualPurchasesTests {
+    /// A22: The usual saves the subcategory it showed only while the payee's own rule still gives
+    /// exactly it under that category; shown without one, changed since, or another category's,
+    /// the purchase is saved under the category alone, never under another child.
+    func testAUsualSavesItsSubcategoryOnlyWhileTheRuleStillGivesIt() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "subcategories", withExtension: "json"))
+        var budget = try JSON.parse(Data(contentsOf: url))["budget"]
+        budget["name"] = "Usual subcategories"
+        budget["payeeRules"] = [["id": "r", "match": "blue bottle", "payee": "Blue Bottle", "categoryId": "food", "subcategoryId": "sc-coffee"]]
+        store.importAsNewBudget(budget.data())
+        await withCheckedContinuation { done in store.afterPending { done.resume() } }
+        XCTAssertEqual(store.budget?.text("name"), "Usual subcategories")
+        let defaults = WidgetGroup.defaults
+        let kept = defaults.data(forKey: WidgetPrefs.Key.added)
+        defer { defaults.set(kept, forKey: WidgetPrefs.Key.added) }
+        // Each tap a different amount, so none is taken for the one before it tapped twice.
+        func tap(_ amount: Int64, _ subcategory: String?) async throws -> [String] {
+            await UsualPurchases.add(payee: "Blue Bottle", amount: amount, account: "card", category: "food", subcategory: subcategory, store: store)
+            let added = try XCTUnwrap(WidgetPrefs.load().added)
+            XCTAssertNil(added.failed)
+            let saved = try XCTUnwrap(store.budget?.row("transactions", id: added.id))
+            return saved.rows("splits").map { "\($0.text("categoryId")) \($0.text("subcategoryId"))" }
+        }
+        let coffee = try await tap(450, "sc-coffee")
+        XCTAssertEqual(coffee, ["food sc-coffee"])
+        let none = try await tap(451, nil)
+        XCTAssertEqual(none, ["food "])
+        let lunch = try await tap(452, "sc-lunch")
+        XCTAssertEqual(lunch, ["food "])
+        // The rule now gives Groceries; the widget still showed Coffee.
+        try await store.editing { $0["payeeRules"] = [["id": "r", "match": "blue bottle", "payee": "Blue Bottle", "categoryId": "food", "subcategoryId": "sc-groceries"]] }
+        let stale = try await tap(453, "sc-coffee")
+        XCTAssertEqual(stale, ["food "])
+        let groceries = try await tap(454, "sc-groceries")
+        XCTAssertEqual(groceries, ["food sc-groceries"])
     }
 }
 

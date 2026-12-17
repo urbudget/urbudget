@@ -584,7 +584,7 @@ struct InvestmentsView: View {
                 let fetched = try await store.service("ibkr_fetch")
                 update { $0.status = fetched }
             }
-            _ = try await store.service("ibkr_apply", ["links": .array(links)], changesBudget: true)
+            try await store.importService("ibkr_apply", ["links": .array(links)])
             let next = try await check()
             let current = try await store.service("ibkr_status")
             update { $0.status = current }
@@ -744,8 +744,7 @@ struct DepositsReview: View {
         Task {
             let choices = await Task.detached(priority: .userInitiated) { BankReview.choices(rows, selected, allowIdlessDuplicate: false) }.value
             do {
-                _ = try await store.service("ibkr_import", ["account": .string(account), "choices": choices, "expectedToken": .string(revision)],
-                                            changesBudget: true)
+                try await store.importService("ibkr_import", ["account": .string(account), "choices": choices, "expectedToken": .string(revision)])
                 store.showToast(String(localized: "\(count) deposits are in your budget.", locale: .app), undo: true)
                 onDone()
                 dismiss()

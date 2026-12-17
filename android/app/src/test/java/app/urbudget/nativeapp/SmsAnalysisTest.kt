@@ -14,6 +14,10 @@ import app.urbudget.nativeapp.ui.smsSort
 import app.urbudget.nativeapp.ui.SmsShownLabel
 import app.urbudget.nativeapp.ui.smsDecisions
 import app.urbudget.nativeapp.ui.smsShownLabel
+import app.urbudget.nativeapp.ui.smsEditorPick
+import app.urbudget.nativeapp.ui.smsReviewPick
+import app.urbudget.nativeapp.ui.ReviewSubcategory
+import app.urbudget.nativeapp.ui.SmsRowNames
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -587,6 +591,43 @@ class SmsAnalysisTest {
         val after = JSONObject().put("transactions", JSONArray().put(saved(items[0], null)).put(saved(items[1], "sc-pharmacy")))
         val marked = smsMarkFallbacks(outcomes, items.take(2), mapOf(0 to "sc-vitamins", 1 to "sc-pharmacy"), after)
         assertEquals(listOf(true, false), items.take(2).map { marked.getValue(it.sources.first().id).optBoolean("subcategoryFallback") })
+    }
+
+    /**
+     * Brief 04 wave 3 (Request 35): a bank text's editor stays parent-only and carries 03a's review-only picker. It starts
+     * from the row's own choice, and what it's left at is kept with the row for the category the row is saved with:
+     * nothing while untouched, the parent alone, or a child only while it's an active one of that category. The row's
+     * Change chip shows for a category with active children.
+     */
+    @Test fun aTextsEditorKeepsItsPickedSubcategoryForTheCategoryItsSavedWith() {
+        val budget = JSONObject().put("categories", JSONArray().put(JSONObject().put("id", "shopping").put("name", "Shopping"))
+            .put(JSONObject().put("id", "health").put("name", "Health")).put(JSONObject().put("id", "rent").put("name", "Rent")))
+            .put("subcategories", JSONArray().put(JSONObject().put("id", "sc-pharmacy").put("categoryId", "shopping").put("name", "Pharmacy"))
+                .put(JSONObject().put("id", "sc-vitamins").put("categoryId", "shopping").put("name", "Vitamins"))
+                .put(JSONObject().put("id", "sc-old").put("categoryId", "shopping").put("name", "Old").put("archived", true))
+                .put(JSONObject().put("id", "sc-gp").put("categoryId", "health").put("name", "Doctor")))
+        val batch = pharmacy(2)
+        val items = batch.items(SmsAccounts(accounts, JSONArray()))
+        // Where the picker starts: untouched, the parent alone, or the chosen child.
+        assertEquals(ReviewSubcategory.Untouched, smsReviewPick(batch.label(items[0])))
+        val chosen = batch.labelled(items[0], SmsSubcategoryPick.Child("sc-vitamins")).labelled(items[1], SmsSubcategoryPick.ParentOnly)
+        assertEquals(ReviewSubcategory.Child("sc-vitamins"), smsReviewPick(chosen.label(items[0])))
+        assertEquals(ReviewSubcategory.ParentOnly, smsReviewPick(chosen.label(items[1])))
+        // What's kept on save, for the category saved.
+        assertNull(smsEditorPick(ReviewSubcategory.Untouched, "shopping", budget))
+        assertEquals(SmsSubcategoryPick.ParentOnly, smsEditorPick(ReviewSubcategory.ParentOnly, "shopping", budget))
+        assertEquals(SmsSubcategoryPick.Child("sc-pharmacy"), smsEditorPick(ReviewSubcategory.Child("sc-pharmacy"), "shopping", budget))
+        assertNull("another category's child", smsEditorPick(ReviewSubcategory.Child("sc-pharmacy"), "health", budget))
+        assertNull("an archived child", smsEditorPick(ReviewSubcategory.Child("sc-old"), "shopping", budget))
+        assertNull("no category", smsEditorPick(ReviewSubcategory.ParentOnly, "", budget))
+        // Saved under Health with its Doctor child: the edit moves the row there, and the choice holds for it.
+        val moved = chosen.edit(0) { it.getJSONObject("transaction").put("categoryId", "health") }
+            .labelled(items[0], SmsSubcategoryPick.Child("sc-gp"), "health")
+        val now = moved.items(SmsAccounts(accounts, JSONArray()))
+        assertEquals(SmsShownLabel("manual", "health", "sc-gp"), smsShownLabel(now[0], moved, null))
+        assertEquals(SmsShownLabel("none", "shopping", null), smsShownLabel(now[1], moved, null))
+        // Change shows for categories with active children only.
+        assertEquals(setOf("shopping", "health"), SmsRowNames.of(budget).withChildren)
     }
 
     /** [count] purchases at one pharmacy, as the bank names it, all read as shopping. */

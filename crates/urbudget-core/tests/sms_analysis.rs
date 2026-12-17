@@ -720,3 +720,22 @@ fn a_texts_own_words_say_which_purchase_it_is_and_two_texts_never_take_one() {
     let rows = preview(&b, &two, &analysis(v)).unwrap();
     assert!(rows.iter().all(|r| r.row.suggested_action == "review" && r.row.match_reason == "sharedCandidate"));
 }
+
+/// Brief 04 wave 3: a text is decided as add, match or skip, so its row never offers a
+/// schedule's unentered occurrence (a file's own action), though a file's row would.
+#[test]
+fn a_texts_row_never_offers_a_schedules_occurrence() {
+    let (mut b, _, _) = cafe();
+    let template = json!({"id": "template", "date": "2026-12-02", "accountId": "main", "payee": "Electricity Co", "memo": "", "amount": -9_000,
+        "status": "uncleared", "splits": [{"categoryId": "rent", "amount": -9_000}]});
+    b.extra.insert("schedules".into(), json!([{"id": "power", "nextDate": "2026-12-02", "anchorDate": "2026-11-02", "frequency": "monthly", "transaction": template}]));
+    let file = urbudget_core::bank_import::review(&b, "main", vec![urbudget_core::bank_import::BankTransaction {
+        fit: "f".into(), date: "2026-12-02".into(), payee: "ELECTRICITY CO".into(), memo: String::new(), amount: -9_000, transfer_account_id: None }]).unwrap();
+    assert!(file[0].schedule_link.is_some(), "a file's row is offered it");
+    let one = vec![Message { id: "sms:a".into(), sender: "Bank".into(), received_date: "2026-12-02".into(), received_time: String::new(), body: "Paid SAR 90.00 to ELECTRICITY CO".into() }];
+    let v = json!({"items": [{"sourceIds":["sms:a"],"disposition":"transaction","skip":null,"note":"Bill","evidence":[{"sourceId":"sms:a","quote":"SAR 90.00"}],"unsure":[],"raw":"ELECTRICITY CO",
+        "transaction":{"date":"2026-12-02","amount":"-90.00","currency":"SAR","writtenAmount":"90.00","payee":"Utilities","memo":"","kind":"expense","accountRef":null,"otherRef":null,"categoryId":"rent","accountId":"main","transferAccountId":null}}]});
+    let rows = preview(&b, &one, &analysis(v)).unwrap();
+    assert_eq!(rows[0].row.schedule_link, None);
+    assert_eq!(rows[0].row.statement_charge, None);
+}

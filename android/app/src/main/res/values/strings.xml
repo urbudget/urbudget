@@ -3889,7 +3889,6 @@
     <!-- Two subcategories of one category with the same name (added offline on two devices): its place among them, "Coffee (2)". -->
     <string name="subcategory_numbered">%1$s (%2$s)</string>
     <string name="subcategory_label">Subcategory</string>
-    <string name="subcategory_none">No subcategory</string>
     <!-- Under a category field: the line's saved subcategory no longer holds here (removed, another category's, or the line can't have one). -->
     <string name="subcategory_unavailable">Subcategory unavailable</string>
     <string name="subcategory_clear">Clear</string>
@@ -3907,7 +3906,6 @@
     <string name="subcategories_title">Subcategories</string>
     <string name="subcategories_explain">Every subcategory spends from %1$s: its money, target and Available stay the category’s.</string>
     <string name="subcategory_new">New subcategory</string>
-    <string name="subcategory_name">Subcategory name</string>
     <string name="subcategory_rename_title">Rename subcategory</string>
     <string name="subcategory_rename">Rename %1$s</string>
     <string name="subcategory_archive">Archive %1$s</string>
@@ -3938,6 +3936,15 @@
     <string name="sms_label_from_rule">From rule</string>
     <!-- A button chip on a bank text's row that adds it under its category alone, without the subcategory shown. -->
     <string name="sms_label_none">No subcategory</string>
+    <!-- Spoken for the Change chip on a bank text's row: it opens the row's editor to choose its subcategory. -->
+    <string name="sms_label_change_spoken">Change subcategory</string>
+    <!-- Under a lender's row on a planned loan's account in an import review: imported, it's that installment's statement. %1$s is a date, %2$s an amount. -->
+    <string name="bank_statement_charge">The lender\'s charge for the installment due %1$s</string>
+    <string name="bank_statement_charge_replaces">The lender\'s charge for the installment due %1$s · replaces the estimate of %2$s</string>
+    <!-- An import row's action: add the row as a saved schedule's occurrence that isn't entered yet. %1$s is the schedule's payee, %2$s its due date. -->
+    <string name="bank_option_schedule">Add as the scheduled %1$s due %2$s</string>
+    <!-- The same, for a schedule with no payee. %1$s is its due date. -->
+    <string name="bank_option_schedule_plain">Add as the scheduled transaction due %1$s</string>
     <!-- Brief 06: the payoff experience (Request 36). Every figure is the engine's quote for today. -->
     <!-- Why a loan has no payoff estimate. -->
     <string name="payoff_unavailable_no_loan">Add the loan\'s details to see when it\'s paid off.</string>

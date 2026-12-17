@@ -6,6 +6,12 @@
 //! whatever day the row was later moved to. A flag alone is recognized as a charge, so it is never
 //! scheduled as a payment, but it cannot say which period it covers.
 //!
+//! A planned loan's own account says more: a debit there that is no transfer (the lender's
+//! interest or fee row from its statement, imported or typed in) is a charge too ([`lender_row`],
+//! read by [`ChargeIndex`], which knows which accounts are planned loans). Its period is unknown
+//! until someone says which installment it is for (`loanRepairCharge` **Use statement**), so it
+//! holds back estimates for that loan meanwhile rather than being charged again.
+//!
 //! Charges generated for a planned installment get one row per missing component, with the ID
 //! from [`charge_id`]. A loan without a plan keeps its legacy ID, metadata and calendar-month rule.
 use crate::domain::{valid_month, Budget, Transaction};
@@ -85,6 +91,9 @@ pub enum Evidence {
     YnabMarker,
     /// `loanInterest: true`, a `loan-charge:` ID or unreadable metadata, without a period.
     FlagOnly,
+    /// A debit on a planned loan's own account that is no transfer and has no other mark: the
+    /// lender's row ([`lender_row`]). Its period is unknown.
+    LenderRow,
 }
 
 /// One recognized charge on a header or an itemized split.
@@ -148,6 +157,29 @@ pub fn classify(t: &Transaction) -> Vec<ChargeFact> {
     out
 }
 
+/// Whether `t`, on a loan's own account, reads as the lender's charge: money owed going up with no
+/// transfer on any line (a payment, a disbursement moved from another account), no opening
+/// balance and no charge mark of its own. Only a planned loan's account counts such rows
+/// ([`ChargeIndex`]): a legacy loan keeps its calendar-month rule.
+pub fn lender_row(t: &Transaction) -> bool {
+    t.amount < 0
+        && t.transfer_account_id.is_none()
+        && t.splits.iter().all(|s| crate::ledger::transfer(s).is_none())
+        && !crate::ledger::starting_balance(t)
+        && !is_charge(t)
+}
+
+/// The planned loans' accounts and the first day their plans count from: where a lender's row
+/// ([`lender_row`]) is a charge of its own.
+fn planned_accounts(b: &Budget) -> HashMap<&str, String> {
+    let Some(loans) = b.extra.get(loan_records::keys::LOANS).and_then(Value::as_array) else { return HashMap::new() };
+    loans.iter().filter_map(|l| {
+        let account = l.get("accountId")?.as_str()?;
+        let month = l.get(loan_records::keys::PAYOFF_PLAN)?.get("effectiveMonth")?.as_str().filter(|m| valid_month(m))?;
+        Some((account, format!("{month}-01")))
+    }).collect()
+}
+
 /// Whether a row is (or carries) a loan charge. Such a row is never scheduled as a payment.
 pub fn is_charge(t: &Transaction) -> bool {
     t.extra.contains_key(loan_records::keys::LOAN_CHARGE)
@@ -171,6 +203,23 @@ pub struct ChargeIndex {
 impl ChargeIndex {
     pub fn new(b: &Budget) -> Self {
         let mut index = Self { facts: b.transactions.iter().flat_map(classify).collect(), ..Self::default() };
+        // The lender's own rows on a planned loan's account, from the plan's first month: charges
+        // whose period someone still has to say.
+        let planned = planned_accounts(b);
+        if !planned.is_empty() {
+            index.facts.extend(b.transactions.iter()
+                .filter(|t| planned.get(t.account_id.as_str()).is_some_and(|from| t.date.as_str() >= from.as_str()) && lender_row(t))
+                .map(|t| ChargeFact {
+                    transaction_id: t.id.clone(),
+                    split_index: None,
+                    loan_account_id: t.account_id.clone(),
+                    period: ChargePeriod::Unknown,
+                    evidence: Evidence::LenderRow,
+                    amount: t.amount.saturating_abs(),
+                    posted: t.date.clone(),
+                    charge: None,
+                }));
+        }
         let history = b.extra.get("freshStartHistory");
         if let Some(months) = history.and_then(|h| h.get("loanInterestMonths")).and_then(Value::as_object) {
             for (loan, list) in months {
@@ -309,6 +358,54 @@ mod tests {
         assert!(index.month_covered("car", "2027-03"));
         assert_eq!(index.unknown("car").len(), 1);
         assert!(!is_charge(&row("payment", "cash", "2027-01-20")));
+    }
+
+    #[test]
+    fn a_lenders_own_row_on_a_planned_loan_is_a_charge_whose_period_is_unknown() {
+        use crate::loan_records::tests::{car_budget, plan, planned, transfer};
+        // The lender's statement row, imported into the loan account: a plain payee, no mark.
+        let mut lender = row("bank:car:interest-jan", "car", "2027-01-20");
+        lender.payee = "INTEREST CHARGED".into();
+        lender.amount = -6010;
+        lender.splits[0].amount = -6010;
+        let mut b = planned(plan());
+        b.transactions = vec![lender.clone(), transfer("pay", "2027-01-18", 45000)];
+        assert!(lender_row(&lender));
+        assert!(!lender_row(&b.transactions[1]), "a payment into the loan is no charge");
+        let index = ChargeIndex::new(&b);
+        let unknown = index.unknown("car");
+        assert_eq!(unknown.len(), 1);
+        assert_eq!((unknown[0].transaction_id.as_str(), unknown[0].evidence, unknown[0].amount), ("bank:car:interest-jan", Evidence::LenderRow, 6010));
+        // It never covers a calendar month, and it is no planned component until someone says which.
+        assert!(!index.month_covered("car", "2027-01"));
+        assert_eq!(index.due_charged("car", "2027-01-20"), 0);
+        // Before the plan counts, and on a loan with no plan, the calendar-month rule stays as it was.
+        let mut early = b.clone();
+        early.transactions[0].date = "2026-12-20".into();
+        assert!(ChargeIndex::new(&early).unknown("car").is_empty());
+        let mut legacy = car_budget();
+        legacy.transactions = vec![lender.clone()];
+        assert!(ChargeIndex::new(&legacy).unknown("car").is_empty());
+        // Said which installment it covers (Use statement), it is that period's statement charge.
+        let mut stated = b.clone();
+        stated.transactions[0].extra.insert("loanInterest".into(), json!(true));
+        stated.transactions[0].extra.insert("loanCharge".into(), json!({"version":1,"loanAccountId":"car","dueDate":"2027-01-20","source":"statement","interest":6010}));
+        let index = ChargeIndex::new(&stated);
+        assert!(index.unknown("car").is_empty());
+        assert_eq!(index.component_charged("car", "2027-01-20", ChargeComponent::Interest), 6010);
+        // An opening balance, money in and a transfer out of the loan account are no lender's charge.
+        let mut opening = lender.clone();
+        opening.payee = "Starting Balance".into();
+        opening.splits[0].category_id = None;
+        opening.extra.insert("startingBalance".into(), json!(true));
+        let mut credit = lender.clone();
+        credit.amount = 6010;
+        credit.splits[0].amount = 6010;
+        let mut moved = lender.clone();
+        moved.transfer_account_id = Some("cash".into());
+        for t in [opening, credit, moved] {
+            assert!(!lender_row(&t), "{t:?}");
+        }
     }
 
     #[test]

@@ -152,6 +152,9 @@ struct WidgetSnapshot: Codable, Equatable {
         /// What its target asks for and has, like for like.
         var targetRequired: Int64? = nil
         var targetFunded: Int64? = nil
+        /// A linked loan goal's envelope: held for the loan's payments, so it has no share for the
+        /// day. Nil in a file an earlier app wrote.
+        var loan: Bool? = nil
     }
 
     struct Account: Codable, Equatable, Identifiable {
@@ -172,6 +175,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var accountId: String
         var accountName: String
         var categoryName: String?
+        /// That line's subcategory, shown as the category's path. Nil in a file an earlier app wrote.
+        var subcategoryName: String? = nil
         /// The other account's name, when it moves money between two.
         var transferAccount: String?
         var split: Bool
@@ -201,11 +206,17 @@ struct WidgetSnapshot: Codable, Equatable {
         var categoryId: String
         var categoryName: String
         var count: Int
+        /// The subcategory the payee's own rule or saved default gives under `categoryId`, which a
+        /// tap checks again before saving it (plan 3.6). Nil in a file an earlier app wrote.
+        var subcategoryId: String? = nil
+        var subcategoryName: String? = nil
     }
 
     struct Bill: Codable, Equatable {
-        /// Nil for an obligation with no schedule.
+        /// Nil for an obligation with no schedule: a loan plan's own payment.
         var scheduleId: String?
+        /// The loan it pays. Nil in a file an earlier app wrote.
+        var loanAccountId: String? = nil
         /// The day it sorts by: a late bill's is the day the file was written.
         var date: String
         var payee: String
@@ -221,6 +232,14 @@ struct WidgetSnapshot: Codable, Equatable {
         /// funded, short or unknown, and what it's short of (nil when that isn't known).
         var fundingStatus: String? = nil
         var shortfall: Int64? = nil
+
+        /// Where a tap on it goes: Assign for a short one, the loan's account for a loan plan's
+        /// own payment (Scheduled doesn't list it), else Scheduled.
+        var link: URL {
+            if status == "short", let category = categoryId { return WidgetLink.assign(category, amount: short) }
+            if scheduleId == nil, let loan = loanAccountId { return WidgetLink.account(loan) }
+            return WidgetLink.scheduled
+        }
     }
 
     struct Payee: Codable, Equatable {
@@ -395,6 +414,13 @@ struct WidgetContext {
         String(localized: key, bundle: bundle, locale: locale)
     }
 
+    /// A category with its subcategory as the app shows it ("Food & Drinks › Coffee"), in the
+    /// app's language; the category alone without one.
+    func path(_ category: String, _ subcategory: String?) -> String {
+        guard let subcategory, !subcategory.isEmpty else { return category }
+        return subcategoryPath(category, subcategory, bundle: bundle, locale: locale)
+    }
+
     /// Cents in the budget's format, kept left to right inside Arabic; dots when amounts are hidden.
     func money(_ cents: Int64) -> String {
         if prefs.noAmounts { return "•••" }
@@ -416,7 +442,7 @@ struct WidgetContext {
 
     /// A category's Available shared over the days left, for this day.
     func daily(_ category: WidgetSnapshot.Category) -> Int64? {
-        category.available > 0 && !category.payment ? category.available / Int64(max(1, daysLeft)) : nil
+        category.available > 0 && !category.payment && category.loan != true ? category.available / Int64(max(1, daysLeft)) : nil
     }
 
     /// Spent on this day and so far this month, by the engine's rule (`spending`): what went out of
@@ -431,11 +457,12 @@ struct WidgetContext {
     var spentThisMonth: Int64 { snapshot?.spending.spent ?? 0 }
 
     /// The category Left to spend shows: the chosen one, or else the one bought from most this
-    /// month that still has money (a bill paid once isn't one to watch), then the week's spending.
+    /// month that still has money (a bill paid once isn't one to watch, nor a loan's envelope,
+    /// held for its payments), then the week's spending.
     func spendCategory(_ id: String?) -> WidgetSnapshot.Category? {
         guard let snapshot else { return nil }
         if let id, let chosen = snapshot.category(id) { return chosen }
-        let ordinary = snapshot.ordinary
+        let ordinary = snapshot.ordinary.filter { $0.loan != true }
         let left = ordinary.filter { $0.available > 0 }
         return (left.isEmpty ? ordinary : left).max {
             ($0.purchases, $0.spentWeek, $1.name) < ($1.purchases, $1.spentWeek, $0.name)
