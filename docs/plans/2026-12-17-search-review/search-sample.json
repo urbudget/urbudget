@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 2,
+  "name": "Synthetic search review",
+  "currency": "SAR",
+  "accounts": [
+    {"id": "checking", "name": "Checking", "kind": "cash", "openingBalance": 100000, "archived": false},
+    {"id": "savings", "name": "Savings", "kind": "cash", "openingBalance": 0, "archived": false}
+  ],
+  "categories": [
+    {"id": "food", "name": "Groceries", "group": "Everyday", "target": 0},
+    {"id": "home", "name": "Household", "group": "Everyday", "target": 0},
+    {"id": "power", "name": "Electricity", "group": "Bills", "target": 0}
+  ],
+  "assignments": [
+    {"month": "2026-12", "categoryId": "food", "amount": 20000},
+    {"month": "2026-12", "categoryId": "home", "amount": 5000}
+  ],
+  "transactions": [
+    {
+      "id": "other", "date": "2026-11-28", "accountId": "checking", "payee": "Maple Market Express",
+      "memo": "Café", "amount": -1000, "status": "cleared", "splits": [{"categoryId": "home", "amount": -1000}]
+    },
+    {
+      "id": "small", "date": "2026-12-05", "accountId": "checking", "payee": "Maple Market",
+      "memo": "بَقَّالَة", "amount": -2000, "status": "cleared", "splits": [{"categoryId": "food", "amount": -2000}]
+    },
+    {
+      "id": "mixed", "date": "2026-12-12", "accountId": "checking", "payee": "Maple Market",
+      "memo": "Saturday", "amount": -7240, "status": "cleared", "approved": false,
+      "splits": [
+        {"categoryId": "food", "amount": -5420, "memo": "apples"},
+        {"categoryId": "home", "amount": -1820, "memo": "soap", "payee": "Elm counter"}
+      ]
+    },
+    {
+      "id": "credit", "date": "2026-12-13", "accountId": "checking", "payee": "Grove refund",
+      "memo": "Returned goods", "amount": 1000, "status": "cleared", "splits": [{"categoryId": "food", "amount": 1000}]
+    },
+    {
+      "id": "legs", "date": "2026-12-14", "accountId": "checking", "payee": "Move funds",
+      "memo": "Source side", "amount": -5000, "status": "cleared",
+      "splits": [
+        {"categoryId": null, "amount": -2000, "transferAccountId": "savings", "transferStatus": "cleared", "transferSource": {"memo": "Vault", "flag_color": "blue"}},
+        {"categoryId": null, "amount": -3000, "transferAccountId": "savings", "transferStatus": "uncleared", "transferSource": {"memo": "Reserve", "flag_color": "red"}}
+      ]
+    }
+  ],
+  "schedules": [
+    {
+      "id": "electric", "nextDate": "2026-12-17", "anchorDate": "2026-12-17", "frequency": "monthly", "paused": false,
+      "transaction": {"id": "power-template", "date": "2026-12-17", "accountId": "checking", "payee": "Electricity", "memo": "", "amount": -4500, "status": "uncleared", "splits": [{"categoryId": "power", "amount": -4500}]}
+    }
+  ]
+}

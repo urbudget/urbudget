@@ -1,0 +1,49 @@
+# Search UrBudget · Implementation tracker
+
+[Plan](../2026-12-17-app-wide-search.md) · [Execution prompt](../2026-12-17-app-wide-search-opus-5.5-prompt.md) · [Review evidence](README.md) · [Synthetic budget](search-sample.json) · [December tracker](../2026-12-17-implementation/tracker.md)
+
+## Baseline
+
+- **Request:** 57, "Search all of UrBudget from any screen" (feature, `us`, status building), created 17 December 2026 at kickoff. No earlier search request existed (`list --view all --q search`, `--q find`).
+- **Branch:** `lead/search` (worktree `.claude/worktrees/lead-search`), started at `1253d9bc`, the December integration commit the plan's final review used. The December candidate (`lead/merge`, `claude/release-2026-12-integration`) stays free of search. December fixes are merged into `lead/search` as they land and recorded in the merge log below.
+- **December state at the start:** still active. Open December work at kickoff: 06 wave 2 (waivers, allocation, repairs, review 3 loan defects), funding review fixes (R1-01…04, A3-8), loan write boundary (A3-3, A3-4), storage and sync integration (X13, merge speed), help content, review 5, visual captures.
+- **Baseline tests at `1253d9bc`** (the tree of `a7ee38df` plus tracker text): Rust core and services 1,367 passed; desktop vitest 1,373 passed; Tauri `cargo check` clean; Android 713 run; iOS 519 passed. Expected failures only: Rust `i18n::tests::every_message…`, desktop `catalog.test.ts` × 13, Android `StringResourcesTest` (translations are Gemini's).
+- **Register typing latency at baseline:** measured by the matcher agent before it edits a register (S05).
+
+## Assignments
+
+| Agent | Scope | Base | Status | Merged at | Notes |
+| --- | --- | --- | --- | --- | --- |
+
+## Merge log
+
+| Date | What | Conflicts and fixes | Tests |
+| --- | --- | --- | --- |
+
+## Decisions
+
+| Date | Topic | Decision | Evidence |
+| --- | --- | --- | --- |
+| 2026-12-17 | Branching | Search is a release after December's, so it lives on `lead/search` and takes December fixes by merge. Nothing from search enters `lead/merge` until December is handed off. | Prompt "Start in the repository" step 2 |
+
+## Checks S01–S15
+
+Status per client: desktop (D), iPhone/iPad (I), Android (A), Rust (R). Values: passed, failed, blocked, unexecuted.
+
+| ID | Owner | R | D | I | A | Depends on | Commit | Fixture | Commands | Device | Timings | Evidence | Open failures |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| S01 | matcher | unexecuted | unexecuted | unexecuted | unexecuted | — | — | search-sample.json | | | | | |
+| S02 | matcher | unexecuted | unexecuted | unexecuted | unexecuted | S01 | — | search-sample.json | | | | | |
+| S03 | matcher | unexecuted | unexecuted | unexecuted | unexecuted | S01 | — | README "Saved view probe" | | | | | |
+| S04 | shared reads | unexecuted | unexecuted | unexecuted | unexecuted | — | — | README "Category count probe" | | | | | |
+| S05 | matcher | unexecuted | unexecuted | unexecuted | unexecuted | S01 | — | 50,000-transaction workload | | | | | |
+| S06 | clients | — | unexecuted | unexecuted | unexecuted | S11 | — | | | | | | |
+| S07 | engine | unexecuted | unexecuted | unexecuted | unexecuted | S01, S04 | — | search-sample.json | | | | | |
+| S08 | engine | unexecuted | unexecuted | unexecuted | unexecuted | S01 | — | shared/fixtures/subcategories.json at schema 3 | | | | | |
+| S09 | engine | unexecuted | unexecuted | unexecuted | unexecuted | December loan fixes | — | | | | | | |
+| S10 | engine | unexecuted | unexecuted | unexecuted | unexecuted | S07 | — | | | | | | |
+| S11 | clients | unexecuted | unexecuted | unexecuted | unexecuted | engine registry | — | | | | | | |
+| S12 | clients | unexecuted | unexecuted | unexecuted | unexecuted | S11 | — | | | | | | |
+| S13 | engine, clients | unexecuted | unexecuted | unexecuted | unexecuted | Gemini for 13 languages | — | | | | | | |
+| S14 | engine, clients | unexecuted | unexecuted | unexecuted | unexecuted | S11 | — | | | | | | |
+| S15 | engine | unexecuted | unexecuted | unexecuted | unexecuted | S05 | — | 50,000-transaction workload | | | | | |
