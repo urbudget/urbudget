@@ -103,14 +103,14 @@ struct LoanPlannerView: View {
             AccountIcon(account: line.account, balance: -line.owed)
             VStack(alignment: .leading, spacing: 2) {
                 Text(line.name).foregroundStyle(Color.primary)
-                Text(line.subtitle).font(.footnote).foregroundStyle(Color.secondary)
+                Text(amounts: line.subtitle).font(.footnote).foregroundStyle(Color.secondary)
                 if let payoff = payoffs.value?[line.id] {
                     Text(payoff).font(.footnote).foregroundStyle(line.owed == 0 ? Color.urPositive : .secondary)
                 }
             }
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text(money(line.owed, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
+                Text(amounts: money(line.owed, currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold).foregroundStyle(Color.primary)
                 Text("Owed").font(.caption).foregroundStyle(Color.secondary)
             }
         }
@@ -620,13 +620,13 @@ struct LoanEditor: View {
             if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
-                    if let funding = LoanQuote.funding(quote, currency) { Text(funding).foregroundStyle(Color.secondary) }
+                    Text(amounts: LoanQuote.installment(open, currency)).foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
+                    if let funding = LoanQuote.funding(quote, currency) { Text(amounts: funding).foregroundStyle(Color.secondary) }
                 }
                 .font(.subheadline)
             }
             if paidOff && owedNow < 0 {
-                Text("\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.").font(.subheadline)
+                Text(amounts: String(localized: "\(money(-owedNow, currency)) more was paid than owed: a credit on this loan.")).font(.subheadline)
             }
             if owed > 0 && !account.flag("archived") {
                 Button { paying = true } label: { Label("Record payment", systemImage: "banknote") }
@@ -653,13 +653,13 @@ struct LoanEditor: View {
     private func planSection(_ currency: String) -> some View {
         Section {
             if let plan = savedPlan {
-                Text("Your plan: \(money(plan.long("acceptedMonthly"), currency)) a month, due on the \(Dates.ordinal(Int(plan.long("dueDay")))) from \(Money.date(plan.text("firstDueDate"))).")
+                Text(amounts: String(localized: "Your plan: \(money(plan.long("acceptedMonthly"), currency)) a month, due on the \(Dates.ordinal(Int(plan.long("dueDay")))) from \(Money.date(plan.text("firstDueDate")))."))
                     .font(.subheadline)
             } else {
                 Text("No payoff plan yet: these figures use the loan's details from next month.").font(.subheadline).foregroundStyle(Color.secondary)
             }
             ForEach(reservations.map { ("\($0["key"].text("kind")):\($0.text("dueDate"))", $0) }, id: \.0) { _, r in
-                Text(LoanQuote.reservation(r, currency)).font(.footnote)
+                Text(amounts: LoanQuote.reservation(r, currency)).font(.footnote)
                     .foregroundStyle(r.text("status") == "short" || r.flag("overdue") ? Color.urWarning : Color.secondary)
             }
             NavigationLink(value: LoanRoute.plan(accountId, LoanPlanSeed())) {
@@ -719,9 +719,11 @@ struct LoanEditor: View {
             }
             LabeledContent("Monthly payment") {
                 TextField(Money.editable(0), text: $draft.payment).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                    .privateAmount(draft.payment, title: String(localized: "Monthly payment"))
             }
             LabeledContent {
                 TextField(Money.editable(0), text: $draft.fees).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                    .privateAmount(draft.fees, title: mortgage ? String(localized: "Monthly escrow") : String(localized: "Monthly fees"))
             } label: {
                 mortgage ? Text("Monthly escrow") : Text("Monthly fees")
             }
@@ -774,9 +776,11 @@ struct LoanEditor: View {
             }
             LabeledContent("Extra each month") {
                 TextField(Money.editable(0), text: $extraText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                    .privateAmount(extraText, title: String(localized: "Extra each month"))
             }
             LabeledContent("One-off payment now") {
                 TextField(Money.editable(0), text: $oneOffText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                    .privateAmount(oneOffText, title: String(localized: "One-off payment now"))
             }
             if by.isEmpty {
                 Button { by = Dates.addDays(today, 365 * 5) } label: { Label("Pay off by a date…", systemImage: "calendar.badge.clock") }
@@ -904,9 +908,9 @@ struct LoanEditor: View {
                 let (label, value) = rows[index]
                 GridRow {
                     Text(label).font(.subheadline).foregroundStyle(Color.secondary)
-                    Text(value(base)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    Text(amounts: value(base)).font(.subheadline.weight(.semibold)).monospacedDigit()
                     if changed {
-                        Text(then.map(value) ?? (paidNow ? "—" : "")).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.urAccent)
+                        Text(amounts: then.map(value) ?? (paidNow ? "—" : "")).font(.subheadline.weight(.semibold)).monospacedDigit().foregroundStyle(Color.urAccent)
                     }
                 }
             }
@@ -1018,11 +1022,11 @@ private struct LoanScheduleList: View {
                             HStack {
                                 Text(Money.date(row.text("date"))).fontWeight(.semibold)
                                 Spacer()
-                                Text(money(row.long("payment"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold)
+                                Text(amounts: money(row.long("payment"), currency)).monospacedDigit().lineLimit(1).layoutPriority(1).fontWeight(.semibold)
                             }
                             breakdown(row)
                                 .font(.footnote).foregroundStyle(Color.secondary)
-                            Text("Still owed \(money(row.long("balance"), currency))").font(.footnote).monospacedDigit().foregroundStyle(Color.secondary)
+                            Text(amounts: String(localized: "Still owed \(money(row.long("balance"), currency))")).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary)
                         }
                         .padding(.vertical, 2)
                         .accessibilityElement(children: .combine)
@@ -1031,7 +1035,7 @@ private struct LoanScheduleList: View {
                     HStack {
                         Text(year)
                         Spacer()
-                        Text("Interest \(money(lines.reduce(0) { $0 + $1.element.long("interest") }, currency))").textCase(nil)
+                        Text(amounts: String(localized: "Interest \(money(lines.reduce(0) { $0 + $1.element.long("interest") }, currency))")).textCase(nil)
                     }
                 }
             }
@@ -1142,7 +1146,7 @@ struct LoanPaymentSheet: View {
                         .padding(.vertical, 8)
                     }
                     .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
-                    .accessibilityLabel("Amount, \(money(pad.cents ?? 0, currency)). Edit amount")
+                    .accessibilityLabel(Text("Amount, \(pad.spoken(currency)). Edit amount"))
                 }
                 Section {
                     if sources.isEmpty {
@@ -1198,7 +1202,7 @@ struct LoanPaymentSheet: View {
     @ViewBuilder private func plannedSection(_ currency: String) -> some View {
         Section {
             if let open = quote.flatMap({ $0["firstOpen"].isObject ? $0["firstOpen"] : nil }) {
-                Text(LoanQuote.installment(open, currency)).font(.subheadline)
+                Text(amounts: LoanQuote.installment(open, currency)).font(.subheadline)
             }
             if ahead {
                 Text("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")
@@ -1214,6 +1218,7 @@ struct LoanPaymentSheet: View {
                 }
                 LabeledContent("Of which interest and fees") {
                     TextField(Money.editable(0), text: $costText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
+                        .privateAmount(costText, title: String(localized: "Of which interest and fees"))
                 }
             }
             if (cost ?? 0) > 0 && !ahead {
@@ -1229,13 +1234,13 @@ struct LoanPaymentSheet: View {
                 ForEach(payment["applied"]["installments"].object.sorted { $0.key < $1.key }, id: \.key) { due, split in
                     let required = split[0].int, extra = split[1].int
                     extra > 0
-                        ? Text("\(money(required, currency)) for the installment due \(Money.date(due)), \(money(extra, currency)) extra").font(.footnote)
-                        : Text("\(money(required, currency)) for the installment due \(Money.date(due))").font(.footnote)
+                        ? Text(amounts: String(localized: "\(money(required, currency)) for the installment due \(Money.date(due)), \(money(extra, currency)) extra")).font(.footnote)
+                        : Text(amounts: String(localized: "\(money(required, currency)) for the installment due \(Money.date(due))")).font(.footnote)
                 }
                 if payment["applied"].long("principal") > 0 {
-                    Text("\(money(payment["applied"].long("principal"), currency)) extra principal").font(.footnote)
+                    Text(amounts: String(localized: "\(money(payment["applied"].long("principal"), currency)) extra principal")).font(.footnote)
                 }
-                Text("Owed after: \(money(max(0, applied.long("owed")), currency))").font(.footnote)
+                Text(amounts: String(localized: "Owed after: \(money(max(0, applied.long("owed")), currency))")).font(.footnote)
                 // What the payment will ask about once saved (A5-06), as desktop and Android show.
                 ForEach(Array(payment.rows("reviews").enumerated()), id: \.offset) { _, review in
                     Text(LoanQuote.review(review)).font(.footnote).foregroundStyle(Color.urWarning)
@@ -1245,7 +1250,7 @@ struct LoanPaymentSheet: View {
             Text("Where this payment goes")
         } footer: {
             if let cost, cost > 0, !ahead {
-                Text("The \(money(cost, currency)) of interest and fees is its own line, spending the category; the rest goes to the loan.")
+                Text(amounts: String(localized: "The \(money(cost, currency)) of interest and fees is its own line, spending the category; the rest goes to the loan."))
             }
         }
         .task(id: DayVersion(store.version)) { quote = try? await store.query("loanSummary", LoanQuote.ask(loanId)) }
@@ -1291,7 +1296,7 @@ struct LoanPaymentSheet: View {
                         AccountIcon(account: source, balance: balances[id] ?? 0)
                         Text(source.text("name")).foregroundStyle(Color.primary)
                         Spacer()
-                        Text(money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                        Text(amounts: money(balances[id] ?? 0, currency)).monospacedDigit().lineLimit(1).layoutPriority(1)
                         if id == from { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold) }
                     }
                 }
