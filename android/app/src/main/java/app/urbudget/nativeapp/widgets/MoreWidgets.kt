@@ -19,6 +19,7 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
+import androidx.glance.action.mutableActionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -302,7 +303,7 @@ internal class NextBillWidget : MoreWidget(needsMore = false) {
     @Composable
     override fun More(scope: WidgetScope): Unit = with(scope) {
         val bill = data.nextBill(today) ?: return Hint(scope, w[R.string.widget_next_bill], w[R.string.widget_nothing_scheduled], AppLink.Scheduled)
-        val link = if (bill.status == "short" && bill.categoryId != null) AppLink.Assign(bill.categoryId, bill.short) else AppLink.Scheduled
+        val link = bill.link
         val (status, color) = when (bill.status) {
             "short" -> (if (hide) w[R.string.widget_status_needs] else w[R.string.widget_short, w.money(bill.short)]) to colors.warning
             "funded" -> w[R.string.widget_funded] to colors.positive
@@ -452,7 +453,7 @@ internal class RecentWidget : MoreWidget() {
         val what = when {
             row.transferAccount != null -> w[if (row.amount < 0) R.string.widget_to_account else R.string.widget_from_account, w.own(row.transferAccount)]
             row.split -> w[R.string.split_label]
-            else -> row.categoryName?.let(w::own) ?: w[if (row.amount > 0) R.string.category_unassigned else R.string.widget_no_category]
+            else -> row.categoryName?.let { w.path(it, row.subcategoryName) } ?: w[if (row.amount > 0) R.string.category_unassigned else R.string.widget_no_category]
         }
         Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp).clickable(s.open(AppLink.Transaction(row.id))), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight()) {
@@ -775,12 +776,11 @@ internal class TheUsualWidget : MoreWidget() {
 
     @Composable
     private fun Chip(s: WidgetScope, usual: WidgetUsual, modifier: GlanceModifier) {
-        val add = actionRunCallback<UsualAddAction>(actionParametersOf(UsualAddAction.Payee to usual.payee, UsualAddAction.Amount to usual.amount,
-            UsualAddAction.Account to usual.accountId, UsualAddAction.Category to usual.categoryId))
+        val add = actionRunCallback<UsualAddAction>(UsualAddAction.parameters(usual))
         Row(modifier.cornerRadius(12.dp).background(s.colors.surface2).clickable(add).padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(GlanceModifier.defaultWeight()) {
                 Words(s.w.own(usual.payee), s.colors.text, 13.sp, FontWeight.Bold)
-                Words(s.figure(usual.amount) + " · " + s.w.own(usual.categoryName), s.colors.muted, 11.5.sp)
+                Words(s.figure(usual.amount) + " · " + s.w.path(usual.categoryName, usual.subcategoryName), s.colors.muted, 11.5.sp)
             }
             Spacer(GlanceModifier.width(6.dp))
             RoundIcon(R.drawable.widget_ic_plus, s.colors.accent, s.colors.onAccent, 22.dp)
@@ -796,7 +796,7 @@ internal class TheUsualWidget : MoreWidget() {
          */
         suspend fun add(context: Context, usual: WidgetUsual) {
             val app = context.applicationContext
-            val tap = UsualPurchases.tap(app, usual.payee, usual.amount, usual.accountId, usual.categoryId)
+            val tap = UsualPurchases.tap(app, usual.payee, usual.amount, usual.accountId, usual.categoryId, usual.subcategoryId)
             if (tap == UsualPurchases.Tap.Repeated) return
             val id = (tap as? UsualPurchases.Tap.Added)?.id
             // Undo is offered from when the widget can say so, not from the tap.
@@ -828,7 +828,8 @@ internal class TheUsualWidget : MoreWidget() {
 /** A tap on one of The usual's purchases; it runs in the app's process. */
 class UsualAddAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val usual = WidgetUsual(parameters[Payee] ?: return, parameters[Amount] ?: return, parameters[Account] ?: return, parameters[Category] ?: return, "", 0)
+        val usual = WidgetUsual(parameters[Payee] ?: return, parameters[Amount] ?: return, parameters[Account] ?: return, parameters[Category] ?: return, "", 0,
+            subcategoryId = parameters[Subcategory])
         TheUsualWidget.add(context, usual)
     }
 
@@ -837,6 +838,12 @@ class UsualAddAction : ActionCallback {
         val Amount = ActionParameters.Key<Long>("amount")
         val Account = ActionParameters.Key<String>("account")
         val Category = ActionParameters.Key<String>("category")
+        /** The subcategory the widget showed, which the tap checks again; absent for the category alone. */
+        val Subcategory = ActionParameters.Key<String>("subcategory")
+
+        /** [usual]'s button: what it adds, and the subcategory it showed when it has one. */
+        internal fun parameters(usual: WidgetUsual): ActionParameters = mutableActionParametersOf(Payee to usual.payee, Amount to usual.amount,
+            Account to usual.accountId, Category to usual.categoryId).apply { usual.subcategoryId?.let { set(Subcategory, it) } }
     }
 }
 

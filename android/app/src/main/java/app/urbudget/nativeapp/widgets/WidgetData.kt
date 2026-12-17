@@ -27,6 +27,8 @@ internal data class WidgetCategory(
     val everyday: Boolean = false,
     /** What its target asks for and what it has of that, like for like (0 with no target). */
     val targetRequired: Long = 0, val targetFunded: Long = 0,
+    /** A linked loan goal's envelope: held for the loan's payments, so it has no share for the day (false in an earlier app's file). */
+    val loan: Boolean = false,
 ) {
     /** Shown in pickers and automatic choices: not hidden, and not a card's payment. */
     val ordinary: Boolean get() = !hidden && !payment
@@ -38,19 +40,28 @@ internal data class WidgetCategory(
  * written); [dueDate] the day it was due, which only a later app's file has: one without it never says a
  * bill is overdue. [status] and [short] are as an earlier widget reads them; [fundingStatus] (funded,
  * short or unknown) and [shortfall] (none when unknown) are the engine's newer words for the same.
+ * [loanAccountId] is the loan it pays; a loan plan's own payment has no schedule ([scheduleId] empty).
  */
 internal data class WidgetBill(
     val scheduleId: String, val date: String, val payee: String, val amount: Long,
     val categoryId: String?, val categoryName: String?, val status: String, val short: Long,
     val dueDate: String? = null, val fundingStatus: String? = null, val shortfall: Long? = null,
-)
+    val loanAccountId: String? = null,
+) {
+    /** Where a tap on it goes: Assign for a short one, the loan's account for a loan plan's own payment (Scheduled doesn't list it), else Scheduled. */
+    val link: AppLink get() = when {
+        status == "short" && categoryId != null -> AppLink.Assign(categoryId, short)
+        scheduleId.isEmpty() && loanAccountId != null -> AppLink.Account(loanAccountId)
+        else -> AppLink.Scheduled
+    }
+}
 
 /** An account that isn't archived, with the balance Accounts shows; [kind] is cash, credit or tracking. */
 internal data class WidgetAccount(val id: String, val name: String, val kind: String, val onBudget: Boolean, val balance: Long)
 
-/** One of the last transactions: [amount] as its account sees it, and the other account's name when it's a transfer. */
+/** One of the last transactions: [amount] as its account sees it, and the other account's name when it's a transfer; [subcategoryName] is its line's. */
 internal data class WidgetRecent(val id: String, val date: String, val payee: String, val amount: Long, val accountId: String, val accountName: String,
-                                 val categoryName: String?, val transferAccount: String?, val split: Boolean)
+                                 val categoryName: String?, val transferAccount: String?, val split: Boolean, val subcategoryName: String? = null)
 
 /** The next money coming in: scheduled, or ([estimated]) worked out from the last paydays. */
 internal data class WidgetIncome(val date: String, val payee: String, val amount: Long, val scheduleId: String?, val estimated: Boolean)
@@ -58,8 +69,12 @@ internal data class WidgetIncome(val date: String, val payee: String, val amount
 /** Something scheduled on a day of the next five weeks: a payment ([short] when its money isn't set aside) or money coming in. */
 internal data class WidgetDue(val date: String, val payee: String, val amount: Long, val income: Boolean, val short: Boolean)
 
-/** A purchase made again and again for the same amount, to enter again in one tap. */
-internal data class WidgetUsual(val payee: String, val amount: Long, val accountId: String, val categoryId: String, val categoryName: String, val count: Int)
+/**
+ * A purchase made again and again for the same amount, to enter again in one tap. [subcategoryId] is the one
+ * the payee's own rule or saved default gives under [categoryId], which a tap checks again before saving it.
+ */
+internal data class WidgetUsual(val payee: String, val amount: Long, val accountId: String, val categoryId: String, val categoryName: String, val count: Int,
+                                val subcategoryId: String? = null, val subcategoryName: String? = null)
 
 internal data class WidgetPayee(val payee: String, val accountId: String, val categoryId: String?, val categoryName: String?, val amount: Long, val count: Int)
 
@@ -287,7 +302,7 @@ internal class WidgetData(
 
     /** [category]'s Available shared over the days left, rounded down; only when there's some. */
     fun daily(category: WidgetCategory, today: LocalDate): Long? =
-        category.available.takeIf { it > 0 && !category.payment }?.let { it / daysLeft(today) }
+        category.available.takeIf { it > 0 && !category.payment && !category.loan }?.let { it / daysLeft(today) }
 
     fun category(id: String?): WidgetCategory? = id?.let { wanted -> categories.firstOrNull { it.id == wanted } }
 
@@ -296,11 +311,12 @@ internal class WidgetData(
 
     /**
      * Left to spend's category: the one chosen, while it's still there and shown; else the one spent
-     * from most this week, then this month, then the first with money assigned.
+     * from most this week, then this month, then the first with money assigned. A loan's envelope,
+     * held for its payments, is never picked for it.
      */
     fun leftToSpend(chosen: String?): WidgetCategory? {
         category(chosen)?.takeIf { !it.hidden }?.let { return it }
-        val shown = categories.filter { it.ordinary }
+        val shown = categories.filter { it.ordinary && !it.loan }
         // One with money left first: a bill paid this week (Rent, spent to nothing) has nothing left to spend.
         val left = shown.filter { it.available > 0 }
         return left.filter { it.spentWeek > 0 }.maxWithOrNull(compareBy<WidgetCategory> { it.spentWeek }.thenBy { it.spent })
@@ -380,15 +396,19 @@ internal class WidgetData(
         return spendingToday ?: maxOf(0L, (spendingDays.lastOrNull() ?: 0L) - (spendingDays.dropLast(1).lastOrNull() ?: 0L))
     }
 
-    /** Safe to spend's categories: the chosen ones, else the engine's everyday ones, else those bought from this month, else every ordinary one. */
+    /**
+     * Safe to spend's categories: the chosen ones, else the engine's everyday ones, else those bought from this month, else every
+     * ordinary one. Besides the ones chosen by name, a loan's envelope never counts: its money is held for the loan.
+     */
     fun safeCategories(choice: SafeChoice = SafeChoice()): List<WidgetCategory> {
         val shown = categories.filter { it.ordinary }
+        val spendable = shown.filter { !it.loan }
         val chosen = when (choice.mode) {
             SafeChoice.CHOSEN -> choice.categories.mapNotNull { id -> shown.firstOrNull { it.id == id } }
-            SafeChoice.GROUP -> shown.filter { it.group == choice.group }
+            SafeChoice.GROUP -> spendable.filter { it.group == choice.group }
             else -> emptyList()
         }
-        return chosen.ifEmpty { shown.filter { it.everyday } }.ifEmpty { shown.filter { it.purchases > 0 } }.ifEmpty { shown }
+        return chosen.ifEmpty { spendable.filter { it.everyday } }.ifEmpty { spendable.filter { it.purchases > 0 } }.ifEmpty { spendable }
     }
 
     /** What's left to spend today across [choice]'s categories: today's share of what they have, less what's been spent today. */
@@ -501,12 +521,12 @@ internal class WidgetData(
                         it.optLong("assigned"), it.optLong("activity"), it.optLong("available"), it.optString("status", "zero"), it.optLong("needed"),
                         if (it.has("progress") && !it.isNull("progress")) it.optInt("progress") else null, it.optLong("spent"), it.optLong("spentWeek"),
                         it.optInt("purchases"), it.textOrNull("runsOut"), it.optLong("spentToday"), it.optBoolean("everyday"),
-                        it.optLong("targetRequired"), it.optLong("targetFunded"))
+                        it.optLong("targetRequired"), it.optLong("targetFunded"), it.optBoolean("loan"))
                 },
                 upcoming = json.optJSONArray("upcoming").objects().map {
                     WidgetBill(it.optString("scheduleId"), it.optString("date"), it.optString("payee"), it.optLong("amount"),
                         it.textOrNull("categoryId"), it.textOrNull("categoryName"), it.optString("status"), it.optLong("short"),
-                        it.textOrNull("dueDate"), it.textOrNull("fundingStatus"), it.longOrNull("shortfall"))
+                        it.textOrNull("dueDate"), it.textOrNull("fundingStatus"), it.longOrNull("shortfall"), it.textOrNull("loanAccountId"))
                 },
                 payees = json.optJSONArray("payees").objects().map {
                     WidgetPayee(it.optString("payee"), it.optString("accountId"), it.textOrNull("categoryId"), it.textOrNull("categoryName"), it.optLong("amount"), it.optInt("count"))
@@ -533,7 +553,8 @@ internal class WidgetData(
                 cash = json.optLong("cash"), netWorth = json.optLong("netWorth"), runway = json.intOrNull("runway"),
                 recent = json.optJSONArray("recent").objects().map {
                     WidgetRecent(it.optString("id"), it.optString("date"), it.optString("payee"), it.optLong("amount"), it.optString("accountId"),
-                        it.optString("accountName"), it.textOrNull("categoryName"), it.textOrNull("transferAccount"), it.optBoolean("split"))
+                        it.optString("accountName"), it.textOrNull("categoryName"), it.textOrNull("transferAccount"), it.optBoolean("split"),
+                        it.textOrNull("subcategoryName"))
                 },
                 income = json.optJSONObject("income")?.let {
                     WidgetIncome(it.optString("date"), it.optString("payee"), it.optLong("amount"), it.textOrNull("scheduleId"), it.optBoolean("estimated"))
@@ -542,7 +563,8 @@ internal class WidgetData(
                     WidgetDue(it.optString("date"), it.optString("payee"), it.optLong("amount"), it.optBoolean("income"), it.optBoolean("short"))
                 },
                 usuals = json.optJSONArray("usuals").objects().map {
-                    WidgetUsual(it.optString("payee"), it.optLong("amount"), it.optString("accountId"), it.optString("categoryId"), it.optString("categoryName"), it.optInt("count"))
+                    WidgetUsual(it.optString("payee"), it.optLong("amount"), it.optString("accountId"), it.optString("categoryId"), it.optString("categoryName"), it.optInt("count"),
+                        it.textOrNull("subcategoryId"), it.textOrNull("subcategoryName"))
                 }.filter { it.payee.isNotEmpty() && it.amount > 0 && it.accountId.isNotEmpty() && it.categoryId.isNotEmpty() },
                 spendingToday = spending.longOrNull("today"), spendingAverage = spending.optLong("average"),
                 billNudgeDays = json.intOrNull("billNudgeDays"), moreBillsCounted = json.optInt("moreBills"),

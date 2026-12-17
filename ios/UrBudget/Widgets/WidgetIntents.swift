@@ -231,6 +231,11 @@ struct AddUsualIntent: LiveActivityIntent {
     @Parameter(title: LocalizedStringResource("Category"))
     var category: String
 
+    /// The subcategory the widget showed under `category`, which the app checks again before
+    /// saving it; none for the category alone.
+    @Parameter(title: LocalizedStringResource("Subcategory"))
+    var subcategory: String?
+
     init() {}
 
     init(_ usual: WidgetSnapshot.Usual) {
@@ -238,12 +243,13 @@ struct AddUsualIntent: LiveActivityIntent {
         amount = Int(usual.amount)
         account = usual.accountId
         category = usual.categoryId
+        subcategory = usual.subcategoryId
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         #if !WIDGET_EXTENSION
-        await UsualPurchases.add(payee: payee, amount: Int64(amount), account: account, category: category)
+        await UsualPurchases.add(payee: payee, amount: Int64(amount), account: account, category: category, subcategory: subcategory)
         #endif
         return .result()
     }

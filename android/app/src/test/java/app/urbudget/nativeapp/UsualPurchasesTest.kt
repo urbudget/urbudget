@@ -34,9 +34,18 @@ class UsualPurchasesTest {
 
     /** What the engine was last asked to save, and through which day. */
     private var asked: JSONObject? = null
+    /** What The usual's subcategory check was asked, the subcategory the engine says still holds, and whether the read fails. */
+    private val childAsked = mutableListOf<JSONObject>()
+    private var holds: String? = null
+    private var childFails = false
     private val engine = BudgetEngine { text ->
         val request = JSONObject(text)
+        if (request.getString("method") == "widgetUsualChild" && childFails) return@BudgetEngine JSONObject().put("ok", false).put("error", "Read failed").toString()
         val value: Any = when (request.getString("method")) {
+            "widgetUsualChild" -> {
+                val params = request.getJSONObject("params").also(childAsked::add)
+                JSONObject().put("subcategoryId", holds?.takeIf { it == params.optString("subcategoryId") } ?: JSONObject.NULL)
+            }
             "saveTransaction" -> {
                 asked = request.getJSONObject("params")
                 val budget = request.getJSONObject("budget")
@@ -75,6 +84,43 @@ class UsualPurchasesTest {
         assertTrue(asked!!.has("through"))
         // It's in the store, beside what was there.
         assertEquals(listOf("old", "new"), stored(storage).map { it.getString("id") })
+    }
+
+    /** A22: the subcategory the widget showed is saved only while the engine says the payee's own rule still gives it. */
+    @Test fun aUsualKeepsItsSubcategoryOnlyWhileItStillHolds() = runTest {
+        val storage = MemoryStorage(BUDGET)
+        fun child() = asked!!.getJSONObject("transaction").getJSONArray("splits").getJSONObject(0).let { if (it.has("subcategoryId")) it.getString("subcategoryId") else null }
+        holds = "sc-beans"
+        assertEquals("a", UsualPurchases.add(repository(storage), "Corner Café", 475, "checking", "coffee", today, id = "a", subcategoryId = "sc-beans"))
+        assertEquals("sc-beans", child())
+        val question = childAsked.single()
+        assertEquals(listOf("Corner Café", "coffee", "checking", "sc-beans"), listOf("payee", "categoryId", "accountId", "subcategoryId").map(question::getString))
+        // Changed or archived since the widget was drawn: the category alone, never another subcategory.
+        holds = "sc-ground"
+        assertEquals("b", UsualPurchases.add(repository(storage), "Corner Café", 475, "checking", "coffee", today, id = "b", subcategoryId = "sc-beans"))
+        assertNull(child())
+        // Shown without one: the engine isn't asked, and none is saved.
+        assertEquals("c", UsualPurchases.add(repository(storage), "Corner Café", 475, "checking", "coffee", today, id = "c"))
+        assertNull(child())
+        assertEquals(2, childAsked.size)
+        // A check that fails saves the category alone too.
+        childFails = true
+        assertEquals("d", UsualPurchases.add(repository(storage), "Corner Café", 475, "checking", "coffee", today, id = "d", subcategoryId = "sc-beans"))
+        assertNull(child())
+        // A tap carries it the same way.
+        childFails = false
+        holds = "sc-beans"
+        assertTrue(UsualPurchases.tap(repository(storage), "Corner Café", 480, "checking", "coffee", today, subcategoryId = "sc-beans") { 400_000L } is UsualPurchases.Tap.Added)
+        assertEquals("sc-beans", child())
+        assertEquals(listOf("old", "a", "b", "c", "d"), stored(storage).map { it.getString("id") }.take(5))
+    }
+
+    @Test fun theRecordCarriesASubcategoryOnlyWhenGivenOne() {
+        val plain = UsualPurchases.record("x", "Corner Café", 475, "checking", "coffee", today).getJSONArray("splits").getJSONObject(0)
+        assertFalse(plain.has("subcategoryId"))
+        val child = UsualPurchases.record("x", "Corner Café", 475, "checking", "coffee", today, "sc-beans").getJSONArray("splits").getJSONObject(0)
+        assertEquals("sc-beans", child.getString("subcategoryId"))
+        assertEquals("coffee", child.getString("categoryId"))
     }
 
     @Test fun undoTakesOutThatOneTransaction() = runTest {

@@ -797,7 +797,7 @@ struct ComingUpView: View {
     }
 
     private func row(_ bill: WidgetSnapshot.Bill, _ c: WidgetContext) -> some View {
-        let link = bill.status == "short" && bill.categoryId != nil ? WidgetLink.assign(bill.categoryId!, amount: bill.short) : WidgetLink.scheduled
+        let link = bill.link
         return Link(destination: link) {
             HStack(spacing: 10) {
                 // The day it was due, which a late bill keeps.

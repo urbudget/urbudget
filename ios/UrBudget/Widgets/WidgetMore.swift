@@ -102,9 +102,10 @@ extension WidgetContext {
     // MARK: Safe to spend
 
     /// The chosen categories, else the everyday ones, else those bought from this month, else all.
+    /// Besides the ones chosen by name, a loan's envelope never counts: its money is held for the loan.
     func safeCategories(show: SafeShow = .everyday, pinned: [String] = [], group: String? = nil) -> [WidgetSnapshot.Category] {
         guard let snapshot else { return [] }
-        let ordinary = snapshot.ordinary
+        let ordinary = snapshot.ordinary.filter { $0.loan != true }
         switch show {
         case .pinned:
             let chosen = pinned.compactMap { snapshot.category($0) }
@@ -541,10 +542,7 @@ struct NextBillView: View {
     var context: WidgetContext
     @ShownFamily private var family
 
-    private var link: URL {
-        guard let bill, bill.status == "short", let category = bill.categoryId else { return WidgetLink.scheduled }
-        return WidgetLink.assign(category, amount: bill.short)
-    }
+    private var link: URL { bill?.link ?? WidgetLink.scheduled }
 
     var body: some View {
         let c = context
@@ -814,7 +812,7 @@ struct RecentWidgetView: View {
         } else if row.split {
             what = c.t("Split")
         } else {
-            what = row.categoryName ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
+            what = row.categoryName.map { c.path($0, row.subcategoryName) } ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
         }
         return what + " · " + c.dayWords(row.date)
     }
@@ -1239,7 +1237,7 @@ struct UsualsWidgetView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(usual.payee).font(.system(size: 13, weight: .semibold)).foregroundStyle(mode == .fullColor ? Color.wgText : Color.primary)
                             .lineLimit(1)
-                        Text(c.money(usual.amount) + " · " + usual.categoryName)
+                        Text(c.money(usual.amount) + " · " + c.path(usual.categoryName, usual.subcategoryName))
                             .font(.system(size: 11.5)).foregroundStyle(mode == .fullColor ? Color.wgMuted : Color.secondary).lineLimit(1)
                             .privacySensitive(c.prefs.hideWhileLocked)
                     }

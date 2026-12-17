@@ -612,12 +612,24 @@ fn verdict(remaining: i64, reserved: i64) -> (Status, Option<i64>) {
 ///   with funding evidence in its month (an assignment or a posting): its month's Available less
 ///   what earlier open items hold. Without evidence it is unknown and keeps the carry it has.
 pub fn reservations(b: &Budget, context: &CalculationContext, through: &str) -> Result<Reservations, String> {
-    let occ = occurrences::read(b, context, through)?;
+    reserve(b, context, &occurrences::read(b, context, through)?)
+}
+
+/// [`reservations`] for a reader that has already read the occurrences with the same context
+/// (the widgets, which also need what `Reservation` leaves out): one walk serves both.
+pub fn reserve(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences) -> Result<Reservations, String> {
+    let through = occ.through.as_str();
     let as_of = context.as_of_month.clone();
     let last = through.get(..7).filter(|m| *m > as_of.as_str()).unwrap_or(&as_of).to_owned();
     let history = crate::engine::calculate_history_in(b, &last, context)?;
-    let available = |month: &str, category: &str| history.get(month)
-        .and_then(|s| s.categories.iter().find(|c| c.id == category)).map(|c| c.available);
+    // The history starts at the budget's first assignment or transaction: a month before that (a
+    // new budget with only schedules) has 0 in every category, not an unknown amount.
+    let first = history.keys().next().cloned();
+    let available = |month: &str, category: &str| match history.get(month) {
+        Some(s) => s.categories.iter().find(|c| c.id == category).map(|c| c.available),
+        None if first.as_deref().is_none_or(|f| month < f) => b.categories.iter().any(|c| c.id == category).then_some(0),
+        None => None,
+    };
     let mut evidence: HashMap<(String, String), Evidence> = HashMap::new();
     for a in b.assignments.iter().filter(|a| a.month > as_of && a.amount != 0) {
         evidence.entry((a.category_id.clone(), a.month.clone())).or_insert(Evidence::Assignment);
