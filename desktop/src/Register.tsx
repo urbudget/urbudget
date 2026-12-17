@@ -28,6 +28,7 @@ import { frequencies } from "./Planning";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
+import { lineCategoryName, subcategoryIndex } from "./categories";
 import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import { SavedViewsButton, useToday } from "./SavedViewsButton";
@@ -294,14 +295,16 @@ const NeedsCategory = () => (
     {t(NEEDS_CATEGORY)}
   </span>
 );
-const categoryLabel = (tx: Transaction, names: Map<string, string>, none: string) =>
+/** A line's category as the register shows it: "Food & Drinks › Coffee" with a subcategory. */
+type LineName = (tx: Transaction, s: Split) => string | undefined;
+const categoryLabel = (tx: Transaction, nameOf: LineName, none: string) =>
   tx.transferAccountId && !tx.splits.length
     ? t("Transfer")
     : tx.splits.length > 1
       ? t("Split ({count})", { count: tx.splits.length })
       : tx.splits[0]?.transferAccountId
         ? t("Transfer")
-        : (names.get(tx.splits[0]?.categoryId ?? "") ?? none);
+        : ((tx.splits[0] && nameOf(tx, tx.splits[0])) ?? none);
 /** The editor field for a clicked cell. */
 const fieldOf = (target: HTMLElement) =>
   (target.closest("[data-field]")?.getAttribute("data-field") as EditorField | null) ?? undefined;
@@ -654,6 +657,11 @@ export function Register({
     () => new Map(budget.categories.map((c) => [c.id, c.name])),
     [budget.categories],
   );
+  // What it reads (categories, accounts, subcategories) is what it changes with.
+  const lineName = useCallback<LineName>(
+    (tx, s) => lineCategoryName(budget, tx, s, categoryNames),
+    [budget.categories, budget.accounts, budget.subcategories, categoryNames],
+  );
   // Spending with no category yet (uncategorized.ts): it says "Needs a category", dated later or
   // scheduled too (the counts wait until it's happened; what it is doesn't).
   const needsCategory = useMemo(() => uncategorizedTest(budget, "9999-12-31"), [budget.accounts, budget.categories]);
@@ -692,7 +700,7 @@ export function Register({
         const uncategorized = needsCategory(tx);
         // One line with no category that needs one says so; a split says so on the line.
         const categoryName =
-          uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, categoryNames, noCategory(budgetAmount));
+          uncategorized && tx.splits.length < 2 ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
         const flag = r.reverse ? source?.flag_color : tx.flag;
         const payee = peer ? t("Transfer: {account}", { account: accountNames.get(peer) ?? "" }) : tx.payee || t("No payee");
         const account = accountNames.get(r.reverse ? accountId : tx.accountId) ?? "";
@@ -729,7 +737,7 @@ export function Register({
           text: `${tx.payee} ${searchMemo} ${categoryName} ${splitMemos} ${tx.date} ${exactMoney(Math.abs(r.amount))}${reimbursed ? ` ${t("Reimbursed")}` : ""}${pays.length ? ` ${t("Reimbursement")}` : ""}`.toLowerCase(),
         };
       }),
-    [entries, categoryNames, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
+    [entries, categoryNames, lineName, accountNames, accountsById, accountId, onBudget, needsCategory, sampleMoney, language],
   );
   type Row = (typeof indexed)[number];
   // Chips plus whatever is being typed (which searches everything as you type).
@@ -791,7 +799,7 @@ export function Register({
       const transfer = transferView(accountsById, self, peer, value);
       const budgetAmount = onBudget(self) ? value : onBudget(peer) ? -value : null;
       // Spending with no category posts needing one; only taken from Unassigned on purpose is its.
-      const category = tx.splits.length < 2 && needsCategory(tx) ? t(NEEDS_CATEGORY) : categoryLabel(tx, categoryNames, noCategory(budgetAmount));
+      const category = tx.splits.length < 2 && needsCategory(tx) ? t(NEEDS_CATEGORY) : categoryLabel(tx, lineName, noCategory(budgetAmount));
       const isTransfer = !!transfer && category === t("Transfer");
       list.push({
         s,
@@ -806,7 +814,7 @@ export function Register({
       });
     }
     return list.sort((a, b) => b.date.localeCompare(a.date));
-  }, [budget.schedules, accountId, all, accountNames, accountsById, categoryNames, onBudget, needsCategory, language]);
+  }, [budget.schedules, accountId, all, accountNames, accountsById, lineName, onBudget, needsCategory, language]);
   // What the date and amount columns need, without their padding: their widest value (over the
   // whole register, so filtering doesn't change them) or their heading, whichever is wider.
   const sampleDate = formatDate("2026-12-28");
@@ -938,6 +946,14 @@ export function Register({
   const chosen = useMemo(() => [...selected].filter((id) => existing.has(id)), [selected, existing]);
   const isChosen = (id: string) => selected.has(id) && existing.has(id);
   const needsApproval = useMemo(() => chosen.some((id) => existing.get(id)?.approved === false), [chosen, existing]);
+  // Whether every entry chosen can take a subcategory: unsplit spending from a budget account.
+  const chosenCarry = useMemo(() => {
+    const index = subcategoryIndex(budget);
+    return chosen.length > 0 && chosen.every((id) => {
+      const tx = existing.get(id);
+      return !!tx && tx.splits.length === 1 && !tx.splits[0].transferAccountId && index.carries(tx);
+    });
+  }, [chosen, existing, budget.accounts]);
   // What the selection adds up to, as this register's Outflow and Inflow columns show it.
   const chosenTotals = useMemo(() => {
     let outflow = 0;
@@ -962,9 +978,9 @@ export function Register({
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
   const undoable = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
-  const run = async (operation: string, value: string | null, message: string) => {
+  const run = async (operation: string, value: string | null, message: string, subcategoryId?: string | null) => {
     try {
-      await transform((b) => api.action(b, { type: "bulk", ids: chosen, operation, value, accountId }));
+      await transform((b) => api.action(b, { type: "bulk", ids: chosen, operation, value, accountId, ...(subcategoryId ? { subcategoryId } : {}) }));
       undoable(message);
       if (operation === "duplicate") setSelected(new Set());
     } catch (e) {
@@ -1476,7 +1492,8 @@ export function Register({
       totals={chosenTotals}
       needsApproval={needsApproval}
       available={available}
-      onRun={(operation, value, message) => void run(operation, value, message)}
+      onRun={(operation, value, message, subcategoryId) => void run(operation, value, message, subcategoryId)}
+      subcategories={chosenCarry}
       onDelete={() => void remove(chosen)}
       onClear={() => setSelected(new Set())}
       onAsk={onAsk && (() => onAsk(chosen))}
@@ -1757,7 +1774,7 @@ export function Register({
                 ? t("Transfer: {account}", { account: accountNames.get(s.transferAccountId) ?? "" })
                 : uncategorized
                   ? t(NEEDS_CATEGORY)
-                  : (categoryNames.get(s.categoryId ?? "") ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
+                  : (lineName(item.r.t, s) ?? noCategory(lineBudgetAmount(item.r.t, s, onBudget)));
               return (
                 <div key={item.key} data-flip={item.key} role="row" className="reg-row split-line">
                   <span role="cell" />

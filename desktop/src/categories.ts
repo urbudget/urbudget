@@ -1,5 +1,5 @@
 import type { Budget, Category, Split, Subcategory, Transaction } from "./types";
-import { msg } from "./i18n";
+import { msg, t } from "./i18n";
 
 /** Display-only group for hidden categories. It is never saved as a category's group; show it with t(). */
 export const HIDDEN_GROUP = msg("Hidden categories");
@@ -69,9 +69,9 @@ const STATED_TYPES = new Set([
   "receivable", "otherAsset", "mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt", "otherLiability",
 ]);
 const INVESTED_TYPES = new Set(["investment", "retirement", "otherAsset"]);
-type IndexedBudget = Pick<Budget, "categories" | "accounts"> &
+export type IndexedBudget = Pick<Budget, "categories" | "accounts"> &
   Partial<Pick<Budget, "subcategories" | "investments">>;
-type LineOwner = Pick<Transaction, "accountId" | "transferAccountId">;
+export type LineOwner = Pick<Transaction, "accountId" | "transferAccountId">;
 type Line = Pick<Split, "categoryId" | "subcategoryId" | "transferAccountId">;
 
 export type SubcategoryIndex = {
@@ -86,6 +86,9 @@ export type SubcategoryIndex = {
   canHaveChildren(categoryId: string | null | undefined): boolean;
   /** Whether a line can carry detail: category-backed spending or refunds with a budget side. */
   eligible(owner: LineOwner, line: Line): boolean;
+  /** Whether a line of an ordinary category in `owner` (moving money to the line's own transfer
+   * account, if any) could carry detail: what an editor asks before offering subcategories. */
+  carries(owner: LineOwner, transferAccountId?: string | null): boolean;
   resolve(owner: LineOwner, line: Line): SubcategoryResolution;
   /** A saved payee's or payee rule's default. */
   resolveDefault(record: { categoryId?: string | null; subcategoryId?: string | null }): SubcategoryResolution;
@@ -146,15 +149,15 @@ export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
     );
     return invested.has(id);
   };
-  const eligible = (owner: LineOwner, line: Line) => {
-    if (!ordinary(line.categoryId)) return false;
+  const carries = (owner: LineOwner, transferAccountId?: string | null) => {
     const here = onBudget(owner.accountId);
     if (here === undefined) return false;
-    const peer = line.transferAccountId ?? owner.transferAccountId;
+    const peer = transferAccountId ?? owner.transferAccountId;
     if (!peer) return here;
     const there = onBudget(peer);
     return there !== undefined && there !== here && !isInvested(here ? peer : owner.accountId);
   };
+  const eligible = (owner: LineOwner, line: Line) => ordinary(line.categoryId) && carries(owner, line.transferAccountId);
   const resolveWith = (
     categoryId: string | null | undefined,
     child: string | null | undefined,
@@ -175,6 +178,7 @@ export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
     children: (categoryId) => (byParent.get(categoryId) ?? []).filter((s) => byId.get(s.id) === s),
     canHaveChildren: ordinary,
     eligible,
+    carries,
     resolve: (owner, line) => resolveWith(line.categoryId, line.subcategoryId, () => eligible(owner, line)),
     resolveDefault: (record) =>
       resolveWith(record.categoryId, record.subcategoryId, () => ordinary(record.categoryId)),
@@ -196,4 +200,82 @@ export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
   };
   indexes.set(b, index);
   return index;
+}
+
+// Display and matching helpers for every surface that shows or filters a line's subcategory
+// (editors, register rows, brief 08's register search and filters, reports).
+
+/** Text isolated for right-to-left display: a name keeps its own direction inside a path. */
+export const isolate = (text: string) => `\u2068${text}\u2069`;
+/** A path as the app shows it, "Food & Drinks › Coffee", each name isolated. */
+export const subcategoryPath = (category: string, subcategory: string) =>
+  t("{category} › {subcategory}", { category: isolate(category), subcategory: isolate(subcategory) });
+
+/** A subcategory's name as lists show it: same-named children of one parent (independent offline
+ * additions) get their place in id order, "Coffee (2)", until one is renamed. */
+export function subcategoryName(index: SubcategoryIndex, s: Subcategory) {
+  const key = subcategoryNameKey(s.name);
+  const same = index.list.filter((o) => o.categoryId === s.categoryId && subcategoryNameKey(o.name) === key).length;
+  return same > 1 ? t("{name} ({number})", { name: s.name, number: index.ordinal(s) }) : s.name;
+}
+
+/** The children a new choice may name: active ones of an ordinary category, in saved order. */
+export const activeChildren = (index: SubcategoryIndex, categoryId: string | null | undefined) =>
+  categoryId && index.canHaveChildren(categoryId) ? index.children(categoryId).filter((s) => !s.archived) : [];
+
+/**
+ * What a line shows for its category: its path when it carries a child that holds (archived
+ * ones too: history keeps its label), else its category's name. Undefined with no category.
+ */
+export function lineCategoryName(
+  b: IndexedBudget,
+  owner: LineOwner,
+  line: Line,
+  names: Map<string, string> = new Map(b.categories.map((c) => [c.id, c.name])),
+): string | undefined {
+  const parent = line.categoryId ? names.get(line.categoryId) : undefined;
+  if (parent === undefined) return undefined;
+  const index = subcategoryIndex(b);
+  const found = index.resolve(owner, line);
+  return found.kind === "valid" ? subcategoryPath(parent, subcategoryName(index, found.subcategory)) : parent;
+}
+
+/**
+ * Which lines a filter, a report or a saved view means under a category, as Rust's
+ * `subcategories::Selector` reads it: every line (`all`), the parent's own spending (`plain`,
+ * which includes a child that doesn't hold here) or one child.
+ */
+export type SubcategorySelector = { categoryId: string; detail?: "all" | "plain" | "child"; subcategoryId?: string };
+export function subcategoryMatches(b: IndexedBudget, owner: LineOwner, line: Line, selector: SubcategorySelector) {
+  if (line.categoryId !== selector.categoryId) return false;
+  const found = subcategoryIndex(b).resolve(owner, line);
+  const child = found.kind === "valid" ? found.subcategory.id : null;
+  switch (selector.detail ?? "all") {
+    case "plain":
+      return child === null;
+    case "child":
+      return child !== null && child === selector.subcategoryId;
+    default:
+      return true;
+  }
+}
+
+/**
+ * The child a saved line keeps from an editor's choice. A choice that holds is written; one the
+ * line can no longer carry (it left the budget's spending, or another category) goes, unless
+ * it's the line's own saved choice left as it was (stale data stays until changed on purpose).
+ */
+export function childToSave(
+  b: IndexedBudget,
+  owner: LineOwner,
+  line: Line,
+  saved?: { categoryId?: string | null; subcategoryId?: unknown },
+  /** A suggestion (a payee's saved default) is written only while its child is active. */
+  { activeOnly = false }: { activeOnly?: boolean } = {},
+): string | null {
+  const child = line.subcategoryId;
+  if (typeof child !== "string" || !child) return null;
+  if (saved && saved.categoryId === line.categoryId && saved.subcategoryId === child) return child;
+  const found = subcategoryIndex(b).resolve(owner, line);
+  return found.kind === "valid" && !(activeOnly && found.subcategory.archived) ? child : null;
 }

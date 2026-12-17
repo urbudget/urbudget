@@ -28,6 +28,7 @@ import { publishEditorChoice } from "./editorCheckpoint";
 import { keyLabel, os } from "./platform";
 import { msg, t, tn } from "./i18n";
 import { purchaseAccount } from "./accounts";
+import { childToSave, subcategoryIndex } from "./categories";
 import { PrivateAmountInput } from "./ui/privacy";
 
 /** The flags and their colors' names (translate a name with t() when showing it). */
@@ -113,17 +114,27 @@ export type EditorField = "Date" | "Payee" | "Category" | "Memo" | "Outflow" | "
 /** A split line being edited. `from` is the saved line it came from, whose other fields it keeps
  * (its id, what it pays back, its bank ids): removing or adding a line mustn't hand them to
  * another, and a new line starts with none. `key` names its row whatever its place. */
-type Line = { key: string; categoryId: string | null; memo: string; outflow: string; inflow: string; from?: Partial<Split> };
+type Line = {
+  key: string;
+  categoryId: string | null;
+  /** The line's subcategory: chosen with its category, and the saved line's own until changed. */
+  subcategoryId: string | null;
+  memo: string;
+  outflow: string;
+  inflow: string;
+  from?: Partial<Split>;
+};
 /** A saved line for editing. With no category it opens on Unassigned, unless it still `needs` one. */
 const lineOf = (s: Split, needs: boolean): Line => ({
   key: id(),
   categoryId: s.categoryId ?? (needs ? null : READY_TO_ASSIGN),
+  subcategoryId: typeof s.subcategoryId === "string" ? s.subcategoryId : null,
   memo: s.memo ?? "",
   outflow: s.amount < 0 ? cents(s.amount) : "",
   inflow: s.amount > 0 ? cents(s.amount) : "",
   from: s,
 });
-const newLine = (): Line => ({ key: id(), categoryId: null, memo: "", outflow: "", inflow: "" });
+const newLine = (): Line => ({ key: id(), categoryId: null, subcategoryId: null, memo: "", outflow: "", inflow: "" });
 const amountOf = (l: { outflow: string; inflow: string }) => evaluateAmount(l.inflow) - evaluateAmount(l.outflow);
 /** Money in (an inflow typed, no outflow): its "no category" is income for Unassigned. */
 const isIncome = (l: { outflow: string; inflow: string }) => !!l.inflow.trim() && !l.outflow.trim();
@@ -152,6 +163,8 @@ const mac = os === "macos";
 const clearKey = (e: KeyboardEvent) =>
   isC(e) && !e.metaKey && !e.shiftKey && (mac ? e.ctrlKey && !e.altKey : e.altKey && !e.ctrlKey);
 const CLEAR_KEY = mac ? "⌃C" : "Alt+C";
+/** A saved line's fields without its subcategory, for a line that can't carry one any more. */
+const withoutChild = ({ subcategoryId: _, ...rest }: Partial<Split>): Partial<Split> => rest;
 /** Right to left, as the nearest `dir` says (the window's, in Arabic). */
 const rtl = (el: Element | null) => el?.closest("[dir]")?.getAttribute("dir") === "rtl";
 
@@ -225,10 +238,12 @@ export function TransactionEditor({
   const [choice, setChoice] = useState<CategoryChoice>(() => {
     const first = initial?.splits[0];
     const own = !initial ? null : (first?.categoryId ?? (first && needs(initial, first) ? null : READY_TO_ASSIGN));
-    return opening(initial && !startTransfer ? initial : initial ? { splits: [] } : null, null, own);
+    const ownChild = typeof first?.subcategoryId === "string" ? first.subcategoryId : null;
+    return opening(initial && !startTransfer ? initial : initial ? { splits: [] } : null, null, own, ownChild);
   });
   const category = choice.categoryId;
-  const setCategory = (categoryId: string | null) => setChoice(picked(categoryId));
+  // A category and its subcategory are one choice: picking the category alone clears the detail.
+  const setCategory = (categoryId: string | null, subcategoryId: string | null = null) => setChoice(picked(categoryId, subcategoryId));
   const [memo, setMemo] = useState(
     initial ? (reverse ? String(initial.transferSource?.memo ?? initial.memo ?? "") : initial.memo) : "",
   );
@@ -387,17 +402,25 @@ export function TransactionEditor({
   }, [lines?.length]);
 
   const total = () => amountOf({ outflow, inflow });
+  // Whether this entry's lines can carry a subcategory: spending or a refund with a budget side.
+  const carries = subcategoryIndex(budget).carries({ accountId: account, transferAccountId: transfer });
   /** A draft for the dialog keeps READY_TO_ASSIGN, so null there still means "not chosen". */
-  const build = (amount: number, draft = false, chosen = category): Transaction => {
+  const build = (amount: number, draft = false, pick: CategoryChoice = choice): Transaction => {
+    const chosen = pick.categoryId;
     const categoryOf = (c: string | null) => (draft ? c : !c || c === READY_TO_ASSIGN ? null : c);
-    // A line's category as chosen. Unassigned is marked (Split.unassigned), so it isn't mistaken
-    // for spending that still needs a category; any other choice drops the mark, and a different
-    // parent drops the old one's detail (its subcategory).
-    const choose = (old: Partial<Split>, c: string | null): Partial<Split> & Pick<Split, "categoryId"> => {
-      const { unassigned: _, subcategoryId, ...rest } = old as Partial<Split> & { subcategoryId?: unknown };
-      const kept = subcategoryId !== undefined && categoryOf(c) === old.categoryId ? { subcategoryId } : {};
-      return { ...rest, ...kept, categoryId: categoryOf(c), ...(!draft && c === READY_TO_ASSIGN ? { unassigned: true } : !c ? { unassigned: false } : {}) };
+    const owner = { accountId: account, transferAccountId: transfer };
+    // A line's category as chosen, with its subcategory. Unassigned is marked (Split.unassigned),
+    // so it isn't mistaken for spending that still needs a category; any other choice drops the
+    // mark. The detail is the one chosen with the category: a different parent, or the category
+    // alone, leaves none, and a suggestion's is written only while it's active.
+    const choose = (old: Partial<Split>, c: string | null, child: string | null | undefined, suggested = false): Partial<Split> & Pick<Split, "categoryId"> => {
+      const { unassigned: _, subcategoryId: _old, ...rest } = old as Partial<Split> & { subcategoryId?: unknown };
+      const categoryId = categoryOf(c);
+      const line = { categoryId: categoryId === READY_TO_ASSIGN ? null : categoryId, subcategoryId: child ?? null };
+      const kept = !line.categoryId || !child ? null : draft ? child : childToSave(budget, owner, line, old, { activeOnly: suggested });
+      return { ...rest, ...(kept ? { subcategoryId: kept } : {}), categoryId, ...(!draft && c === READY_TO_ASSIGN ? { unassigned: true } : !c ? { unassigned: false } : {}) };
     };
+    const chosenLine = (old: Partial<Split>) => choose(old, chosen, pick.subcategoryId, pick.provenance === "suggested");
     if (reverse && initial && transfer === initial.accountId) {
       // Same transfer, edited from the receiving side: keep it recorded from the sending side.
       return {
@@ -411,7 +434,7 @@ export function TransactionEditor({
           // Only when there is or was a flag, so an unflagged transfer stays as it was.
           ...(flag || initial.transferSource?.flag_color ? { flag_color: flag || null } : {}),
         },
-        splits: needsCategory ? [{ ...choose(initial.splits[0] ?? {}, chosen), amount: -amount }] : [],
+        splits: needsCategory ? [{ ...chosenLine(initial.splits[0] ?? {}), amount: -amount }] : [],
       };
     }
     const base: Partial<Transaction> =
@@ -422,11 +445,11 @@ export function TransactionEditor({
     const old = (line: Partial<Split> | undefined): Partial<Split> => (base.transferAccountId || !line ? {} : line);
     const splits: Split[] = transfer
       ? needsCategory
-        ? [{ ...choose(base.splits?.[0] ?? {}, chosen), amount }]
+        ? [{ ...chosenLine(base.splits?.[0] ?? {}), amount }]
         : []
       : lines
-        ? lines.map((l) => ({ ...choose(old(l.from), l.categoryId), memo: l.memo, amount: draft ? safeAmount(l) || 0 : amountOf(l) }))
-        : [{ ...(tracking ? { ...old(single), categoryId: null } : choose(old(single), chosen)), amount }];
+        ? lines.map((l) => ({ ...choose(old(l.from), l.categoryId, l.subcategoryId), memo: l.memo, amount: draft ? safeAmount(l) || 0 : amountOf(l) }))
+        : [{ ...(tracking ? { ...withoutChild(old(single)), categoryId: null } : chosenLine(old(single))), amount }];
     const sameTransfer = !!transfer && base.transferAccountId === transfer;
     return {
       ...base,
@@ -502,7 +525,7 @@ export function TransactionEditor({
       setBusy(true);
       setError("");
       const frequency = !initial && repeat !== "never" ? repeat : undefined;
-      await (frequency ? onSave(build(amount, false, final.categoryId), frequency) : onSave(build(amount, false, final.categoryId)));
+      await (frequency ? onSave(build(amount, false, final), frequency) : onSave(build(amount, false, final)));
       setBusy(false);
       if (another) {
         setAdded((n) => n + 1);
@@ -603,7 +626,7 @@ export function TransactionEditor({
     const out = !inflow;
     // The first line is the saved one, with all it carries; the new one starts clean.
     setLines([
-      { key: id(), categoryId: category, memo: single?.memo ?? "", outflow: out ? amount : "", inflow: out ? "" : amount, from: single },
+      { key: id(), categoryId: category, subcategoryId: choice.subcategoryId ?? null, memo: single?.memo ?? "", outflow: out ? amount : "", inflow: out ? "" : amount, from: single },
       newLine(),
     ]);
     setChoice({ categoryId: null, provenance: "split" });
@@ -629,7 +652,8 @@ export function TransactionEditor({
     // line was taken away), with what it carries and its own memo.
     const left = next[0];
     const categoryId = left?.categoryId ?? null;
-    setChoice(initial ? { categoryId, provenance: "existing" } : collapsed(categoryId));
+    const subcategoryId = left?.subcategoryId ?? null;
+    setChoice(initial ? { categoryId, ...(subcategoryId ? { subcategoryId } : {}), provenance: "existing" } : collapsed(categoryId, subcategoryId));
     setSingle(left && (left.from || left.memo) ? { ...left.from, ...(left.memo || left.from?.memo ? { memo: left.memo } : {}) } : undefined);
     setLines(null);
   };
@@ -760,6 +784,7 @@ export function TransactionEditor({
             budget={budget}
             value={category}
             onChange={setCategory}
+            subcategories={{ value: choice.subcategoryId, eligible: carries, onChange: setCategory }}
             onClear={() => setCategory(null)}
             onCreate={createCategory("Category", setCategory)}
             available={available}
@@ -810,9 +835,10 @@ export function TransactionEditor({
               budget={budget}
               label={t("Category {number}", { number: i + 1 })}
               value={l.categoryId}
-              onChange={(categoryId) => setLine(i, { categoryId })}
-              onClear={() => setLine(i, { categoryId: null })}
-              onCreate={createCategory(`Category ${i + 1}`, (categoryId) => setLine(i, { categoryId }))}
+              onChange={(categoryId) => setLine(i, { categoryId, subcategoryId: null })}
+              subcategories={{ value: l.subcategoryId, eligible: carries, onChange: (categoryId, subcategoryId) => setLine(i, { categoryId, subcategoryId }) }}
+              onClear={() => setLine(i, { categoryId: null, subcategoryId: null })}
+              onCreate={createCategory(`Category ${i + 1}`, (categoryId) => setLine(i, { categoryId, subcategoryId: null }))}
               available={available}
               readyToAssign={isIncome(l) ? t(INCOME) : l.categoryId === READY_TO_ASSIGN ? t(FROM_UNASSIGNED) : false}
               readyToAssignLast={!isIncome(l)}

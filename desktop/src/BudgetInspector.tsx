@@ -9,6 +9,7 @@ import { AvailableMark, categoryState, followAmount, progressAmounts, progressLa
 import { MoveList, moveDay } from "./MovesPopover";
 import { categoryMoves } from "./moves";
 import { CategoryLoans } from "./LoanHeader";
+import { SubcategoryManager } from "./SubcategoryManager";
 import type { Budget, Category, MoneyMove, Summary } from "./types";
 import { cardDestination } from "./accounts";
 import type { TargetMonthContext } from "./TargetFields";
@@ -498,6 +499,7 @@ export function BudgetInspector({
       </Reveal>
       {one && (
         <>
+          {transform && <SubcategoryManager budget={budget} category={one} transform={transform} onSaved={onSaved} />}
           <CategoryNotes category={one} edit={edit} />
           <button className="link-button" onClick={() => onEditCategory(one)}>
             <Settings2 size={14} /> {t("Name, group and visibility…")}
