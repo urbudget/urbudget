@@ -114,7 +114,7 @@ pub struct Installment {
     /// Its original due date is before the as-of day and the minimum is still open.
     pub overdue: bool,
     /// The saved transaction whose payment first credited this installment. Only that payment
-    /// generates the period's missing charges (`loan_writes::generate_charges`): a charge deleted
+    /// generates the period's missing charges (`loan_writes::generate`): a charge deleted
     /// later without evidence is never generated again by another payment.
     #[serde(skip)]
     pub first_credit: Option<String>,
