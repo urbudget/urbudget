@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -87,7 +88,9 @@ internal fun WidgetSettingsScreen() {
         item {
             ListCard {
                 SwitchRow(stringResource(R.string.widget_set_overspent), settings.overspent, { change(settings.copy(overspent = it)) }, divider = true)
-                SwitchRow(stringResource(R.string.widget_set_bills), settings.bills, { change(settings.copy(bills = it)) }, divider = true)
+                SwitchRow(stringResource(R.string.widget_set_bills), settings.bills, { change(settings.copy(bills = it)) },
+                    subtitle = pluralStringResource(R.plurals.widget_set_bills_detail, settings.billDays, settings.billDays.toString()), divider = true)
+                BillWindowRow(settings.billDays, settings.bills) { change(settings.copy(billDays = it)) }
                 SwitchRow(stringResource(R.string.widget_set_needs_category), settings.needsCategory, { change(settings.copy(needsCategory = it)) }, divider = true)
                 SwitchRow(stringResource(R.string.widget_set_running_out), settings.runningOut, { change(settings.copy(runningOut = it)) },
                     subtitle = stringResource(R.string.widget_set_running_out_detail), divider = true)
@@ -120,6 +123,27 @@ internal fun WidgetSettingsScreen() {
             item {
                 Segmented(listOf("urbudget" to stringResource(R.string.widget_colours_own), "wallpaper" to stringResource(R.string.widget_colours_wallpaper)),
                     if (settings.wallpaper) "wallpaper" else "urbudget", { change(settings.copy(wallpaper = it == "wallpaper")) })
+            }
+        }
+    }
+}
+
+/**
+ * How far ahead a short bill warns, under the switch it belongs to: 3, 7 or 14 days from a menu, as the
+ * transaction form's Repeat picks from one. Greyed, and not opened, while bill nudges are off.
+ */
+@Composable
+private fun BillWindowRow(days: Int, enabled: Boolean, choose: (Int) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        ListRow(stringResource(R.string.widget_set_bill_days), value = pluralStringResource(R.plurals.widget_days, days, days.toString()),
+            titleColor = if (enabled) ur.text else ur.muted, valueColor = if (enabled) ur.text else ur.muted,
+            onClick = if (enabled) ({ menu = true }) else null, chevron = false, divider = true)
+        UrMenu(menu, { menu = false }) {
+            WidgetSettings.BILL_DAYS.forEach { option ->
+                UrMenuItem(text = { Text(pluralStringResource(R.plurals.widget_days, option, option.toString())) },
+                    trailingIcon = if (option == days) ({ Icon(Icons.Outlined.Check, null, tint = ur.accent) }) else null,
+                    onClick = { menu = false; if (option != days) choose(option) })
             }
         }
     }

@@ -447,6 +447,94 @@ class WidgetDataTest {
         assertNull(more().nextBill(today))
     }
 
+    /** A bill as a later app writes it: with the day it was due, and its funding in the newer words. */
+    private fun dueBill(date: String, due: String, status: String = "funded", short: Long = 0) = JSONObject().put("scheduleId", "s90").put("date", date)
+        .put("dueDate", due).put("payee", "Internet").put("amount", 9000).put("categoryId", "phone").put("status", status).put("short", short)
+        .put("fundingStatus", status).put("shortfall", short)
+
+    @Test fun theWarningWindowGoesToTheEngineAndRoundTrips() {
+        // Every window the phone offers is asked for as it is; anything else kept is a week.
+        for (days in WidgetSettings.BILL_DAYS) {
+            val params = snapshotParams(today, WidgetSettings(billDays = days))
+            assertEquals(days, params.getInt("billNudgeDays"))
+            assertEquals("2026-12-17", params.getString("today"))
+            assertEquals(days, WidgetSettings.from(WidgetSettings(billDays = days).json()).billDays)
+        }
+        assertEquals(7, snapshotParams(today, WidgetSettings(billDays = 5)).getInt("billNudgeDays"))
+        assertEquals(7, WidgetSettings.from(JSONObject().put("bills", true)).billDays)
+        assertEquals(7, WidgetSettings.from(JSONObject().put("billDays", 30)).billDays)
+        assertEquals(7, WidgetSettings.from(null).billDays)
+    }
+
+    @Test fun aNewFileReadsItsWindowCountsAndDueDates() {
+        val d = more {
+            it.put("billNudgeDays", 7).put("moreBills", 2).put("moreBillWarnings", 6)
+            it.put("upcoming", JSONArray().put(dueBill("2026-12-17", "2026-12-15", "short", 9000)))
+            it.getJSONArray("nudges").getJSONObject(1).put("dueDate", "2026-12-20")
+        }
+        assertEquals(7, d.billNudgeDays)
+        val bill = d.upcoming.single()
+        assertEquals(Triple("2026-12-15", "short", 9000L), Triple(bill.dueDate, bill.fundingStatus, bill.shortfall))
+        assertEquals("2026-12-20", d.nudges().first { it.kind == "billShort" }.dueDate)
+        // An earlier app's file: no window (a week's), no counts, no due dates.
+        val earlier = data()
+        assertNull(earlier.billNudgeDays)
+        assertTrue(earlier.billWindowMatches)
+        assertEquals(0, earlier.moreBillWarnings)
+        assertEquals(0, earlier.moreBills(0))
+        val old = more { it.put("upcoming", JSONArray().put(JSONObject().put("date", "2026-12-20").put("payee", "Loan").put("amount", 100).put("status", "none").put("short", 0))) }
+        assertNull(old.upcoming.single().dueDate)
+        assertNull(old.upcoming.single().shortfall)
+        assertEquals("", old.upcoming.single().scheduleId)
+    }
+
+    @Test fun aLateBillShowsTheDayItWasDue() {
+        // The 90 SAR bill due on the 18th: before, on the day, and the day after.
+        val before = more("2026-12-17") { it.put("upcoming", JSONArray().put(dueBill("2026-12-18", "2026-12-18"))) }
+        assertFalse(before.overdue(before.upcoming[0], LocalDate.parse("2026-12-17")))
+        val onTheDay = more("2026-12-18") { it.put("upcoming", JSONArray().put(dueBill("2026-12-18", "2026-12-18"))) }
+        assertFalse(onTheDay.overdue(onTheDay.upcoming[0], LocalDate.parse("2026-12-18")))
+        val late = more("2026-12-19") { it.put("upcoming", JSONArray().put(dueBill("2026-12-19", "2026-12-18"))) }
+        assertTrue(late.overdue(late.upcoming[0], LocalDate.parse("2026-12-19")))
+        // The 18th's file drawn on the 19th: still the next bill, and late by the day it was due.
+        val drawnLater = more("2026-12-18") { it.put("upcoming", JSONArray().put(dueBill("2026-12-18", "2026-12-18"))) }
+        val nineteenth = LocalDate.parse("2026-12-19")
+        assertEquals("2026-12-18", drawnLater.nextBill(nineteenth)!!.dueDate)
+        assertTrue(drawnLater.overdue(drawnLater.upcoming[0], nineteenth))
+        // An earlier app's file: its date and status, and never an overdue day from it.
+        val earlier = more("2026-12-19") {
+            it.put("upcoming", JSONArray().put(JSONObject().put("scheduleId", "s90").put("date", "2026-12-19").put("payee", "Internet").put("amount", 9000).put("status", "short").put("short", 9000)))
+        }
+        assertFalse(earlier.overdue(earlier.upcoming[0], nineteenth))
+        assertEquals("short", earlier.nextBill(nineteenth)!!.status)
+    }
+
+    @Test fun moreBillsAndWarningsAreCountedAndFollowTheSwitch() {
+        fun counted(settings: WidgetSettings = WidgetSettings(), nudgeDate: String = "2026-12-20", days: Int? = 7) = WidgetData.parse(file(settings).apply {
+            if (days != null) put("billNudgeDays", days)
+            put("moreBills", 2).put("moreBillWarnings", 6)
+            put("upcoming", JSONArray().put(dueBill("2026-12-18", "2026-12-18")).put(dueBill("2026-12-19", "2026-12-19")))
+            getJSONArray("nudges").getJSONObject(1).put("date", nudgeDate)
+        })!!
+        val d = counted()
+        assertEquals(listOf("overspent", "billShort", "billShortMore", "needsCategory", "runningOut"), d.nudges().map { it.kind })
+        assertEquals(6, d.nudges()[2].count)
+        // Coming up with room for one: the other listed, and the two the file counted past its eight.
+        assertEquals(3, d.moreBills(1))
+        assertEquals(2, d.moreBills(2))
+        // Switched off: no bill nudges and no count of them; Coming up's count stays.
+        val off = counted(WidgetSettings(bills = false))
+        assertTrue(off.nudges().none { it.kind.startsWith("billShort") })
+        assertEquals(0, off.moreBillWarnings)
+        assertEquals(2, off.moreBills(2))
+        // Worked out for another window than the settings say: the count waits, and a narrower window keeps its own bills.
+        val wider = counted(WidgetSettings(billDays = 14))
+        assertFalse(wider.billWindowMatches)
+        assertEquals(listOf("overspent", "billShort", "needsCategory", "runningOut"), wider.nudges().map { it.kind })
+        assertEquals(listOf("overspent", "billShort", "needsCategory", "runningOut"), counted(WidgetSettings(billDays = 3)).nudges().map { it.kind })
+        assertEquals(listOf("overspent", "needsCategory", "runningOut"), counted(WidgetSettings(billDays = 3), nudgeDate = "2026-12-21").nudges().map { it.kind })
+    }
+
     @Test fun theBillCalendarIsFiveWeeksFromThisWeeksFirstDay() {
         // The 17th is a Thursday.
         val weeks = more().calendar(today, java.time.DayOfWeek.MONDAY)
