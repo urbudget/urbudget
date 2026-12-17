@@ -885,6 +885,23 @@ describe("edits and history that need approval", () => {
     expect(result.current.operation).toBe("");
   });
 
+  // Brief 04 (F05 in imports): a bank file, SimpleFIN or IBKR import is applied to the draft and
+  // saved through transform, so a change to protected entries is reviewed like any edit.
+  it("an import saved through transform asks first, then saves with the review's key", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
+    const { result } = await start();
+    let done!: Promise<void>;
+    act(() => { done = result.current.transform(async (b) => ({ ...b, name: "Imported" })); });
+    await settle();
+    expect(result.current.reviewing?.review.previewKey).toBe("k1");
+    await act(async () => { result.current.reviewing!.answer("approve"); await done; });
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k1" }, false);
+    expect(result.current.budget?.name).toBe("Imported");
+    expect(result.current.sync).toBe("saved");
+  });
+
   it("reviews a protected Undo first: canceled, neither stack moves; approved, it saves and moves once", async () => {
     mocked.load.mockResolvedValue({ ...status, budget: structuredClone(protectedBudget) });
     const { result } = await start();
