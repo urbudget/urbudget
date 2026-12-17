@@ -357,8 +357,13 @@ pub struct Impact {
     pub loan_capable_after: bool,
     /// The account has saved loan details: kept as they are.
     pub loan_terms: bool,
-    /// Schedules that move money in or out of the account (not paused or resumed by this edit).
+    /// Schedules that move money in or out of the account. An ordinary one is not paused or
+    /// resumed by this edit; a loan plan's linked one is, as `loans` says.
     pub schedules: Vec<String>,
+    /// The loan plans the account is the loan or the payment source of, and what closing or
+    /// reopening it does to each (brief 05, `loan_writes::account_effects`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loans: Vec<crate::loan_writes::LoanEffect>,
 }
 
 /// The account and its payment category as `update` leaves them, and what else that touches.
@@ -380,6 +385,7 @@ pub fn update_impact(b: &Budget, change: &AccountUpdate) -> Result<Impact, Strin
         loan_capable_after: loan_capable(&after, after_account, balance + after_account.opening_balance - before_account.opening_balance),
         loan_terms: has_terms(b, &change.id),
         schedules: lifecycle_impact(b, &change.id)?,
+        loans: crate::loan_writes::account_effects(b, &change.id, before_account.archived, after_account.archived),
     })
 }
 
@@ -401,6 +407,7 @@ pub fn update(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
     let index = b.accounts.iter().position(|a| a.id == change.id).ok_or_else(|| t!("Account not found."))?;
     let account = &mut b.accounts[index];
     let old_name = account.name.clone();
+    let was_closed = account.archived;
     if let Some(name) = &change.name {
         let name = name.trim();
         if name.is_empty() { return Err(t!("Account data is invalid or duplicated.")); }
@@ -453,6 +460,8 @@ pub fn update(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
         }),
         None => {}
     }
+    // Closing pauses a loan plan's linked schedule; reopening leaves it paused for review.
+    crate::loan_writes::apply_account_effects(&mut b, &id, was_closed)?;
     domain::validate(&b)?;
     Ok(b)
 }

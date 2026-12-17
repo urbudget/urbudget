@@ -22,7 +22,7 @@ pub const MAX_PER_SCHEDULE: usize = 10_000;
 pub const MAX_OCCURRENCES: usize = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum Key {
     Schedule { schedule_id: String, due_date: String },
     Loan { loan_account_id: String, due_date: String },

@@ -42,7 +42,7 @@ pub enum Status {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase", tag = "kind")]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum Review {
     /// An unmarked payment within seven days of the next due date: apply it to that installment
     /// or keep it as extra principal.
@@ -53,6 +53,26 @@ pub enum Review {
     OpenOccurrence { due_date: String, schedule_id: String, scheduled_date: String },
     /// A charge whose period is unknown.
     UnknownCharge { transaction_id: String },
+}
+
+/// The repair list (plan 9.6): problems with saved charge and coverage evidence, recomputed from
+/// what is saved every time the timeline is read. Each is resolved by a typed write
+/// (`loanRepairCharge`, `loanAllocate`, `loanWaive`); nothing here changes anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum Repair {
+    /// A paid installment has no saved charge: its estimate is shown but never generated again
+    /// automatically. **Use statement**, **Add estimate** or **Waived**.
+    MissingCharge { due_date: String, estimate: i64 },
+    /// More than one saved charge for one component of an installment (a generated estimate and
+    /// a statement, or two writers' rows). Both stay until a confirmed correction.
+    ChargeOverlap { due_date: String, component: ChargeComponent, transaction_ids: Vec<String> },
+    /// A generated charge for an installment nothing credits any more (its payment was reversed
+    /// or moved). It can be removed without a waiver.
+    UnneededCharge { due_date: String, transaction_id: String },
+    /// A schedule occurrence covered beyond its amount by different saved transactions: a full
+    /// posting raced a partial. Both real payments stay; review them together.
+    CompetingCoverage { schedule_id: String, scheduled_date: String, transaction_ids: Vec<String> },
 }
 
 /// A linked schedule occurrence paired with an installment.
@@ -93,6 +113,15 @@ pub struct Installment {
     pub status: Status,
     /// Its original due date is before the as-of day and the minimum is still open.
     pub overdue: bool,
+    /// The saved transaction whose payment first credited this installment. Only that payment
+    /// generates the period's missing charges (`loan_writes::generate`): a charge deleted
+    /// later without evidence is never generated again by another payment.
+    #[serde(skip)]
+    pub first_credit: Option<String>,
+    /// What was owed before that first payment, before any charge it brings: the base of the
+    /// period's interest.
+    #[serde(skip)]
+    pub charge_base: Option<i64>,
 }
 
 impl Installment {
@@ -133,6 +162,8 @@ pub struct Timeline {
     pub installments: Vec<Installment>,
     pub applied: Vec<Applied>,
     pub reviews: Vec<Review>,
+    /// Saved evidence that needs a repair (see [`Repair`]).
+    pub repairs: Vec<Repair>,
     /// The layout hit its limit before the as-of day.
     pub incomplete: bool,
     #[serde(skip)]
@@ -357,6 +388,8 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
             occurrence,
             status: Status::Open,
             overdue: false,
+            first_credit: None,
+            charge_base: None,
         });
     }
 
@@ -380,6 +413,8 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
     let review_from = first.checked_sub_signed(chrono::Duration::days(REVIEW_DAYS)).map(|d| d.to_string()).unwrap_or_default();
     let mut seen_allocations = HashSet::new();
     let mut applied = vec![];
+    // Installment index → the saved transactions covering its linked occurrence.
+    let mut contributors: HashMap<usize, std::collections::BTreeSet<String>> = HashMap::new();
     for pay in &pays {
         let posting = parse_date(&pay.date).map_err(|_| Unavailable::InvalidDate)?;
         let month_end = calendar::month_end(posting).to_string();
@@ -415,6 +450,7 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
                         if let (Some(occ), Some((sid, sdate, amount))) = (&mut inst.occurrence, a.occurrence()) {
                             if occ.schedule_id == sid && occ.scheduled_date == sdate {
                                 occ.covered += amount;
+                                contributors.entry(inst.index).or_default().insert(pay.transaction_id.clone());
                             }
                         }
                     }
@@ -433,6 +469,7 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
             add(&mut trace, &inst.due_date.clone(), r, e);
             if let Some(occ) = &mut inst.occurrence {
                 occ.covered += pay.amount;
+                contributors.entry(inst.index).or_default().insert(pay.transaction_id.clone());
             }
         } else if pay.eligible && (pay.date[..7] >= *plan.effective_month || pay.date >= review_from) {
             let mut rest = pay.amount;
@@ -481,6 +518,8 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
             let owed = owed_before(&pay.key).saturating_add(estimates).saturating_sub(own).max(0);
             for i in newly {
                 let inst = &mut installments[i];
+                inst.first_credit = Some(pay.transaction_id.clone());
+                inst.charge_base = Some(owed);
                 if inst.charge_posted == 0 {
                     inst.charge_estimated = loans::interest(owed, loans::rate_at(&terms, &inst.due_date)) + terms.monthly_fees;
                     estimates = estimates.saturating_add(inst.charge_estimated);
@@ -492,6 +531,7 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
     for fact in charges.unknown(loan) {
         reviews.push(Review::UnknownCharge { transaction_id: fact.transaction_id.clone() });
     }
+    let repairs = repairs(&charges, loan, as_of, &installments, &index_of, &contributors);
     let review_dues: HashSet<String> = reviews.iter().filter_map(|r| match r {
         Review::NextInstallment { due_date, .. } | Review::OpenOccurrence { due_date, .. } => Some(due_date.clone()),
         _ => None,
@@ -521,10 +561,56 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
         installments,
         applied,
         reviews,
+        repairs,
         incomplete,
         plan: plan.clone(),
         terms,
     })
+}
+
+/// The repair list from saved evidence, in a stable order.
+fn repairs(
+    charges: &ChargeIndex,
+    loan: &str,
+    as_of: &str,
+    installments: &[Installment],
+    index_of: &HashMap<String, usize>,
+    contributors: &HashMap<usize, std::collections::BTreeSet<String>>,
+) -> Vec<Repair> {
+    let mut out = vec![];
+    for inst in installments {
+        if inst.first_credit.is_some() && inst.charge_posted == 0 && inst.charge_estimated > 0 {
+            out.push(Repair::MissingCharge { due_date: inst.due_date.clone(), estimate: inst.charge_estimated });
+        }
+    }
+    // Saved components, by installment and component, from distinct rows.
+    let mut by_component: BTreeMap<(String, ChargeComponent), std::collections::BTreeSet<String>> = BTreeMap::new();
+    for fact in charges.for_loan(loan).filter(|f| f.posted.as_str() <= as_of) {
+        let (crate::loan_charges::ChargePeriod::Due(due), Some(ch)) = (&fact.period, &fact.charge) else { continue };
+        for c in ChargeComponent::ALL.into_iter().filter(|c| ch.component(*c) > 0) {
+            by_component.entry((due.clone(), c)).or_default().insert(fact.transaction_id.clone());
+        }
+        let credited = index_of.get(due).map(|i| installments[*i].credited());
+        if ch.source == loan_records::ChargeSource::Generated && credited == Some(0) {
+            out.push(Repair::UnneededCharge { due_date: due.clone(), transaction_id: fact.transaction_id.clone() });
+        }
+    }
+    for ((due, component), ids) in by_component {
+        if ids.len() > 1 {
+            out.push(Repair::ChargeOverlap { due_date: due, component, transaction_ids: ids.into_iter().collect() });
+        }
+    }
+    for inst in installments {
+        let (Some(occ), Some(ids)) = (&inst.occurrence, contributors.get(&inst.index)) else { continue };
+        if occ.covered > occ.amount && ids.len() > 1 {
+            out.push(Repair::CompetingCoverage {
+                schedule_id: occ.schedule_id.clone(),
+                scheduled_date: occ.scheduled_date.clone(),
+                transaction_ids: ids.iter().cloned().collect(),
+            });
+        }
+    }
+    out
 }
 
 /// Credits `amount` to an installment: the minimum, then (while `extra_live`) the planned extra.
