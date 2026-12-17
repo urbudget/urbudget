@@ -770,6 +770,84 @@ fn app(platform: Platform) -> Vec<Lesson> {
             ),
         )
         .tour("transactions"),
+        // Request 35: the plan's A4 example. Food has 500 assigned; one card receipt has 45 of
+        // groceries and a 5 coffee, 10 of cash spending has no detail, and 5 of groceries comes
+        // back as a refund. Food spends 55 and has 445 left; Groceries 40, Coffee 5, plain 10.
+        lesson_of(
+            "subcategories",
+            tr("Subcategories"),
+            tr("More detail inside a category, with one pot of money."),
+            vec![
+                card(
+                    "labels",
+                    tr("Labels inside a category"),
+                    tr("Food can have subcategories such as Groceries and Coffee. They say what the spending was for, while the money, the target and Available stay Food's."),
+                    vec![row(tr("Assigned"), 50_000), row(tr("Activity"), -5_500)],
+                    Some(toned(tr("Available"), 44_500, "positive")),
+                ),
+                card(
+                    "receipt",
+                    tr("One receipt, two subcategories"),
+                    tr("Groceries and a coffee on one card receipt: split it into Food › Groceries and Food › Coffee. Both parts come out of Food."),
+                    vec![row(tr("Groceries"), -4_500), row(tr("Coffee"), -500)],
+                    Some(row(tr("Paid"), -5_000)),
+                ),
+                card(
+                    "plain",
+                    tr("No subcategory is fine"),
+                    tr("Spending in Food without a subcategory is still Food's. Reports show it as No subcategory, beside the others, and a refund to Groceries counts back there."),
+                    vec![row(tr("Groceries"), -4_000), row(tr("Coffee"), -500), row(tr("No subcategory"), -1_000)],
+                    Some(row(tr("Activity"), -5_500)),
+                ),
+                card(
+                    "change",
+                    tr("Changing a subcategory moves no money"),
+                    tr("Move the coffee to Groceries and only the breakdown changes. Food's Available stays where it was, so there's nothing to cover."),
+                    vec![moved(tr("Coffee"), -500, 0, None), moved(tr("Groceries"), -4_000, -4_500, None), row(tr("Available"), 44_500)],
+                    None,
+                ),
+                words("archive", tr("Archive what you stop using"), tr("An archived subcategory leaves the lists you pick from, but past spending keeps it, and reports still show it. Restore it to use it again.")),
+            ],
+            ask(
+                tr("You label a coffee Food › Coffee. Where does the money come from?"),
+                [tr("A balance of its own for Coffee"), tr("Food's Available"), tr("Unassigned")],
+                1,
+                tr("A subcategory is detail inside Food. Its spending comes out of Food's money, and Food's Available shows what's left."),
+            ),
+        ),
+        lesson_of(
+            "subcategoriesMore",
+            tr("More on subcategories"),
+            tr("Folding a category in, rules, devices and files."),
+            vec![
+                card(
+                    "replace",
+                    tr("Fold a category into another"),
+                    tr("Delete Coffee and move its history into Food: its transactions, scheduled transactions and assigned money go to Food, so Food's Available takes on what Coffee had, even below 0."),
+                    vec![row(tr("Food, before"), 47_500), row(tr("Coffee"), -1_500)],
+                    Some(toned(tr("Food, after"), 46_000, "positive")),
+                ),
+                words("keep", tr("Keep it as a subcategory"), tr("Choose to keep Coffee as a subcategory of Food, and the moved spending reads Food › Coffee. Otherwise it's Food's own spending, with no subcategory. The money is the same either way.")),
+                words(
+                    "suggest",
+                    tr("Payees and rules can fill it in"),
+                    if platform == Platform::Android {
+                        tr("A payee's default subcategory, or a rule's, fills in with the category. Bank texts show a rule's subcategory for you to keep, or to drop with No subcategory.")
+                    } else {
+                        tr("A payee's default subcategory, or a rule's, fills in with the category. Change it like any other field.")
+                    },
+                ),
+                words("sync", tr("Two devices, two choices"), tr("If two devices give the same purchase different subcategories, sync keeps one and saves the other device's version in a backup you can open from Backups.")),
+                words("files", tr("Files and subcategories"), tr("A full backup keeps subcategories. The register's CSV export leaves them out; a category's breakdown in the Spending report has its own Export CSV with them.")),
+                words("ynab", tr("Refreshing from YNAB"), tr("YNAB has no subcategories. Merging with YNAB keeps yours where the category is unchanged; replacing the budget starts from YNAB's version, without them, and keeps the budget before in a backup.")),
+            ],
+            ask(
+                tr("You delete Coffee and move its history into Food. Where does Coffee's assigned money go?"),
+                [tr("Back to Unassigned"), tr("Nowhere: it's deleted with Coffee"), tr("To Food, with Coffee's spending")],
+                2,
+                tr("Its money and its spending move together, so Food's Available is what the two had between them."),
+            ),
+        ),
         lesson_of(
             "importing",
             tr("Bringing in your bank's file"),
@@ -905,6 +983,7 @@ fn glossary() -> Vec<Term> {
         term("scheduled", tr("Scheduled transaction"), tr("One that repeats, or one dated in the future. It's entered on its day."), Some("future")),
         term("cashAge", tr("Cash age"), tr("How many days, on average, your money waited between coming in and being spent."), Some("ahead")),
         term("needsCategory", tr("Needs a category"), tr("Spending that hasn't been given a category yet. Until it has one, it counts as overspending."), Some("importing")),
+        term("subcategory", tr("Subcategory"), tr("Detail inside a category, such as Food › Coffee. Its spending comes out of the category's money."), Some("subcategories")),
         term("hidden", tr("Hidden category"), tr("A category kept out of sight. It keeps its money and its history."), None),
         term("quickAssign", tr("Quick assign"), tr("Fills several categories in one step, for example with what their targets need."), Some("targets")),
     ]
@@ -1093,6 +1172,10 @@ mod tests {
         let row = |p| tours(p)[0].stops.iter().find(|s| s.id == "row").unwrap().text;
         assert!(row(Platform::Desktop).starts_with("Click"));
         assert!(row(Platform::Iphone).starts_with("Tap"));
+        // Subcategory suggestions from bank texts are Android's too.
+        let suggest = |p| all(p).into_iter().find(|l| l.id == "subcategoriesMore").unwrap().cards.into_iter().find(|c| c.id == "suggest").unwrap().text;
+        assert!(suggest(Platform::Android).contains("Bank texts"));
+        assert!(!suggest(Platform::Iphone).contains("Bank texts") && !suggest(Platform::Desktop).contains("Bank texts"));
     }
 
     #[test]
@@ -1102,7 +1185,7 @@ mod tests {
             lessons.iter().find(|l| l.id == lesson).unwrap().cards.iter().find(|c| c.id == card).unwrap().clone()
         };
         let sums = |c: LessonCard| (c.rows.iter().map(|r| r.amount).sum::<i64>(), c.total.unwrap().amount);
-        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split")] {
+        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split"), ("subcategories", "labels"), ("subcategories", "receipt"), ("subcategories", "plain"), ("subcategoriesMore", "replace")] {
             let (rows, total) = sums(card(lesson, id));
             assert_eq!(rows, total, "{lesson}/{id}");
         }
@@ -1111,6 +1194,9 @@ mod tests {
         let change = |c: LessonCard| c.rows.iter().map(|r| r.amount - r.before.unwrap_or(r.amount)).sum::<i64>();
         assert_eq!(change(card("overspend", "cover")), 0);
         assert_eq!(change(card("cardPay", "moves")), 0);
+        // A4: changing a subcategory moves no money, and the breakdown adds up to Food's spending.
+        assert_eq!(change(card("subcategories", "change")), 0);
+        assert_eq!(card("subcategories", "plain").total.unwrap().amount, card("subcategories", "labels").rows[1].amount);
         // Covering a card overspend: what the category gets moves on to the payment category.
         let cover = card("cardOver", "cover");
         let moved = |r: &ExampleRow| r.amount - r.before.unwrap_or(r.amount);
