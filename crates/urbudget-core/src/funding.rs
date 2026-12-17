@@ -196,7 +196,8 @@ struct Group {
     incomplete: bool,
 }
 
-/// The engine's per-calculation index of linked categories. Built only when a budget has one.
+/// The engine's per-calculation index of linked categories and of plans with their own
+/// schedule. Built only when a budget has either.
 pub(crate) struct Loans {
     small: Budget,
     groups: HashMap<usize, Group>,
@@ -204,7 +205,16 @@ pub(crate) struct Loans {
     as_of_date: Option<String>,
     /// Schedules that aren't paused: a paused one's occurrences cover nothing.
     live: HashSet<String>,
+    /// The live schedules plans link, and the plans with one (linked to a category or not).
+    linked: HashMap<String, LinkedSchedule>,
+    own: Vec<Member>,
     cache: HashMap<(String, String), Option<Timeline>>,
+}
+
+/// Whether any saved plan names its own schedule, read without checking the loans.
+fn any_linked_schedule(b: &Budget) -> bool {
+    b.extra.get(keys::LOANS).and_then(Value::as_array)
+        .is_some_and(|l| l.iter().any(|x| x.pointer("/payoffPlan/linkedScheduleId").is_some_and(|v| !v.is_null())))
 }
 
 /// What a loan's timelines need of a budget: its accounts, the loan-related transactions and the
@@ -251,6 +261,48 @@ fn snoozed_in(c: &Category, month: &str) -> bool {
     c.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(month))
 }
 
+/// A plan's own schedule (`payoffPlan.linkedScheduleId`), as the engine's `upcoming` and schedule
+/// posting see it.
+#[derive(Clone, Debug)]
+pub(crate) struct LinkedSchedule {
+    /// The first occurrence `upcoming` and posting still count.
+    next: Option<String>,
+    /// The category the template's cash comes from: its first categorized split, as the
+    /// occurrences reader says.
+    category: Option<String>,
+    /// One transfer line: a part already covered is entered as the residual. Any other template
+    /// is entered whole (`loan_writes::linked_occurrence`).
+    whole: bool,
+    /// What `upcoming` counts in `category` for each occurrence: a one-line transfer's cash out of
+    /// a budget account to the loan. None for any other shape, which `upcoming` keeps as it is.
+    share: Option<i64>,
+}
+
+impl LinkedSchedule {
+    fn of(s: &crate::schedules::Schedule, b: &Budget) -> Self {
+        let t = &s.transaction;
+        let on_budget = |id: &str| b.accounts.iter().any(|a| a.id == id && a.on_budget());
+        let whole = t.transfer_account_id.is_some() && t.splits.len() <= 1;
+        let category = t.splits.iter().find_map(|p| p.category_id.clone());
+        let out = whole && on_budget(&t.account_id) && t.transfer_account_id.as_deref().is_some_and(|p| !on_budget(p));
+        let share = t.splits.first().map(|p| -p.amount).filter(|n| out && category.is_some() && *n > 0);
+        LinkedSchedule { next: s.next_date.clone(), category, whole, share }
+    }
+
+    /// Whether `upcoming` and posting still count the occurrence on `date`: from the next date on.
+    fn counts(&self, date: &str) -> bool {
+        self.next.as_deref().is_some_and(|next| date >= next)
+    }
+}
+
+/// What a plan's own schedule enters for one of its occurrences (`loan_writes::linked_occurrence`):
+/// nothing once confirmed payments cover it, the residual of a one-line transfer, and otherwise
+/// the whole template.
+pub(crate) fn posts(o: &loan_timeline::Occurrence, whole: bool) -> i64 {
+    let residual = (o.amount - o.covered).max(0);
+    if residual == 0 { 0 } else if whole { residual } else { o.amount }
+}
+
 /// An installment's open parts: minimum, scheduled extra and unscheduled extra.
 fn open_parts(inst: &Installment, schedule_live: bool) -> (i64, i64, i64) {
     let required = inst.required_remaining().max(0);
@@ -263,17 +315,19 @@ fn open_parts(inst: &Installment, schedule_live: bool) -> (i64, i64, i64) {
 }
 
 impl Loans {
-    /// The index for `b`, or None when no category has a linked goal.
+    /// The index for `b`, or None when no category has a linked goal and no plan its own schedule.
     pub(crate) fn new(b: &Budget, as_of_month: &str, as_of_date: Option<&str>) -> Option<Self> {
         let linked: Vec<(usize, Vec<String>)> = b.categories.iter().enumerate()
             .filter_map(|(i, c)| linked_loans(c).map(|ids| (i, ids))).collect();
-        if linked.is_empty() {
+        let scheduled = any_linked_schedule(b);
+        if linked.is_empty() && !scheduled {
             return None;
         }
         let linked_ids: HashSet<&str> = linked.iter().map(|(i, _)| b.categories[*i].id.as_str()).collect();
         let mut loans: HashSet<String> = linked.iter().flat_map(|(_, ids)| ids.iter().cloned()).collect();
         for raw in b.extra.get(keys::LOANS).and_then(Value::as_array).into_iter().flatten() {
-            if raw.get("categoryId").and_then(Value::as_str).is_some_and(|c| linked_ids.contains(c)) {
+            let own_schedule = raw.pointer("/payoffPlan/linkedScheduleId").is_some_and(|v| !v.is_null());
+            if own_schedule || raw.get("categoryId").and_then(Value::as_str).is_some_and(|c| linked_ids.contains(c)) {
                 if let Some(account) = raw.get("accountId").and_then(Value::as_str) {
                     loans.insert(account.to_owned());
                 }
@@ -307,11 +361,21 @@ impl Loans {
             }
             groups.insert(index, group);
         }
-        let live = crate::schedules::read(&small).unwrap_or_default().into_iter()
-            .filter(|s| !s.paused).map(|s| s.id).collect();
+        let schedules: Vec<_> = crate::schedules::read(&small).unwrap_or_default().into_iter().filter(|s| !s.paused).collect();
+        let named: HashSet<&str> = entries.iter().filter_map(|e| e.plan()?.linked_schedule_id.as_deref()).collect();
+        let shapes: HashMap<String, LinkedSchedule> = schedules.iter().filter(|s| named.contains(s.id.as_str()))
+            .map(|s| (s.id.clone(), LinkedSchedule::of(s, &small))).collect();
+        let own = entries.iter()
+            .filter_map(|e| Some((e.record.clone()?, e.plan()?.clone())))
+            .filter(|(_, plan)| plan.linked_schedule_id.as_ref().is_some_and(|id| shapes.contains_key(id)))
+            .map(|(record, plan)| Member { loan: record.account_id.clone(), record, plan })
+            .collect();
+        let live = schedules.into_iter().map(|s| s.id).collect();
         Some(Self {
             small,
             live,
+            linked: shapes,
+            own,
             groups,
             as_of_month: as_of_month.to_owned(),
             as_of_date: as_of_date.filter(|d| d.starts_with(as_of_month)).map(str::to_owned),
@@ -324,12 +388,40 @@ impl Loans {
         self.groups.contains_key(&c)
     }
 
+    /// `upcoming` (`schedules::UpcomingIndex`) counts each occurrence of a plan's own schedule at
+    /// its template. What the schedule enters is what confirmed payments leave of it
+    /// (`loan_writes::linked_occurrence`): after a 150 part payment of a 450 occurrence, 300. This
+    /// takes the covered part back off `upcoming` in the template's category, so the row, Quick
+    /// assign and Reduce Overfunding see the same commitment as the reservations, the widgets and
+    /// posting. Only months from the schedule's next date, which `upcoming` counts, read a timeline.
+    pub(crate) fn adjust_upcoming(&mut self, month: &str, upcoming: &mut HashMap<String, i64>) {
+        let Self { small, linked, own, cache, .. } = self;
+        let Some(through) = month_end(month) else { return };
+        for m in own.iter() {
+            let Some(s) = m.plan.linked_schedule_id.as_ref().and_then(|id| linked.get(id)) else { continue };
+            let (Some(category), Some(share), Some(next)) = (s.category.as_deref(), s.share, s.next.as_deref()) else { continue };
+            if next.get(..7).is_none_or(|first| month < first) {
+                continue;
+            }
+            let timeline = cache.entry((m.loan.clone(), through.clone()))
+                .or_insert_with(|| loan_timeline::build(small, &m.record, &m.plan, &through).ok());
+            let Some(t) = timeline.as_ref() else { continue };
+            let covered: i64 = t.installments.iter().filter_map(|i| i.occurrence.as_ref())
+                .filter(|o| o.scheduled_date.starts_with(month) && s.counts(&o.scheduled_date))
+                .map(|o| (o.amount - posts(o, s.whole)).clamp(0, share))
+                .sum();
+            if let Some(n) = upcoming.get_mut(category).filter(|_| covered > 0) {
+                *n = (*n - covered).max(0);
+            }
+        }
+    }
+
     /// The linked category `c`'s figures in `month`, from its row's money. `removable` works out
     /// the removable surplus too (the month asked for only).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn month(&mut self, cat: &Category, c: usize, month: &str, assigned: i64, available: i64,
         upcoming: i64, removable: bool) -> Option<LoanMonth> {
-        let Self { small, groups, as_of_month, as_of_date, live, cache } = self;
+        let Self { small, groups, as_of_month, as_of_date, live, linked, cache, .. } = self;
         let group = groups.get(&c)?;
         let mut effective = EffectiveTarget {
             loan_ids: group.ids.clone(),
@@ -363,6 +455,14 @@ impl Loans {
                 continue;
             };
             let schedule_live = m.plan.linked_schedule_id.as_ref().is_some_and(|id| live.contains(id));
+            // What the plan's own schedule enters in this category this month: `upcoming` holds it
+            // (`adjust_upcoming`), and the queue below asks for it.
+            if let Some(s) = m.plan.linked_schedule_id.as_ref().and_then(|id| linked.get(id))
+                .filter(|s| s.category.as_deref() == Some(cat.id.as_str())) {
+                linked_open += t.installments.iter().filter_map(|i| i.occurrence.as_ref())
+                    .filter(|o| o.scheduled_date.starts_with(month) && s.counts(&o.scheduled_date))
+                    .map(|o| posts(o, s.whole)).sum::<i64>();
+            }
             let owed = t.owed().max(0);
             let mut cap = owed;
             let mut share = LoanShare { loan_account_id: m.loan.clone(), ..Default::default() };
@@ -372,9 +472,6 @@ impl Loans {
                     let whole = inst.required + inst.planned_extra;
                     share.paid += inst.credited();
                     share.cost += whole.min((owed + inst.credited()).max(0));
-                }
-                if let Some(o) = inst.occurrence.as_ref().filter(|o| schedule_live && !o.posted && !o.skipped && o.scheduled_date.starts_with(month)) {
-                    linked_open += (o.amount - o.covered).max(0);
                 }
                 let (required, scheduled_extra, extra) = open_parts(inst, schedule_live);
                 // Open amounts never pass what is owed, in due order.
@@ -423,6 +520,7 @@ impl Loans {
         let held: i64 = earlier.iter().map(|(_, n)| n).sum();
         let reserve = if future { available.max(0).min(held) } else { 0 };
         let pool = available - reserve;
+        // Unrelated commitments, once: `upcoming` less what the plans' own schedules enter.
         let other = (upcoming - linked_open).max(0);
         let mut left = pool.max(0);
         let mut queue = vec![];
@@ -750,37 +848,64 @@ pub(crate) struct LoanPayment {
     pub count: usize,
 }
 
+/// What the Forecast takes from planned loans (plan 9.8), from one timeline per loan.
+#[derive(Debug, Default)]
+pub(crate) struct LoanForecast {
+    /// Each installment's cash beyond what is entered or scheduled for it.
+    pub payments: Vec<LoanPayment>,
+    pub incomplete: bool,
+    /// What a plan's own schedule enters for each of its occurrences, by (schedule ID, scheduled
+    /// date): the template less what confirmed payments cover, as posting does. An occurrence not
+    /// listed is entered whole.
+    pub posts: HashMap<(String, String), i64>,
+}
+
 /// Each planned loan's installments from the context's day through `through`, less what entered
 /// transactions (future-dated ones included) and its linked schedule's open occurrences already
 /// cover: a 350 schedule and a 450 plan leave 100 here, never 450 again. Minimums still unpaid from
 /// before the day are grouped into one payment per loan on the first future day. An unscheduled
 /// extra lapses when its month ends. Totals are capped at what is owed.
 pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<LoanPayment>, bool) {
-    let mut out = vec![];
-    let mut incomplete = false;
-    let Ok(day) = calendar::parse_date(today) else { return (out, true) };
-    let Ok(tomorrow) = calendar::next_day(day).map(|d| d.to_string()) else { return (out, true) };
-    let Some(small) = planned_subset(b) else { return (out, false) };
+    let f = loan_forecast(b, today, through);
+    (f.payments, f.incomplete)
+}
+
+/// [`loan_projection`], and what each occurrence of a plan's own schedule will enter: after a
+/// 150 part payment of a 450 occurrence, 300 (and then 300 is all the installment needs).
+pub(crate) fn loan_forecast(b: &Budget, today: &str, through: &str) -> LoanForecast {
+    let mut out = LoanForecast::default();
+    let Ok(day) = calendar::parse_date(today) else { return LoanForecast { incomplete: true, ..out } };
+    let Ok(tomorrow) = calendar::next_day(day).map(|d| d.to_string()) else { return LoanForecast { incomplete: true, ..out } };
+    let Some(small) = planned_subset(b) else { return out };
     let entries: Vec<_> = loan_records::read_loans(&small).into_iter().filter(|e| e.plan().is_some()).collect();
     let schedules = crate::schedules::read(&small).unwrap_or_default();
     for entry in entries {
         let (Some(record), Some(plan)) = (entry.record.as_ref(), entry.plan()) else { continue };
         let Ok(t) = loan_timeline::build(&small, record, plan, through) else {
-            incomplete = true;
+            out.incomplete = true;
             continue;
         };
         if t.incomplete {
-            incomplete = true;
+            out.incomplete = true;
         }
-        let schedule_live = plan.linked_schedule_id.as_ref().is_some_and(|id| schedules.iter().any(|s| &s.id == id && !s.paused));
+        let own = plan.linked_schedule_id.as_ref()
+            .and_then(|id| schedules.iter().find(|s| &s.id == id && !s.paused))
+            .map(|s| LinkedSchedule::of(s, &small));
+        let schedule_live = own.is_some();
+        for o in t.installments.iter().filter_map(|i| i.occurrence.as_ref()) {
+            if let Some(s) = own.as_ref().filter(|s| s.counts(&o.scheduled_date)) {
+                out.posts.insert((o.schedule_id.clone(), o.scheduled_date.clone()), posts(o, s.whole));
+            }
+        }
         let category = Some(record.category_id.clone()).filter(|c| !c.is_empty());
         let mut cap = t.owed().max(0);
         let mut backlog: Option<LoanPayment> = None;
         for inst in t.installments.iter().filter(|i| i.due_date.as_str() <= through) {
             let lapsed = calendar::parse_date(&inst.due_date).map(|d| calendar::month_end(d).to_string().as_str() < today).unwrap_or(true);
             let (required, scheduled_extra, extra) = open_parts(inst, schedule_live);
-            let scheduled = inst.occurrence.as_ref().filter(|o| schedule_live && !o.posted && !o.skipped)
-                .map_or(0, |o| (o.amount - o.covered).max(0));
+            // What the schedule will enter for this installment's occurrence.
+            let scheduled = inst.occurrence.as_ref().zip(own.as_ref()).filter(|(o, _)| !o.posted && !o.skipped)
+                .map_or(0, |(o, s)| posts(o, s.whole));
             let open = required + scheduled_extra + if lapsed { 0 } else { extra };
             let total = open.max(scheduled).min(cap);
             cap -= total;
@@ -808,35 +933,62 @@ pub(crate) fn loan_projection(b: &Budget, today: &str, through: &str) -> (Vec<Lo
                     None => backlog = Some(payment(tomorrow.clone())),
                 }
             } else {
-                out.push(payment(inst.due_date.as_str().max(tomorrow.as_str()).to_owned()));
+                out.payments.push(payment(inst.due_date.as_str().max(tomorrow.as_str()).to_owned()));
             }
         }
-        out.extend(backlog);
+        out.payments.extend(backlog);
     }
-    out.sort_by(|a, b| (&a.date, &a.loan_account_id, &a.due_date).cmp(&(&b.date, &b.loan_account_id, &b.due_date)));
-    (out, incomplete)
+    out.payments.sort_by(|a, b| (&a.date, &a.loan_account_id, &a.due_date).cmp(&(&b.date, &b.loan_account_id, &b.due_date)));
+    out
 }
 
-/// The categories and schedules of planned loans, for the everyday estimate: their history is
-/// loan payments the plan now stands for.
-pub(crate) fn loan_categories_and_schedules(b: &Budget) -> (HashSet<String>, HashSet<String>) {
-    let mut categories: HashSet<String> = b.categories.iter().filter(|c| is_linked(c)).map(|c| c.id.clone()).collect();
-    let mut schedules = HashSet::new();
-    let Some(small) = planned_subset(b) else { return (categories, schedules) };
-    for entry in loan_records::read_loans(&small) {
-        let Some(record) = entry.record.as_ref() else { continue };
-        let Some(plan) = record.payoff_plan.as_ref() else { continue };
-        if entry.state != LoanState::Ready {
-            continue;
+/// What the Forecast's estimates need to know of planned loans (plans the Forecast projects:
+/// readable, linked to a category or not).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct PlannedLoans {
+    /// Every planned loan's account, paid off or not: payments to them in the history are what
+    /// the plans now stand for (plan 9.8).
+    pub accounts: HashSet<String>,
+    /// Their own schedules, left out of the generic scheduled spending.
+    pub schedules: HashSet<String>,
+    /// The categories planned loans still owing pay from, and linked goals' categories. The plan's
+    /// payment is the Forecast's one outflow there, so a target of the category adds nothing to
+    /// it (plan 8.6: no target may duplicate a planned outflow; 9.1: a category that only Link
+    /// target would make the plan drive can keep its own target for funding).
+    pub categories: HashSet<String>,
+}
+
+/// The planned loans of `b`, read without walking unrelated rows.
+pub(crate) fn planned_loans(b: &Budget) -> PlannedLoans {
+    let mut out = PlannedLoans {
+        categories: b.categories.iter().filter(|c| is_linked(c)).map(|c| c.id.clone()).collect(),
+        ..Default::default()
+    };
+    let Some(small) = planned_subset(b) else { return out };
+    let entries: Vec<_> = loan_records::read_loans(&small).into_iter().filter(|e| e.state == LoanState::Ready).collect();
+    // What each loan account holds from saved rows: a plan whose loan is paid off pays nothing more.
+    let mut balances: HashMap<&str, i64> = small.accounts.iter().map(|a| (a.id.as_str(), a.opening_balance)).collect();
+    for t in crate::ledger::transactions(&small).iter() {
+        if let Some(n) = balances.get_mut(t.account_id.as_str()) {
+            *n += t.amount;
         }
-        if !record.category_id.is_empty() {
-            categories.insert(record.category_id.clone());
-        }
-        if let Some(id) = &plan.linked_schedule_id {
-            schedules.insert(id.clone());
+        if let Some(n) = t.transfer_account_id.as_deref().and_then(|p| balances.get_mut(p)) {
+            *n -= t.amount;
         }
     }
-    (categories, schedules)
+    for entry in &entries {
+        let Some(record) = entry.record.as_ref() else { continue };
+        let Some(plan) = record.payoff_plan.as_ref() else { continue };
+        out.accounts.insert(record.account_id.clone());
+        if let Some(id) = &plan.linked_schedule_id {
+            out.schedules.insert(id.clone());
+        }
+        let owing = balances.get(record.account_id.as_str()).is_some_and(|n| *n < 0);
+        if owing && !record.category_id.is_empty() {
+            out.categories.insert(record.category_id.clone());
+        }
+    }
+    out
 }
 
 #[cfg(test)]

@@ -371,10 +371,14 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
         // Cash overspending, uncategorized spending's included, is held until next month.
         let ready = cash_on_hand - total_available - (uncategorized + uncategorized_credit) - overspent.iter().sum::<i64>();
         if retain_history || date == end {
-            let upcoming = match &upcoming_index {
+            let mut upcoming = match &upcoming_index {
                 Some(index) => index.amounts(&m),
                 None => crate::schedules::upcoming(b, &m)?,
             };
+            // A plan's own schedule enters only what payments leave of an occurrence (funding.rs).
+            if let Some(loans) = loans.as_mut() {
+                loans.adjust_upcoming(&m, &mut upcoming);
+            }
             let categories: Vec<_> = b
             .categories
             .iter()
