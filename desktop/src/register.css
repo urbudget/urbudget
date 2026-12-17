@@ -1023,6 +1023,23 @@
   border-radius: var(--radius);
   font-size: 13px;
 }
+/* The footer's height is fixed (Register.tsx editHeight): its buttons keep their one line, and an
+   error takes what's left, two lines at most, the rest in its tooltip (A6-F46). */
+.editor-actions > :is(button, .link-button) {
+  flex: none;
+  white-space: nowrap;
+}
+.editor-actions > .form-error {
+  display: -webkit-box;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 12px;
+  line-height: 1.3;
+}
 /* Repeat, in a new transaction's footer: a quiet menu until it's set, then in the accent. */
 .repeat-field {
   position: relative;
