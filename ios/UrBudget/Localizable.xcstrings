@@ -268762,6 +268762,61 @@
         }
       }
     },
+    "%@ in": {
+      "comment": "The Scheduled band while amounts are hidden: the money scheduled to come in over the next 30 days, its figure masked (•••)."
+    },
+    "%@ out": {
+      "comment": "The Scheduled band while amounts are hidden: the money scheduled to go out over the next 30 days, its figure masked (•••)."
+    },
+    "%lld loan payoff plans use this account.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loan payoff plan uses this account."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld loan payoff plans use this account."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "Add as the scheduled transaction": {},
+    "Compared at the minimums together, %@ a month. Enter more to see what paying extra does.": {},
+    "Payments": {},
+    "The %@ transfer on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "The %1$@ transfer on %2$@"
+          }
+        }
+      }
+    },
+    "Weekly on %@ at %@, on this device.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Weekly on %1$@ at %2$@, on this device."
+          }
+        }
+      }
+    },
+    "What stays on this device and what sync, bank links and the assistant share": {},
+    "You can undo the change.": {},
+    "more needed, overdue since %@": {},
+    "needed, overdue since %@": {},
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {
