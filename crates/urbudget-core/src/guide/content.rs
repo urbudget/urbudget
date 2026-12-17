@@ -587,6 +587,83 @@ fn cards() -> Vec<Lesson> {
                 tr("Planning the payment like any other bill means its money is there before it's due."),
             ),
         ),
+        // Request 36: the payoff screens' examples, with the engine's figures. A 12,000.00 car
+        // loan at 6% with a 350.00 minimum due on the 20th from January 2027
+        // (shared/fixtures/loan-payoff.json: its minimum, extra and deadline cases); the missed
+        // month is X14 on that loan's 450.00 plan (shared/fixtures/loan-funding-x14.json), and
+        // the comparison adds a 3,000.00 bike loan at 5% from 600.00 a month.
+        lesson_of(
+            "payoff",
+            tr("Paying a loan off"),
+            tr("A payoff plan, paying more, and a missed payment."),
+            vec![
+                words("plan", tr("A plan asks for each payment"), tr("Set up payoff plan on a loan: when the first payment is due and how much to pay each month. Its payment category's target then comes from the plan, so Budget asks for each payment in time.")),
+                card(
+                    "split",
+                    tr("Interest first, then what you owe"),
+                    tr("Each payment first pays the month's interest, and the rest lowers what you owe. Here, the first payment on a loan at 6%."),
+                    vec![row(tr("Interest"), 6_000), row(tr("Principal"), 29_000)],
+                    Some(row(tr("Payment"), 35_000)),
+                ),
+                card(
+                    "more",
+                    tr("Paying more costs less"),
+                    tr("The payoff planner shows what Extra each month would do before anything changes. Here, paying more ends the loan 9 payments sooner. Use as my plan makes it yours."),
+                    vec![moved(tr("Monthly payment"), 35_000, 45_000, None), moved(tr("Interest until paid off"), 119_675, 91_147, Some("positive"))],
+                    None,
+                ),
+                card(
+                    "date",
+                    tr("Or choose when it's paid off"),
+                    tr("Pay off by works the other way: choose a date, and the planner works out what each month takes. Here, paid off in 24 payments instead of 38."),
+                    vec![row(tr("Monthly payment"), 53_185), row(tr("Interest until paid off"), 76_437)],
+                    None,
+                ),
+                card(
+                    "missed",
+                    tr("A missed minimum comes first"),
+                    tr("Miss January's payment and its minimum is still owed: February asks for it first, then for February's own. An extra with no scheduled transfer isn't carried over, since only a minimum can be past due."),
+                    vec![
+                        row(tr("Unpaid from earlier months"), 35_000),
+                        row(tr("Minimum payment"), 35_000),
+                        row(tr("Extra payment"), 10_000),
+                        row(tr("Set aside so far"), -20_000),
+                    ],
+                    Some(toned(tr("Needed"), 60_000, "attention")),
+                ),
+                words("late", tr("Paid late, it still counts"), tr("Record a late payment on the day you make it. It pays the oldest installment still open, and the next one is due as usual.")),
+            ],
+            ask(
+                tr("You missed January's loan payment. What does February ask for first?"),
+                [tr("January's minimum"), tr("February's extra"), tr("Nothing, until the lender writes")],
+                0,
+                tr("A minimum that wasn't paid is still owed, so it comes first. A planned extra with no scheduled transfer is simply dropped."),
+            ),
+        ),
+        lesson_of(
+            "debts",
+            tr("Several debts"),
+            tr("Comparing debts, payment lines, and paying off."),
+            vec![
+                card(
+                    "compare",
+                    tr("Which debt first?"),
+                    tr("Compare debts pays several debts from one amount a month: every minimum first, then the rest to one debt at a time. Here, a car loan and a smaller bike loan, and the interest each way costs."),
+                    vec![row(tr("Minimums only"), 133_570), row(tr("Highest rate first"), 103_344), row(tr("Smallest balance first"), 104_531)],
+                    None,
+                ),
+                words("only", tr("A comparison changes nothing"), tr("Compare debts saves nothing. To pay a debt that way, open its plan and change it there.")),
+                words("shared", tr("Two loans, one category"), tr("Two loans can set money aside in the same category. Saving the second plan names the category and every loan it would pay, for you to confirm first.")),
+                words("lines", tr("Interest and fees on their own lines"), tr("A payment can include the interest and fees paid with it. Review payment lines, on a loan payment in the register, splits them out or puts them back together.")),
+                words("done", tr("Paid off"), tr("When nothing is owed, choose Confirm paid off: the plan ends and its transfers stop. If you paid more than you owed, the credit stays on the loan, where you can see it.")),
+            ],
+            ask(
+                tr("Compare debts shows that highest rate first costs least. What has it changed?"),
+                [tr("Each debt's plan"), tr("Your categories' targets"), tr("Nothing: it only compares")],
+                2,
+                tr("It shows the choices side by side. To pay that way, open a debt's plan and change it there."),
+            ),
+        ),
     ]
 }
 
@@ -984,6 +1061,7 @@ fn glossary() -> Vec<Term> {
         term("cashAge", tr("Cash age"), tr("How many days, on average, your money waited between coming in and being spent."), Some("ahead")),
         term("needsCategory", tr("Needs a category"), tr("Spending that hasn't been given a category yet. Until it has one, it counts as overspending."), Some("importing")),
         term("subcategory", tr("Subcategory"), tr("Detail inside a category, such as Food › Coffee. Its spending comes out of the category's money."), Some("subcategories")),
+        term("payoffPlan", tr("Payoff plan"), tr("A loan's plan: when each payment is due and how much. Its payment category's target comes from it."), Some("payoff")),
         term("hidden", tr("Hidden category"), tr("A category kept out of sight. It keeps its money and its history."), None),
         term("quickAssign", tr("Quick assign"), tr("Fills several categories in one step, for example with what their targets need."), Some("targets")),
     ]
@@ -1158,6 +1236,43 @@ mod tests {
         }
     }
 
+    /// The payoff lessons quote the engine: shared/fixtures/loan-payoff.json (checked against the
+    /// engine by `loan_views` tests) and the X14 missed month (loan-funding-x14.json, by `funding`).
+    #[test]
+    fn the_payoff_lessons_quote_the_engines_fixtures() {
+        let payoff: serde_json::Value = serde_json::from_str(include_str!("../../../../shared/fixtures/loan-payoff.json")).unwrap();
+        let x14: serde_json::Value = serde_json::from_str(include_str!("../../../../shared/fixtures/loan-funding-x14.json")).unwrap();
+        let expect = |name: &str, pointer: &str| {
+            let case = payoff["cases"].as_array().unwrap().iter().find(|c| c["name"].as_str().unwrap().starts_with(name)).unwrap();
+            case["expect"][pointer].as_i64().unwrap_or_else(|| panic!("{name} {pointer}"))
+        };
+        let lessons = all(Platform::Desktop);
+        let card = |lesson: &str, card: &str| lessons.iter().find(|l| l.id == lesson).unwrap().cards.iter().find(|c| c.id == card).unwrap().clone();
+        let amounts = |c: LessonCard| c.rows.iter().map(|r| (r.before, r.amount)).collect::<Vec<_>>();
+        let split = card("payoff", "split");
+        assert_eq!(amounts(split.clone()), [(None, expect("Minimum", "/current/schedule/0/interest")), (None, expect("Minimum", "/current/schedule/0/principal"))]);
+        assert_eq!(split.total.unwrap().amount, expect("Minimum", "/quote/firstOpen/required"));
+        assert_eq!(amounts(card("payoff", "more")), [
+            (Some(expect("Minimum", "/quote/estimate/regularMonthly")), 45_000),
+            (Some(expect("Minimum", "/quote/estimate/remainingInterest")), expect("Extra", "/quote/projected/remainingInterest")),
+        ]);
+        assert_eq!(expect("Minimum", "/current/months") - expect("Extra", "/projected/months"), 9, "the card says 9 payments sooner");
+        assert_eq!(amounts(card("payoff", "date")), [(None, expect("Deadline:", "/quote/estimate/solvedMonthly")), (None, expect("Deadline:", "/quote/estimate/remainingInterest"))]);
+        assert_eq!((expect("Deadline:", "/quote/estimate/paymentsLeft"), expect("Minimum", "/quote/estimate/paymentsLeft")), (24, 38), "the card says 24 instead of 38");
+        let missed = x14["variants"].as_array().unwrap().iter().find(|v| v["name"] == "unscheduled").unwrap();
+        let e = &missed["row"]["effectiveTarget"];
+        assert_eq!(amounts(card("payoff", "missed")), [
+            (None, e["arrears"].as_i64().unwrap()),
+            (None, e["required"].as_i64().unwrap()),
+            (None, e["unscheduledExtra"].as_i64().unwrap()),
+            (None, -missed["row"]["available"].as_i64().unwrap()),
+        ]);
+        assert_eq!(card("payoff", "missed").total.unwrap().amount, missed["expected"]["needed"].as_i64().unwrap());
+        let total = |name: &str| expect(name, "/total/interest");
+        let only = payoff["cases"].as_array().unwrap().iter().find(|c| c["name"] == "Two debts, highest rate first").unwrap()["expect"]["/minimumsOnly/interest"].as_i64().unwrap();
+        assert_eq!(amounts(card("debts", "compare")), [(None, only), (None, total("Two debts, highest")), (None, total("Two debts, smallest"))]);
+    }
+
     #[test]
     fn the_right_answer_isnt_always_in_the_same_place() {
         let places: HashSet<_> = all(Platform::Desktop).iter().filter_map(|l| l.question.as_ref()).map(|q| q.right).collect();
@@ -1185,7 +1300,7 @@ mod tests {
             lessons.iter().find(|l| l.id == lesson).unwrap().cards.iter().find(|c| c.id == card).unwrap().clone()
         };
         let sums = |c: LessonCard| (c.rows.iter().map(|r| r.amount).sum::<i64>(), c.total.unwrap().amount);
-        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split"), ("subcategories", "labels"), ("subcategories", "receipt"), ("subcategories", "plain"), ("subcategoriesMore", "replace")] {
+        for (lesson, id) in [("numbers", "activity"), ("numbers", "available"), ("numbers", "fresh"), ("unassigned", "rest"), ("unassigned", "below"), ("unassigned", "later"), ("adding", "split"), ("subcategories", "labels"), ("subcategories", "receipt"), ("subcategories", "plain"), ("subcategoriesMore", "replace"), ("payoff", "split"), ("payoff", "missed")] {
             let (rows, total) = sums(card(lesson, id));
             assert_eq!(rows, total, "{lesson}/{id}");
         }
