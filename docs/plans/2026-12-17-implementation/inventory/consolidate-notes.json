@@ -511,31 +511,88 @@
     "e:android:Overspending": "Same noun: the widget's switch and the delete review's choice both mean overspent money.",
     "e:android:Automatic": "Same word, different nouns it qualifies (a widget's category choice, a forecast treatment); languages with gender may need different forms.",
     "e:android:End": "Different parts of speech: widget_shopping_end is the verb on a notification button (end the shopping run); report_end is the noun (the value at the end). Translate each in its own sense.",
-    "e:android:Time": "Different senses: guide_reminder_time is a time of day; payoff_time is how long the loan takes to pay off. Translate each in its own sense (the iPhone has one key for both: see the decisions).",
+    "e:android:Time": "Different senses: guide_reminder_time is a time of day; payoff_time is how long the loan takes to pay off. Translate each in its own sense (the iPhone has one key for both: see the decisions). Fixed in 3d7d92af: the iPhone has payoff.time for the duration and \"Time\" for the time of day.",
     "e:android:Save view": "Same words: a row that saves the view and the dialog's title. A language may want a noun phrase for the title.",
     "e:android:Subcategory": "Same field label.",
     "e:android:Ask before reconciled entries change": "Same setting, named where it's switched and where a sync conflict shows it.",
     "e:android:Subcategories": "Same noun.",
     "e:android:No subcategory": "Same meaning; sms_label_none is a chip that files a bank text under its category alone.",
     "e:android:Archived": "Same status of a subcategory.",
-    "r:desktop:Set aside": "Doesn't fit: translated as the target kind, a verb (de \"Zurücklegen\"); LoanPlanner.tsx:204 now labels money already set aside (\"Set aside: $300 of $1,200\").",
+    "r:desktop:Set aside": "Doesn't fit: translated as the target kind, a verb (de \"Zurücklegen\"); LoanPlanner.tsx:204 now labels money already set aside (\"Set aside: $300 of $1,200\"). Fixed in 3d7d92af: its own key, \"Set aside (amount)\".",
     "r:ios:Pay": "Doesn't fit, and the old uses don't either: 12 of 13 translations mean salary (de \"Gehalt\", es \"Sueldo\", ja \"給料\"); every use is the verb (CardPaymentSheet.swift:174, LoanPlannerView.swift:1179, LoanPayoffViews.swift:587).",
-    "r:ios:From %@": "Needs a look: comment and translations are for a date filter (\"from a day\"); ReportBodies.swift:756 names the report a page was opened from (\"From Net worth\").",
-    "r:ios:Day": "Check: was a chart's day; GuideLearn.swift:158 picks a day of the week for the reminder.",
+    "r:ios:From %@": "Needs a look: comment and translations are for a date filter (\"from a day\"); ReportBodies.swift:756 names the report a page was opened from (\"From Net worth\"). Fixed in 3d7d92af: its own key, \"From Net worth\".",
+    "r:ios:Day": "Check: was a chart's day; GuideLearn.swift:158 picks a day of the week for the reminder. Fixed in 3d7d92af: the reminder's day is its own key, reminder.day; \"Day\" stays a chart's day.",
     "r:desktop:Restore": "Fits (restore a subcategory, a waived charge). WindowControls already used it for a window's size before this range.",
     "r:desktop:{done} of {total}": "Fits: amounts here (\"$50 of $200\") where the guide had counts.",
-    "f:⟨⟩ of ⟨⟩ tasks done": "Real: only the iPhone varies \"tasks\" by count. Desktop (\"{done} of {total} tasks done\") and Android guide_tasks_done have one form, wrong for some totals in Polish, Russian and Arabic. A code change (tn, <plurals>) fixes it; until then they're translated for the general count.",
-    "f:only the first 200 of ⟨⟩ selected transactions are attached": "Real, minor: desktop isn't plural. The count is always over 200, but Polish, Russian and Arabic still change form by the last digits.",
-    "f:⟨⟩ · ⟨⟩ paused": "Real: Android schedules_active_paused has one form; the iPhone varies \"paused\" by count.",
-    "f:⟨⟩ of ⟨⟩ requests used today": "Real: Android bank_requests_used has one form; the iPhone varies \"requests\" by count.",
-    "f:through ⟨⟩ · ⟨⟩ of ⟨⟩ requests today": "Real: Android bank_downloaded_detail has one form; the iPhone varies \"requests\" by count.",
+    "f:⟨⟩ of ⟨⟩ tasks done": "Real: only the iPhone varies \"tasks\" by count. Desktop (\"{done} of {total} tasks done\") and Android guide_tasks_done have one form, wrong for some totals in Polish, Russian and Arabic. A code change (tn, <plurals>) fixes it; until then they're translated for the general count. Fixed in 3d7d92af: desktop tn, Android guide_tasks_done_count.",
+    "f:only the first 200 of ⟨⟩ selected transactions are attached": "Real, minor: desktop isn't plural. The count is always over 200, but Polish, Russian and Arabic still change form by the last digits. Fixed in 3d7d92af: desktop tn.",
+    "f:⟨⟩ · ⟨⟩ paused": "Real: Android schedules_active_paused has one form; the iPhone varies \"paused\" by count. Fixed in 3d7d92af: schedules_active_paused_count.",
+    "f:⟨⟩ of ⟨⟩ requests used today": "Real: Android bank_requests_used has one form; the iPhone varies \"requests\" by count. Fixed in 3d7d92af: bank_requests_used_count.",
+    "f:through ⟨⟩ · ⟨⟩ of ⟨⟩ requests today": "Real: Android bank_downloaded_detail has one form; the iPhone varies \"requests\" by count. Fixed in 3d7d92af: bank_downloaded_detail_count.",
     "f:monthly amount for debts": "Fine: Android shows the currency code in the label's brackets; desktop shows it elsewhere. Keep (%1$s).",
     "f:of which interest and fees": "Fine: Android adds the currency code in brackets; desktop and iPhone show it elsewhere.",
     "f:charge amount": "Fine: Android adds the currency code in brackets.",
     "f:confirm and record": "Fine: desktop puts the amount in the button; the phones show it above.",
     "f:due date": "Fine: Android's conflict_due_date is a \"label: value\" line; desktop and iPhone show label and value apart.",
     "f:planned loan payment": "Fine: Android puts the amount before it; desktop and iPhone show it apart.",
-    "f:enter all due": "Fine: the Android button has no count; the iPhone's does (one of the 13 entries whose translations are stale, see (c))."
+    "f:enter all due": "Fine: the Android button has no count; the iPhone's does (one of the 13 entries whose translations are stale, see (c)).",
+    "b:06.md:417": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:418": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:419": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:420": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:423": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:424": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:435": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:437": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:438": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:447": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:452": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:453": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:454": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:456": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:457": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:458": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:461": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:462": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:473": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:474": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:478": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:489": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:490": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:491": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:492": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:493": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:494": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:497": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:498": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:499": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:502": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:503": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:513": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:514": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:06.md:517": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:282": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:283": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:284": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:285": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:286": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:296": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:297": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:309": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:310": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:313": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:314": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:328": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:329": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:ios-catalog.md:332": "Expected: removed in 3d7d92af, replaced by one whole sentence per charge part (l10n-fixes.md §1). It was never translated.",
+    "b:l10n-fixes.md:35": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "b:l10n-fixes.md:44": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "b:l10n-fixes.md:53": "Expected: the removal row itself (3d7d92af); these keys were added and removed within this range.",
+    "name:payoff_part_interest": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_fees": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_escrow": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_other": "Expected: removed in 3d7d92af (l10n-fixes.md §1).",
+    "name:payoff_part_installment": "Expected: removed in 3d7d92af (l10n-fixes.md §1)."
   },
   "extraE": [
     {
@@ -545,7 +602,7 @@
         "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:892",
         "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
       ],
-      "text": "One new key for two senses: how long a loan takes to pay off (a duration) and the check-in reminder's time of day. Many languages use different words (de Dauer / Uhrzeit, fr durée / heure). Desktop uses \"Time\" only for the duration (LoanCompare.tsx:124); Android has payoff_time and guide_reminder_time."
+      "text": "One new key for two senses: how long a loan takes to pay off (a duration) and the check-in reminder's time of day. Many languages use different words (de Dauer / Uhrzeit, fr durée / heure). Desktop uses \"Time\" only for the duration (LoanCompare.tsx:124); Android has payoff_time and guide_reminder_time. Fixed in 3d7d92af: LoanPayoffViews.swift uses payoff.time; GuideLearn.swift keeps \"Time\" (the reminder's time of day), and the reminder's day is reminder.day."
     },
     {
       "platform": "desktop",
@@ -554,7 +611,7 @@
         "desktop/src/BudgetInspector.tsx:403",
         "desktop/src/LoanPlanner.tsx:204"
       ],
-      "text": "An unchanged key reused with a different meaning: the existing translations name a kind of target as an action (de \"Zurücklegen\", fr \"Mettre de côté\"); the loan planner now uses it as the label of money already set aside. The iPhone's target kind uses it as desktop did; Android has separate names."
+      "text": "An unchanged key reused with a different meaning: the existing translations name a kind of target as an action (de \"Zurücklegen\", fr \"Mettre de côté\"); the loan planner now uses it as the label of money already set aside. The iPhone's target kind uses it as desktop did; Android has separate names. Fixed in 3d7d92af: LoanPlanner.tsx uses tc(\"amount\", \"Set aside\")."
     },
     {
       "platform": "ios",
@@ -564,7 +621,7 @@
         "ios/UrBudget/Widgets/WidgetMore.swift:811",
         "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
       ],
-      "text": "One key, three senses: a date filter (\"From 3 Dec\", the catalog comment), a transfer's other account in a widget, and now the report a Performance page was opened from (\"From Net worth\"). Desktop has \"From {report}\"; Android has one name per report."
+      "text": "One key, three senses: a date filter (\"From 3 Dec\", the catalog comment), a transfer's other account in a widget, and now the report a Performance page was opened from (\"From Net worth\"). Desktop has \"From {report}\"; Android has one name per report. Fixed in 3d7d92af: ReportBodies.swift uses \"From Net worth\"."
     }
   ],
   "decisions": [
@@ -573,15 +630,15 @@
       "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift:587"
     },
     {
-      "text": "Desktop \"Set aside\" now labels money already set aside in the loan planner (\"Set aside: $300 of $1,200\") while its translations are the target kind's action. Either a new English key for the figure (Android has payoff_set_aside) or a translation that fits both.",
+      "text": "Desktop \"Set aside\" now labels money already set aside in the loan planner (\"Set aside: $300 of $1,200\") while its translations are the target kind's action. Either a new English key for the figure (Android has payoff_set_aside) or a translation that fits both. Fixed in 3d7d92af: the loan planner's label is tc(\"amount\", \"Set aside\"), catalog key \"Set aside (amount)\", as Android's payoff_set_aside; the target kind keeps \"Set aside\" and its translations.",
       "site": "desktop/src/LoanPlanner.tsx:204"
     },
     {
-      "text": "iPhone \"Time\" is one key for a loan's time to pay off and the reminder's time of day. Split the key, or tell Gemini to pick a word that fits both.",
+      "text": "iPhone \"Time\" is one key for a loan's time to pay off and the reminder's time of day. Split the key, or tell Gemini to pick a word that fits both. Fixed in 3d7d92af: the debt comparison's duration is the keyed payoff.time (English \"Time\", with a comment); \"Time\" is now only the reminder's time of day, with a comment.",
       "site": "ios/UrBudget/Screens/Budget/GuideLearn.swift:168"
     },
     {
-      "text": "iPhone \"From %@\" (comment: \"Date filter: from a day\") now also names the report the Performance page was opened from. Desktop and Android have their own strings; the iPhone could too, or the comment should name all its uses.",
+      "text": "iPhone \"From %@\" (comment: \"Date filter: from a day\") now also names the report the Performance page was opened from. Desktop and Android have their own strings; the iPhone could too, or the comment should name all its uses. Fixed in 3d7d92af: the report origin is its own key, \"From Net worth\", with a comment, as \"From Balance sheet\" and Android's inspect_from_net_worth; \"From %@\" keeps its date filter and widget uses.",
       "site": "ios/UrBudget/Screens/Reports/ReportBodies.swift:756"
     },
     {
@@ -597,7 +654,7 @@
       "site": "ios/UrBudget/Screens/Reports/ReportModels.swift:421"
     },
     {
-      "text": "\"interest\", \"fees\", \"escrow\" and \"other charges\" (lower case) are new on desktop and missing in all 13; 06.md says they were already translated, but only capitalised \"Interest\" was. They fill \"Waived the {part} for {date}.\" and similar, with the agreement problem ios-catalog.md describes.",
+      "text": "\"interest\", \"fees\", \"escrow\" and \"other charges\" (lower case) are new on desktop and missing in all 13; 06.md says they were already translated, but only capitalised \"Interest\" was. They fill \"Waived the {part} for {date}.\" and similar, with the agreement problem ios-catalog.md describes. Fixed in 3d7d92af: no part name is placed into a sentence any more: each of the nine sentences is one whole sentence per part (interest, fees, escrow, other charges, and for waivers the installment) on desktop, iPhone and Android, and the lower-case names are gone (l10n-fixes.md).",
       "site": "desktop/src/loanQuote.ts:351"
     },
     {
@@ -609,19 +666,19 @@
       "site": "desktop/src/YnabImport.tsx:283"
     },
     {
-      "text": "Help and screens disagree: no YNAB import screen says that replacing a budget from YNAB loses its subcategories, though the lesson and the assistant guide do (from reports/help-wave3.md §9).",
+      "text": "Help and screens disagree: no YNAB import screen says that replacing a budget from YNAB loses its subcategories, though the lesson and the assistant guide do (from reports/help-wave3.md §9). Fixed in 3d7d92af: \"Subcategories aren't kept: YNAB has none.\" under Replace this budget on desktop, iPhone and Android, and in the iPhone's and Android's replace confirmations.",
       "site": "desktop/src/YnabImport.tsx"
     },
     {
-      "text": "Help and screens disagree: the iPhone's loan planner has no \"What if\" heading where desktop (LoanPlanner.tsx:232) and Android show one (from reports/help-wave3.md §9).",
+      "text": "Help and screens disagree: the iPhone's loan planner has no \"What if\" heading where desktop (LoanPlanner.tsx:232) and Android show one (from reports/help-wave3.md §9). Already fixed in 116af0bc, after the report: the iPhone planner's section header is \"What if\" (LoanPlannerView.swift:811), the existing key.",
       "site": "ios/UrBudget/Screens/Planning/LoanPayoffViews.swift"
     },
     {
-      "text": "Plurals on one platform only: \"{done} of {total} tasks done\", \"Only the first 200 of {n} selected…\" (desktop), and Android schedules_active_paused, bank_requests_used, bank_downloaded_detail have one form where the iPhone varies by count. See (f).",
+      "text": "Plurals on one platform only: \"{done} of {total} tasks done\", \"Only the first 200 of {n} selected…\" (desktop), and Android schedules_active_paused, bank_requests_used, bank_downloaded_detail have one form where the iPhone varies by count. See (f). Fixed in 3d7d92af: desktop uses tn for both (same keys, so their 13 one-form translations need plural forms), and Android has guide_tasks_done_count, schedules_active_paused_count, bank_requests_used_count and bank_downloaded_detail_count <plurals>; the old <string>s keep their translations, unused, for Gemini to remove.",
       "site": "desktop/src/GuideLearn.tsx:232"
     },
     {
-      "text": "Thirteen existing iPhone entries were given English plural forms in this range while their 13 translations kept one form; each needs its plural forms written. See (c).",
+      "text": "Thirteen existing iPhone entries were given English plural forms in this range while their 13 translations kept one form; each needs its plural forms written. See (c). The translations are still Gemini's to write. Since 3d7d92af, ios/scripts/check-translations.mjs reports each of them (and any other translation without plural forms where its English has them).",
       "site": "ios/UrBudget/Localizable.xcstrings"
     }
   ]
