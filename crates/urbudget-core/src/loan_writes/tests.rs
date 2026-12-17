@@ -686,3 +686,7 @@ fn an_estimate_a_confirmed_statement_replaces_can_be_removed_without_a_waiver() 
     waive["waiverId"] = json!("adj-twice");
     assert!(run(&both, "loanRepairCharge", waive).is_err());
 }
+
+// ---------- Review area 3 (reviews/area3-loans.md) ----------
+
+mod review_area3;
