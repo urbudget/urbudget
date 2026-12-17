@@ -589,6 +589,11 @@ export type BankRow = {
    * as new, it's that installment's statement, in place of the estimates it replaces.
    */
   statementCharge?: StatementCharge;
+  /**
+   * The unentered occurrence of a saved schedule it may be: never suggested, it's the person's to
+   * confirm with the `schedule` action, which adds the row as that occurrence.
+   */
+  scheduleLink?: { scheduleId: string; scheduledDate: string; payee: string };
   /** How far from `amount` the same money may be recorded elsewhere: a broker's deposit in another currency. */
   near?: number;
   /**

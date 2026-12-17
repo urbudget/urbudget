@@ -177,6 +177,14 @@ export function refundText(refund: RefundOf, budget: Budget) {
   return `${of}${category ? ` · ${category}` : ""}${category && child && child.categoryId === refund.categoryId ? ` › ${child.name}` : ""}`;
 }
 
+/** Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027"). */
+export function scheduleLinkLabel(link: NonNullable<BankRow["scheduleLink"]>) {
+  const date = formatDate(link.scheduledDate);
+  return link.payee
+    ? t("Add as the scheduled {payee} due {date}", { payee: link.payee, date })
+    : t("Add as the scheduled transaction due {date}", { date });
+}
+
 /** What a lender's row on a planned loan's account becomes, imported as new: its installment's statement. */
 export function statementChargeText(charge: StatementCharge) {
   const of = t("The lender's charge for the installment due {date}", { date: formatDate(charge.dueDate) });
@@ -254,6 +262,7 @@ export function ImportReview({
     if (outdated(r)) return "review";
     const selected = choices[r.id];
     if (selected?.startsWith("match:") && !r.candidates.includes(selected.slice(6))) return "review";
+    if (selected === "schedule" && !r.scheduleLink) return "review";
     // An account chosen for it that it can no longer be a transfer with.
     if (selected?.startsWith("transfer:") && !offered(r).some((a) => a.id === selected.slice(9))) return defaultChoice(r);
     return selected ?? defaultChoice(r);
@@ -420,6 +429,8 @@ export function ImportReview({
                           r.duplicate
                             ? { id: "separate", label: t("Add as a separate transaction") }
                             : { id: "new", label: transferLabel ? t("Add as a transfer") : (plainLabel ?? t("Add as a new transaction")) },
+                          // A schedule's occurrence not entered yet: the person says whether this is it.
+                          ...(r.scheduleLink && !r.duplicate ? [{ id: "schedule", label: scheduleLinkLabel(r.scheduleLink) }] : []),
                           ...offered(r).map((a): Option => ({
                             id: `transfer:${a.id}`,
                             label: r.amount > 0
