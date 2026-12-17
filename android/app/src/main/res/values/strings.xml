@@ -3674,4 +3674,18 @@
     <string name="views_problem_unreadable">It has a filter this version of UrBudget can\'t use.</string>
     <string name="views_repair_open">Remove them and open</string>
     <string name="views_repair_delete">Delete view</string>
+    <!-- Brief 01 -->
+    <!-- Sync conflict headings: the field both devices changed. -->
+    <string name="conflict_field_subcategory">Subcategory</string>
+    <string name="conflict_field_funding">Loans paid from this category</string>
+    <string name="conflict_field_coverage">Scheduled loan payment</string>
+    <string name="conflict_field_payoff_plan">Payoff plan</string>
+    <string name="conflict_field_reconciled_protection">Ask before reconciled entries change</string>
+    <!-- A category that pays no loans in one device's version; %1$s is the category. -->
+    <string name="conflict_no_loans">%1$s: no loans</string>
+    <string name="conflict_no_payoff_plan">No payoff plan</string>
+    <!-- A payoff plan paid from a category; %1$s is the category. -->
+    <string name="conflict_paid_from">Paid from %1$s</string>
+    <!-- A loan payment's due date in a sync conflict; %1$s is the date. -->
+    <string name="conflict_due_date">Due date: %1$s</string>
 </resources>

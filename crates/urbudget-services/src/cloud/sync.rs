@@ -1543,6 +1543,46 @@ mod tests {
         assert_eq!(copies(&two.store.folder().join("backups")), 0);
     }
 
+    /// Brief 01 wave 2a's case table (protocol 1): file versions on the device
+    /// (`user_version` / `budget_schema`) and the cloud head for an ordinary sync, an unchanged
+    /// sync and the new-format refusal.
+    #[test]
+    fn protocol_1_case_table_file_versions_and_cloud_head() {
+        fn file(device: &Device) -> (u32, Option<u32>) {
+            let path = device.store.status().unwrap().database_path;
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            (c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap(),
+             c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok())
+        }
+        let mut plain = sample();
+        plain.transactions = vec![purchase()];
+        let mut server = Server::default();
+        server.put(0, &plain).unwrap();
+        let mut one = Device::download(&server);
+        let mut two = Device::download(&server);
+        // Ordinary: an edit there comes here; the files stay at the old format.
+        assert_eq!((file(&one), server.revision), (((3, None)), 1));
+        two.edit(|b| b.name = "Renamed".into());
+        assert_eq!(two.sync(&mut server, &Choices::default()).0, "uploaded");
+        assert_eq!(one.sync(&mut server, &Choices::default()).0, "downloaded");
+        assert_eq!((file(&one), file(&two), server.revision), ((3, None), (3, None), 2));
+        // Unchanged: nothing is written or sent.
+        let revision = one.store.revision().unwrap();
+        for device in [&mut one, &mut two] {
+            assert_eq!(device.sync(&mut server, &Choices::default()).0, "synced");
+        }
+        assert_eq!((one.store.revision().unwrap(), server.revision, file(&one)), (revision, 2, (3, None)));
+        // New format here: protocol 1 refuses to publish it; the cloud head and the file stay.
+        let mut adopted = one.budget();
+        adopted.accounts[0].extra.insert("confirmReconciledChanges".into(), true.into());
+        let token = one.store.status().unwrap().token;
+        one.store.save(&adopted, &token).unwrap();
+        assert_eq!(file(&one), (4, Some(3)));
+        let refused = Engine::seal_budget(&[9; 32], "b", one.budget()).unwrap_err();
+        assert!(refused.contains("Move to the new sync"), "{refused}");
+        assert_eq!((server.revision, file(&one)), (2, (4, Some(3))));
+    }
+
     // The pre-merge desktop protocol: no stored merge base, whole-budget uploads/downloads,
     // and a choice when both versions changed. Keep this independent of need()/absorb().
     fn sync_like_desktop_1_0_4(device: &mut Device, server: &mut Server) -> &'static str {
