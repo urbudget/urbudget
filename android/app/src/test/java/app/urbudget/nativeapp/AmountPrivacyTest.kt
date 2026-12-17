@@ -8,6 +8,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import java.io.File
 
 /** Hide amounts in the app (F16, Request 54): the setting, the one mask, the exact forms and reveals. */
 class AmountPrivacyTest {
@@ -88,5 +89,30 @@ class AmountPrivacyTest {
         assertFalse(prefs.hideAmounts)
         assertEquals(before, budget.toString())
         assertFalse(budget.has(AmountPrivacy.KEY))
+    }
+
+    /**
+     * Review 5, A5-01 (plan 8.7, X07): a file saved from the app has the real figures, so while
+     * amounts are hidden every save asks first. Each document a screen saves (a CreateDocument
+     * launcher) is launched only from inside `realValues.ask`, on the same line; the report drill's
+     * subcategory CSV once launched straight away.
+     */
+    @Test fun everyFileSavedFromTheAppAsksFirstWhileAmountsAreHidden() {
+        val declared = Regex("""val (\w+) = rememberLauncherForActivityResult\(ActivityResultContracts\.CreateDocument\(""")
+        val sources = File("src/main/java/app/urbudget/nativeapp").walkTopDown().filter { it.extension == "kt" }.toList()
+        val unasked = mutableListOf<String>()
+        var launches = 0
+        for (file in sources) {
+            val text = file.readText()
+            for (name in declared.findAll(text).map { it.groupValues[1] }.toSet()) {
+                text.lines().forEachIndexed { number, line ->
+                    val at = Regex("""\b$name\.launch\(""").find(line) ?: return@forEachIndexed
+                    launches++
+                    if (!line.substring(0, at.range.first).contains("realValues.ask(RealValues.Export)")) unasked += "${file.name}:${number + 1}"
+                }
+            }
+        }
+        assertTrue("found the app's document saves", launches >= 6)
+        assertEquals("saved without asking about real amounts", emptyList<String>(), unasked)
     }
 }
