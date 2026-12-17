@@ -461,6 +461,28 @@ fn export_reports(
     let data = db.read(patch, |b| reports::csv(b, &reports::calculate(b, &filter)?))?;
     save::file(&window, &save::dated("Reports", "csv"), save::Kind::Csv, data.as_bytes())
 }
+/// A category's spending by subcategory (`spending::breakdown`): its rows, its contributing lines
+/// and, with a subcategory choice, that choice's subtotal.
+#[tauri::command(async)]
+fn subcategory_breakdown(
+    db: State<'_, Database>,
+    patch: Option<Patch>,
+    request: serde_json::Value,
+) -> Result<urbudget_core::spending::Breakdown, String> {
+    db.read(patch, |b| urbudget_core::spending::breakdown(b, &urbudget_core::spending::Request::read(&request)?))
+}
+/// Saves a category's spending by subcategory as CSV (`spending::csv`) where you choose and
+/// returns the path (`None` when cancelled).
+#[tauri::command(async)]
+fn export_subcategories(
+    window: WebviewWindow,
+    db: State<'_, Database>,
+    patch: Option<Patch>,
+    request: serde_json::Value,
+) -> Result<Option<String>, String> {
+    let data = db.read(patch, |b| urbudget_core::spending::csv(b, &urbudget_core::spending::Request::read(&request)?))?;
+    save::file(&window, &save::dated("Subcategories", "csv"), save::Kind::Csv, data.as_bytes())
+}
 /// An investment account's page: how it did over each period, what it holds, earned and was
 /// charged (`investment_stats::page`). None for an account no source fills.
 #[tauri::command(async)]
@@ -752,6 +774,8 @@ pub fn run() {
             calculate_reports,
             forecast,
             export_reports,
+            subcategory_breakdown,
+            export_subcategories,
             investment_page,
             investments_report,
             export_investments,

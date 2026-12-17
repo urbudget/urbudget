@@ -27,6 +27,7 @@ import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
 import type { UnderfundedPreview } from "./quickAssignLimit";
 import type { ForecastTreatment } from "./forecastTreatment";
+import type { SubcategoryRequest } from "./reports/subcategoryBreakdown";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -407,6 +408,9 @@ export const api = {
     read<Report>(budget, "calculate_reports", { filter }, signal),
   exportReports: (budget: Budget, filter: ReportFilter) =>
     read<string | null>(budget, "export_reports", { filter }),
+  /** A category's spending by subcategory, by month, as CSV where the person chooses (spending::csv). */
+  exportSubcategories: (budget: Budget, request: SubcategoryRequest) =>
+    read<string | null>(budget, "export_subcategories", { request }),
   /** An investment account's page: how it did, what it holds, earned and was charged. Null for one no source fills. */
   investmentPage: (budget: Budget, accountId: string, signal?: AbortSignal) =>
     read<HoldingsPage | null>(budget, "investment_page", { accountId }, signal),
