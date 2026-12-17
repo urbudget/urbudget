@@ -1636,12 +1636,26 @@ button.available:hover {
   vertical-align: -3px;
 }
 
-/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. */
+/* The Activity popover's Spending by subcategory (Request 35): rows chosen like tabs. It keeps
+   its height above the transactions, which take what's left of the popover and scroll (A6-F2);
+   a long list of subcategories scrolls on its own. */
 .activity-spending {
   display: flex;
+  flex: none;
   flex-direction: column;
   min-height: 36px;
+  max-height: 216px;
+  overflow-y: auto;
   border-bottom: 1px solid var(--border);
+}
+.activity-popover > .activity-head,
+.activity-popover > .activity-foot,
+.activity-popover > .activity-empty {
+  flex: none;
+}
+.activity-popover > .activity-list {
+  flex: 1 1 auto;
+  min-height: 0;
 }
 .activity-spending p {
   margin: 0;
