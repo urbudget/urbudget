@@ -106,6 +106,55 @@ final class LoanPayoffTests: XCTestCase {
         XCTAssertEqual(LoanQuote.funding(["funded": 20_000, "remaining": 15_000], "USD"), "\(money(20_000, "USD")) set aside · \(money(15_000, "USD")) still needed")
     }
 
+    /// A6-F8: the visual review's Auto Loan on December 17 (loan_reads.rs `review_auto_loan`), on the
+    /// phone's engine: 9,600.00 at 5.49%, 320.00 paid on the 5th from July to November, a plan from
+    /// October's installment and November's lender row of 43.92. Every screen's "Owed" is the
+    /// quote's 8,083.45, not the register's 8,043.92, and says what's in it; Pay's preview says what
+    /// the payment brings with it, so its "Owed after" follows from its "Owed".
+    func testOwedIsTheQuotesWithTheEstimateItIncludesNamed() throws {
+        var b = try fixture()["budget"]
+        var accounts = b["accounts"].array
+        accounts[1]["openingBalance"] = -960_000
+        b["accounts"] = .array(accounts)
+        var loans = b["loans"].array
+        loans[0]["annualRateBasisPoints"] = 549
+        loans[0]["monthlyPayment"] = 32_000
+        loans[0]["payoffPlan"] = ["version": 1, "effectiveMonth": "2026-10", "firstDueDate": "2026-10-05", "dueDay": 5, "mode": "required",
+                                  "acceptedMonthly": 32_000, "fundFromCategory": true, "sourceAccountId": "cash"]
+        b["loans"] = .array(loans)
+        var rows: [JSON] = ["07", "08", "09", "10", "11"].map { month -> JSON in
+            ["id": .string("pay-\(month)"), "date": .string("2026-\(month)-05"), "accountId": "cash", "payee": "", "memo": "", "amount": -32_000,
+             "status": "uncleared", "splits": [["categoryId": "auto", "amount": -32_000]], "transferAccountId": "car", "transferStatus": "uncleared"]
+        }
+        rows.append(["id": "lender-nov", "date": "2026-11-05", "accountId": "car", "payee": "", "memo": "", "amount": -4_392, "status": "uncleared",
+                     "splits": [["amount": -4_392]],
+                     "loanCharge": ["version": 1, "loanAccountId": "car", "dueDate": "2026-11-05", "source": "statement", "interest": 4_392]])
+        b["transactions"] = .array(rows)
+
+        let quote = try NativeCore.engine("loanSummary", budget: b, params: ["accountId": "car", "asOfDate": "2026-12-17"])
+        XCTAssertEqual([quote.long("balance"), quote.long("estimatedCharges"), quote.long("owed")], [804_392, 3_953, 808_345])
+        // The loan card, the loan's details, Pay, the category sheet and the planner take it from here.
+        XCTAssertEqual(LoanQuote.owed(quote, balance: -804_392), 808_345)
+        XCTAssertEqual(LoanQuote.owedIncludes(quote, "USD"), "Includes \(money(3_953, "USD")) of estimated interest and fees.")
+        // The register's balance only until the quote is in, and nothing to say without an estimate.
+        XCTAssertEqual(LoanQuote.owed(nil, balance: -804_392), 804_392)
+        XCTAssertNil(LoanQuote.owedIncludes(quote.with("estimatedCharges", 0), "USD"))
+        // The loan list's rows and total take the same figure, with the same note.
+        let line = LoanListQuote(quote, currency: "USD")
+        XCTAssertEqual(line.owed, 808_345)
+        XCTAssertEqual(line.includes, LoanQuote.owedIncludes(quote, "USD"))
+        // The planner's total cost, 8,609.70: what's owed and the 526.25 of interest still to pay.
+        XCTAssertEqual(quote["estimate"].long("remainingInterest"), 52_625)
+
+        let preview = try NativeCore.engine("loanPaymentPreview", budget: b, params: LoanQuote.ask("car", today: "2026-12-17",
+            ["amount": 32_000, "date": "2026-12-17", "id": "dec", "from": "cash"]))
+        let payment = preview["payment"]
+        XCTAssertEqual(LoanQuote.chargesAdded(payment, "USD"), "Interest and fees added: \(money(3_698, "USD"))")
+        XCTAssertEqual(preview.long("owed"), 780_043)
+        XCTAssertEqual(preview.long("owed"), quote.long("owed") - payment.long("amount") + payment.long("charges"))
+        XCTAssertNil(LoanQuote.chargesAdded(payment.with("charges", 0), "USD"))
+    }
+
     /// The reservations a loan shows are its installments' and its linked transfer's, and no other loan's.
     func testALoanShowsOnlyItsOwnReservations() {
         let reply: JSON = ["items": [

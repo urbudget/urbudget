@@ -6,7 +6,7 @@ import { accountType } from "./accounts";
 import { monthTick } from "./charts/scale";
 import { editableAmount, evaluateAmount, formatDate, money, monthName } from "./format";
 import { owedOn, percent, rateIn, useLoanActions } from "./Planning";
-import { planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
+import { owedIncludesText, planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
 import { LoanPlanForm, type PlanSeed } from "./LoanPlanForm";
 import { today, type Account, type Budget, type LoanProjection, type LoanTerms } from "./types";
 import { t, tc, tn } from "./i18n";
@@ -207,6 +207,8 @@ export function LoanPlanner({
           </div>
         )}
       </dl>
+      {/* A6-F8: "Owed" (and the total cost from it) includes what's estimated but not saved. */}
+      {owedIncludesText(quote) && <p className="help">{owedIncludesText(quote)}</p>}
       <p className="help">
         {saved
           ? t("Your plan: {amount} a month, due on the {day} from {date}.", {

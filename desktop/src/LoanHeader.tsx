@@ -12,6 +12,7 @@ import {
   restoredText,
   reviewText,
   unavailableText,
+  owedIncludesText,
   useLoanQuote,
   useRepairChoices,
   waivedPartText,
@@ -295,6 +296,8 @@ export function LoanHeader({ budget, account, balance }: { budget: Budget; accou
           <dd>{quote?.estimate ? money(quote.estimate.remainingInterest) : paidOff ? money(0) : quote ? "—" : ""}</dd>
         </div>
       </dl>
+      {/* A6-F8: "Owed" is the quote's, which is more than the register while an estimate isn't saved. */}
+      {owedIncludesText(quote) && <p className="loan-status">{owedIncludesText(quote)}</p>}
       {quote && quote.basis === "plan" && quote.firstOpen && (
         <p className={quote.firstOpen.overdue ? "loan-status warning-text" : "loan-status"} role="status">
           {installmentText(quote.firstOpen)}
@@ -408,6 +411,7 @@ function CategoryLoan({
           <dd>{money(quote?.estimate?.regularMonthly ?? plan?.acceptedMonthly ?? terms.monthlyPayment)}</dd>
         </div>
       </dl>
+      {owedIncludesText(quote) && <p className="help">{owedIncludesText(quote)}</p>}
       {quote?.basis === "plan" && quote.firstOpen && (
         <p className={quote.firstOpen.overdue ? "help warning-text" : "help"}>
           {installmentText(quote.firstOpen)} {funding(quote)}

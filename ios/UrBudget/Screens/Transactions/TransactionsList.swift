@@ -1696,6 +1696,10 @@ private struct RegisterLoanCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.numericText())
             .accessibilityElement(children: .combine)
+            // A6-F8: "Owed" is more than the register while an estimate isn't saved; say by what.
+            if let includes = LoanQuote.owedIncludes(quote, currency) {
+                Text(amounts: includes).font(.footnote).foregroundStyle(Color.secondary)
+            }
             if let quote, quote.text("basis") == "plan", quote["firstOpen"].isObject {
                 let open = quote["firstOpen"]
                 VStack(alignment: .leading, spacing: 2) {
