@@ -673,7 +673,8 @@ internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: 
     for ((lane, next) in listOf("before" to shown.minusMonths(1), "after" to shown.plusMonths(1))) {
         val other = next.toString()
         vm.warm(BudgetPage, other to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:$lane") {
-            val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", YearMonth.now().toString())).getOrThrow()
+            val today = java.time.LocalDate.now().toString()
+            val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", today.take(7)).put("asOfDate", today)).getOrThrow()
             traced("ui.budgetModel") { buildBudgetModel(budget, totals, other) }
         }
     }

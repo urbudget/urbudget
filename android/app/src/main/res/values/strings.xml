@@ -3652,6 +3652,40 @@
     <string name="forecast_treatment_removed">Saving removes the Forecast treatment: the Forecast counts this target on its own dates, or not at all.</string>
     <!-- A chip on a category's Assigned keypad: assign what the category needs, but only as much as Unassigned can spare; %1$s is "+200.00". -->
     <string name="assign_only_available">Only available money %1$s</string>
+    <!-- Brief 07 wave 2: a category whose target is its loans' payment plans (linked loan goal). -->
+    <!-- A button and sheet title: change the loan payment plan that sets this category's target. -->
+    <string name="target_edit_plan">Edit plan</string>
+    <!-- The category sheet's target row for a linked loan goal. -->
+    <string name="target_loan_plan">Loan plan</string>
+    <string name="target_loan_plan_detail">This category\'s target comes from its loan payment plan. Change the plan to change what it asks for.</string>
+    <!-- %1$s: a loan account's name. -->
+    <string name="target_open_planner_for">Open planner for %1$s</string>
+    <string name="target_loan_unpaid_earlier">Unpaid from earlier months</string>
+    <string name="target_loan_minimum">Minimum payment</string>
+    <string name="target_loan_scheduled_extra">Scheduled extra</string>
+    <string name="target_loan_extra">Extra payment</string>
+    <string name="target_loan_extra_snoozed">Extra payment (snoozed)</string>
+    <!-- A later month's money: %1$s is held for an earlier due date %2$s, and %3$s is free. -->
+    <string name="target_loan_held">%1$s held for %2$s · %3$s free</string>
+    <string name="target_loan_past_due">A minimum payment is past due.</string>
+    <string name="target_loan_membership">The loans funded from this category don\'t match its target. Open the planner to review them.</string>
+    <!-- Forecast (B02): unentered payments already due. -->
+    <string name="forecast_due_now">Due now</string>
+    <string name="forecast_due_now_detail">Not entered yet</string>
+    <!-- A row's original due date; %1$s is the date. -->
+    <string name="forecast_due_on">due %1$s</string>
+    <!-- Several missed occurrences; %1$s is how many, %2$s the earliest due date. -->
+    <plurals name="forecast_due_since">
+        <item quantity="one">%1$s due since %2$s</item>
+        <item quantity="other">%1$s due since %2$s</item>
+    </plurals>
+    <!-- %1$s: the first future day the payment is counted on. -->
+    <string name="forecast_counted_on">Counted on %1$s</string>
+    <string name="forecast_not_counted_income">Not counted until it\'s entered</string>
+    <string name="forecast_not_counted_today">Not counted: the forecast ends today</string>
+    <!-- A Forecast row: what a loan's plan still asks beyond its entered and scheduled payments; %1$s is the loan. -->
+    <string name="report_planned_loan_suffix">%1$s · planned loan payment</string>
+    <string name="forecast_loan_incomplete">A planned loan couldn\'t be projected, so its payments are missing here.</string>
     <!-- Brief 08 -->
     <string name="views_title">Views</string>
     <string name="views_saved">Saved views</string>
