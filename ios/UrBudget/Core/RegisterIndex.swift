@@ -168,6 +168,7 @@ struct RegisterIndex: Sendable {
         let uncategorized = Uncategorized(budget: budget, today: "9999-12-31")
         // What has come back for each expense, added up once for every row.
         let reimbursements = Reimbursements(budget: budget)
+        let moneyBack = Self.moneyBackWords()
         let children = SubcategoryIndex(budget: budget)
         entries = budget.rows("transactions").map { t in
             let splits = t.rows("splits")
@@ -203,11 +204,16 @@ struct RegisterIndex: Sendable {
             let splitWords = splits.enumerated().map { index, part in
                 "\(categories[part.text("categoryId")] ?? "") \(lineChildren[index]?.name ?? "") \(part.text("memo")) \(part.text("payee"))"
             }.joined(separator: " ")
+            let reimbursed = reimbursements.status(t), reimbursement = reimbursements.isReimbursement(t)
+            // The words its money-back label says, on every side, as the shared matcher reads them.
+            var labelWords: [String] = []
+            if let reimbursed, reimbursed != Reimbursements.Status.none { labelWords.append(moneyBack.reimbursed) }
+            if reimbursement { labelWords.append(moneyBack.reimbursement) }
             func search(_ account: String, _ amount: Int64) -> String {
                 let size = Int64(amount.magnitude)
-                return Self.folded([t.text("payee"), registerMemo(t, account: account), t.text("date"),
-                                    accounts[t.text("accountId")] ?? "", accounts[t.text("transferAccountId")] ?? "",
-                                    splitWords, Money.editable(size), exactMoney(size, currency)].joined(separator: "\n"))
+                return Self.folded(([t.text("payee"), registerMemo(t, account: account), t.text("date"),
+                                     accounts[t.text("accountId")] ?? "", accounts[t.text("transferAccountId")] ?? "",
+                                     splitWords, Money.editable(size), exactMoney(size, currency)] + labelWords).joined(separator: "\n"))
             }
             var receivingSearch: [String: String] = [:]
             for (account, value) in amounts where account != t.text("accountId") {
@@ -219,8 +225,18 @@ struct RegisterIndex: Sendable {
                 accountStatuses: statuses, approved: t.flag("approved", true), categories: tags, flag: t.text("flag"),
                 accountFlags: flags,
                 search: search("", amount), receivingSearch: receivingSearch,
-                needsCategory: needs, reimbursed: reimbursements.status(t), reimbursement: reimbursements.isReimbursement(t), pairs: pairs)
+                needsCategory: needs, reimbursed: reimbursed, reimbursement: reimbursement, pairs: pairs)
         }
+    }
+
+    /// The words a row's money-back label says (Request 57: "Reimbursed" on spending with money
+    /// back, in full or in part, and "Reimbursement" on money in that pays something back), in the
+    /// app's language and in English, as the shared matcher reads them (matcher.rs `Labels`), for
+    /// the register's own filter where the matcher isn't asked. A line each.
+    static func moneyBackWords() -> (reimbursed: String, reimbursement: String) {
+        let part = String(localized: "\("") reimbursed").trimmingCharacters(in: .whitespaces)
+        return ([String(localized: "Reimbursed"), part, "Reimbursed"].joined(separator: "\n"),
+                [String(localized: "Reimbursement"), "Reimbursement"].joined(separator: "\n"))
     }
 }
 

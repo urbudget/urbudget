@@ -102,6 +102,25 @@ final class RegisterMatcherTests: XCTestCase {
         XCTAssertEqual(base.shown(listed, schedules: []).missing, 2)
     }
 
+    /// Request 57: where the matcher isn't asked, the register's own filter finds money back by
+    /// the words its labels say (the dinner paid back in full and the hotel in part say Reimbursed,
+    /// the deposit that pays them Reimbursement), on every side, never a row that is neither.
+    func testTheOwnFilterFindsMoneyBackByItsLabelsWords() {
+        let index = RegisterIndex(budget: budget)
+        func ids(_ search: String, account: String = "") -> Set<String> {
+            Set(index.matching(RegisterIndex.Filter(account: account, search: search)).map(\.id))
+        }
+        XCTAssertEqual(ids("Reimbursed"), ["dinner", "hotel"])
+        XCTAssertEqual(ids("Reimbursement"), ["payback"])
+        XCTAssertEqual(ids("reimb"), ["dinner", "hotel", "payback"])
+        XCTAssertEqual(ids("REIMB", account: "wallet"), ["dinner", "hotel", "payback"])
+        XCTAssertEqual(ids("bistro reimbursed"), ["dinner"])
+        XCTAssertTrue(ids("Reimbursed", account: "checking").isEmpty)
+        let words = RegisterIndex.moneyBackWords()
+        XCTAssertTrue(words.reimbursed.contains("Reimbursed"), "the English in every language")
+        XCTAssertTrue(words.reimbursement.contains("Reimbursement"))
+    }
+
     func testTheRegistersFiltersAsTheMatchersQuery() throws {
         XCTAssertNil(RegisterMatchQuery.make(RegisterIndex.Filter()), "no filters: every row, no matcher")
         XCTAssertNil(RegisterMatchQuery.make(RegisterIndex.Filter(order: "oldest")), "an order isn't a filter")
