@@ -12,10 +12,14 @@ export function PrivacySettings() {
   return <section className="panel">
     <h2>{t("Privacy & data")}</h2>
     <p>{t("Learn what stays on your device and what optional sync, bank connections, purchases and the assistant share. To delete your account and cloud budgets, open Account & sync and choose Delete account.")}</p>
+    {/* A list, as every other panel's rows are, with a line between them (A6-F78). */}
+    <div className="setting-list">
     <label className="setting-row toggle">
       <span>
         <strong>{t("Hide amounts in the app")}</strong>
-        <small>{t("Shows ••• in place of amounts on this computer, for sharing your screen or working in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and downloaded files keep the real figures.")}</small>
+        {/* Desktop's masks have no eye of their own: an amount field shows once chosen, and a
+            review of money has an eye for its figures (A6-F27). */}
+        <small>{t("Shows ••• in place of amounts on this computer, for sharing your screen or working in public. An amount you can edit shows once you click it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and downloaded files keep the real figures.")}</small>
       </span>
       <input type="checkbox" role="switch" checked={hideAmounts} onChange={(e) => setHideAmounts(e.target.checked)} />
     </label>
@@ -26,6 +30,7 @@ export function PrivacySettings() {
       </span>
       <input type="checkbox" role="switch" checked={usageCounts} onChange={(e) => setUsageCounts(e.target.checked)} />
     </label>
+    </div>
     <button className="secondary" onClick={() => void cloud.open("/privacy/")
       .catch(e => toast({ message: errorText(e), tone: "error" }))}>{t("Privacy policy")}</button>
   </section>;
