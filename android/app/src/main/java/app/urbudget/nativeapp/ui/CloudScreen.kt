@@ -567,7 +567,7 @@ private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolea
         if (conflicts.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(conflicts, key = { it.text("key") }) { difference ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(Money.joined(listOf(difference.text("label"), when (difference.text("field")) { "budgetVersion" -> stringResource(R.string.conflict_whole_budget); "forecastTreatment" -> stringResource(R.string.forecast_treatment); else -> difference.text("field") })), fontWeight = FontWeight.Bold)
+            Text(Money.joined(listOf(difference.text("label"), syncConflictField(difference.text("field")))), fontWeight = FontWeight.Bold)
             if (difference.optJSONObject("about")?.optBoolean("wholeBudget") == true) Text(stringResource(R.string.conflict_whole_budget_help))
             Text(stringResource(R.string.conflict_this_device_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("local"), currency)))
             Text(stringResource(R.string.conflict_cloud_value, if (masked) AmountPrivacy.MASK else describeSyncConflict(difference.opt("remote"), currency)))
@@ -578,14 +578,49 @@ private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolea
     }
 }
 
+/** The field both devices changed, as the person reads it; any other key as it is. */
+internal fun syncConflictField(field: String): String = when (field) {
+    "budgetVersion" -> Words[R.string.conflict_whole_budget]
+    "forecastTreatment" -> Words[R.string.forecast_treatment]
+    "subcategoryId" -> Words[R.string.conflict_field_subcategory]
+    "funding" -> Words[R.string.conflict_field_funding]
+    "coverage" -> Words[R.string.conflict_field_coverage]
+    "payoffPlan" -> Words[R.string.conflict_field_payoff_plan]
+    "confirmReconciledChanges" -> Words[R.string.conflict_field_reconciled_protection]
+    else -> field
+}
+
+/** A loan's decision as one side has it (sync_merge.rs): which loans a category pays, the entries
+ *  paying one scheduled payment, or a payoff plan's agreement. Null for any other value. */
+private fun describeLoanConflict(value: JSONObject, currency: String): String? = when (value.optString("type")) {
+    "loanFunding" -> value.rows("categories").joinToString("\n") { row ->
+        val loans = row.optJSONArray("loans") ?: JSONArray()
+        val names = (0 until loans.length()).map { loans.optString(it) }
+        if (names.isEmpty()) Words[R.string.conflict_no_loans, row.optString("name")] else row.optString("name") + ": " + names.joinToString(", ")
+    }
+    "loanCoverage" -> value.rows("entries").joinToString("\n") { entry ->
+        listOf(entry.optString("payee"), Money.date(entry.optString("date")), entry.optString("account"), Money.exact(entry.optLong("amount"), currency))
+            .filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    "loanPlan" -> if (!value.optBoolean("hasPlan")) Words[R.string.conflict_no_payoff_plan] else {
+        val monthly = if (value.isNull("acceptedMonthly")) value.optLong("monthlyPayment") else value.optLong("acceptedMonthly")
+        listOfNotNull(
+            Words[R.string.report_a_month, Money.exact(monthly, currency)].takeIf { monthly != 0L },
+            Words[R.string.conflict_paid_from, value.optString("category")].takeIf { value.optBoolean("fundFromCategory") && !value.isNull("category") && value.optString("category").isNotBlank() },
+        ).joinToString(" · ").ifBlank { Words[R.string.conflict_field_payoff_plan] }
+    }
+    else -> null
+}
+
 /** One side of a difference, as the person reads it. [currency] is the conflicted budget's. */
 /** Figures exact: shown only while amounts show or the review's eye holds (AmountPrivacy). */
 internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String {
     if (value == null || value == JSONObject.NULL) return Words[R.string.conflict_deleted]
     val plan = value as? JSONObject ?: return value.toString()
+    describeLoanConflict(plan, currency)?.let { return it }
     if (plan.has("amount") && (plan.has("lines") || plan.has("transfer"))) {
         fun state(value: String) = when (value) { "cleared" -> Words[R.string.status_cleared]; "reconciled" -> Words[R.string.status_reconciled]; "uncleared" -> Words[R.string.status_uncleared]; else -> value }
-        val parts = mutableListOf(plan.optString("account"), Money.exact(plan.optLong("amount"), currency))
+        val parts = mutableListOf(plan.optString("date").takeIf { it.isNotBlank() }?.let(Money::date).orEmpty(), plan.optString("account"), Money.exact(plan.optLong("amount"), currency))
         if (!plan.isNull("transfer") && plan.optString("transfer").isNotBlank()) parts.add(Words[R.string.conflict_transfer_account, plan.optString("transfer")])
         plan.optJSONArray("lines")?.let { lines -> for (i in 0 until lines.length()) {
             val line = lines.getJSONObject(i)
@@ -594,6 +629,12 @@ internal fun describeSyncConflict(value: Any?, currency: String = "SAR"): String
         } }
         if (plan.optString("status").isNotBlank()) parts.add(state(plan.optString("status")))
         if (plan.optString("transferStatus").isNotBlank()) parts.add(Words[R.string.conflict_transfer_status,state(plan.optString("transferStatus"))])
+        // What a loan payment pays goes with its money.
+        for (loan in plan.rows("loans")) {
+            parts.add(listOf(loan.optString("loan"),
+                if (loan.isNull("dueDate")) "" else Words[R.string.conflict_due_date, Money.date(loan.optString("dueDate"))],
+                if (loan.isNull("amount")) "" else Money.exact(loan.optLong("amount"), currency)).filter { it.isNotBlank() }.joinToString(" · "))
+        }
         return parts.filter { it.isNotBlank() }.joinToString("\n")
     }
     if (plan.has("reason") && plan.has("transactions")) return listOf(plan.optString("name"),

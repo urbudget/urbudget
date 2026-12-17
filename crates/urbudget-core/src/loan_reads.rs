@@ -6,7 +6,7 @@
 use crate::calendar::{self, CalculationContext};
 use crate::domain::{valid_date, Budget};
 use crate::loan_records::{self, LoanState, PayoffPlan};
-use crate::loan_timeline::{self, Applied, Estimate, Installment, Review, Timeline, Unavailable};
+use crate::loan_timeline::{self, Applied, Estimate, Installment, Repair, Review, Timeline, Unavailable};
 use crate::t;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -95,6 +95,9 @@ pub struct LoanRead {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projected: Option<Payoff>,
     pub reviews: Vec<Review>,
+    /// Saved charge and coverage evidence that needs a repair (`loan_timeline::Repair`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<Repair>,
     pub ids: Ids,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payment: Option<PaymentPreview>,
@@ -187,6 +190,7 @@ fn base(b: &Budget, loan: &str, as_of: &str, basis: Basis, key: String) -> LoanR
         current: None,
         projected: None,
         reviews: vec![],
+        repairs: vec![],
         ids: Ids { loan_account_id: loan.to_owned(), ..Ids::default() },
         payment: None,
         incomplete: false,
@@ -216,6 +220,7 @@ impl LoanRead {
         self.first_open = t.first_open().cloned();
         self.suggested_payment = Some(t.suggested_payment());
         self.reviews = t.reviews.clone();
+        self.repairs = t.repairs.clone();
         self.incomplete = t.incomplete;
     }
 }
@@ -437,6 +442,9 @@ pub fn payment_preview(b: &Budget, p: &Value) -> Result<LoanRead, String> {
     match loan_timeline::build(&with, record, &plan, &through) {
         Ok(t) => {
             read.fill(&t);
+            // The previewed payment's own periods get their charges when it is saved.
+            read.repairs.retain(|r| !matches!(r, Repair::MissingCharge { due_date, .. }
+                if t.installments.iter().any(|i| &i.due_date == due_date && i.first_credit.as_deref() == Some(id.as_str()))));
             let applied = t.applied.iter().find(|a| a.transaction_id == id).cloned();
             let reviews: Vec<Review> = t.reviews.iter().filter(|r| match r {
                 Review::NextInstallment { transaction_id, .. } | Review::LateScheduledExtra { transaction_id, .. } => transaction_id == &id,
