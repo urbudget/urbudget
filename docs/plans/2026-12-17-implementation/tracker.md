@@ -187,6 +187,8 @@ See [ui-references.md](ui-references.md) once captured. Each surface records the
 
 One file per brief in [inventory/](inventory/), including an explicit empty result. The consolidated inventory is built from these and checked against the integrated diff before the Gemini handoff.
 
+Consolidated: `inventory/consolidated.md` and `.json`, from `inventory/consolidate.mjs` (re-runnable; `--base 6353eee2 --head HEAD`), at `14f138e6`: 1,577 rows (Rust 77, Help 110, desktop 445, Android 473, iOS 472). Buckets: (a) 137 in the diff but no agent inventory (meanings written, marked `lead-added`); (b) 45 inventory rows with no diff entry; (c) 20 changed in place, 13 of them iOS plurals over single-form translations; (d) 54 removed; (e) 45 same English, different meanings; (f) 12 placeholder or plural mismatches. Every key the four language checks report is in it. Engineering defects it found (fragments in sentences, one-platform plurals, reused keys with new meanings, iOS check accepting stale plurals, YNAB subcategory note, iPhone What if heading) assigned to the L10n fixer; the rest are English decisions for Gemini.
+
 ## Acceptance checks (92)
 
 Statuses are **passed**, **failed**, **blocked** or **unexecuted**. Each row names the revision, platforms, command or steps and evidence.
