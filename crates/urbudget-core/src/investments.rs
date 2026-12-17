@@ -1538,6 +1538,8 @@ pub fn import(b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, 
         }
         let place = ids.iter().position(|id| *id == c.row.id).ok_or_else(changed)?;
         let mut row = current.iter().find(|r| r.id == c.row.id).cloned().ok_or_else(changed)?;
+        // The suggestion the person saw: one taken is applied only while it's still the suggestion.
+        (row.suggested_action, row.suggested_match_id) = (c.row.suggested_action.clone(), c.row.suggested_match_id.clone());
         if c.action == "new" {
             if row.transfer_account_id.is_none() {
                 row.transfer_account_id = c.row.transfer_account_id.clone().filter(|other| !other.is_empty());
