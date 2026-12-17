@@ -559,7 +559,7 @@ private fun SyncConflictDialog(entry: JSONObject, currency: String, busy: Boolea
         if (conflicts.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(conflicts, key = { it.text("key") }) { difference ->
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(Money.joined(listOf(difference.text("label"), if (difference.text("field") == "budgetVersion") stringResource(R.string.conflict_whole_budget) else difference.text("field"))), fontWeight = FontWeight.Bold)
+            Text(Money.joined(listOf(difference.text("label"), when (difference.text("field")) { "budgetVersion" -> stringResource(R.string.conflict_whole_budget); "forecastTreatment" -> stringResource(R.string.forecast_treatment); else -> difference.text("field") })), fontWeight = FontWeight.Bold)
             if (difference.optJSONObject("about")?.optBoolean("wholeBudget") == true) Text(stringResource(R.string.conflict_whole_budget_help))
             Text(stringResource(R.string.conflict_this_device_value, describeSyncConflict(difference.opt("local"), currency)))
             Text(stringResource(R.string.conflict_cloud_value, describeSyncConflict(difference.opt("remote"), currency)))
