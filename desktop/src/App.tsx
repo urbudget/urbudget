@@ -1210,6 +1210,7 @@ export default function App() {
   return (
     <SearchHost
       {...searchProps("app", searchNav, searchOrigin, searchRestore, searchLocation)}
+      readAttention={() => api.attention(budget, today(), { budgetId: budgetId ?? undefined })}
       attention={() => {
         // This window's own attention groups: an unfinished import, saved views that can't run as saved.
         const brokenViews = budgetId && viewsProfile ? loadViews({ profile: viewsProfile, budget: budgetId }).filter((v) => problemsOf(v, budget).length).length : 0;

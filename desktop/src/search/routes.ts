@@ -11,6 +11,7 @@ import type { BudgetAction } from "../Guide";
 import { openCheckin, openExplain, openLearn, openPageHelp, startTour, type PageTour } from "../guideState";
 import { msg, t } from "../i18n";
 import type { RegisterFilter } from "../Register";
+import type { AttentionGroup } from "../needsCategory";
 import { openRegisterHandoff, type HandoffChip } from "../registerHandoff";
 import type { Tab as SettingsTab } from "../SettingsPage";
 import type { Page } from "../Sidebar";
@@ -64,11 +65,16 @@ export type SearchNav = {
 export type RouteResult =
   | { kind: "opened" }
   /** The key needs an account the destination didn't name: choose one, then `then(id)`. */
-  | { kind: "pickAccount"; need: AccountNeed; then: (accountId: string) => RouteResult }
+  | { kind: "pickAccount"; need: AccountNeed; then: (accountId: string) => RouteResult; only?: string[] }
   /** The record isn't there any more (or can't open here): say so in place. */
   | { kind: "missing" };
 
-type Open = (a: DestinationArgs, nav: SearchNav) => RouteResult | void;
+/**
+ * The budget's own attention groups, by the key the shared read (attention.rs) gives each: their
+ * handlers open exactly the group's members, read again as search opens one, never counted here.
+ */
+export const ENGINE_ATTENTION = ["budget.overspent", "budget.underfunded", "schedules.missed", "loans.repairs", "bills.funding", "reports.forecast"];
+type Open = (a: DestinationArgs, nav: SearchNav, group?: AttentionGroup) => RouteResult | void;
 export type Handler = {
   title: string;
   /** Where it lives, outermost first, each a catalog string. */
@@ -108,6 +114,18 @@ const filterQuery =
   (a, nav) =>
     openRegisterHandoff({ kind: "query", args: { accountId: a.accountId, filters: [{ kind }] } }, (id, f) => nav.register(id, f));
 const monthOf = (a: DestinationArgs) => a.month ?? (a.from ? a.from.slice(0, 7) : undefined);
+/** A member's string field (the shared read's camelCase wire names). */
+const field = (m: AttentionGroup["members"][number], name: string) => (typeof m[name] === "string" ? (m[name] as string) : undefined);
+const memberIds = (group: AttentionGroup | undefined, kind: string, name: string) =>
+  group ? [...new Set(group.members.filter((m) => m.kind === kind).map((m) => field(m, name)).filter((id): id is string => !!id))] : undefined;
+/** Budget showing exactly a group's categories (Overspent, Underfunded, the bills to fund). */
+const categoryView =
+  (view: "overspent" | "underfunded", kind: string): Open =>
+  (a, nav, group) => {
+    const month = monthOf(a);
+    const categoryIds = memberIds(group, kind, "categoryId");
+    nav.budget({ month, action: { kind: "view", view, ...(categoryIds ? { categoryIds, month } : {}) } });
+  };
 
 // Breadcrumb parts (catalog strings).
 const BUDGET = msg("Budget");
@@ -373,18 +391,42 @@ export const HANDLERS: Record<string, Handler> = {
 
   // What needs attention: each group opens exactly its members.
   "attention.overview": { title: msg("What needs attention"), open: (_a, nav) => nav.budget({ anchor: "attention" }) },
-  "budget.overspent": { title: msg("Overspent categories"), breadcrumb: [ATTENTION], open: (a, nav) => nav.budget({ month: monthOf(a), action: { kind: "view", view: "overspent" } }) },
-  "budget.underfunded": { title: msg("Underfunded categories"), breadcrumb: [ATTENTION], open: (a, nav) => nav.budget({ month: monthOf(a), action: { kind: "view", view: "underfunded" } }) },
+  "budget.overspent": { title: msg("Overspent categories"), breadcrumb: [ATTENTION], open: categoryView("overspent", "category") },
+  "budget.underfunded": { title: msg("Underfunded categories"), breadcrumb: [ATTENTION], open: categoryView("underfunded", "category") },
   "schedules.missed": {
     title: msg("Missed payments"),
     breadcrumb: [ATTENTION],
-    open: (a, nav) => nav.register(a.accountId ?? "all", undefined, a.scheduleId ? `schedules:${a.scheduleId}` : "schedules"),
+    open: (a, nav, group) => {
+      // The one named, else the group's first (oldest) schedule; a loan's opens its register.
+      const first = group?.members.find((m) => m.kind === "arrears");
+      const scheduleId = a.scheduleId ?? (a.accountId ? undefined : first && field(first, "scheduleId"));
+      const loan = a.accountId ?? (scheduleId ? undefined : first && field(first, "loanAccountId"));
+      nav.register(loan ?? "all", undefined, scheduleId ? `schedules:${scheduleId}` : loan ? undefined : "schedules");
+    },
   },
-  "loans.repairs": { title: msg("Loans to review"), breadcrumb: [ATTENTION], open: withAccount("loan", (id, _a, nav) => nav.register(id)) },
+  "loans.repairs": {
+    title: msg("Loans to review"),
+    breadcrumb: [ATTENTION],
+    open: (a, nav, group) => {
+      const loans = memberIds(group, "loan", "loanAccountId");
+      if (a.accountId || !loans) return withAccount("loan", (id, _a, n) => n.register(id))(a, nav);
+      if (!loans.length) return { kind: "missing" };
+      if (loans.length === 1) return void nav.register(loans[0]);
+      // Only the loans the group lists.
+      return { kind: "pickAccount", need: "loan", only: loans, then: (id) => (nav.register(id), opened) };
+    },
+  },
+  // A bill's money is its category's: Budget shows exactly the bills' categories, under Underfunded.
+  // Bills with no category to show (or no group read) open the forecast, where every bill is.
   "bills.funding": {
     title: msg("Bills to fund"),
     breadcrumb: [ATTENTION],
-    open: (a, nav) => nav.budget({ month: monthOf(a), action: { kind: "view", view: "underfunded" } }),
+    open: (a, nav, group) => {
+      const categories = memberIds(group, "funding", "categoryId");
+      const uncategorized = group?.members.some((m) => m.kind === "funding" && !field(m, "categoryId"));
+      if (!categories?.length || uncategorized) return report("forecast", "forecast")(a, nav);
+      return categoryView("underfunded", "funding")(a, nav, group);
+    },
   },
   "reports.forecast": { title: msg("Forecast gaps"), breadcrumb: [ATTENTION], open: report("forecast", "forecast") },
   "sync.review": { title: msg("Sync to review"), breadcrumb: [ATTENTION], open: (a, nav) => (a.handle && nav.attention("sync.review", a.handle) ? opened : { kind: "missing" }) },
@@ -424,8 +466,8 @@ export function handlerList(hasBudget: boolean, capabilities: string[]): Handler
 }
 
 /** Opens a destination through its handler. Unknown keys and keys this window can't open are missing. */
-export function route(destination: SearchDestination, nav: SearchNav): RouteResult {
+export function route(destination: SearchDestination, nav: SearchNav, group?: AttentionGroup): RouteResult {
   const handler = HANDLERS[destination.key];
   if (!handler || (!nav.hasBudget && handler.needsBudget !== false)) return { kind: "missing" };
-  return handler.open(destination.args, nav) ?? opened;
+  return handler.open(destination.args, nav, group) ?? opened;
 }

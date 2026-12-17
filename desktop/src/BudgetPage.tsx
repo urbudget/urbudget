@@ -188,6 +188,8 @@ export function BudgetPage({
   const toast = useToast();
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
   const [view, setView] = useState<View>("all");
+  /** Search's (Request 57): exactly an attention group's categories, in the view and month it opened. */
+  const [members, setMembers] = useState<{ view: View; month: string; ids: Set<string> } | null>(null);
   /** Choosing the view that's open looks again (useHeldView). */
   const [looks, setLooks] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(store.get(collapsedKey) ?? [HIDDEN_GROUP]));
@@ -263,11 +265,12 @@ export function BudgetPage({
     };
   }, [budget.categories, matches]);
   // A view keeps the categories it showed while it's open: one funded in Underfunded stays put.
+  const groupOnly = members && members.view === view && members.month === month ? members.ids : null;
   const matching = useMemo(
-    () => (view === "all" ? null : new Set(budget.categories.filter((c) => matches(c, view)).map((c) => c.id))),
-    [budget.categories, matches, view],
+    () => (groupOnly ? groupOnly : view === "all" ? null : new Set(budget.categories.filter((c) => matches(c, view)).map((c) => c.id))),
+    [budget.categories, matches, view, groupOnly],
   );
-  const held = useHeldView(`${budgetId}\n${month}\n${view}\n${looks}`, matching);
+  const held = useHeldView(`${budgetId}\n${month}\n${view}\n${looks}${groupOnly ? "\nmembers" : ""}`, matching);
   const shown = useMemo(
     () => groups
       .map((g) => ({ ...g, categories: held ? g.categories.filter((c) => held.has(c.id)) : g.categories }))
@@ -447,7 +450,10 @@ export function BudgetPage({
     row?.scrollIntoView?.({ block: "nearest" });
     const el = row ?? rtaButton.current;
     // Search's (Request 57): a view of the list, the category selected, or its Activity or moves.
-    if (action.kind === "view") return setView(action.view);
+    if (action.kind === "view") {
+      setMembers(action.categoryIds ? { view: action.view, month: action.month ?? month, ids: new Set(action.categoryIds) } : null);
+      return setView(action.view);
+    }
     if (action.kind === "select" || action.kind === "activity" || action.kind === "moves") {
       if (!c) return;
       setSelected([c.id]);
@@ -804,6 +810,7 @@ export function BudgetPage({
               value={view}
               onChange={(next) => {
                 if (next === view) setLooks((n) => n + 1);
+                setMembers(null);
                 setView(next);
               }}
               tabs={listedTabs}

@@ -286,7 +286,8 @@ export type BudgetAction =
   | { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string }
   // Search's (Request 57): select a category, open its Activity or moves, or show a view of the list.
   | { kind: "select" | "activity" | "moves"; categoryId: string }
-  | { kind: "view"; view: "overspent" | "underfunded"; categoryId?: undefined };
+  // A view, or exactly an attention group's categories (the shared read's members) for its month.
+  | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */

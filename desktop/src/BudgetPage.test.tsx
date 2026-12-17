@@ -616,3 +616,13 @@ it("shows one guide card at a time: a tip that's due, then the first month once 
   expect(screen.queryByRole("region", { name: "Your first month" })).toBeNull();
   vi.mocked(api.guideJourney).mockResolvedValue(null);
 });
+
+it("shows exactly an attention group's categories when search opens one, until a view is chosen again", async () => {
+  // The shared read's members (Request 57), even where this page's own Underfunded would list others.
+  setup();
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".budget-row[data-category]")].map((r) => r.dataset.category);
+  act(() => requestBudgetAction({ kind: "view", view: "underfunded", categoryIds: ["rent"] }));
+  await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
+  fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
+  await vi.waitFor(() => expect(rows()).toEqual(["groceries"]));
+});

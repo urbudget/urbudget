@@ -9,7 +9,8 @@ import type { RegisterFilter } from "../Register";
 import { ToastProvider } from "../ui";
 import { CONTRACT_VERSION, type SearchContext, type SearchPage } from "./contract";
 import { createDouble, type SearchDouble } from "./double";
-import { EXCLUSIONS, HANDLERS, route, type SearchNav } from "./routes";
+import type { Attention, AttentionGroup } from "../needsCategory";
+import { ENGINE_ATTENTION, EXCLUSIONS, HANDLERS, route, type SearchNav } from "./routes";
 import { SearchClient } from "./session";
 import { SearchHost, SearchLauncher, type SearchHostProps } from "./SearchHost";
 import { setSearchTransport } from "./transport";
@@ -146,6 +147,45 @@ describe("routes", () => {
     expect(route({ key: "budget.month", args: {} }, nav).kind).toBe("missing");
     expect(route({ key: "transactions.focus", args: { transactionId: "mixed" } }, nav).kind).toBe("missing");
     expect(route({ key: "library.create", args: {} }, nav).kind).toBe("opened");
+  });
+
+  it("opens the budget's attention groups exactly as the shared read lists them, never counting them itself", () => {
+    const group = (destination: string, members: AttentionGroup["members"]): AttentionGroup => ({ kind: "x", availability: "complete", count: members.length, destination, members });
+    // Every key the shared read gives the budget's own groups (attention.rs `destination`) is one search reads.
+    expect(ENGINE_ATTENTION.every((key) => desktopKeys.some((d) => d.id === key))).toBe(true);
+
+    let nav = recordingNav();
+    route({ key: "budget.overspent", args: { month: "2026-12" } }, nav, group("budget.overspent", [{ kind: "category", categoryId: "food", amount: 500 }, { kind: "category", categoryId: "home", amount: 20 }]));
+    expect(nav.calls).toEqual([["budget", { month: "2026-12", action: { kind: "view", view: "overspent", categoryIds: ["food", "home"], month: "2026-12" } }]]);
+
+    // A goal under review is a member though it's short of nothing.
+    nav = recordingNav();
+    route({ key: "budget.underfunded", args: {} }, nav, group("budget.underfunded", [{ kind: "category", categoryId: "power", amount: 0, review: "unknownBalance" }]));
+    expect(nav.calls).toEqual([["budget", { month: undefined, action: { kind: "view", view: "underfunded", categoryIds: ["power"], month: undefined } }]]);
+
+    // Loans: only the ones listed; one opens at once.
+    nav = recordingNav({ accounts: () => [{ id: "car", name: "Car loan" }, { id: "home", name: "Mortgage" }, { id: "student", name: "Student loan" }] });
+    const loans = route({ key: "loans.repairs", args: {} }, nav, group("loans.repairs", [{ kind: "loan", loanAccountId: "car" }, { kind: "loan", loanAccountId: "student" }]));
+    expect(loans).toMatchObject({ kind: "pickAccount", need: "loan", only: ["car", "student"] });
+    nav = recordingNav();
+    route({ key: "loans.repairs", args: {} }, nav, group("loans.repairs", [{ kind: "loan", loanAccountId: "car" }]));
+    expect(nav.calls).toEqual([["register", "car"]]);
+
+    // Missed payments: the group's first schedule, or the loan's register.
+    nav = recordingNav();
+    route({ key: "schedules.missed", args: {} }, nav, group("schedules.missed", [{ kind: "arrears", scheduleId: "rent", count: 2 }, { kind: "arrears", scheduleId: "power", count: 1 }]));
+    expect(nav.calls).toEqual([["register", "all", undefined, "schedules:rent"]]);
+    nav = recordingNav();
+    route({ key: "schedules.missed", args: {} }, nav, group("schedules.missed", [{ kind: "arrears", loanAccountId: "car", count: 1 }]));
+    expect(nav.calls).toEqual([["register", "car", undefined, undefined]]);
+
+    // Bills to fund: their categories under Underfunded; a bill with no category opens the forecast.
+    nav = recordingNav();
+    route({ key: "bills.funding", args: { from: "2026-12-01", to: "2026-12-31" } }, nav, group("bills.funding", [{ kind: "funding", categoryId: "power", status: "short" }, { kind: "funding", categoryId: "power", status: "short" }]));
+    expect(nav.calls).toEqual([["budget", { month: "2026-12", action: { kind: "view", view: "underfunded", categoryIds: ["power"], month: "2026-12" } }]]);
+    nav = recordingNav();
+    route({ key: "bills.funding", args: {} }, nav, group("bills.funding", [{ kind: "funding", status: "unknown" }]));
+    expect(nav.calls[0][0]).toBe("report");
   });
 });
 
@@ -403,6 +443,40 @@ describe("dialog", () => {
     expect(await screen.findByText("That result changed, so search looked again.")).toBeTruthy();
     expect(nav.calls).toEqual([]);
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("reads the shared attention group as it opens one: its members open, and a group that's gone is asked again", async () => {
+    const budget = await budgetOpen();
+    const read = (members: AttentionGroup["members"]): Attention => ({
+      asOfDate: "2026-12-17",
+      month: "2026-12",
+      through: "2026-12-17",
+      complete: true,
+      allClear: !members.length,
+      groups: [{ kind: "overspent", availability: "complete", count: members.length, destination: "budget.overspent", members }],
+    });
+    let now = read([{ kind: "category", categoryId: "food", amount: 500 }]);
+    const readAttention = vi.fn(async () => now);
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => expect(nav.calls).toEqual([["budget", { month: undefined, action: { kind: "view", view: "overspent", categoryIds: ["food"], month: undefined } }]]));
+    expect(readAttention).toHaveBeenCalledTimes(1);
+
+    // Covered meanwhile: nothing opens, and search looks again.
+    cleanup();
+    now = read([]);
+    const after = recordingNav();
+    render(<Harness budget={budget} nav={after} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(await screen.findByText("That result changed, so search looked again.")).toBeTruthy();
+    expect(after.calls).toEqual([]);
   });
 
   it("asks which account when an action needs one, then opens its form", async () => {

@@ -23,11 +23,12 @@ import { loadViews, problemsOf, type ViewScope } from "../savedViews";
 import type { Budget } from "../types";
 import { useBack, useToast } from "../ui";
 import { useAmountsHidden } from "../ui/privacy";
+import type { Attention } from "../needsCategory";
 import { keyLabel, os } from "../platform";
 import type { Names } from "./answers";
 import type { ClientAttentionState, ClientSources, Scope, SearchContext, SearchDestination } from "./contract";
 import { focusAnchor, onSearchRequest, requestSearch, type SearchRequestDetail } from "./requests";
-import { handlerList, HANDLERS, route, type RouteResult, type SearchNav } from "./routes";
+import { ENGINE_ATTENTION, handlerList, HANDLERS, route, type RouteResult, type SearchNav } from "./routes";
 import { SearchClient } from "./session";
 import { SearchDialog, type OpenOutcome, type SearchSnapshot, type ZeroRow } from "./SearchDialog";
 import "./search.css";
@@ -71,6 +72,8 @@ export type SearchHostProps = {
   onTrip: (active: boolean) => void;
   /** The client's own attention groups, when it has any. */
   attention?: () => ClientAttentionState["groups"];
+  /** The shared attention read (attention.rs) for today: the budget's own groups open exactly its members. */
+  readAttention?: () => Promise<Attention>;
   names: Names;
   children: ReactNode;
 };
@@ -241,8 +244,10 @@ export function SearchHost(props: SearchHostProps) {
 
   const finish = (result: RouteResult, snapshot: SearchSnapshot): OpenOutcome => {
     if (result.kind === "missing") return { kind: "refreshed" };
-    if (result.kind === "pickAccount")
-      return { kind: "pick", accounts: latest.current.nav.accounts(result.need), choose: async (id) => finish(result.then(id), snapshot) };
+    if (result.kind === "pickAccount") {
+      const accounts = latest.current.nav.accounts(result.need).filter((a) => !result.only || result.only.includes(a.id));
+      return { kind: "pick", accounts, choose: async (id) => finish(result.then(id), snapshot) };
+    }
     // Opened: search steps aside, and Back brings it back as it was.
     setTrip({ snapshot, origin: originAtOpen.current, landed: null, settled: false });
     latest.current.onTrip(true);
@@ -255,6 +260,15 @@ export function SearchHost(props: SearchHostProps) {
       const resolved = await client.resolve(destination).catch(() => null);
       if (!resolved?.valid) return { kind: "refreshed" };
       target = resolved.destination;
+    }
+    if (ENGINE_ATTENTION.includes(target.key)) {
+      // The shared read's group as it is now, opened member for member; gone or unreadable: look again.
+      const read = await latest.current.readAttention?.().catch(() => null);
+      const group = read?.groups.find((g) => g.destination === target.key);
+      if (!group || group.availability === "unavailable" || !group.members.length) return { kind: "refreshed" };
+      // The read is today's month; another month's categories are that month's own view.
+      const otherMonth = !!target.args.month && target.args.month !== read!.month;
+      return finish(route(target, routeNav, otherMonth ? undefined : group), snapshot);
     }
     return finish(route(target, routeNav), snapshot);
   };
