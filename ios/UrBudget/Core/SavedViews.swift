@@ -1,0 +1,288 @@
+import Foundation
+
+/// Saved transaction views (F07, Request 51): the register's filters, kept on this device by name.
+///
+/// They're device preferences, never budget data: opening, saving or deleting one changes neither
+/// the budget nor anything waiting to sync. Each budget (`BudgetStore.budgetKey`, its library id)
+/// and signed-in profile has its own list, so a view never shows in another budget, a Fresh Start
+/// or a copy (each has a new id), or another profile. Trash keeps them, as the budget keeps its id;
+/// only permanent removal forgets them (`forget`, `forgetPurged`).
+///
+/// A view keeps the rule, never what it matched: a date preset is its key (the desktop's:
+/// thisMonth, lastMonth, last3, last6, last12, ytd, lastYear, all, custom), worked out again on
+/// opening, on coming back to the app and as the day turns; a custom range keeps its days.
+/// Accounts and categories are kept by id. A missing account, category or subcategory, or a filter
+/// this version can't read, asks for repair before the view lists more than it did (`problems`).
+enum SavedViews {
+    static let version = 1
+    static let schema = 1
+    static let presets = ["thisMonth", "lastMonth", "last3", "last6", "last12", "ytd", "lastYear", "all", "custom"]
+    static let statuses: Set<String> = ["", "uncleared", "cleared", "reconciled", "notReconciled", "approval"]
+    static let orders: Set<String> = ["newest", "oldest", "amount", "payee"]
+    private static let prefix = "savedViews:"
+
+    /// Which list: the open budget's, for the signed-in profile.
+    struct Scope: Hashable {
+        var profile: String
+        var budget: String
+        var key: String { "\(SavedViews.prefix)\(profile):\(budget)" }
+    }
+
+    /// The register's filters, as a view keeps and gives them back. Amounts are in minor units.
+    struct State: Hashable {
+        var account = ""
+        var search = ""
+        var status = ""
+        var flag = ""
+        var category = ""
+        var preset = "all"
+        var from = ""
+        var through = ""
+        var minimum: Int64?
+        var maximum: Int64?
+        var order = "newest"
+    }
+
+    /// A view opened from another account's register, for that register to start on.
+    struct Opening: Hashable {
+        var id: String
+        var state: State
+    }
+
+    struct View: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var schema: Int
+        var budget: String
+        var account: String
+        var dates: Dates
+        /// A real category id (or the register's own choices); `subcategory` is the selector's slot.
+        var category: Category?
+        var predicates: Predicates
+        var order: String
+
+        struct Dates: Codable, Equatable {
+            var preset: String
+            var from: String?
+            var to: String?
+        }
+        struct Category: Codable, Equatable {
+            var id: String
+            var subcategory: Subcategory?
+        }
+        /// Plain spending (`none`) or one child (`id`); left out for all of the category.
+        struct Subcategory: Codable, Equatable {
+            var mode: String
+            var id: String?
+        }
+        struct Predicates: Codable, Equatable {
+            var search: String
+            var status: String
+            var flag: String
+            var minimum: Int64?
+            var maximum: Int64?
+        }
+    }
+
+    enum Problem: String { case account, category, subcategory, unreadable }
+
+    // MARK: Profiles and dates
+
+    /// FNV-1a, 64 bits, as hex: the same as the desktop's and Android's, and no email in a key.
+    static func fnv1a64(_ text: String) -> String {
+        var hash: UInt64 = 0xcbf29ce484222325
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x100000001b3
+        }
+        let hex = String(hash, radix: 16)
+        return String(repeating: "0", count: 16 - hex.count) + hex
+    }
+    static func profileKey(_ email: String?) -> String {
+        let normalized = (email ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return normalized.isEmpty ? "local" : "p\(fnv1a64(normalized))"
+    }
+    /// The signed-in profile from the engine's sync status, or nil while it isn't known.
+    static func profile(of status: JSON?) -> String? { status.map { profileKey($0.text("email")) } }
+
+    static func relative(_ preset: String) -> Bool { presets.contains(preset) && preset != "custom" && preset != "all" }
+
+    /// The days a preset covers on `today` ("YYYY-MM-DD"): rolling months include this one, and
+    /// year to date runs to this month's end, as the desktop's.
+    static func range(_ preset: String, today: String = Dates.today) -> (String, String) {
+        let now = String(today.prefix(7))
+        func months(_ back: Int) -> (String, String) { (Dates.monthBounds(Dates.addMonths(now, -back)).0, Dates.monthBounds(now).1) }
+        switch preset {
+        case "thisMonth": return months(0)
+        case "lastMonth": return Dates.monthBounds(Dates.addMonths(now, -1))
+        case "last3": return months(2)
+        case "last6": return months(5)
+        case "last12": return months(11)
+        case "ytd": return ("\(now.prefix(4))-01-01", Dates.monthBounds(now).1)
+        case "lastYear":
+            let year = Dates.year(now) - 1
+            return ("\(year)-01-01", "\(year)-12-31")
+        default: return ("", "")
+        }
+    }
+
+    // MARK: The list
+
+    private static func raw(_ defaults: UserDefaults, _ scope: Scope) -> [String: Any]? {
+        guard let data = defaults.data(forKey: scope.key) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+    /// Whether this version may write the list: one a newer version wrote is left as it is.
+    static func writable(_ defaults: UserDefaults, _ scope: Scope) -> Bool {
+        guard let stored = raw(defaults, scope) else { return true }
+        return stored["version"] as? Int == version
+    }
+    static func load(_ defaults: UserDefaults, _ scope: Scope) -> [View] {
+        guard let stored = raw(defaults, scope), stored["version"] as? Int == version, let views = stored["views"] as? [Any] else { return [] }
+        return views.compactMap { item in
+            guard let object = item as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+            if let view = try? JSONDecoder().decode(View.self, from: data) { return view }
+            // One this version can't read whole is still listed, to repair or delete.
+            guard let id = object["id"] as? String, !id.isEmpty else { return nil }
+            return View(id: id, name: object["name"] as? String ?? "", schema: -1, budget: scope.budget, account: "",
+                        dates: .init(preset: "all"), category: nil, predicates: .init(search: "", status: "", flag: ""), order: "newest")
+        }
+    }
+    private static func write(_ defaults: UserDefaults, _ scope: Scope, _ views: [View]) {
+        guard writable(defaults, scope) else { return }
+        if views.isEmpty { defaults.removeObject(forKey: scope.key); return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        // One this version couldn't read is written back as it was found.
+        var found: [String: Any] = [:]
+        for case let object as [String: Any] in raw(defaults, scope)?["views"] as? [Any] ?? [] { if let id = object["id"] as? String { found[id] = object } }
+        let list: [Any] = views.compactMap { view in
+            if view.schema == -1 { return found[view.id] }
+            return (try? encoder.encode(view)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: ["version": version, "views": list], options: .sortedKeys) {
+            defaults.set(data, forKey: scope.key)
+        }
+    }
+
+    /// The view of `state`: a preset as its key, never as the days it covers now.
+    static func view(_ scope: Scope, name: String, _ state: State, id: String = "v-\(UUID().uuidString.lowercased())") -> View {
+        let preset = presets.contains(state.preset) ? state.preset : "all"
+        let dates = preset == "custom"
+            ? View.Dates(preset: preset, from: state.from.isEmpty ? nil : state.from, to: state.through.isEmpty ? nil : state.through)
+            : View.Dates(preset: preset)
+        return View(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), schema: schema, budget: scope.budget, account: state.account,
+                    dates: dates, category: state.category.isEmpty ? nil : .init(id: state.category),
+                    predicates: .init(search: state.search, status: state.status, flag: state.flag, minimum: state.minimum, maximum: state.maximum),
+                    order: state.order)
+    }
+    @discardableResult
+    static func save(_ defaults: UserDefaults, _ scope: Scope, name: String, _ state: State) -> View {
+        let made = view(scope, name: name, state)
+        write(defaults, scope, load(defaults, scope) + [made])
+        return made
+    }
+    @discardableResult
+    static func update(_ defaults: UserDefaults, _ scope: Scope, id: String, _ state: State) -> View? {
+        var views = load(defaults, scope)
+        guard let index = views.firstIndex(where: { $0.id == id }) else { return nil }
+        views[index] = view(scope, name: views[index].name, state, id: id)
+        write(defaults, scope, views)
+        return views[index]
+    }
+    static func rename(_ defaults: UserDefaults, _ scope: Scope, id: String, to name: String) {
+        write(defaults, scope, load(defaults, scope).map { view in
+            var renamed = view
+            if view.id == id { renamed.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return renamed
+        })
+    }
+    /// Deletes one view; what it returns puts it back where it was.
+    @discardableResult
+    static func delete(_ defaults: UserDefaults, _ scope: Scope, id: String) -> () -> Void {
+        let views = load(defaults, scope)
+        write(defaults, scope, views.filter { $0.id != id })
+        return {
+            var now = load(defaults, scope)
+            guard let index = views.firstIndex(where: { $0.id == id }), !now.contains(where: { $0.id == id }) else { return }
+            now.insert(views[index], at: min(index, now.count))
+            write(defaults, scope, now)
+        }
+    }
+    /// Puts a repaired view in the place of the one it repairs.
+    static func replace(_ defaults: UserDefaults, _ scope: Scope, with view: View) {
+        write(defaults, scope, load(defaults, scope).map { $0.id == view.id ? view : $0 })
+    }
+
+    // MARK: Permanent removal
+
+    private static func budget(ofKey key: String) -> String? {
+        guard key.hasPrefix(prefix) else { return nil }
+        let rest = key.dropFirst(prefix.count)
+        guard let colon = rest.firstIndex(of: ":") else { return nil }
+        return String(rest[rest.index(after: colon)...])
+    }
+    /// The key a library entry's views are kept under: its file's, as `BudgetStore.budgetKey` gives the open budget's.
+    static func key(of entry: JSON) -> String {
+        let path = entry.text("path")
+        return path.isEmpty ? entry.text("id") : BudgetStore.key(forDatabase: path)
+    }
+    /// Forgets a budget's views for every profile: it was removed for good.
+    static func forget(_ defaults: UserDefaults, budget: String) {
+        for key in defaults.dictionaryRepresentation().keys where self.budget(ofKey: key) == budget { defaults.removeObject(forKey: key) }
+    }
+    /// Forgets the views of budgets the library lists as purged. Trash keeps them, to come back with the budget on Restore.
+    static func forgetPurged(_ defaults: UserDefaults, entries: [JSON]) {
+        for entry in entries where entry.text("lifecycle") == "purged" { forget(defaults, budget: key(of: entry)) }
+    }
+
+    // MARK: Opening
+
+    /// What stops `view` opening as saved in `budget`. Hidden categories, archived subcategories
+    /// and closed accounts with history are all still there, so they're no problem.
+    static func problems(_ view: View, in budget: JSON) -> [Problem] {
+        guard view.schema == schema, presets.contains(view.dates.preset), orders.contains(view.order) else { return [.unreadable] }
+        var found: [Problem] = []
+        func add(_ problem: Problem) { if !found.contains(problem) { found.append(problem) } }
+        if !statuses.contains(view.predicates.status) { add(.unreadable) }
+        let accounts = Set(budget.rows("accounts").map { $0.text("id") })
+        if !view.account.isEmpty, !accounts.contains(view.account) { add(.account) }
+        if let category = view.category {
+            let categories = Set(budget.rows("categories").map { $0.text("id") })
+            if category.id != NeedsCategory, category.id != Unassigned, !categories.contains(category.id) { add(.category) }
+            else if let selector = category.subcategory {
+                let known = budget.rows("subcategories").contains { $0.text("id") == selector.id && $0.text("categoryId") == category.id }
+                // The register can't narrow to a child yet (03a): a selector would list more than saved.
+                add(selector.mode == "id" && !known ? .subcategory : .unreadable)
+            }
+        }
+        return found
+    }
+
+    /// The view without what `problems` found: what opening it anyway lists.
+    static func withoutProblems(_ view: View, in budget: JSON) -> View {
+        var state = self.state(of: view)
+        if !statuses.contains(state.status) { state.status = "" }
+        let accounts = Set(budget.rows("accounts").map { $0.text("id") })
+        if !accounts.contains(state.account) { state.account = "" }
+        let categories = Set(budget.rows("categories").map { $0.text("id") })
+        let special = state.category == NeedsCategory || state.category == Unassigned
+        if !special && (!categories.contains(state.category) || view.category?.subcategory != nil) { state.category = "" }
+        return self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id)
+    }
+
+    /// The register's filters a view opens on, on `today`: a preset worked out again, a custom range as saved.
+    static func state(of view: View, today: String = Dates.today) -> State {
+        let preset = presets.contains(view.dates.preset) ? view.dates.preset : "all"
+        let (from, through) = preset == "custom" ? (view.dates.from ?? "", view.dates.to ?? "") : range(preset, today: today)
+        return State(account: view.account, search: view.predicates.search, status: view.predicates.status, flag: view.predicates.flag,
+                     category: view.category?.id ?? "", preset: preset, from: from, through: through,
+                     minimum: view.predicates.minimum, maximum: view.predicates.maximum,
+                     order: orders.contains(view.order) ? view.order : "newest")
+    }
+
+    /// Whether the register shows what `view` says (to offer Update when it doesn't).
+    static func shows(_ view: View, _ state: State) -> Bool {
+        self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id) == view
+    }
+}

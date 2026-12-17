@@ -29,6 +29,7 @@ import {
 import { Popover, SlowSpinner, useToast } from "./ui";
 import { t, useLanguage } from "./i18n";
 import { today, type Budget } from "./types";
+import { forgetViews } from "./savedViews";
 
 /** Asks the engine again whenever the budget changes; errors leave the last answer. */
 function useAsk<T>(ask: (signal: AbortSignal) => Promise<T>, deps: unknown[]): T | undefined {
@@ -97,6 +98,7 @@ export function PracticeBar({ budget }: { budget: Budget }) {
       if (old && old !== practice.id()) {
         await api.deleteBudget(old);
         await api.purgeBudget(old);
+        forgetViews(old);
       }
     } catch (e) {
       toast({ message: errorText(e), tone: "error" });

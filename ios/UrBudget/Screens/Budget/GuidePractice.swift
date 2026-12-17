@@ -100,6 +100,7 @@ final class GuidePractice {
                 if let old, old != id {
                     _ = try? await store.service("library_trash", ["id": .string(old)])
                     _ = try? await store.service("library_purge", ["id": .string(old)])
+                    SavedViews.forget(.standard, budget: old)
                 }
             } catch {
                 store.error = BudgetStore.readable(error)

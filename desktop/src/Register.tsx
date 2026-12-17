@@ -29,6 +29,9 @@ import { HoldingsHeader, holdingsOf } from "./Investments";
 import { cardDestination, creditLeft } from "./accounts";
 import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
+import { SavedViewsButton, useToday } from "./SavedViewsButton";
+import { relativePreset, type ViewScope, type ViewState } from "./savedViews";
+import { rangeFor } from "./ui/DatePickers";
 import {
   ClearedMark,
   FlagIcon,
@@ -75,6 +78,8 @@ export type RegisterFilter = {
   select?: string[];
   /** Only spending that needs a category (the budget page's count). */
   uncategorized?: boolean;
+  /** A saved view opened from another account's register (savedViews.ts). */
+  view?: { id: string; state: ViewState };
 };
 type Edit = (fn: (b: Budget) => void) => void;
 type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
@@ -304,7 +309,9 @@ const filterRange = (filters: Filters) => {
   // Month-granularity bounds never reach the register, but accept them anyway.
   return { from: r.from.length === 7 ? `${r.from}-01` : r.from, to: r.to.length === 7 ? `${r.to}-31` : r.to };
 };
-const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => ({
+const fromInitial = (initial: RegisterFilter | undefined, b: Budget): Filters => initial?.view ? {
+  ...emptyFilters(), text: initial.view.state.text, terms: initial.view.state.terms, range: initial.view.state.range,
+} : ({
   ...emptyFilters(),
   reportQuery: initial?.reportQuery,
   terms: [
@@ -364,6 +371,8 @@ export function TransactionsPage({
   onEditorChange?: (open: boolean) => void;
   /** Opens the assistant with these transactions attached. */
   onAsk?: (ids: string[]) => void;
+  views?: ViewScope | null;
+  onOpenView?: (accountId: string, filter: RegisterFilter) => void;
 }) {
   const balance = summary?.balance ?? netWorth;
   // A card with a limit: what's left to spend, from its working balance.
@@ -509,6 +518,8 @@ export function Register({
   onAsk,
   lead,
   onOpenTransfer,
+  views,
+  onOpenView,
 }: {
   budget: Budget;
   accountId: string;
@@ -529,6 +540,10 @@ export function Register({
   lead?: ReactNode;
   /** Opens the other account's register on this transfer (see `RegisterFilter.focus`). */
   onOpenTransfer?: (accountId: string, transactionId: string) => void;
+  /** Where saved views are kept: the open budget and profile (null until the profile is known). */
+  views?: ViewScope | null;
+  /** Opens another account's register on a saved view. */
+  onOpenView?: (accountId: string, filter: RegisterFilter) => void;
 }) {
   const toast = useToast();
   // Rows' labels (Transfer, Split, No payee) are worked out ahead, in the language in use.
@@ -536,7 +551,7 @@ export function Register({
   const learn = useLearnPayee(transform, undo);
   const categories = useCategoryCreator(budget, edit);
   const [filters, setFilters] = useState(() => fromInitial(initialFilter, budget));
-  const [sort, setSort] = useState<Sort>({ key: "date", desc: true });
+  const [sort, setSort] = useState<Sort>(() => (initialFilter?.view?.state.order as Sort | undefined) ?? { key: "date", desc: true });
   const [showUpcoming, setShowUpcoming] = useState(() => getPref("showUpcoming"));
   const [runningBalance] = usePref("runningBalance");
   const [flagColumn] = usePref("flagColumn");
@@ -582,6 +597,7 @@ export function Register({
   // frame of the last one's filters and scroll (often an empty register) first.
   useLayoutEffect(() => {
     reset.current = fromInitial(initialFilter, budget);
+    if (initialFilter?.view) setSort(initialFilter.view.state.order as Sort);
     focus.current = initialFilter?.select?.length ? initialFilter.select : initialFilter?.focus ? [initialFilter.focus] : null;
     setFilters(reset.current);
     setSelected(new Set());
@@ -590,6 +606,16 @@ export function Register({
     setCursor(null);
     setExpanded(new Set());
   }, [accountId, initialFilter]);
+  // A relative range (this month, the last 3 months) moves on as the date does: after midnight
+  // on the 1st, or on coming back to the window, as a saved view's would on opening.
+  const day = useToday();
+  useEffect(() => {
+    setFilters((f) => {
+      if (!relativePreset(f.range.preset)) return f;
+      const range = rangeFor(f.range.preset as Exclude<typeof f.range.preset, "custom">, "day", new Date());
+      return range.from === f.range.from && range.to === f.range.to ? f : { ...f, range };
+    });
+  }, [day]);
   const query = useDeferredValue(filters.text.trim().toLowerCase());
   const { from, to } = filterRange(filters);
   useLayoutEffect(() => {
@@ -1494,6 +1520,24 @@ export function Register({
           onSchedules={() => setSchedulesOpen(true)}
           showUpcoming={showUpcoming}
           onShowUpcoming={setShowUpcoming}
+          views={views !== undefined && (
+            <SavedViewsButton
+              scope={views}
+              budget={budget}
+              state={{ account: accountId, text: filters.text, terms: filters.terms, range: filters.range, order: sort }}
+              savable={!filters.reportQuery}
+              opened={initialFilter?.view?.id}
+              elsewhere={!!onOpenView}
+              onApply={(id, state) => {
+                if (state.account !== accountId) {
+                  onOpenView?.(state.account, { view: { id, state } });
+                  return;
+                }
+                setFilters({ ...emptyFilters(), text: state.text, terms: state.terms, range: state.range });
+                setSort(state.order as Sort);
+              }}
+            />
+          )}
         />
       </div>
       {/* The scroll area runs from the top of the page to the window's edge, under the pinned

@@ -44,6 +44,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     val page = rememberPage(vm, "library", Unit, budget, Fresh.of(revision), Fresh.of(syncPass), remember { Fresh.of(Any()) }) { readLibrary(budget != null) }
     val loaded = page.value != null
     val entries = page.value?.entries.orEmpty()
+    LaunchedEffect(entries) { SavedViews.forgetPurged(SavedViews.PreferenceStore(context), entries) }
     val backups = page.value?.backups.orEmpty()
     val keep = page.value?.keep ?: "0"
     val token = page.value?.token.orEmpty()
@@ -203,6 +204,8 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val gone = { deleted: List<JSONObject> ->
             // Its bank texts go with it: the phone keeps them by the budget's file.
             scope.launch(Dispatchers.IO) { deleted.forEach { e -> e.text("path").takeIf { it.isNotBlank() && !File(it).exists() }?.let { SmsInbox.get(context).clear(it) } } }
+            // And its saved views, for every profile (SavedViews).
+            deleted.forEach { SavedViews.forget(SavedViews.PreferenceStore(context), SavedViews.keyOf(it)) }
             dialog = ""; revision++
         }
         AlertDialog(onDismissRequest = { dialog = "" },

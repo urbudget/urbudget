@@ -1,5 +1,5 @@
 import { PageHelpButton } from "./Guide";
-import { useRef, useState, type FormEvent, type RefObject } from "react";
+import { useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { CalendarClock, Check, CheckCheck, Copy, Download, Flag, HandCoins, ListFilter, MessageSquareText, MoreHorizontal, Plus, RefreshCw, Tag, Trash2, Upload, X } from "lucide-react";
 import { CategoryPicker, DateRangePicker, HeaderSlot, Menu, Popover, type DateRange } from "./ui";
 import { FlagIcon, flagsOf } from "./TransactionRow";
@@ -90,6 +90,7 @@ export function RegisterToolbar({
   onSchedules,
   showUpcoming,
   onShowUpcoming,
+  views,
 }: {
   budget: Budget;
   filters: Filters;
@@ -109,6 +110,8 @@ export function RegisterToolbar({
   onSchedules: () => void;
   showUpcoming: boolean;
   onShowUpcoming: (show: boolean) => void;
+  /** The saved views button (SavedViewsButton.tsx), after Filters. */
+  views?: ReactNode;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
@@ -180,6 +183,7 @@ export function RegisterToolbar({
         <ListFilter size={14} aria-hidden /> <span className="toolbar-label">{t("Filters")}{chips ? " ·" : ""}</span>
         {chips ? chips : null}
       </button>
+      {views}
       {anyFilter(filters) && (
         // Fades in (.fresh) rather than popping in beside the filter it clears.
         <button className="link-button fresh" onClick={() => onChange({ ...emptyFilters() })}>

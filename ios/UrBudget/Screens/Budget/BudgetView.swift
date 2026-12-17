@@ -10,6 +10,8 @@ struct RegisterTarget: Hashable {
     var only: [String] = []
     /// Words the register starts searching for: a report's payee.
     var search = ""
+    /// A saved view the register starts on, opened from another register (SavedViews).
+    var view: SavedViews.Opening?
 }
 
 /// A request to move money: the category it starts from, and whether money goes to or comes from another.
