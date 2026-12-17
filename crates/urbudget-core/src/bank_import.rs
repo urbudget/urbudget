@@ -1598,6 +1598,7 @@ pub fn apply(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budge
         return Err(t!("Account not found"));
     }
     let mut imported = import_ids(&b);
+    let saved: HashSet<String> = b.transactions.iter().map(|t| t.id.clone()).collect();
     let matches = Matches::new(&b, account);
     // Hints are only hints: a choice that took one is worked out again. One imported since is
     // passed over below, as it always was.
@@ -1796,8 +1797,34 @@ pub fn apply(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budge
             }
         }
     }
+    // A planned loan's charges for the payments this import adds (`loan_writes::generate_for_new`).
+    let added = loan_payments_added(&b, account, &saved);
+    crate::loan_writes::generate_for_new(&mut b, &added)?;
     validate(&b)?;
     Ok(b)
+}
+
+/// The loan payments an import added, for their loans' planned charges: only rows this import
+/// added (`saved` is every ID before it), never one matched, skipped or saved before, so a
+/// second import of the same rows can't bring back an estimate someone deleted. The lender's
+/// own rows carry its charges: a file of a loan account estimates nothing, nor does a payment
+/// whose loan already holds a bank row within a month of it that no charge reading explains.
+/// Those wait as a missing charge for the statement to be used (`loanRepairCharge`).
+fn loan_payments_added(b: &Budget, account: &str, saved: &HashSet<String>) -> HashSet<String> {
+    let loans: HashSet<String> = crate::loan_records::read_loans(b).into_iter().filter_map(|l| l.account_id).collect();
+    if loans.is_empty() || loans.contains(account) {
+        return HashSet::new();
+    }
+    let date = |d: &str| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+    let lender_row_near = |loan: &str, on: Option<NaiveDate>| b.transactions.iter().any(|t| {
+        t.account_id == loan && t.amount < 0 && t.transfer_account_id.is_none() && !crate::loan_charges::is_charge(t)
+            && date(&t.date).zip(on).is_none_or(|(d, on)| (d - on).num_days().abs() <= 31)
+    });
+    b.transactions.iter()
+        .filter(|t| !saved.contains(&t.id))
+        .filter(|t| t.transfer_account_id.as_deref().is_some_and(|loan| loans.contains(loan) && !lender_row_near(loan, date(&t.date))))
+        .map(|t| t.id.clone())
+        .collect()
 }
 #[cfg(test)]
 mod tests {
@@ -2973,6 +3000,45 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let mut renamed = later;
         renamed.transactions[0].payee = "Bakery".into();
         assert!(apply(renamed, "card", vec![took()]).is_err());
+    }
+    /// A planned car loan's 450.00 payment, imported from the bank: its interest is estimated
+    /// once, for the row the import adds. A second import of the same rows (or a match to the
+    /// payment from another source) adds nothing, so an estimate deleted since stays deleted.
+    #[test]
+    fn a_loan_payment_an_import_adds_is_charged_once_and_never_again_by_a_second_import() {
+        use crate::loan_records::tests::{plan, planned};
+        let charges = |b: &Budget| b.transactions.iter().filter(|t| t.account_id == "car" && crate::loan_charges::is_charge(t)).count();
+        let payment = || BankTransaction { transfer_account_id: Some("car".into()), ..bank_row("pay-jan", "2027-01-20", "CAR LOAN", -45_000) };
+        let b = planned(plan());
+        let first = review(&b, "cash", vec![payment()]).unwrap();
+        let chosen = |rows: Vec<Row>, action: &str| rows.into_iter().map(|row| Choice { row, action: action.into(), match_id: None }).collect::<Vec<_>>();
+        let imported = apply(b.clone(), "cash", chosen(first, "new")).unwrap();
+        assert_eq!(charges(&imported), 1);
+        let owed = crate::loan_timeline::for_loan(&imported, "car", "2027-01-20").unwrap().owed();
+        assert_eq!(owed, 1_161_000);
+        // The estimate is deleted; the same file comes again and is skipped as known.
+        let mut deleted = imported.clone();
+        deleted.transactions.retain(|t| !crate::loan_charges::is_charge(t));
+        let again = review(&deleted, "cash", vec![payment()]).unwrap();
+        assert_eq!(suggested(&again[0]), ("skip", None, reason::KNOWN));
+        let after = apply(deleted.clone(), "cash", chosen(again, "skip")).unwrap();
+        assert_eq!(charges(&after), 0);
+        // Another source's copy of it, matched to the payment saved: no estimate either.
+        let other = review(&deleted, "cash", vec![bank_row("sync-jan", "2027-01-20", "CAR LOAN", -45_000)]).unwrap().remove(0);
+        let id = deleted.transactions.iter().find(|t| t.transfer_account_id.as_deref() == Some("car")).unwrap().id.clone();
+        assert!(other.candidates.contains(&id), "{:?}", other.candidates);
+        let matched = apply(deleted.clone(), "cash", vec![Choice { row: Row { suggested_action: String::new(), ..other }, action: "match".into(), match_id: Some(id) }]).unwrap();
+        assert_eq!((charges(&matched), matched.transactions.len()), (0, deleted.transactions.len()));
+        // The lender's own file carries its charges: nothing is estimated for it, nor for a
+        // payment its loan already has a lender's row beside.
+        let statement = review(&b, "car", vec![bank_row("car-jan", "2027-01-20", "PAYMENT", 45_000)]).unwrap();
+        assert_eq!(charges(&apply(b.clone(), "car", chosen(statement, "new")).unwrap()), 0);
+        let mut lender = b.clone();
+        let mut interest = bill("car-interest", "2027-01-20", "INTEREST", -6_000);
+        (interest.account_id, interest.splits[0].category_id) = ("car".into(), None);
+        lender.transactions.push(interest);
+        let beside = apply(lender.clone(), "cash", chosen(review(&lender, "cash", vec![payment()]).unwrap(), "new")).unwrap();
+        assert_eq!(charges(&beside), 0);
     }
     /// Everyday and Amex accounts, with a 500 payment from one to the other entered on Dec 1.
     fn card_payment() -> Budget {
