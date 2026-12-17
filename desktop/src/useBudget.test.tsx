@@ -552,6 +552,70 @@ it("posts due schedules after recovery is checked on startup", async () => {
   expect(result.current.sync).toBe("saved");
 });
 
+it("keeps the budget when posting finds nothing to enter, so the month's totals arrive (V-record-wait)", async () => {
+  // A loan's plan-linked transfer, due, whose installment has a question open: the engine holds it
+  // (schedules.rs, Linked::Hold), so posting enters nothing and answers with the budget as it was.
+  const b: Budget = {
+    ...structuredClone(budget),
+    schedules: [
+      {
+        id: "loan-transfer",
+        nextDate: "2026-10-01",
+        anchorDate: "2026-10-01",
+        frequency: "monthly",
+        paused: false,
+        transaction: {
+          id: "loan-transfer",
+          date: "2026-10-01",
+          accountId: "a",
+          payee: "Car loan",
+          memo: "",
+          amount: -100,
+          status: "uncleared",
+          splits: [{ categoryId: null, amount: -100 }],
+          transferAccountId: "loan",
+          transferStatus: null,
+        },
+      },
+    ],
+  };
+  mocked.load.mockResolvedValue({ ...status, budget: b });
+  // Nothing entered: the token it was sent, and the budget as it was (a copy, as from the engine).
+  // (Bounded, so the loop this guards against ends the test rather than hanging it.)
+  mocked.runSchedules.mockImplementation(async (expected: string) =>
+    mocked.runSchedules.mock.calls.length > 20 ? new Promise(() => {}) : { ...status, token: expected, budget: structuredClone(b) });
+  try {
+    const { result } = await start();
+    const opened = result.current.budget;
+    for (let i = 0; i < 5; i++) await act(async () => {});
+    // Asked once. Taking the same budget back as a new one asked again, without end, and each
+    // answer started the month's totals over.
+    expect(mocked.runSchedules).toHaveBeenCalledOnce();
+    expect(result.current.budget).toBe(opened);
+    expect(result.current.summary).toBe(summary);
+    expect(mocked.calculate.mock.calls.filter((call) => call[1] === "2026-10")).toHaveLength(1);
+    // Nor on the minute or when the window is focused: the same budget on the same day has the
+    // same answer, and each ask holds the window's clicks while it waits in the engine's queue.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocked.runSchedules).toHaveBeenCalledOnce();
+    // Once the budget changes (the installment's question answered, say) and is saved, it's asked again,
+    act(() => result.current.edit((d) => { d.name = "Answered"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(result.current.sync).toBe("saved");
+    mocked.status.mockResolvedValue({ ...status, token: "1:1" });
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocked.runSchedules).toHaveBeenCalledTimes(2);
+    expect(result.current.budget?.name).toBe("Answered");
+    // and on another day.
+    vi.setSystemTime(new Date("2026-10-21T09:00:00"));
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(mocked.runSchedules).toHaveBeenCalledTimes(3);
+  } finally {
+    mocked.runSchedules.mockReset();
+  }
+});
+
 it("asks the scheduler once to move a transaction dated ahead into Scheduled", async () => {
   const b: Budget = {
     ...structuredClone(budget),

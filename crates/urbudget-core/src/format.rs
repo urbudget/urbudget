@@ -252,6 +252,14 @@ pub fn check_storage(protocol: u32) -> Result<(), String> {
 pub fn update_required() -> String {
     format!("{UPDATE_REQUIRED} {}", crate::t!("This database was created by a newer UrBudget version."))
 }
+/// `UPDATE_REQUIRED:` for a budget whose cloud copy a newer UrBudget made: this device's copy is
+/// readable but kept as it is until this build can read the cloud's (plan 5.4).
+pub fn newer_cloud_copy() -> String {
+    format!(
+        "{UPDATE_REQUIRED} {}",
+        crate::t!("A newer UrBudget changed this budget on another device. Update UrBudget on this device to edit it.")
+    )
+}
 /// Whether `error` says the budget needs a newer UrBudget.
 pub fn is_update_required(error: &str) -> bool {
     error.starts_with(UPDATE_REQUIRED)
@@ -554,6 +562,64 @@ mod storage {
         let mut budget = other.load().unwrap();
         budget.budget.name = "This build".into();
         other.edit_whole(&budget.token, budget.budget).unwrap();
+    }
+
+    /// Plan 5.4 (review A2-F1): while the library holds a budget because a newer UrBudget made its
+    /// cloud copy, the store still reads it, but every write is refused with `UPDATE_REQUIRED:`
+    /// and leaves the file as it was, and scheduled posting waits. Once the hold goes, the same
+    /// store writes again.
+    #[test]
+    fn a_budget_held_for_a_newer_cloud_copy_is_read_but_never_written() {
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut start = sample();
+        // Dated ahead: what scheduled posting would move into a schedule.
+        let mut ahead = crate::domain::tests::purchase();
+        ahead.id = "ahead".into();
+        ahead.date = "2999-01-01".into();
+        start.transactions.push(ahead);
+        let (store, token) = saved(&path, &start);
+        let hold = Arc::new(AtomicBool::new(true));
+        let mut store = store.with_update_hold(hold.clone());
+        assert!(store.update_held());
+        let before = (file(&path), layout(&path));
+        let mut renamed = start.clone();
+        renamed.name = "Edited on a stale copy".into();
+        let rename = crate::patch::Patch::diff(&start, &renamed);
+        let refusals: Vec<(&str, Result<(), String>)> = vec![
+            ("apply_patch", store.apply_patch(rename.clone()).map(drop)),
+            ("replace_draft", store.replace_draft(renamed.clone()).map(drop)),
+            ("commit", store.commit(&token).map(drop)),
+            ("save", store.save(&renamed, &token).map(drop)),
+            ("save_reviewed", store.save_reviewed(&renamed, &token).map(drop)),
+            ("save_checked", store.save_checked(&renamed, &token).map(drop)),
+            ("edit_whole", store.edit_whole(&token, renamed.clone()).map(drop)),
+            ("edit_patch", store.edit_patch(&token, rename.clone()).map(drop)),
+            ("edit_steps", edit(&mut store, &token, vec![Step::Patch { patch: rename.clone() }], None).map(drop)),
+            ("restore_backup", store.restore_backup(&renamed, &token).map(drop)),
+            ("save_synced", store.save_synced(&renamed, &token, 1, &renamed).map(drop)),
+        ];
+        for (path, refused) in refusals {
+            let error = refused.expect_err(path);
+            assert_eq!(error, newer_cloud_copy(), "{path}");
+            assert!(is_update_required(&error), "{path}");
+        }
+        // Upkeep posts nothing and says nothing went wrong.
+        let posted = store.run_schedules(&token, "2026-10-19").unwrap();
+        assert_eq!(posted.token, token);
+        assert!(posted.budget.transactions.iter().any(|t| t.id == "ahead"));
+        // Read as it was saved, and the file is untouched.
+        assert!(!store.has_unsaved_draft());
+        assert_eq!(store.load().unwrap().budget.name, start.name);
+        assert_eq!((file(&path), layout(&path)), before);
+        assert_eq!(store.status().unwrap().token, token);
+
+        // This build can read the cloud copy again: the library lets go, and the store writes.
+        hold.store(false, Ordering::SeqCst);
+        let edited = store.edit_whole(&token, renamed).unwrap();
+        assert_eq!(store.load().unwrap().budget.name, "Edited on a stale copy");
+        assert_ne!(edited.status.token, token);
     }
 
     #[test]
