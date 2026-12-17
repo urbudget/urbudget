@@ -43,8 +43,6 @@ final class SearchHost {
 
     /// The scene as it is now: read when search opens and whenever the budget or a setting changes.
     @ObservationIgnored var environment: () -> SearchEnvironment? = { nil }
-    /// The open budget, for the debug build's stand-in search (`-searchDouble`).
-    @ObservationIgnored var budget: () -> JSON? = { nil }
     /// Puts the app's environment (store, sync, locale) around a view hosted outside the tabs.
     @ObservationIgnored var wrap: (AnyView) -> AnyView = { $0 }
     @ObservationIgnored private weak var controller: UIViewController?
@@ -54,13 +52,9 @@ final class SearchHost {
         session = SearchSession(service: service)
     }
 
-    /// The engine's search, or the debug build's stand-in with `-searchDouble` (screenshots).
-    static func makeService() -> SearchService {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-searchDouble") { return SampleSearchService() }
-        #endif
-        return EngineSearchService()
-    }
+    /// The engine's search (`search_*` through the shared service), in every build. The stand-in
+    /// (`SampleSearchService`) is for tests only.
+    static func makeService() -> SearchService { EngineSearchService() }
 
     // MARK: Opening
 
@@ -70,9 +64,6 @@ final class SearchHost {
         // Nothing opens over a tour or the setup walkthrough: they own the screen until done.
         guard GuideTour.shared.request == nil else { return }
         environment.page = SearchPageContext(page: page, accountId: accountId, categoryId: categoryId)
-        #if DEBUG
-        (session.serviceForResolve as? SampleSearchService)?.use(budget())
-        #endif
         let origin = SearchOrigin(tab: currentTab, page: page, accountId: accountId, categoryId: categoryId)
         session.start(origin: session.phase == .showingResult ? (session.origin ?? origin) : origin, environment: environment)
         // A local field's "Search all of UrBudget" copies its words, and only them.

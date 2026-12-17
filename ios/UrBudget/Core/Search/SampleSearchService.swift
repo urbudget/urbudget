@@ -1,11 +1,12 @@
 #if DEBUG
 import Foundation
 
-/// A stand-in for the engine's search, in debug builds only (`-searchDouble`, tests and the
-/// screenshots of Request 57) until the Rust `search_*` commands are merged. It follows contract
-/// version 2 exactly — sessions, request numbers, context keys, language epochs, groups of three,
-/// an answer, choices and Related — over a budget handed to it, with plain substring matching.
-/// It is not the engine: no phrase catalog, ranking or attention reads. Remove it at the merge.
+/// A stand-in for the engine's search, for tests only (debug builds): the app always searches
+/// through the engine (`EngineSearchService`). It follows contract version 2 exactly — sessions,
+/// request numbers, context keys, language epochs, groups of three, an answer, choices and
+/// Related — over a budget handed to it, with plain substring matching, so the session's
+/// binding, staleness and failure handling can be driven by hand. It is not the engine: no
+/// phrase catalog, ranking or attention reads, and nothing it gives is evidence for an S-check.
 final class SampleSearchService: SearchService, @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [String: SearchContextWire] = [:]

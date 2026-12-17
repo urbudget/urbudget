@@ -96,7 +96,6 @@ struct RootView: View {
                                      dateFormat: store.budget?.text("dateFormat"),
                                      capabilities: SearchRoutes.capabilities(signedIn: sync.status?.text("email").isEmpty == false))
         }
-        search.budget = { [store] in store.budget }
         search.wrap = { [store, sync, appStore] view in
             AnyView(view.environment(store).environment(sync).environment(appStore).environment(\.searchHost, search)
                 .environment(\.locale, .app).environment(\.calendar, .app).tint(.urAccent))
