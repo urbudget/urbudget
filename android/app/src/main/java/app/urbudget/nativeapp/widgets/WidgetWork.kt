@@ -181,6 +181,11 @@ class NewTransactionTile : TileService() {
  * A shopping run: what's left in one category while you shop, in an ongoing notification (a live
  * update on Android 16, with the amount in the status bar), with + Add for the editor on that
  * category and End. It follows the budget as purchases are recorded and ends after two hours.
+ *
+ * It follows Settings › Widgets' privacy as the widgets do ([shoppingRunContent]): its figures are
+ * private, so the lock screen shows the public version, with none, whenever the phone hides
+ * notifications' sensitive content there; and with "Show colours without amounts" it has no
+ * figure at all.
  */
 internal object ShoppingRun {
     private const val CHANNEL = "shopping-run"
@@ -202,51 +207,91 @@ internal object ShoppingRun {
     /** The category a run is on, while one is. */
     fun category(context: Context): String? = WidgetPrefs(context).shopping?.takeIf { it.optLong("ends") > System.currentTimeMillis() }?.optString("category")
 
-    /** Shown again with the latest figures, or ended once its time is up. */
+    /**
+     * Shown again with the latest figures and Settings › Widgets as they are, or ended once its time
+     * is up. The refresher calls this each time it writes the widget file, which a change to those
+     * settings asks for, so a run follows a switch at once.
+     */
     fun refresh(context: Context) {
         val run = WidgetPrefs(context).shopping ?: return
         if (run.optLong("ends") <= System.currentTimeMillis()) end(context) else show(context)
     }
 
     private fun show(context: Context) {
-        val run = WidgetPrefs(context).shopping ?: return
+        val prefs = WidgetPrefs(context)
+        val run = prefs.shopping ?: return
         val data = WidgetData.parse(WidgetRefresher.read(context)) ?: return
         val category = data.category(run.optString("category")) ?: return end(context)
         val words = WidgetWords(context, data.language, data.format)
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, words[R.string.widget_shopping_channel], NotificationManager.IMPORTANCE_DEFAULT)
             .apply { description = words[R.string.widget_shopping_channel_detail]; setSound(null, null) })
-        val left = category.available
-        val total = maxOf(category.assigned, category.spent + maxOf(left, 0L), 1L)
-        val title = words[R.string.widget_shopping_title, category.name]
-        val text = if (left >= 0) words[R.string.widget_shopping_left, words.money(left), words.money(total)] else words[R.string.widget_shopping_over, words.money(-left)]
+        // The switch as it is now, not as the file last carried it.
+        val content = shoppingRunContent(category, prefs.settings.noAmounts, { id, args -> words.get(id, *args) }, { words.money(it) }, { words.whole(it) })
         fun activity(link: AppLink, code: Int) = PendingIntent.getActivity(context, code,
             Intent(Intent.ACTION_VIEW, Uri.parse(link.uri()), context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val open = activity(AppLink.Category(category.id), 3)
         val add = activity(AppLink.NewTransaction(category = category.id), 1)
         val endIntent = PendingIntent.getBroadcast(context, 2, Intent(context, ShoppingRunReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         val remaining = run.optLong("ends") - System.currentTimeMillis()
-        val progress = (maxOf(left, 0L) * 1000 / total).toInt()
+        // Each is built twice: as it is, private, and as the public version the lock screen shows in its
+        // place while the phone hides sensitive content, with the bar and how the category stands, no figure.
         val notification: Notification = if (Build.VERSION.SDK_INT >= 36) {
-            Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.widget_ic_cart).setContentTitle(title).setContentText(text)
-                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining).setContentIntent(activity(AppLink.Category(category.id), 3))
-                .setShortCriticalText(words.whole(left))
-                .setStyle(Notification.ProgressStyle().setProgress(progress).setStyledByProgress(false)
+            fun version(text: String, chip: String?) = Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.widget_ic_cart)
+                .setContentTitle(content.title).setContentText(text)
+                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining).setContentIntent(open)
+                // The status bar's chip: Android shows chips only while the phone is unlocked. With no figure, its icon alone.
+                .apply { if (chip != null) setShortCriticalText(chip) }
+                .setStyle(Notification.ProgressStyle().setProgress(content.progress).setStyledByProgress(false)
                     .setProgressSegments(listOf(Notification.ProgressStyle.Segment(1000))))
                 .addAction(Notification.Action.Builder(null, words[R.string.widget_shopping_add], add).build())
                 .addAction(Notification.Action.Builder(null, words[R.string.widget_shopping_end], endIntent).build())
                 .apply { extras.putBoolean("android.requestPromotedOngoing", true) }
-                .build()
+            version(content.text, content.chip).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setPublicVersion(version(content.publicText, null).build()).build()
         } else {
-            NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.widget_ic_cart).setContentTitle(title).setContentText(text)
-                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining).setContentIntent(activity(AppLink.Category(category.id), 3))
-                .setProgress(1000, progress, false)
-                .addAction(0, words[R.string.widget_shopping_add], add).addAction(0, words[R.string.widget_shopping_end], endIntent).build()
+            fun version(text: String) = NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.widget_ic_cart)
+                .setContentTitle(content.title).setContentText(text)
+                .setOngoing(true).setOnlyAlertOnce(true).setTimeoutAfter(remaining).setContentIntent(open)
+                .setProgress(1000, content.progress, false)
+                .addAction(0, words[R.string.widget_shopping_add], add).addAction(0, words[R.string.widget_shopping_end], endIntent)
+            version(content.text).setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(version(content.publicText).build()).build()
         }
         // Checked beside notify(), where lint looks for it: without leave to notify, the run shows nothing.
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION, notification) }
     }
+}
+
+/**
+ * What a shopping run's notification says. [text] has its figures: what's left of what was
+ * assigned, or how far over. [chip] is the status bar's figure on Android 16. [publicText] is what
+ * the lock screen says in their place while the phone hides notifications' sensitive content: how
+ * the category stands, in Left to spend's words, never a figure. [progress] is what's left, of
+ * 1000: the bar either way.
+ */
+internal data class ShoppingRunContent(val title: String, val text: String, val chip: String?, val publicText: String, val progress: Int)
+
+/**
+ * A run's words for [category], under Settings › Widgets' "Show colours without amounts"
+ * ([noAmounts]): with it on there's no figure anywhere, only the category, the bar and how it
+ * stands, as on the widgets. The app's own Hide amounts doesn't change a run, as it doesn't change
+ * the widgets. [words] are the widgets' words; [money] and [whole] write amounts as they do.
+ */
+internal fun shoppingRunContent(category: WidgetCategory, noAmounts: Boolean, words: (Int, Array<out Any>) -> String,
+                                money: (Long) -> String, whole: (Long) -> String): ShoppingRunContent {
+    val left = category.available
+    val total = maxOf(category.assigned, category.spent + maxOf(left, 0L), 1L)
+    val standing = words(categoryStatusWord(category.status), emptyArray())
+    val text = when {
+        noAmounts -> standing
+        left >= 0 -> words(R.string.widget_shopping_left, arrayOf(money(left), money(total)))
+        else -> words(R.string.widget_shopping_over, arrayOf(money(-left)))
+    }
+    return ShoppingRunContent(words(R.string.widget_shopping_title, arrayOf(category.name)), text,
+        if (noAmounts) null else whole(left), standing, (maxOf(left, 0L) * 1000 / total).toInt())
 }
 
 /** End on a shopping run's notification: it goes, without opening the app. */

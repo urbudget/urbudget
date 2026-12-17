@@ -40,6 +40,7 @@ internal fun WidgetSettingsScreen() {
     fun change(next: WidgetSettings) {
         val noteTurnedOn = next.weeklyNote && !settings.weeklyNote
         settings = next; prefs.settings = next
+        // The widgets are drawn again, and a shopping run's notification posted again, with these.
         WidgetRefresher.request(context, 300)
         // Turned on: this week's note is asked for now, rather than next Sunday.
         if (noteTurnedOn) scope.launch(Dispatchers.IO) { runCatching { WeeklyNote.maybeAsk(context.applicationContext) } }

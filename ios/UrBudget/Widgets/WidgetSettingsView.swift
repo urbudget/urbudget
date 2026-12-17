@@ -71,6 +71,9 @@ struct WidgetSettingsView: View {
             // The switches aren't in the widgets' file, so writing it again changes nothing and asks
             // for no redraw: the widgets are told here, and read the switches as they draw.
             WidgetCenter.shared.reloadAllTimelines()
+            // A shopping run carries the privacy switches in its state: it's brought up to date now,
+            // and again with the engine's figures by the write below while another month is on screen.
+            ShoppingRuns.update(store)
             WidgetSync.schedule(store, after: .milliseconds(300))
             if weeklyNote { WeeklyNote.runIfDue(store) }
         }
