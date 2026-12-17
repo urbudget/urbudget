@@ -35,6 +35,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.BudgetViewModel
+import app.urbudget.nativeapp.EngineCodes
 import java.time.Instant
 import java.time.LocalDate
 import java.time.YearMonth
@@ -360,15 +361,18 @@ internal fun TimePickerSheet(hour: Int, minute: Int, onPick: (Int, Int) -> Unit,
 /**
  * What went wrong, over the form it's about. A message that comes or goes after the form is shown
  * folds open or shut, keeping its words as it goes, so what's under it slides rather than jumps.
+ * Every sheet's and page's failure shows here, however it came (the model's callbacks, a service
+ * called directly, a page's load), so this is where a refusal's engine code comes off ([EngineCodes]).
  */
 @Composable
 internal fun FormError(error: String?) {
+    val said = error?.let(EngineCodes::readable)
     val last = remember { LastWords() }
-    if (error != null) last.text = error
-    AnimatedVisibility(error != null, enter = expandVertically(tween(220)) + fadeIn(tween(180, delayMillis = 40)), exit = shrinkVertically(tween(200)) + fadeOut(tween(120))) {
+    if (said != null) last.text = said
+    AnimatedVisibility(said != null, enter = expandVertically(tween(220)) + fadeIn(tween(180, delayMillis = 40)), exit = shrinkVertically(tween(200)) + fadeOut(tween(120))) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(ur.negativeSoft).padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Outlined.ErrorOutline, null, Modifier.size(18.dp), tint = ur.negative)
-            Text(error ?: last.text, color = ur.negative, style = MaterialTheme.typography.bodySmall)
+            Text(said ?: last.text, color = ur.negative, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

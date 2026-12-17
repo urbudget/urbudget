@@ -359,10 +359,11 @@ internal fun budgetNeedSentence(need: BudgetNeed): Int = when (need) {
 /**
  * What a listed budget's row says. The engine's own sentence is used where it says what went wrong
  * or what to choose; a kept copy and a budget waiting for a plan or an update are worded here, as
- * the engine's words for those say how sync works.
+ * the engine's words for those say how sync works. A failure sync kept as it was refused says it
+ * without its code ([EngineCodes]).
  */
 internal fun budgetSentence(row: BudgetRow): String {
-    val own = if (row.entry.isNull("message")) "" else row.entry.optString("message").trim()
+    val own = if (row.entry.isNull("message")) "" else EngineCodes.readable(row.entry.optString("message").trim())
     val worded = row.need in setOf(BudgetNeed.Review, BudgetNeed.Failed, BudgetNeed.DeviceOnly, BudgetNeed.ReviewDeletion)
     return if (worded && own.isNotEmpty()) own else Words[budgetNeedSentence(row.need)]
 }
@@ -376,6 +377,6 @@ internal fun syncLineText(status: JSONObject?, now: Instant): String = when (syn
     SyncLine.Update -> Words[R.string.cloud_line_update]
     SyncLine.NeedsPlan -> Words[R.string.cloud_subscription_needed]
     SyncLine.Offline -> Words[R.string.cloud_line_offline]
-    SyncLine.Failed -> status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()?.ifEmpty { null }
-        ?: Words[R.string.cloud_line_failed]
+    SyncLine.Failed -> status?.optJSONObject("sync")?.optJSONObject("last")?.takeUnless { it.isNull("message") }?.optString("message")?.trim()
+        ?.let(EngineCodes::readable)?.ifEmpty { null } ?: Words[R.string.cloud_line_failed]
 }

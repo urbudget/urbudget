@@ -289,7 +289,7 @@ class AssistantController(
             catch (cancel: CancellationException) { throw cancel }
             catch (failure: Exception) {
                 if (quiet) quietly(label, failure.message)
-                else mutable.update { it.copy(error = failure.message ?: Words[R.string.assistant_action_failed]) }
+                else showError(failure.message ?: Words[R.string.assistant_action_failed])
             }
             finally { mutable.update { it.copy(busy = it.busy - label) } }
         }
@@ -297,7 +297,7 @@ class AssistantController(
 
     /** Says a failure of unasked [work] in the panel's line, once: again only after that work has succeeded in between. */
     private fun quietly(work: String, failure: String?) {
-        val message = failure ?: Words[R.string.assistant_action_failed]
+        val message = failure?.let(EngineCodes::readable) ?: Words[R.string.assistant_action_failed]
         if (said.put(work, message) != message) mutable.update { it.copy(quiet = message) }
     }
     private fun worked(work: String) {
@@ -408,7 +408,8 @@ class AssistantController(
         said.clear()
         refresh()
     }
-    fun showError(message: String?) { mutable.update { it.copy(error = message) } }
+    /** Says [message] in the dialog: every failure the user asked for comes here. A refusal's engine code never shows ([EngineCodes]). */
+    fun showError(message: String?) { mutable.update { it.copy(error = message?.let(EngineCodes::readable)) } }
     fun dismissNotice() { mutable.update { it.copy(notice = null) } }
     /** Puts `text` in the composer, unsent: after what's already typed there, never over it. */
     fun prefill(text: String) { composer.text = assistantDraftWith(composer.text, text) }
@@ -722,7 +723,7 @@ class AssistantController(
     }
     /** Choices the core refused, sent a moment after they were made: said, and the conversation read again for the card as the core has it. */
     private fun refused(thread: String, failure: Exception) {
-        mutable.update { it.copy(error = failure.message ?: Words[R.string.assistant_action_failed]) }
+        showError(failure.message ?: Words[R.string.assistant_action_failed])
         if (state.value.threadId == thread) reloadThread()
     }
     /**
