@@ -498,6 +498,9 @@ struct SearchBarButton: ToolbarContent {
     var categoryId: String? = nil
 
     var body: some ToolbarContent {
+        // The pinned placement is in the iOS 27 SDK (Xcode 27.1, Swift 6.4); an older Xcode has no
+        // such member, and builds the plain trailing item (UI/Fold.swift guards the hinge the same way).
+        #if compiler(>=6.4)
         if #available(iOS 27.0, *) {
             // Pinned: when the bar runs out of room (an iPad's bar beside its tabs) the page's other
             // items overflow first and the magnifier stays the outermost trailing item.
@@ -509,6 +512,11 @@ struct SearchBarButton: ToolbarContent {
                 SearchLauncher(page: page, accountId: accountId, categoryId: categoryId)
             }
         }
+        #else
+        ToolbarItem(placement: .trailingBar) {
+            SearchLauncher(page: page, accountId: accountId, categoryId: categoryId)
+        }
+        #endif
     }
 }
 

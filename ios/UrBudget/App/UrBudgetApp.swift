@@ -150,7 +150,12 @@ struct RootView: View {
         store.openBudget(id: next.text("id"))
     }
 
-    var body: some View {
+    // The root's modifiers come in four parts, each built on the one before and in this order: the
+    // screen, its search, what it follows, and what it presents (`body`). As one chain, the older
+    // Swift compiler that CI builds with (Xcode 26.6) gave up type-checking it.
+
+    /// Welcome or the budget's tabs, with errors and messages over them.
+    private var screen: some View {
         Group {
             if store.loading {
                 Color.clear.pageProgress(updating: false, starting: slowStart).whenSlow(store.loading, $slowStart)
@@ -171,6 +176,11 @@ struct RootView: View {
             Text(store.error ?? "")
         }
         .overlay { ToastStack() }
+    }
+
+    /// This window's search (Request 57), over the screen and following the budget it searches.
+    private var searching: some View {
+        screen
         .environment(\.searchHost, search)
         .onAppear { setUpSearch() }
         #if DEBUG
@@ -207,6 +217,12 @@ struct RootView: View {
         }
         // A sync that leaves this budget for review, or settles it: the attention group follows.
         .onChange(of: "\(sync.lastReport != nil)|\(sync.conflicts)") { _, _ in search.session.sendSources() }
+    }
+
+    /// What the app does as the budget changes, as it comes to the front and leaves it, and as
+    /// files and links arrive.
+    private var following: some View {
+        searching
         #if DEBUG
         .task { await showSampleToasts() }
         #endif
@@ -272,6 +288,12 @@ struct RootView: View {
         #if DEBUG
         .task(id: store.loading) { if !store.loading { await SyncQA.run(store: store, sync: sync) } }
         #endif
+    }
+
+    /// What the app opens over everything: the library, sync, a new transaction, an import or a
+    /// backup, and another budget when the open one goes.
+    var body: some View {
+        following
         .sheet(isPresented: $showingLibrary) { NavigationStack { LibraryView() } }
         .sheet(isPresented: $showingSyncLink) { NavigationStack { AccountSyncView() } }
         // Brief 01: a review's "Move to the new sync" opens Account & sync over whatever is up,
