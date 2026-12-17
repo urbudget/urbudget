@@ -112,6 +112,14 @@ enum RegisterTerm: Hashable, Sendable {
     }
 
     init(json: JSON) {
+        self.init(reading: json)
+        // A term with anything this build doesn't write (a later build's field, a non-string
+        // value) is kept as it came, at every level.
+        if case .other = self { return }
+        if JSONText(self.json) != JSONText(json) { self = .other(JSONText(json)) }
+    }
+
+    private init(reading json: JSON) {
         let value = json.text("value")
         switch json.text("field") {
         case "text": self = .text(value)

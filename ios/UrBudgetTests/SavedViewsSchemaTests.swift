@@ -180,3 +180,82 @@ private enum LegacySavedViews {
         }
     }
 }
+
+/// The shared fixture (`shared/fixtures/saved-views-v2.json`, made in Python by the matcher area):
+/// every client writes the same bytes.
+final class SavedViewsFixtureTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var suite = ""
+    private let scope = SavedViews.Scope(profile: "local", budget: "b1")
+
+    override func setUp() {
+        suite = "SavedViewsFixtureTests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+    override func tearDown() { defaults.removePersistentDomain(forName: suite) }
+
+    private func fixture() throws -> JSON {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "saved-views-v2", withExtension: "json"))
+        return try JSON.parse(Data(contentsOf: url))
+    }
+    private func stored() -> String { String(decoding: defaults.data(forKey: scope.key) ?? Data(), as: UTF8.self) }
+
+    /// `views`: written from `view` (keys unsorted) to `bytes` exactly; `bytes` read and written back give `bytes`.
+    func testViewsWriteTheirBytes() throws {
+        let cases = try fixture()["views"].array
+        XCTAssertEqual(cases.count, 4)
+        for item in cases {
+            let name = item.text("name")
+            let made = try XCTUnwrap(SavedViews.schema2(item["view"]), name)
+            XCTAssertEqual(CanonicalJSON.string(SavedViews.json(of: made)), item.text("bytes"), name)
+            let read = try XCTUnwrap(SavedViews.schema2(try JSON.parse(Data(item.text("bytes").utf8))), name)
+            XCTAssertEqual(CanonicalJSON.string(SavedViews.json(of: read)), item.text("bytes"), name)
+            // Through the list too: stored, read, and the list written again for another view.
+            defaults.set(Data(("{\"version\":1,\"views\":[" + item.text("bytes") + "]}").utf8), forKey: scope.key)
+            SavedViews.save(defaults, scope, name: "Other", .init())
+            XCTAssertEqual(RawJSON.elements(of: "views", in: stored())?.first, item.text("bytes"), name)
+        }
+    }
+
+    /// `schema1`: an earlier list reads as queries (inclusive bounds, "all" as no dates), saving the
+    /// contract's example leaves every schema 1 view's bytes as they were, and a rename writes schema 2.
+    func testSchema1ReadsSavesAndRenames() throws {
+        let fixture = try fixture()
+        let one = fixture["schema1"]
+        defaults.set(Data(one.text("stored").utf8), forKey: scope.key)
+        let views = SavedViews.load(defaults, scope)
+        let reads = one["reads"].array
+        XCTAssertEqual(views.map(\.id), reads.map { $0.text("id") })
+        for (view, expected) in zip(views, reads) {
+            XCTAssertEqual(view.schema, 1, view.id)
+            XCTAssertEqual(view.account, expected.text("account"), view.id)
+            XCTAssertEqual(CanonicalJSON.string(try XCTUnwrap(view.query, view.id).json), CanonicalJSON.string(expected["query"]), view.id)
+            XCTAssertEqual(view.sort?.key, expected["order"].text("key"), view.id)
+            XCTAssertEqual(view.sort?.desc, expected["order"]["desc"].bool, view.id)
+        }
+        let example = try XCTUnwrap(SavedViews.schema2(fixture["views"].array[0]["view"]))
+        SavedViews.add(defaults, scope, example)
+        XCTAssertEqual(stored(), one.text("afterSave"))
+
+        defaults.set(Data(one.text("stored").utf8), forKey: scope.key)
+        SavedViews.rename(defaults, scope, id: "s2", to: "December spending")
+        let elements = try XCTUnwrap(RawJSON.elements(of: "views", in: stored()))
+        XCTAssertEqual(elements[1], one.text("renamed"))
+        let before = try XCTUnwrap(RawJSON.elements(of: "views", in: one.text("stored")))
+        XCTAssertEqual(elements[0], before[0], "the others' bytes as they were")
+        XCTAssertEqual(elements[2], before[2])
+    }
+
+    /// `newer`: a schema 3 view is listed, says a newer UrBudget saved it, and is written back as found.
+    func testNewerIsKeptByteForByte() throws {
+        let newer = try fixture()["newer"]
+        defaults.set(Data(newer.text("stored").utf8), forKey: scope.key)
+        let listed = try XCTUnwrap(SavedViews.load(defaults, scope).first)
+        XCTAssertEqual(listed.id, newer.text("id"))
+        XCTAssertEqual(SavedViews.problems(listed, in: [:]), [.newer])
+        SavedViews.rename(defaults, scope, id: listed.id, to: "Renamed here")
+        SavedViews.save(defaults, scope, name: "Mine", .init())
+        let original = try XCTUnwrap(RawJSON.elements(of: "views", in: newer.text("stored"))?.first)
+        XCTAssertEqual(RawJSON.elements(of: "views", in: stored())?.first, original)
+    }
+}

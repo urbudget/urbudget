@@ -167,6 +167,22 @@ struct RootView: View {
         .overlay { ToastStack() }
         .environment(\.searchHost, search)
         .onAppear { setUpSearch() }
+        #if DEBUG
+        // Screenshots of search (Request 57): `-searchOpen maple` opens it with those words once a
+        // budget is open, `-searchScope transactions` picks a scope, `-searchRelated YES` opens a
+        // row's Related links. Debug builds only; nothing is kept.
+        .task(id: store.budget != nil) {
+            let defaults = UserDefaults.standard
+            guard store.budget != nil, let text = defaults.string(forKey: "searchOpen") else { return }
+            try? await Task.sleep(for: .seconds(3))
+            search.open(page: "budget", text: text == "-" ? "" : text)
+            if let scope = defaults.string(forKey: "searchScope").flatMap(SearchScope.init(rawValue:)) { search.session.scope = scope }
+            guard defaults.bool(forKey: "searchRelated") else { return }
+            try? await Task.sleep(for: .seconds(2))
+            let rows = (search.session.page?.groups.flatMap(\.hits) ?? [])
+            if let row = rows.first(where: { !$0.related.isEmpty }) { search.session.toggleRelated(row.key) }
+        }
+        #endif
         // Search follows the budget: an edit, undo, import or sync refreshes it; another budget,
         // profile or a closed one ends it; hiding amounts or another day refreshes what it may show.
         .onChange(of: "\(store.identity ?? "")|\(store.revision)|\(AmountPrivacy.shared.hidden)|\(store.month)|\(sync.status?.text("email") ?? "")") { _, _ in

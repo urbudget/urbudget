@@ -75,8 +75,8 @@ enum SavedViews {
         var sort: Sort?
         /// A schema 2 view's top-level fields this build doesn't know, written back as found.
         var unknown: [String: JSONText] = [:]
-        /// A schema 1 view as found: written back unchanged until it's edited.
-        var stored: JSONText?
+        /// The view's bytes as found: written back unchanged until it's edited.
+        var stored: String?
         /// A schema a newer UrBudget wrote: listed, never repaired here.
         var newer = false
 
@@ -93,6 +93,8 @@ enum SavedViews {
         struct Sort: Hashable {
             var key: String
             var desc: Bool
+            /// Fields of `order` this build doesn't know, kept.
+            var unknown: [String: JSONText] = [:]
         }
 
         struct Dates: Codable, Equatable {
@@ -173,12 +175,24 @@ enum SavedViews {
     }
     static func load(_ defaults: UserDefaults, _ scope: Scope) -> [View] {
         guard let stored = raw(defaults, scope), stored["version"] as? Int == version, let views = stored["views"] as? [Any] else { return [] }
-        return views.compactMap { item in
+        // Each view's bytes as stored, to write back unchanged until it's edited.
+        let texts = defaults.data(forKey: scope.key).flatMap { RawJSON.elements(of: "views", in: String(decoding: $0, as: UTF8.self)) }
+        return views.enumerated().compactMap { index, item in
             guard let object = item as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
+            let bytes = texts.flatMap { $0.count == views.count ? $0[index] : nil }
             let schema = object["schema"] as? Int
-            if schema == 2, let json = try? JSON.parse(data), let view = schema2(json) { return view }
+            if schema == 2, let json = try? JSON.parse(data), var view = schema2(json) {
+                view.stored = bytes
+                return view
+            }
             if schema == 1, var view = try? JSONDecoder().decode(View.self, from: data) {
-                view.stored = (try? JSON.parse(data)).map(JSONText.init)
+                view.stored = bytes ?? (try? JSON.parse(data)).map(CanonicalJSON.string)
+                view.unknown = unknownSchema1Fields(object)
+                return view
+            }
+            // The desktop's schema 1 (`predicates {text, terms}`, `order {key, desc}`) reads as a query.
+            if schema == 1, let json = try? JSON.parse(data), var view = desktopSchema1(json) {
+                view.stored = bytes ?? CanonicalJSON.string(json)
                 return view
             }
             // One this version can't read whole is still listed, to repair or delete; a newer
@@ -187,22 +201,27 @@ enum SavedViews {
             var unreadable = View(id: id, name: object["name"] as? String ?? "", schema: -1, budget: scope.budget, account: "",
                                   dates: .init(preset: "all"), category: nil, predicates: .init(search: "", status: "", flag: ""), order: "newest")
             unreadable.newer = (schema ?? 0) > schemaMax
+            unreadable.stored = bytes
             return unreadable
         }
     }
     private static func write(_ defaults: UserDefaults, _ scope: Scope, _ views: [View]) {
         guard writable(defaults, scope) else { return }
         if views.isEmpty { defaults.removeObject(forKey: scope.key); return }
-        // One this version couldn't read is written back as it was found.
-        var found: [String: JSON] = [:]
+        // One this version couldn't read, and any view not edited since it was read, is written
+        // back as it was found, byte for byte.
+        var found: [String: String] = [:]
         if let data = defaults.data(forKey: scope.key), let stored = try? JSON.parse(data) {
-            for object in stored["views"].array where !object.text("id").isEmpty { found[object.text("id")] = object }
+            let texts = RawJSON.elements(of: "views", in: String(decoding: data, as: UTF8.self))
+            for (index, object) in stored["views"].array.enumerated() where !object.text("id").isEmpty {
+                found[object.text("id")] = texts.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? CanonicalJSON.string(object)
+            }
         }
         let list: [String] = views.compactMap { view in
+            if let stored = view.stored { return stored }
             switch view.schema {
-            case -1: return found[view.id].map(CanonicalJSON.string)
-            // Schema 1 as found, never rewritten.
-            case 1: return (view.stored?.json ?? legacyJSON(view)).map(CanonicalJSON.string)
+            case -1: return found[view.id]
+            case 1: return legacyJSON(view).map(CanonicalJSON.string)
             default: return CanonicalJSON.string(json(of: view))
             }
         }
@@ -233,15 +252,59 @@ enum SavedViews {
         object["account"] = .string(view.account)
         object["query"] = (view.query ?? query(of: state(of: view))).json
         let sort = view.sort ?? sort(of: view.order)
-        object["order"] = ["desc": .bool(sort.desc), "key": .string(sort.key)]
+        var order: [String: JSON] = [:]
+        for (key, value) in sort.unknown { order[key] = value.json }
+        order["desc"] = .bool(sort.desc)
+        order["key"] = .string(sort.key)
+        object["order"] = .object(order)
         return .object(object)
+    }
+
+    /// A schema 1 view's top-level fields this build doesn't know (kept when it's rewritten as schema 2).
+    private static func unknownSchema1Fields(_ object: [String: Any]) -> [String: JSONText] {
+        var unknown: [String: JSONText] = [:]
+        for (key, value) in object where !["id", "name", "schema", "budget", "account", "dates", "category", "predicates", "order"].contains(key) {
+            if let data = try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed]), let json = try? JSON.parse(data) {
+                unknown[key] = JSONText(json)
+            }
+        }
+        return unknown
+    }
+
+    /// The desktop's schema 1 view, `predicates {text, terms}` and `order {key, desc}`, read as a query
+    /// (inclusive bounds as they were, "all" dates as none).
+    static func desktopSchema1(_ json: JSON) -> View? {
+        let predicates = json["predicates"]
+        guard predicates.isObject, json["order"].isObject, !json.text("id").isEmpty else { return nil }
+        var schema2: [String: JSON] = ["id": json["id"], "name": json["name"], "budget": json["budget"], "account": json["account"],
+                                       "order": json["order"], "schema": .int(2)]
+        var query: [String: JSON] = ["text": predicates["text"], "terms": predicates.has("terms") ? predicates["terms"] : .array([])]
+        if json["dates"].isObject, json["dates"].text("preset") != "all" { query["dates"] = json["dates"] }
+        schema2["query"] = .object(query)
+        guard var view = self.schema2(.object(schema2)) else { return nil }
+        view.schema = 1
+        for (key, value) in json.object where !["id", "name", "schema", "budget", "account", "dates", "predicates", "order"].contains(key) {
+            view.unknown[key] = JSONText(value)
+        }
+        return view
+    }
+
+    /// A view as schema 2: its query (a schema 1 view's converted), its order, the fields kept.
+    static func asSchema2(_ view: View) -> View {
+        var made = view
+        made.query = view.query ?? query(of: state(of: view))
+        made.sort = view.sort ?? sort(of: view.order)
+        made.schema = 2
+        made.stored = nil
+        return made
     }
 
     /// Reads a schema 2 view; nil when its required fields aren't there.
     static func schema2(_ json: JSON) -> View? {
         guard json.isObject, !json.text("id").isEmpty, case .string(let account)? = json.has("account") ? json["account"] : nil,
               let query = RegisterQuery(json: json["query"]), json["order"].isObject else { return nil }
-        let sort = View.Sort(key: json["order"].text("key"), desc: json["order"]["desc"].bool)
+        var sort = View.Sort(key: json["order"].text("key"), desc: json["order"]["desc"].bool)
+        for (key, value) in json["order"].object where key != "key" && key != "desc" { sort.unknown[key] = JSONText(value) }
         var view = View(id: json.text("id"), name: json.text("name"), schema: 2, budget: json.text("budget"), account: account,
                         dates: .init(preset: "all"), category: nil, predicates: .init(search: query.text, status: "", flag: ""),
                         order: order(of: sort), query: query, sort: sort)
@@ -376,8 +439,12 @@ enum SavedViews {
     @discardableResult
     static func save(_ defaults: UserDefaults, _ scope: Scope, name: String, _ state: State) -> View {
         let made = view(scope, name: name, state)
-        write(defaults, scope, load(defaults, scope) + [made])
+        add(defaults, scope, made)
         return made
+    }
+    /// Adds a view at the end of the list, the others written back as they were.
+    static func add(_ defaults: UserDefaults, _ scope: Scope, _ view: View) {
+        write(defaults, scope, load(defaults, scope) + [view])
     }
     @discardableResult
     static func update(_ defaults: UserDefaults, _ scope: Scope, id: String, _ state: State) -> View? {
@@ -385,11 +452,13 @@ enum SavedViews {
         guard let index = views.firstIndex(where: { $0.id == id }) else { return nil }
         let old = views[index]
         var made = view(scope, name: old.name, state, id: id)
+        made.unknown = old.unknown
         if old.schema == 2 {
-            made.unknown = old.unknown
             made.query?.unknown = old.query?.unknown ?? [:]
             // A key phones don't sort by is written back unchanged while the register sorts newest.
-            if let sort = old.sort, order(of: sort) == "newest", sort != self.sort(of: "newest"), state.order == "newest" { made.sort = sort }
+            if let sort = old.sort, order(of: sort) == "newest", sort.key != "date" || !sort.desc, state.order == "newest" { made.sort = sort }
+            // The same order keeps its fields this build doesn't know.
+            if let sort = old.sort, made.sort?.key == sort.key, made.sort?.desc == sort.desc { made.sort = sort }
         }
         views[index] = made
         write(defaults, scope, views)
@@ -401,8 +470,9 @@ enum SavedViews {
             var renamed = view
             switch view.schema {
             // Edited from this release: written as schema 2 (a schema 1 view converted, its bounds inclusive).
-            case 1: renamed = self.view(scope, name: name, state(of: view), id: id)
-            case 2: renamed.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            case 1, 2:
+                renamed = asSchema2(view)
+                renamed.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             // One this version can't read is left as it is.
             default: break
             }
@@ -456,7 +526,7 @@ enum SavedViews {
         if view.newer { return [.newer] }
         guard readableSchemas.contains(view.schema), presets.contains(view.dates.preset), orders.contains(view.order) else { return [.unreadable] }
         // A schema 2 query with more than the phone's fields can't open here as saved.
-        if view.schema == 2, let query = view.query, state(of: query, account: view.account) == nil { return [.unreadable] }
+        if let query = view.query, state(of: query, account: view.account) == nil { return [.unreadable] }
         var found: [Problem] = []
         func add(_ problem: Problem) { if !found.contains(problem) { found.append(problem) } }
         if !statuses.contains(view.predicates.status) { add(.unreadable) }
@@ -509,5 +579,86 @@ enum SavedViews {
     static func shows(_ view: View, _ state: State) -> Bool {
         let made = self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id)
         return self.state(of: made) == self.state(of: view) && made.account == view.account
+    }
+}
+
+/// Finds the elements of a top-level array in JSON text as they're written, so a view can be
+/// written back byte for byte (register contract section 4).
+enum RawJSON {
+    /// The text of each element of the top-level object's array `key`; nil when the text isn't
+    /// shaped that way.
+    static func elements(of key: String, in text: String) -> [String]? {
+        let bytes = Array(text.utf8)
+        var i = 0
+        let space: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        func skipSpace() { while i < bytes.count, space.contains(bytes[i]) { i += 1 } }
+        func skipString() -> Bool {
+            guard i < bytes.count, bytes[i] == 0x22 else { return false }
+            i += 1
+            while i < bytes.count {
+                if bytes[i] == 0x5C { i += 2; continue }
+                if bytes[i] == 0x22 { i += 1; return true }
+                i += 1
+            }
+            return false
+        }
+        func skipValue() -> Bool {
+            skipSpace()
+            guard i < bytes.count else { return false }
+            switch bytes[i] {
+            case 0x22: return skipString()
+            case 0x7B, 0x5B:
+                var depth = 0
+                while i < bytes.count {
+                    let byte = bytes[i]
+                    if byte == 0x22 { guard skipString() else { return false }; continue }
+                    if byte == 0x7B || byte == 0x5B { depth += 1 }
+                    if byte == 0x7D || byte == 0x5D {
+                        depth -= 1
+                        if depth == 0 { i += 1; return true }
+                    }
+                    i += 1
+                }
+                return false
+            default:
+                let end: Set<UInt8> = [0x2C, 0x7D, 0x5D, 0x20, 0x09, 0x0A, 0x0D]
+                while i < bytes.count, !end.contains(bytes[i]) { i += 1 }
+                return true
+            }
+        }
+        skipSpace()
+        guard i < bytes.count, bytes[i] == 0x7B else { return nil }
+        i += 1
+        while true {
+            skipSpace()
+            let start = i
+            guard skipString() else { return nil }
+            let name = String(decoding: bytes[(start + 1)..<(i - 1)], as: UTF8.self)
+            skipSpace()
+            guard i < bytes.count, bytes[i] == 0x3A else { return nil }
+            i += 1
+            skipSpace()
+            if name == key {
+                guard i < bytes.count, bytes[i] == 0x5B else { return nil }
+                i += 1
+                var out: [String] = []
+                skipSpace()
+                if i < bytes.count, bytes[i] == 0x5D { return out }
+                while true {
+                    skipSpace()
+                    let from = i
+                    guard skipValue() else { return nil }
+                    out.append(String(decoding: bytes[from..<i], as: UTF8.self))
+                    skipSpace()
+                    guard i < bytes.count else { return nil }
+                    if bytes[i] == 0x2C { i += 1; continue }
+                    return bytes[i] == 0x5D ? out : nil
+                }
+            }
+            guard skipValue() else { return nil }
+            skipSpace()
+            guard i < bytes.count, bytes[i] == 0x2C else { return nil }
+            i += 1
+        }
     }
 }
