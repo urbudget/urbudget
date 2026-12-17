@@ -335,7 +335,7 @@ internal fun SheetHeader(title: String, onCancel: (() -> Unit)?, confirm: String
         else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = 96.dp).spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text,
             maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         if (confirm != null && onConfirm != null) TextButton(onConfirm, Modifier.align(Alignment.CenterEnd), enabled = enabled) {
-            Text(confirm, color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
+            Text(confirm, Modifier.spokenAmounts(confirm), color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
         } else if (onCancel != null && !cancelFirst) TextButton(onCancel, Modifier.align(Alignment.CenterEnd)) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
     }
 }

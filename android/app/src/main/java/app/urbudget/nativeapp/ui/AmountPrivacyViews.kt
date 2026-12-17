@@ -133,7 +133,7 @@ internal fun spokenAmounts(text: String): String =
  * after any clickable whose action must stay.
  */
 internal fun Modifier.spokenAmounts(text: CharSequence?): Modifier =
-    if (text != null && AmountPrivacy.hidden && text.contains(AmountPrivacy.MASK)) clearAndSetSemantics { contentDescription = spokenAmounts(text.toString()) }
+    if (text != null && AmountPrivacy.hidden && text.contains(AmountPrivacy.MASK)) clearAndSetSemantics { contentDescription = app.urbudget.nativeapp.ui.spokenAmounts(text.toString()) }
     else this
 
 /** Whether an amount field's text is a figure other than nothing or zero. */
