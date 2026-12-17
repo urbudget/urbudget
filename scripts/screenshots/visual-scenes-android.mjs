@@ -42,6 +42,8 @@ const reference = [
   { name: 'quick-assign-unassigned', steps: [{ tap: 'Unassigned', after: 1.5 }] },
   { name: 'quick-assign-modes', steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Quick assign' }, { swipe: 'up' }] },
   { name: 'quick-assign-preview', conditions: ['light', 'hidden'], steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }] },
+  // A6-F76: the same review after its own eye is tapped, amounts hidden (the last "Show amounts" on screen is the review's).
+  { name: 'quick-assign-preview-revealed', conditions: ['hidden'], steps: [{ tap: 'Unassigned', after: 1.5 }, { scrollTo: 'Underfunded' }, { tap: 'Underfunded', after: 1.5 }, { tap: 'Show amounts', index: -1, after: 1.5 }] },
   { name: 'reconcile', conditions: ['light', 'hidden'], route: link('account?id=acc-card'), steps: [{ tap: 'Reconcile', after: 1.5 }] },
   { name: 'register-dates', route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Dates', contains: true, after: 1.2 }] },
   { name: 'register-filters', conditions: ['light', 'hidden'], route: link('account?id=acc-checking'), steps: [{ tap: 'Search', after: 1.2 }, { hideKeyboard: true, after: 0.8 }, { tap: 'Filters', contains: true, after: 1.2 }] },
@@ -126,6 +128,8 @@ const release = [
   { name: 'loan-planner-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }], stable: false },
   { name: 'loan-planner-plan', route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { swipe: 'up' }], stable: false },
   { name: 'loan-plan-form', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }], stable: false },
+  // A6-F47: Remove plan now asks first.
+  { name: 'loan-plan-form-remove', conditions: ['light', 'ar'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Edit plan' }, { tap: 'Edit plan', after: 2 }, { scrollTo: 'Remove plan' }, { tap: 'Remove plan', after: 1.5 }], stable: false },
   { name: 'loan-compare', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Payoff planner' }, { tap: 'Payoff planner', after: 2 }, { scrollTo: 'Compare debts' }, { tap: 'Compare debts', after: 2 }], stable: false },
   { name: 'loan-payment-planned', route: loan, steps: [{ tap: 'Record payment', after: 2 }], stable: false },
   { name: 'loan-details-planned', conditions: ['light', 'hidden'], route: loan, steps: [{ scrollTo: 'Loan details' }, { tap: 'Loan details', after: 2 }, { hideKeyboard: true, after: 1 }], stable: false },
@@ -140,7 +144,7 @@ const release = [
   // Accounts and reviews
   { name: 'accounts-list-rules', route: link('accounts'), conditions: WIDE },
   { name: 'account-menu', route: link('accounts'), steps: [{ press: 'Rewards Card', after: 1.5 }] },
-  { name: 'account-protection-switch', route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change', scrollToAr: 'Ask before reconciled entries change', contains: true }] },
+  { name: 'account-protection-switch', route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change', scrollToAr: 'Ask before reconciled entries change', contains: true, above: 0.5 }] },
   { name: 'account-impact-confirm', route: link('accounts'), steps: [{ press: 'Everyday Checking', after: 1.5 }, { tap: 'Close account', after: 1.5 }] },
   { name: 'card-payment-sources', route: link('account?id=acc-card'), steps: [{ tap: 'Make a payment', after: 1.5 }] },
   { name: 'edit-review-upgrade', seed: 'reference', isolate: true, route: link('account?id=acc-checking'), steps: [{ tap: 'Edit account', after: 1.5 }, { scrollTo: 'Ask before reconciled entries change' }, { tap: 'Ask before reconciled entries change', after: 1 }, { tap: 'Save', after: 2.5 }], stable: false },
@@ -148,7 +152,7 @@ const release = [
   // Settings, Learn, widgets
   { name: 'settings-privacy', route: page('Settings & data'), steps: [{ scrollTo: 'Hide amounts', contains: true }] },
   { name: 'learn-checkin-reminder', route: page('Learn'), steps: [{ scrollTo: 'Weekly check-in', contains: true }, { swipe: 'up' }], stable: false },
-  { name: 'widget-settings-due-within', route: link('widgets'), steps: [{ scrollTo: 'Due within', contains: true }] },
+  { name: 'widget-settings-due-within', route: link('widgets'), steps: [{ scrollTo: 'Due within', contains: true, above: 0.6, max: 16 }] },
 ];
 
 // Re-captures keep the reference's file names; the release's own surfaces use the change list's ids.
