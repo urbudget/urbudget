@@ -23,6 +23,7 @@ pub mod investment_stats;
 pub mod investments;
 pub mod ledger;
 pub mod loan_charges;
+pub mod loan_reads;
 pub mod loan_records;
 pub mod loan_timeline;
 pub mod loans;

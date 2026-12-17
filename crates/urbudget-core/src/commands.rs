@@ -283,6 +283,9 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             let filter = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?;
             encode(crate::investment_stats::csv(budget, &crate::investment_stats::portfolio_on(budget, &filter, optional::<String>(p, "today")?.as_deref())?)?)
         }
+        "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
+        "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
+        "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,
@@ -428,7 +431,7 @@ mod tests {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "loanSummary", "loanPlanPreview", "loanPaymentPreview"] {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }
