@@ -54,6 +54,7 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CardDone
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.NativeServices
+import app.urbudget.nativeapp.ReviewAnswer
 import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
@@ -157,6 +158,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var drawer by remember { mutableStateOf(false) }
     var assistant by rememberSaveable { mutableStateOf(false) }
     val assistantController: AssistantController = viewModel()
+    // Brief 01: a card's change that needs approval is reviewed as any other change is.
+    SideEffect { assistantController.reviewer = vm::approveReview }
     // Another budget has its own conversations; one opened clears an error from before it was.
     LaunchedEffect(state.budgetIdentity) { state.budgetIdentity?.let(assistantController::budgetOpened) }
     // The budget changed, by whatever hand (an edit, the ⋯ menu's Undo or Redo, a message's Undo, a sync):
@@ -1000,6 +1003,15 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             text = { Text(stringResource(R.string.transaction_unsaved_message)) },
             confirmButton = { TextButton({ afterForm = null; paneForm.discard(); editor = null; then() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) } },
             dismissButton = { TextButton({ afterForm = null }) { Text(stringResource(R.string.transaction_unsaved_keep)) } }, containerColor = ur.surface)
+    }
+    // Brief 01: a change that needs the person's approval, over everything; "Move to the new sync"
+    // opens Account & sync, where the move asks for its own consent.
+    val review by vm.review.collectAsStateWithLifecycle()
+    review?.let { pending ->
+        EditReviewDialog(pending) { answer ->
+            vm.answerReview(answer)
+            if (answer == ReviewAnswer.MOVE) openPage("Account & sync")
+        }
     }
     val error = state.error ?: fileError ?: state.exportFailure
     if (error != null) AlertDialog(onDismissRequest = { vm.dismissError(); fileError = null }, title = { Text(stringResource(R.string.error_title)) },

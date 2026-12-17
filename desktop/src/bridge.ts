@@ -26,6 +26,7 @@ import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
 import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
+import type { Approval, Review } from "./EditReview";
 import type { UnderfundedPreview } from "./quickAssignLimit";
 import type { ForecastTreatment } from "./forecastTreatment";
 import type { PayeeChoices } from "./payeeChoice";
@@ -164,9 +165,14 @@ export const api = {
         return result;
       }
     }),
-  /** Saves the draft, writing only rows that changed since the last save. */
-  commit: (expectedToken: string) =>
-    queue(() => invoke<DatabaseStatus>("commit_budget", { expectedToken })),
+  /** Saves the draft, writing only rows that changed since the last save. `approval` is the key
+   * of the review the person saw (EditReview.tsx); `history` says the draft is the window's own
+   * Undo or Redo, put back as it was saved. */
+  commit: (expectedToken: string, approval?: Approval, history = false) =>
+    queue(() => invoke<DatabaseStatus>("commit_budget", { expectedToken, ...(approval ? { approval } : {}), ...(history ? { history } : {}) })),
+  /** The review of saving the draft with `patch` applied to it, without saving (edit_review.rs). */
+  editPreview: (expectedToken: string, patch?: Patch | null) =>
+    queue(() => invoke<Review>("edit_preview", { expectedToken, patch: patch ?? null })),
   status: () => invoke<DatabaseStatus>("database_status"),
   calculate: (budget: Budget, month: string, options: CalculationOptions = {}) =>
     read<Summary>(budget, "calculate_budget", { month, asOfMonth: options.asOfMonth }, options.signal),
@@ -378,6 +384,9 @@ export const api = {
   /** Brief 02 (accounts.rs): a card paid from a budget cash account, as one transfer; refused,
    * never swapped, when either account can't take part. */
   cardPayment: (budget: Budget, payment: CardPaymentRequest) => change(budget, "card_payment", { payment }),
+  /** The payment form's figures for a card, with the `revision` its payment sends back. */
+  cardPaymentPreview: (budget: Budget, cardId: string, fromId?: string, month?: string) =>
+    read<{ revision: string; defaultSource?: string | null; sources: string[] }>(budget, "card_payment_preview", { cardId, fromId: fromId ?? null, month: month ?? null }),
   /** An account and, for a card, its payment category, as one change. */
   accountCreate: (budget: Budget, account: NewAccountRequest) => change(budget, "account_create", { account }),
   /** An edit to an account with its payment category (by id), as one change. */

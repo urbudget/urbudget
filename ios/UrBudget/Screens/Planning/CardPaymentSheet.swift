@@ -51,6 +51,11 @@ private struct CardPaymentForm: View {
     @State private var error: String?
     @State private var saving = false
     @State private var route: [CardPaymentRoute] = []
+    /// What the payment depends on as the form shows it (accounts.rs `payment_revision`), read as it
+    /// opens and whenever the source changes, and again after a refusal: sent with the payment so
+    /// a card, source or payment category changed since is refused rather than paid.
+    @State private var revision: String?
+    @State private var revisionRead = 0
 
     private var card: JSON? { store.budget?.row("accounts", id: accountId) }
     private var category: JSON? { store.budget?.rows("categories").first { $0.text("paymentAccountId") == accountId } }
@@ -91,6 +96,12 @@ private struct CardPaymentForm: View {
                 PlanningCardMath.defaultSource(budget, cardId: cardId, sources: sources, balances: balances)
             }.value
             if from == usual { from = last }
+        }
+        .task(id: "\(from)|\(revisionRead)") {
+            revision = nil
+            guard !from.isEmpty else { return }
+            let read = try? await store.query("cardPaymentPreview", ["cardId": .string(accountId), "fromId": .string(from)])
+            if let value = read?.text("revision"), !value.isEmpty { revision = value }
         }
     }
 
@@ -260,10 +271,11 @@ private struct CardPaymentForm: View {
             guard Dates.day(date) != nil else { throw AppError(String(localized: "Choose a date.")) }
             // A transfer with no category line, checked and recorded in the engine (accounts.rs card_payment):
             // not income, it uses up what's set aside. An account that can't pay it is refused, never swapped.
-            let payment: JSON = [
+            var payment: JSON = [
                 "id": .string(paymentId), "cardId": .string(accountId), "fromId": .string(from), "amount": .int(value),
                 "date": .string(date), "memo": .string(memo), "status": "uncleared", "through": .string(Dates.today),
             ]
+            if let revision { payment["revision"] = .string(revision) }
             let name = card.text("name")
             let currency = store.currency
             let ahead = date > Dates.today
@@ -279,7 +291,9 @@ private struct CardPaymentForm: View {
                     dismiss()
                 } catch {
                     self.error = BudgetStore.readable(error)
-                    // The same payment id stays, so a retry saves one payment, not two.
+                    // The same payment id stays, so a retry saves one payment, not two; what it
+                    // depends on is read again for that retry.
+                    revisionRead += 1
                 }
             }
         }

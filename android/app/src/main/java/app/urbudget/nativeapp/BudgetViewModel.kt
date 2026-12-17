@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
@@ -100,6 +101,11 @@ class BudgetViewModel internal constructor(application: Application, private val
     private val replacing = AtomicBoolean(false)
     /** The changes sent to the engine, numbered, for a message's Undo to know whether its change is still the last ([EditCount]). */
     internal val edits = EditCount()
+    /** Brief 01: a change waiting on the person's review (EditReview.kt), shown over everything (ui/EditReviewDialog.kt). */
+    private val mutableReview = MutableStateFlow<PendingReview?>(null)
+    val review: StateFlow<PendingReview?> = mutableReview.asStateFlow()
+    /** How a review is answered: shown and waited for; tests answer it themselves. */
+    internal var askReview: suspend (JSONObject) -> ReviewAnswer = ::ask
 
     init {
         viewModelScope.launch {
@@ -109,6 +115,10 @@ class BudgetViewModel internal constructor(application: Application, private val
                     withContext(Dispatchers.IO) { operation() }
                 } catch (cancel: CancellationException) {
                     throw cancel
+                } catch (declined: ReviewDeclined) {
+                    // Later or Cancel at its review: nothing was saved and there's nothing to say. An
+                    // editor that sent it keeps its draft, as for any change that wasn't saved.
+                    operationFailureEpoch++; retryOperation = operation
                 } catch (error: Throwable) {
                     // publish clears the error and the retry, so it goes first.
                     when (error) {
@@ -141,7 +151,7 @@ class BudgetViewModel internal constructor(application: Application, private val
         val edit = edits.sending()
         enqueue {
             try {
-                operation()
+                reviewed(operation)
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Throwable) {
@@ -155,6 +165,47 @@ class BudgetViewModel internal constructor(application: Application, private val
             if (onSuccess != null) withContext(Dispatchers.Main) { edits.report(edit, onSuccess) }
         }
     }
+
+    /**
+     * Runs a change. One that needs the person's approval (EditReview.kt) is shown to them;
+     * approved, it's made with the review's key, and asked again if that review went stale;
+     * declined, nothing is saved or moved and [ReviewDeclined] is thrown.
+     */
+    private suspend fun reviewed(operation: suspend () -> Unit) {
+        var needed = try { operation(); return } catch (review: BudgetRepository.ReviewNeeded) { review }
+        while (true) {
+            val answer = askReview(needed.review)
+            if (answer != ReviewAnswer.APPROVE) {
+                publish(repository.release())
+                throw ReviewDeclined(answer)
+            }
+            needed = try { publish(repository.approve(needed.review.optString("previewKey"))); return } catch (again: BudgetRepository.ReviewNeeded) { again }
+        }
+    }
+
+    /** Shows a review and waits for the answer. A budget the old sync keeps waits for the account's move before the newer format. */
+    private suspend fun ask(review: JSONObject): ReviewAnswer {
+        val shown = state.value
+        val oldSync = withContext(Dispatchers.IO) {
+            runCatching { EditReview.oldSync(NativeServices.call("cloud_status") as JSONObject, GuideMemory.budgetKey(shown.budgetIdentity)) }.getOrDefault(false)
+        }
+        val budget = shown.budget
+        val pending = PendingReview(review, budget?.optString("name").orEmpty(), budget?.optString("currency")?.ifBlank { null } ?: "SAR",
+            budget?.optString("dateFormat") == "mdy", oldSync, CompletableDeferred())
+        mutableReview.value = pending
+        return try { pending.answer.await() } finally { mutableReview.compareAndSet(pending, null) }
+    }
+
+    /** The person's answer to the review on screen. */
+    fun answerReview(answer: ReviewAnswer) { mutableReview.value?.answer?.complete(answer) }
+
+    /**
+     * An assistant card's apply or Undo that needs approval comes back as its review with nothing
+     * saved (assistant_apply_commit, assistant_undo_commit): it's shown, and the review's key is
+     * given back to send again once approved. Null when declined.
+     */
+    internal suspend fun approveReview(review: JSONObject): String? =
+        if (askReview(review) == ReviewAnswer.APPROVE) review.optString("previewKey") else null
 
     fun afterPending(action: () -> Unit) { enqueue(showBusy = false) { withContext(Dispatchers.Main) { action() } } }
 
@@ -564,20 +615,26 @@ class BudgetViewModel internal constructor(application: Application, private val
      * Brief 02: an account made or edited in the engine (accounts.rs `create` / `update`: a card's
      * payment category with it, found by id, and a cleared limit taken away) and, when `loan` is
      * given, its loan details, as one change that one Undo takes back. `loan` null with
-     * `removeLoan` takes them away.
+     * `removeLoan` takes them away. Brief 01: [protect] turns the account's "ask before reconciled
+     * entries change" on or off (F05) in the same change; an update with nothing else to change
+     * then sends only that.
      */
-    fun saveAccountChange(method: String, params: JSONObject, loan: JSONObject? = null, removeLoan: Boolean = false, onSuccess: () -> Unit = {}) {
+    fun saveAccountChange(method: String, params: JSONObject, loan: JSONObject? = null, removeLoan: Boolean = false, protect: Boolean? = null, onSuccess: () -> Unit = {}) {
         val shown = state.value
         val request = JSONObject(params.toString())
         val terms = loan?.toString()
         val id = request.optString("id")
         val guard = BudgetEditGuard.command(shown.budget, shown.budgetIdentity, method, request)
+        val commands = buildList {
+            if (method != "accountUpdate" || request.length() > 1) add(method to request)
+            if (protect != null) add("workflow" to JSONObject().put("action", JSONObject().put("type", "setReconciledProtection").put("accountId", id).put("enabled", protect)))
+        }
         change(onSuccess) {
             publish(repository.editThenCommands(guard, { budget ->
                 if (terms != null) budget.upsertRecord("loans", JSONObject(terms))
                 else if (removeLoan && budget.records("loans").any { it.optString("accountId") == id })
                     budget.put("loans", JSONArray(budget.records("loans").filter { it.optString("accountId") != id }))
-            }, listOf(method to request)))
+            }, commands))
         }
     }
 

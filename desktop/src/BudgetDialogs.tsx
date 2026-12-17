@@ -204,12 +204,14 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
         return <li key={b.id} className={b.current ? "current" : ""}>
           <div>
             <strong>{b.name}</strong>
-            <small>{deletionConflict ? t("Newer changes need review before deletion") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            <small>{b.updateRequired ? t("Needs a newer UrBudget") : deletionConflict ? t("Newer changes need review before deletion") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            {/* Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens. */}
+            {b.updateRequired && !trashed && <small className="muted">{t("Update UrBudget on this device to open this budget. Your other budgets stay available.")}</small>}
             {automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
           </div>
           <div className="row-actions">
             {!online && !b.missing && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
-            {!trashed && b.lifecycle !== "recovery" && !b.current && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
+            {!trashed && b.lifecycle !== "recovery" && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
             {deletionConflict && <button disabled={busy} onClick={() => void action("review_deletion", b)}>{t("Review newer version")}</button>}
             {b.lifecycle === "trashed" && !deletionConflict && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
             {(b.lifecycle === "recovery" || (trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}

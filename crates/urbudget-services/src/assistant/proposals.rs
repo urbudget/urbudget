@@ -759,7 +759,7 @@ impl Change {
                         if parts.is_empty() || total != t.amount {
                             return Err(t!("The parts for {payee} on {date} add up to {total}, not {amount}.", payee = t.payee, date = t.date, total = money(total), amount = money(t.amount)));
                         }
-                        t.splits = parts.iter().map(|(category, amount, memo)| part(category, *amount, memo)).collect();
+                        t.splits = reparted(&t.splits, parts);
                         unassigned_rest(t);
                     }
                     if let Some(date) = &e.date {
@@ -1110,6 +1110,45 @@ fn part(category: &Option<String>, amount: i64, memo: &str) -> Split {
         category_id: category.clone(),
         amount,
     }
+}
+
+/// An existing transaction's lines made again from a proposal's parts, keeping each line's
+/// identity (`split_identity::rebuild`): a part continues the first unused line with its category,
+/// else the unused line in its place. Bank evidence, reimbursement links, loan facts and a
+/// subcategory of a line that keeps its category stay with it; new parts start clean. Each part
+/// says its own memo.
+fn reparted(original: &[Split], parts: &[(Option<String>, i64, String)]) -> Vec<Split> {
+    use urbudget_core::split_identity::{rebuild, Line};
+    let open = |j: usize, used: &HashSet<usize>| j < original.len() && !used.contains(&j) && ledger::transfer(&original[j]).is_none();
+    let mut used = HashSet::new();
+    // First the parts that keep a line's category, then the rest by place.
+    let mut from: Vec<Option<usize>> = parts
+        .iter()
+        .map(|(category, _, _)| {
+            let j = (0..original.len()).find(|j| open(*j, &used) && original[*j].category_id == *category)?;
+            used.insert(j);
+            Some(j)
+        })
+        .collect();
+    for (i, line) in from.iter_mut().enumerate() {
+        if line.is_none() && open(i, &used) {
+            used.insert(i);
+            *line = Some(i);
+        }
+    }
+    let plan = parts.iter().zip(from).map(|((category, amount, _), from)| Line { from, category_id: category.clone(), amount: *amount });
+    let mut splits = rebuild(original, plan);
+    for (split, (category, _, memo)) in splits.iter_mut().zip(parts) {
+        if category.is_some() {
+            split.extra.remove("unassigned");
+        }
+        if memo.is_empty() {
+            split.extra.remove("memo");
+        } else {
+            split.extra.insert("memo".into(), json!(memo));
+        }
+    }
+    splits
 }
 
 /// A proposal's part with no category is Ready to Assign (the card says so, and choosing it on a
@@ -2665,6 +2704,36 @@ mod tests {
         let Some(Change::Edits { edits, .. }) = &r.change else { panic!() };
         assert_eq!(edits[1].category, Some(None));
         assert_eq!(row(&r, "t:t2").edit.as_ref().unwrap().category_id, None);
+    }
+
+    #[test]
+    fn splitting_an_existing_transaction_keeps_its_line_identity() {
+        let mut b = sample();
+        // The saved line carries a bank row, a stable leg and a memo of its own.
+        let line = &mut b.transactions[0].splits[0];
+        line.extra.insert("bankImportIds".into(), json!(["bank-1"]));
+        line.extra.insert("legId".into(), json!("lg-1"));
+        line.extra.insert("memo".into(), json!("dinner"));
+        let parts = vec![(Some("coffee".into()), -4000, "tip".to_string()), (Some("dining".into()), -120000, String::new())];
+        let p = build(Change::Edits {
+            edits: vec![Edit { id: "t1".into(), splits: Some(parts), ..Default::default() }],
+            rules: vec![],
+        }, "Split the dinner".into(), &b).unwrap();
+        let after = applied(&p, &b);
+        let splits = &after.transactions[0].splits;
+        assert_eq!(splits.len(), 2);
+        // The dining part continues the dining line, wherever it stands: it keeps its identity.
+        assert_eq!((splits[1].category_id.as_deref(), splits[1].amount), (Some("dining"), -120000));
+        assert_eq!(splits[1].extra.get("bankImportIds"), Some(&json!(["bank-1"])));
+        assert_eq!(splits[1].extra.get("legId"), Some(&json!("lg-1")));
+        // A part says its own memo: none here.
+        assert!(splits[1].extra.get("memo").is_none());
+        // The new part starts clean, with its memo.
+        assert_eq!((splits[0].category_id.as_deref(), splits[0].amount), (Some("coffee"), -4000));
+        assert!(splits[0].extra.get("bankImportIds").is_none() && splits[0].extra.get("legId").is_none());
+        assert_eq!(splits[0].extra.get("memo"), Some(&json!("tip")));
+        // Applying it again on the same budget is the same change.
+        assert!(matches!(recheck(&p, &b), Recheck::Same(_)));
     }
 
     fn amount_edit(b: &Budget, amount: i64) -> Proposal {

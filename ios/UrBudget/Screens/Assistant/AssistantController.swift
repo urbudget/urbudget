@@ -380,6 +380,20 @@ final class AssistantController {
 
     // MARK: Service calls
 
+    /// Applies or undoes a card's change. One that needs the person's approval (the newer budget
+    /// format, a protected reconciled entry) comes back as its review with nothing saved: it's
+    /// shown (EditReview.swift) and, approved, made again with its key. Nil when declined.
+    private func reviewedCall(_ method: String, _ params: JSON) async throws -> JSON? {
+        var request = params
+        var outcome = try await call(method, request, changesBudget: true)
+        while outcome["review"].isObject {
+            guard let store, await store.review(outcome["review"]) == .approve else { return nil }
+            request["approval"] = ["previewKey": .string(outcome["review"].text("previewKey"))]
+            outcome = try await call(method, request, changesBudget: true)
+        }
+        return outcome
+    }
+
     private func call(_ method: String, _ params: JSON = [:], changesBudget: Bool = false) async throws -> JSON {
         guard let store else { throw AppError(String(localized: "Budget services are still starting. Try again.")) }
         return try await store.service(method, params, changesBudget: changesBudget)
@@ -1224,7 +1238,12 @@ final class AssistantController {
             try await settleChoices(proposal)
             let outcome: JSON
             do {
-                outcome = try await call("assistant_apply_commit", proposalParams(id, proposal), changesBudget: true)
+                guard let reviewed = try await reviewedCall("assistant_apply_commit", proposalParams(id, proposal)) else {
+                    // Declined at its review: nothing was saved, and the card stays to apply later.
+                    if threadId == id { try await loadThread(id) }
+                    return
+                }
+                outcome = reviewed
             } catch {
                 // Where the card stands is read again before the error shows.
                 if threadId == id { try? await loadThread(id) }
@@ -1251,7 +1270,8 @@ final class AssistantController {
         card(proposal, "undo") { [self] in
             let id = threadId
             do {
-                let outcome = try await call("assistant_undo_commit", proposalParams(id, proposal), changesBudget: true)
+                // Declined at its review (a protected reconciled entry): the change and the card stay.
+                guard let outcome = try await reviewedCall("assistant_undo_commit", proposalParams(id, proposal)) else { return }
                 if threadId == id { withAnimation(.snappy) { place(outcome["proposal"]) } }
             } catch {
                 // Whether it can still be undone is read again before the error shows.

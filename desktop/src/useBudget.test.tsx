@@ -18,6 +18,7 @@ const mocked = vi.hoisted(() => ({
   backup: vi.fn(),
   pruneBackups: vi.fn(),
   restoreBackup: vi.fn(),
+  editPreview: vi.fn(),
 }));
 vi.mock("./bridge", () => ({ desktop: true, api: mocked }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -27,6 +28,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 import { AppliedChangeError, useBudget } from "./useBudget";
+import { ReviewDeclined } from "./EditReview";
 
 const budget: Budget = {
   schemaVersion: 1,
@@ -594,13 +596,14 @@ it("undo and redo autosave with the latest database revision and fetch clears hi
     await vi.advanceTimersByTimeAsync(400);
   });
   expect(lastPushed().name).toBe("Changed");
-  expect(mocked.commit).toHaveBeenLastCalledWith("0:1");
+  // Undo and Redo are saved as history (Store::commit_history), with no approval.
+  expect(mocked.commit).toHaveBeenLastCalledWith("0:1", undefined, true);
   act(() => result.current.undo());
   await act(async () => {
     await vi.advanceTimersByTimeAsync(400);
   });
   expect(lastPushed().name).toBe("Original");
-  expect(mocked.commit).toHaveBeenLastCalledWith("1:1");
+  expect(mocked.commit).toHaveBeenLastCalledWith("1:1", undefined, true);
   await act(async () => {
     await result.current.fetchDatabase();
   });
@@ -803,4 +806,144 @@ it("saves the active draft before reviewing a deletion and adopts the reviewed r
   expect(mocked.libraryAction).toHaveBeenCalledWith("review_deletion", "reviewed");
   expect(result.current.budget?.name).toBe("Newer remote version");
   expect(result.current.metadata?.token).toBe("reviewed:7:1");
+});
+// Brief 01 (Request 50, F05; Requests 35 and 36, first adoption): an edit that needs approval is
+// reviewed before it's saved; Undo and Redo of a protected change are reviewed before either stack
+// moves; ordinary Undo stays immediate (checks X18, X23).
+describe("edits and history that need approval", () => {
+  const protectedBudget: Budget = {
+    ...budget,
+    accounts: [{ id: "cash", name: "Cash", kind: "cash", openingBalance: 30000, archived: false, confirmReconciledChanges: true }],
+  };
+  const review = (key: string, approvals: ("upgrade" | "reconciled")[] = ["reconciled"]) => ({
+    revision: 1, summary: {}, approvals, previewKey: key,
+    reconciled: { transactions: 1, changes: [], accounts: [{ accountId: "cash", name: "Cash", changes: 1, balanceBefore: 21000, balanceAfter: 18800, clearedBefore: 21000, clearedAfter: 18800 }] },
+  });
+  const refuse = (code: string) => Promise.reject(new Error(`${code} Review this change first.`));
+  /** Lets the queued saves, reads and the review's question run. */
+  const settle = async () => { for (let i = 0; i < 20; i++) await act(async () => { await Promise.resolve(); }); };
+
+  it("asks before saving, then saves with the review's key", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Edited"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(mocked.editPreview).toHaveBeenCalledWith("0:1");
+    expect(result.current.reviewing?.review.previewKey).toBe("k1");
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k1" }, false);
+    expect(result.current.sync).toBe("saved");
+    expect(result.current.reviewing).toBeNull();
+    expect(result.current.budget?.name).toBe("Edited");
+  });
+
+  it("asks again when the review went stale", async () => {
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      !approval ? refuse("CONFIRM_RECONCILED:") : approval.previewKey === "k2" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("STALE_PREVIEW:"));
+    mocked.editPreview.mockResolvedValueOnce(review("k1")).mockResolvedValueOnce(review("k2"));
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Edited"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    // The first key is refused: the edit is reviewed again and asked again.
+    expect(result.current.reviewing?.review.previewKey).toBe("k2");
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k2" }, false);
+    expect(result.current.sync).toBe("saved");
+  });
+
+  it("Later saves nothing and keeps the edit to make again with Redo", async () => {
+    mocked.commit.mockImplementation(() => refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    expect(result.current.budget?.name).toBe("Original");
+    expect(lastPushed().name).toBe("Original");
+    expect(result.current.sync).toBe("saved");
+    expect(result.current.error).toBe("");
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(true);
+    expect(mocked.commit).toHaveBeenCalledTimes(1);
+  });
+
+  it("a declined change made through transform throws ReviewDeclined, not an applied-change error", async () => {
+    mocked.commit.mockImplementation(() => refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    const { result } = await start();
+    let failure: unknown;
+    let done!: Promise<void>;
+    act(() => { done = result.current.transform(async (b) => ({ ...b, name: "Protected" })).catch((e) => { failure = e; }); });
+    await settle();
+    await act(async () => { result.current.reviewing!.answer("later"); await done; });
+    expect(failure).toBeInstanceOf(ReviewDeclined);
+    expect(failure).not.toBeInstanceOf(AppliedChangeError);
+    expect(result.current.budget?.name).toBe("Original");
+    expect(result.current.operation).toBe("");
+  });
+
+  it("reviews a protected Undo first: canceled, neither stack moves; approved, it saves and moves once", async () => {
+    mocked.load.mockResolvedValue({ ...status, budget: structuredClone(protectedBudget) });
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Memo edit"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1");
+    mocked.status.mockResolvedValue({ ...status, token: "1:1" });
+    mocked.editPreview.mockResolvedValue(review("u1"));
+    const commits = mocked.commit.mock.calls.length;
+    // Cancel: nothing saved, nothing moved.
+    act(() => { expect(result.current.undo()).toBe(true); });
+    await settle();
+    expect(mocked.editPreview).toHaveBeenLastCalledWith("1:1", expect.anything());
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    expect(mocked.commit.mock.calls.length).toBe(commits);
+    expect(result.current.budget?.name).toBe("Memo edit");
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(false);
+    // Approve: saved as history with the key, then the history moves one step.
+    mocked.commit.mockResolvedValue({ ...status, token: "2:1" });
+    let outcome!: Promise<string>;
+    act(() => { outcome = result.current.travelNow(); });
+    await settle();
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    expect(await outcome).toBe("moved");
+    expect(mocked.commit).toHaveBeenLastCalledWith("1:1", { previewKey: "u1" }, true);
+    expect(result.current.budget?.name).toBe("Original");
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(true);
+  });
+
+  it("a protected Undo whose save fails moves nothing and puts the draft back", async () => {
+    mocked.load.mockResolvedValue({ ...status, budget: structuredClone(protectedBudget) });
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Memo edit"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    mocked.status.mockResolvedValue({ ...status, token: "1:1" });
+    mocked.editPreview.mockResolvedValue(review("u1", []));
+    mocked.commit.mockRejectedValue(new Error("Disk unavailable"));
+    let outcome!: Promise<string>;
+    act(() => { outcome = result.current.travelNow(); });
+    await settle();
+    expect(await outcome).toBe("failed");
+    expect(result.current.budget?.name).toBe("Memo edit");
+    expect(lastPushed().name).toBe("Memo edit");
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.canRedo).toBe(false);
+    expect(result.current.error).toContain("Disk unavailable");
+  });
+
+  it("an ordinary Undo stays immediate and is saved as history", async () => {
+    const { result } = await start();
+    act(() => result.current.edit((b) => { b.name = "Changed"; }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    act(() => { result.current.undo(); });
+    // Shown at once, with no review asked.
+    expect(result.current.budget?.name).toBe("Original");
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(mocked.editPreview).not.toHaveBeenCalled();
+    expect(mocked.commit).toHaveBeenLastCalledWith("1:1", undefined, true);
+  });
 });
