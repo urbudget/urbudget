@@ -1,6 +1,6 @@
 //! Native host command router. SQLite and the service state live for the process lifetime so
 //! sync, bank imports and assistant edits all observe the same saved revision and draft.
-use crate::{assistant, budgets, cloud, commands, domain, engine, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
+use crate::{assistant, budgets, cloud, commands, domain, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -32,6 +32,7 @@ pub struct Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine;
     fn call(runtime: &Runtime, method: &str, p: Value) -> Result<Value, String> { crate::block_on(runtime.dispatch(method, p)) }
 
     #[test]
@@ -664,7 +665,7 @@ mod tests {
             assert_eq!(undone[key], runtime.native_status().unwrap()[key], "{key}");
         }
         let store = serde_json::from_value::<domain::Budget>(before.clone()).unwrap();
-        assert_eq!(undone["summary"], value(totals(&store, "2026-10", Some("2026-10")).unwrap()).unwrap());
+        assert_eq!(undone["summary"], value(totals(&store, "2026-10", Some("2026-10"), None).unwrap()).unwrap());
 
         let redone = patch_step(&runtime, "redo_budget", &undone["token"]).unwrap();
         assert_eq!(redone["patch"]["transactions"]["upsert"][0]["memo"], "Edited");
@@ -1102,8 +1103,9 @@ fn usage_site() -> Option<String> {
 }
 /// An apply path's optional `approval`: the key of the review the person saw (`edit_review`).
 fn approval(p: &Value) -> Result<Option<crate::edit_review::Approval>, String> { optional(p, "approval") }
-fn totals(b: &domain::Budget, month: &str, as_of: Option<&str>) -> Result<domain::Summary, String> {
-    match as_of { Some(a) => engine::calculate_at(b, month, a), None => engine::calculate(b, month) }
+/// A reply's totals: seen on the request's `asOfDate` when it sends one, else by its month.
+fn totals(b: &domain::Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<domain::Summary, String> {
+    crate::store::edit_totals(b, month, as_of, day)
 }
 
 impl Runtime {
@@ -1239,11 +1241,13 @@ impl Runtime {
         let expected = field::<String>(p, "expectedToken")?;
         let month = field::<String>(p, "month")?;
         let as_of = optional::<String>(p, "asOfMonth")?;
+        // The reply's totals are seen on this day when it's sent, as `calculate`'s are.
+        let day = optional::<String>(p, "asOfDate")?;
         let steps = field::<Vec<commands::Step>>(p, "steps")?;
         // One guard from the token check to the reply. Sync can close the budget at any moment.
         let mut store = self.db.store()
             .map_err(|_| t!("CONFLICT: The budget changed. Reload it before saving your edit."))?;
-        let (edit, summary) = store.approved(approval(p)?, |s| s.edit_steps(&expected, steps, &month, as_of.as_deref()))?;
+        let (edit, summary) = store.approved(approval(p)?, |s| s.edit_steps_on(&expected, steps, &month, as_of.as_deref(), day.as_deref()))?;
         let changed = !edit.patch.is_empty();
         let (undo, redo) = self.record(&store, &expected, changed.then_some(edit.inverse), &edit.status);
         let mut reply = Self::ack(&edit.status, undo, redo);
@@ -1306,6 +1310,7 @@ impl Runtime {
     fn undo_redo_patch(&self, redo: bool, p: &Value) -> Result<Value, String> {
         let (expected, month) = (field::<String>(p, "expectedToken")?, field::<String>(p, "month")?);
         let as_of = optional::<String>(p, "asOfMonth")?;
+        let day = optional::<String>(p, "asOfDate")?;
         let conflict = || t!("CONFLICT: The budget changed after that edit. Review the current budget before undoing.");
         let mut store = self.db.store().map_err(|_| conflict())?;
         let status = store.status()?;
@@ -1331,7 +1336,7 @@ impl Runtime {
         drop(histories);
         self.tell_card(moved);
         // Committed: failed totals must not read as a failed undo. Null tells the app to ask.
-        let summary = store.read_draft(None, |b| totals(b, &month, as_of.as_deref())).ok();
+        let summary = store.read_draft(None, |b| totals(b, &month, as_of.as_deref(), day.as_deref())).ok();
         let mut reply = Self::ack(&saved, undo, redo_left);
         reply["patch"] = Self::patch_reply(patch, p)?;
         reply["summary"] = value(summary)?;

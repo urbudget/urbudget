@@ -43,6 +43,11 @@ interface BudgetStorage {
     fun invalidate() {}
     /** The whole stored budget as compact text, on a worker: exports and recovery copies. Null when none is open. */
     fun complete(): String? = read()
+    /**
+     * `asOfMonth` is the as-of month, or a day (`yyyy-MM-dd`) whose month it is: the reply's totals
+     * are then seen on that day, so day rules such as a loan minimum past due are right at once
+     * (brief 01 wave 3). The same for Undo and Redo.
+     */
     fun edit(steps: JSONArray, month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     fun undoEdit(month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
     fun redoEdit(month: String, asOfMonth: String): BudgetEdit = error("Not an engine-edit storage")
@@ -165,7 +170,8 @@ class BudgetRepository(
     private var cachedIdentity: String? = null
     private var cachedSummary: JSONObject? = null
     private var cachedMonth: String? = null
-    private var cachedAsOfMonth: String? = null
+    /** The day [cachedSummary] was seen on. */
+    private var cachedAsOf: String? = null
 
     fun hasExport(): Boolean = root != null || current != null
     /** The whole budget as text. Blocks on the engine: never on the main thread. */
@@ -364,9 +370,9 @@ class BudgetRepository(
         val same = root != null && cachedJson == json && cachedIdentity == storage.identity
         val budget = if (same) root!! else value
         val today = LocalDate.now().toString()
-        val asOf = today.take(7)
+        val asOf = today
         // Stateless: `value` isn't in the store yet, and it must validate before anything is written.
-        val summary = cachedSummary?.takeIf { same && cachedMonth == month && cachedAsOfMonth == asOf }
+        val summary = cachedSummary?.takeIf { same && cachedMonth == month && cachedAsOf == asOf }
             ?: call("calculate", budget, calculateParams(month, today)) as JSONObject
         // Null with no budget open. A real failure stops here: the copy would be lost.
         if (retainPrevious) exportBudget()?.let(storage::retainRecovery)
@@ -380,7 +386,7 @@ class BudgetRepository(
         }
         // All of this after the write, so a failed write changes nothing.
         root = budget; cachedJson = json; cachedIdentity = storage.identity
-        cachedSummary = summary; cachedMonth = month; cachedAsOfMonth = asOf
+        cachedSummary = summary; cachedMonth = month; cachedAsOf = asOf
         if (!storage.managesHistory) current?.takeIf { it != json }?.let {
             history.addLast(it)
             while (history.size > 20) history.removeFirst()
@@ -411,20 +417,20 @@ class BudgetRepository(
     private fun summarised(budget: JSONObject?, month: String, stored: Boolean = storage.editsInStore): BudgetSnapshot {
         if (budget == null) return BudgetSnapshot(null, null, null, month, history.isNotEmpty(), storage.hasRecovery(), identity = storage.identity, revision = storage.revision)
         val today = LocalDate.now().toString()
-        val asOf = today.take(7)
-        if (cachedSummary == null || cachedMonth != month || cachedAsOfMonth != asOf) {
+        val asOf = today
+        if (cachedSummary == null || cachedMonth != month || cachedAsOf != asOf) {
             val params = calculateParams(month, today)
             // calculate validates through the shared engine before producing any totals.
             cachedSummary = (if (stored) storage.query("calculate", params, storage.revision) else call("calculate", budget, params)) as JSONObject
-            cachedMonth = month; cachedAsOfMonth = asOf
+            cachedMonth = month; cachedAsOf = asOf
         }
         return published(budget, cachedSummary, month)
     }
 
     /**
      * The month's totals seen on `today`: the day lets day rules apply, such as a loan minimum
-     * past due (funding.rs). Totals after an edit come from the store by month; the amounts are
-     * the same, only such day flags can wait for the next full calculation.
+     * past due (funding.rs). Totals after an edit come from the store seen on the edit's day too,
+     * so they're kept for that day only.
      */
     private fun calculateParams(month: String, today: String) =
         JSONObject().put("month", month).put("asOfMonth", today.take(7)).put("asOfDate", today)
@@ -447,7 +453,7 @@ class BudgetRepository(
         val base = root ?: error(Words[R.string.model_no_budget])
         guard?.verify(base, storage.identity)
         val plan = steps(base) ?: return settled(base, month)
-        val asOf = YearMonth.now().toString()
+        val asOf = LocalDate.now().toString() // The day: its month binds a review.
         val first = try { storage.edit(plan, month, asOf) } catch (refused: IllegalStateException) {
             if (refused.needsReview()) throw hold(Held(base, plan, asOf, false))
             if (!refused.isConflict()) throw refused
@@ -483,8 +489,8 @@ class BudgetRepository(
         }
         if (next !== base) { root = next; cachedJson = null }
         cachedIdentity = storage.identity
-        val keep = next === base && cachedSummary != null && cachedMonth == month && cachedAsOfMonth == asOf
-        if (!keep) { cachedSummary = edit.summary; cachedMonth = month.takeIf { edit.summary != null }; cachedAsOfMonth = asOf }
+        val keep = next === base && cachedSummary != null && cachedMonth == month && cachedAsOf == asOf
+        if (!keep) { cachedSummary = edit.summary; cachedMonth = month.takeIf { edit.summary != null }; cachedAsOf = asOf }
         return shownAfterSave(next) { settled(next, month) }
     }
 
@@ -514,7 +520,7 @@ class BudgetRepository(
     private fun historyStep(redo: Boolean): BudgetSnapshot {
         held = null
         val base = root ?: error(Words[R.string.model_no_budget])
-        val asOf = YearMonth.now().toString()
+        val asOf = LocalDate.now().toString()
         val edit = try { storage.historyEdit(redo, month, asOf, null) } catch (refused: IllegalStateException) {
             // A protected change (F05): its review first, with nothing moved.
             if (refused.needsReview()) throw hold(Held(base, null, asOf, redo))

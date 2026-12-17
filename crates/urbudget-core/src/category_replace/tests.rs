@@ -248,3 +248,100 @@ fn a_funded_loan_category_needs_a_choice_and_keeps_its_payments_as_paid() {
     let after = convert(&b, unlinked).unwrap();
     assert_eq!((after.extra["loans"][0]["categoryId"].clone(), after.extra["loans"][0]["payoffPlan"]["fundFromCategory"].clone()), (json!(""), json!(false)));
 }
+
+fn assigned_in(b: &Budget, month: &str) -> i64 {
+    b.assignments.iter().filter(|a| a.month == month).map(|a| a.amount).sum()
+}
+
+/// A28 through sync (brief 01 wave 3): a conversion on one device merges with the other
+/// device's edits made meanwhile. Unrelated edits and a rule's other fields merge in; a new
+/// purchase on Coffee there keeps Coffee for it; a different October plan there is one choice of
+/// whole month. No answer assigns money twice, and the result validates and converges.
+#[test]
+fn a28_a_conversion_merges_with_the_other_devices_edits_without_assigning_twice() {
+    use crate::sync_merge::{merge, merge_reviewed, Choices, ReviewedChoice, ReviewedChoices};
+    let base = coffee();
+    let action = json!({"id": "coffee", "replacement": "food", "keepAsSubcategory": keep("create", "sc-coffee")});
+    let converted = convert(&base, action).unwrap();
+    // Elsewhere: the budget renamed and the Cafe rule's match edited.
+    let mut other = base.clone();
+    other.name = "Shared".into();
+    other.extra.get_mut("payeeRules").unwrap()[0]["match"] = json!("cafe ");
+    let merged = merge(Some(&base), &converted, &other, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    let m = &merged.budget;
+    assert_eq!(m.name, "Shared");
+    assert_eq!(m.extra["payeeRules"][0], json!({"id": "r", "match": "cafe ", "payee": "Cafe", "categoryId": "food", "subcategoryId": "sc-coffee"}));
+    assert!(!m.categories.iter().any(|c| c.id == "coffee"));
+    assert_eq!((row(m, "2026-10", "food"), child(m, "latte").as_deref()), ((50000, 46000), Some("sc-coffee")));
+    assert_eq!((assigned_in(m, "2026-10"), m.schema_version), (50000, 3));
+    validate(m).unwrap();
+    assert!(merge(Some(m), m, m, &Choices::new()).unwrap().conflicts.is_empty(), "converges");
+
+    // A purchase on Coffee there: Coffee stays for it, with nothing assigned; October's total too.
+    let mut spent = base.clone();
+    spent.transactions.push(tx("mocha", "2026-10-12", "card", json!([{"categoryId": "coffee", "amount": -600}])));
+    let merged = merge(Some(&base), &converted, &spent, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty(), "{:?}", merged.conflicts);
+    let m = &merged.budget;
+    assert!(m.categories.iter().any(|c| c.id == "coffee"), "kept for the new purchase");
+    assert_eq!((row(m, "2026-10", "coffee").0, row(m, "2026-10", "food").0, assigned_in(m, "2026-10")), (0, 50000, 50000));
+    assert_eq!(child(m, "latte").as_deref(), Some("sc-coffee"));
+    validate(m).unwrap();
+
+    // Five more for Coffee there: October is one choice of whole plan; neither answer doubles it.
+    let mut funded = base.clone();
+    funded.assignments.iter_mut().find(|a| a.category_id == "coffee").unwrap().amount = 3000;
+    let merged = merge_reviewed(Some(&base), &converted, &funded, &ReviewedChoices::new()).unwrap();
+    assert_eq!(merged.conflicts.len(), 1, "{:?}", merged.conflicts);
+    for (answer, total) in [("local", 50000), ("cloud", 50500)] {
+        let answers: ReviewedChoices = merged.conflicts.iter()
+            .map(|c| (c.key.clone(), ReviewedChoice { side: answer.into(), fingerprint: c.fingerprint.clone() })).collect();
+        let resolved = merge_reviewed(Some(&base), &converted, &funded, &answers).unwrap();
+        assert!(resolved.conflicts.is_empty(), "{answer}");
+        assert_eq!(assigned_in(&resolved.budget, "2026-10"), total, "{answer}");
+        validate(&resolved.budget).unwrap();
+    }
+}
+
+/// A28's cancel and redo, in the store (brief 01 wave 3): a preview that isn't applied changes
+/// nothing; the conversion is one edit, so Undo restores Coffee with its $25 and Redo makes the
+/// same conversion again, with no new consent asked for a history step.
+#[test]
+fn a28_cancel_changes_nothing_and_undo_and_redo_move_the_whole_conversion() {
+    use crate::commands::Step;
+    let base = coffee();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = crate::store::Store::open_budget(&dir.path().join("budget.sqlite3"), "b").unwrap();
+    let token = store.status().unwrap().token;
+    let token = store.save(&base, &token).unwrap().token;
+    let mut action = json!({"type": "deleteCategory", "id": "coffee", "replacement": "food", "keepAsSubcategory": keep("create", "sc-coffee")});
+    // Cancel: the preview is read and closed. It's of this month, as the workflow step runs.
+    let shown = store.read_draft(None, |b| {
+        let mut b = b.clone();
+        b.extra.insert("calculationAsOfMonth".into(), json!(crate::engine::current_month()));
+        crate::commands::read(&b, "categoryReplacementPreview", &action)
+    }).unwrap();
+    assert_eq!(store.status().unwrap().token, token);
+    assert_eq!(store.saved().unwrap().0, base);
+    // Confirmed: one edit.
+    action["confirmedPreviewKey"] = shown["previewKey"].clone();
+    let step: Step = serde_json::from_value(json!({"method": "workflow", "params": {"action": action}})).unwrap();
+    // The budget's first subcategory: the format upgrade is reviewed and approved with it.
+    let review = store.preview_steps(&token, vec![step.clone()], None).unwrap();
+    assert_eq!(review.approvals, vec![crate::edit_review::Needs::Upgrade]);
+    let approval = Some(crate::edit_review::Approval { preview_key: review.preview_key });
+    let (edit, _) = store.approved(approval, |s| s.edit_steps(&token, vec![step], "2026-10", None)).unwrap();
+    let converted = store.saved().unwrap().0;
+    assert_eq!((child(&converted, "latte").as_deref(), row(&converted, "2026-10", "food")), (Some("sc-coffee"), (50000, 46000)));
+    // Undo: Coffee and its $25 come back, the label goes.
+    let undone = store.edit_patch(&edit.status.token, edit.inverse).unwrap();
+    let back = store.saved().unwrap().0;
+    assert_eq!((row(&back, "2026-10", "coffee"), reserved(&back), child(&back, "latte")), ((2500, -1500), 2500, None));
+    assert_eq!((&back.categories, &back.assignments, &back.transactions), (&base.categories, &base.assignments, &base.transactions));
+    assert_eq!((&back.extra["payeeRules"], &back.extra["payees"], &back.extra["schedules"]), (&base.extra["payeeRules"], &base.extra["payees"], &base.extra["schedules"]));
+    // Redo: the same conversion, no partial state.
+    store.edit_patch(&undone.status.token, undone.inverse).unwrap();
+    let again = store.saved().unwrap().0;
+    assert_eq!((&again.categories, &again.assignments, &again.transactions, &again.extra), (&converted.categories, &converted.assignments, &converted.transactions, &converted.extra));
+}

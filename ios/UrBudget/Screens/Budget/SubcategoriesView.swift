@@ -40,6 +40,8 @@ struct SubcategoriesView: View {
     @State private var showArchived = false
     @State private var error: String?
     @State private var saving = false
+    /// Learn's lesson on subcategories, from Learn more (guide/content.rs).
+    @State private var lesson: GuideLessonRequest?
 
     private static func newId() -> String { "sc-\(UUID().uuidString.lowercased())" }
 
@@ -71,7 +73,13 @@ struct SubcategoriesView: View {
                 }
                 FormErrorView(message: error)
             } footer: {
-                Text("Every subcategory spends from \(categoryName): its money, target and Available stay the category’s.")
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Every subcategory spends from \(categoryName): its money, target and Available stay the category’s.")
+                    // Learn's example of Food with Groceries and Coffee (Request 35).
+                    Button("Learn more") { lesson = GuideLessonRequest(lesson: "subcategories") }
+                        .font(.footnote.weight(.semibold)).buttonStyle(.borderless)
+                        .accessibilityIdentifier("subcategory-learn")
+                }
             }
             if !archived.isEmpty {
                 Section {
@@ -95,6 +103,7 @@ struct SubcategoriesView: View {
         .groupedList()
         .navigationTitle("Subcategories")
         .inlineTitle()
+        .sheet(item: $lesson) { GuideLesson(lesson: $0.lesson, ending: .done, amount: { money($0, store.currency) }) }
         .alert("Rename subcategory", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $renameText)
             Button("Cancel", role: .cancel) { renaming = nil }

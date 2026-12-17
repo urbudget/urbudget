@@ -191,12 +191,36 @@ pub struct Edit {
     pub status: Status,
 }
 
+fn day_context(month: &str, as_of: Option<&str>, day: &str) -> Result<crate::calendar::CalculationContext> {
+    let context = crate::calendar::CalculationContext::new(month, day)?;
+    if as_of.is_some_and(|m| m != context.as_of_month) {
+        return Err(t!("Invalid calculation reference month."));
+    }
+    Ok(context)
+}
+
 /// Totals for a clean draft after a successful engine edit.
 struct EditTotals {
     token: String,
     month: String,
     as_of: String,
+    /// The calendar day they were seen on, when the edit sent one (day rules such as a loan
+    /// minimum past due differ from one day to the next within a month).
+    day: Option<String>,
     summary: Summary,
+}
+
+/// The totals an edit replies with: `month` as seen on the request's `day` when it sends one, so
+/// day rules (a loan minimum past due, `effectiveTarget.overdue`) match the next full
+/// `calculate`; else by its as-of month, as before. A day must be in the as-of month.
+pub fn edit_totals(b: &Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<Summary> {
+    match day {
+        Some(day) => crate::engine::calculate_in(b, month, &day_context(month, as_of, day)?),
+        None => match as_of {
+            Some(reference) => crate::engine::calculate_at(b, month, reference),
+            None => crate::engine::calculate(b, month),
+        },
+    }
 }
 
 /// The saved budget and the window's working draft, both without heavy extras.
@@ -1276,18 +1300,30 @@ impl Store {
     pub fn edit_steps(
         &mut self, expected: &str, steps: Vec<Step>, month: &str, as_of: Option<&str>,
     ) -> Result<(Edit, Summary)> {
+        self.edit_steps_on(expected, steps, month, as_of, None)
+    }
+
+    /// `edit_steps` whose reply totals are seen on `day` (the request's `asOfDate`), so day flags
+    /// such as `effectiveTarget.overdue` are right at once (brief 07's defect for 01).
+    pub fn edit_steps_on(
+        &mut self, expected: &str, steps: Vec<Step>, month: &str, as_of: Option<&str>, day: Option<&str>,
+    ) -> Result<(Edit, Summary)> {
+        if let Some(day) = day {
+            // Refused before anything runs: a day outside the as-of month is a bad request.
+            day_context(month, as_of, day)?;
+        }
         // The review of this edit binds its as-of day (`edit_review`).
-        let day = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
-        let result = self.edit_steps_reviewed(expected, steps, month, as_of);
-        self.review_day = day;
+        let review = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
+        let result = self.edit_steps_reviewed(expected, steps, month, as_of, day);
+        self.review_day = review;
         result
     }
 
     fn edit_steps_reviewed(
-        &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>,
+        &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>, day: Option<&str>,
     ) -> Result<(Edit, Summary)> {
         let result = if let Some((index, status, summary)) =
-            self.status_change(expected, &steps, month, as_of)?
+            self.status_change_on(expected, &steps, month, as_of, day)?
         {
             // commit_inner rechecks both revision tokens under the write lock.
             self.check_sync_writable()?;
@@ -1313,24 +1349,29 @@ impl Store {
         } else {
             self.prepare_edit(expected)?;
             self.restore_steps(&mut steps)?;
-            self.edit(expected, |b| crate::commands::apply_steps(b, steps), |after| {
-                match as_of {
-                    Some(reference) => crate::engine::calculate_at(after, month, reference),
-                    None => crate::engine::calculate(after, month),
-                }
-            })?
+            self.edit(expected, |b| crate::commands::apply_steps(b, steps), |after| edit_totals(after, month, as_of, day))?
         };
         self.cache.as_mut().unwrap().totals = as_of.map(|reference| EditTotals {
             token: result.0.status.token.clone(),
             month: month.into(),
             as_of: reference.into(),
+            day: day.map(str::to_owned),
             summary: result.1.clone(),
         });
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(crate) fn status_change(
         &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>,
+    ) -> Result<Option<(usize, Cleared, Summary)>> {
+        self.status_change_on(expected, steps, month, as_of, None)
+    }
+
+    /// `status_change` whose totals are seen on `day`: the totals kept from the last edit are
+    /// reused only when they were seen on the same day.
+    pub(crate) fn status_change_on(
+        &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>, day: Option<&str>,
     ) -> Result<Option<(usize, Cleared, Summary)>> {
         let [Step::Command { method, params }] = steps else { return Ok(None) };
         let action = &params["action"];
@@ -1366,12 +1407,13 @@ impl Store {
         // Status only partitions the account balance. Spending, reservations,
         // future plans and net worth all use the full signed amount.
         let mut summary = match &cache.totals {
-            Some(last) if last.token == expected && last.month == month && last.as_of == reference => {
+            Some(last) if last.token == expected && last.month == month && last.as_of == reference
+                && last.day.as_deref() == day => {
                 last.summary.clone()
             }
             // A first tap still needs totals, but no budget copies or diff passes.
             _ if !self.has_unsaved_draft() && !cache.draft.extra.contains_key(crate::investments::KEY) => {
-                crate::engine::calculate_at(&cache.draft, month, reference)?
+                edit_totals(&cache.draft, month, Some(reference), day)?
             }
             _ => return Ok(None),
         };
@@ -3717,5 +3759,52 @@ mod tests {
             store.edit_whole(&token, budget.clone()).unwrap();
             assert_eq!(store.saved().unwrap().0, budget);
         }
+    }
+
+    /// Brief 07's defect, fixed in 01 wave 3: an edit's totals are seen on the request's day, so a
+    /// loan minimum past due reads overdue at once, as the next full calculation has it. The
+    /// status-only path reuses totals only when they were seen on the same day.
+    #[test]
+    fn an_edits_totals_are_seen_on_the_requests_day() {
+        use crate::loan_records::tests::{plan, planned};
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = planned(plan());
+        b.assignments.clear();
+        b.transactions = vec![transaction("coffee")];
+        let (mut store, token) = saved_store(&dir.path().join("budget.db"), &b);
+        store.load_light().unwrap();
+        let step = |v: serde_json::Value| -> Step { serde_json::from_value(v).unwrap() };
+        let assign = |amount: i64| step(serde_json::json!({"method": "workflow", "params": {"action":
+            {"type": "assignAmount", "month": "2027-01", "categoryId": "auto", "amount": amount}}}));
+        let status = |value: &str| step(serde_json::json!({"method": "workflow", "params": {"action":
+            {"type": "bulk", "ids": ["coffee"], "operation": "status", "value": value, "accountId": "all"}}}));
+        let overdue = |s: &Summary| s.categories.iter().find(|c| c.id == "auto").unwrap()
+            .effective_target.as_ref().expect("a linked goal has an effective target").overdue;
+        let json = |s: &Summary| serde_json::to_value(s).unwrap();
+        let full = |store: &mut Store, day: &str| {
+            let context = crate::calendar::CalculationContext::new("2027-01", day).unwrap();
+            json(&crate::engine::calculate_in(&store.load().unwrap().budget, "2027-01", &context).unwrap())
+        };
+        // The 350.00 minimum was due on the 20th; 200.00 is assigned. On the 25th it's overdue.
+        let (edit, summary) = store.edit_steps_on(&token, vec![assign(20000)], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap();
+        assert!(overdue(&summary));
+        assert_eq!(json(&summary), full(&mut store, "2027-01-25"), "the edit's totals are the full calculation's");
+        // Before the fix, by month alone: nothing is overdue within the month.
+        let (edit, by_month) = store.edit_steps(&edit.status.token, vec![assign(20500)], "2027-01", Some("2027-01")).unwrap();
+        assert!(!overdue(&by_month));
+        // The status-only path, on the 25th and then on the 5th: totals of each day, not the last.
+        let token = edit.status.token;
+        assert!(store.status_change_on(&token, &[status("uncleared")], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap().is_some());
+        let (edit, on_25th) = store.edit_steps_on(&token, vec![status("uncleared")], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap();
+        assert!(overdue(&on_25th));
+        assert_eq!(json(&on_25th), full(&mut store, "2027-01-25"));
+        let (edit, on_5th) = store.edit_steps_on(&edit.status.token, vec![status("cleared")], "2027-01", Some("2027-01"), Some("2027-01-05")).unwrap();
+        assert!(!overdue(&on_5th));
+        assert_eq!(json(&on_5th), full(&mut store, "2027-01-05"));
+        // A day outside the as-of month is refused before anything is saved.
+        let token = edit.status.token;
+        let refused = store.edit_steps_on(&token, vec![assign(1)], "2027-01", Some("2027-01"), Some("2027-02-01")).unwrap_err();
+        assert_eq!(refused, "Invalid calculation reference month.");
+        assert_eq!(store.status().unwrap().token, token);
     }
 }

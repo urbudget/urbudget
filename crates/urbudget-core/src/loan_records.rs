@@ -1151,6 +1151,10 @@ pub fn validate_merge(sides: [&Budget; 2], after: &Budget) -> Result<(), String>
     if let Some(issue) = issues.iter().find(|i| i.severity == Severity::Unsupported) {
         return Err(message(after, issue));
     }
+    // The sides are read only when the result has an issue that isn't a repair.
+    if issues.iter().all(|i| i.severity == Severity::Repair) {
+        return Ok(());
+    }
     let earlier: HashSet<(IssueCode, String)> = sides.iter().flat_map(|b| inspect(b)).map(|i| (i.code, i.subject)).collect();
     match issues.iter().find(|i| i.severity != Severity::Repair && !earlier.contains(&(i.code, i.subject.clone()))) {
         Some(issue) => Err(message(after, issue)),

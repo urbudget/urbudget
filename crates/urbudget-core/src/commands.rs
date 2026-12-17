@@ -341,10 +341,12 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
         // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
-        "guideExplain" => encode(crate::guide::explain::explain(
+        // With `asOfDate` (today), day rules apply as on Budget: a loan minimum past due.
+        "guideExplain" => encode(crate::guide::explain::explain_on(
             budget,
             &required::<String>(p, "month")?,
             &required::<crate::guide::explain::Subject>(p, "subject")?,
+            optional::<String>(p, "asOfDate")?.as_deref(),
         )?),
         // Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
         "guideTasks" => encode(crate::guide::practice::tasks(budget, &required::<String>(p, "month")?)?),
