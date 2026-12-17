@@ -139,7 +139,8 @@ private fun BillWindowRow(days: Int, enabled: Boolean, choose: (Int) -> Unit) {
     Box {
         ListRow(stringResource(R.string.widget_set_bill_days), value = pluralStringResource(R.plurals.widget_days, days, days.toString()),
             titleColor = if (enabled) ur.text else ur.muted, valueColor = if (enabled) ur.text else ur.muted,
-            onClick = if (enabled) ({ menu = true }) else null, chevron = false, divider = true)
+            // A chevron, as the Learn reminder's day and time rows: the value opens a menu.
+            onClick = if (enabled) ({ menu = true }) else null, divider = true)
         UrMenu(menu, { menu = false }) {
             WidgetSettings.BILL_DAYS.forEach { option ->
                 UrMenuItem(text = { Text(pluralStringResource(R.plurals.widget_days, option, option.toString())) },

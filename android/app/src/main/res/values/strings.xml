@@ -407,6 +407,9 @@
     </plurals>
     <string name="scheduled_band">Scheduled · %1$s</string>
     <string name="scheduled_band_30_days">30 days: %1$s</string>
+    <!-- While amounts are hidden, the band's money coming in and going out over the next 30 days: %1$s is the hidden amount, "•••". -->
+    <string name="scheduled_band_in">%1$s in</string>
+    <string name="scheduled_band_out">%1$s out</string>
     <string name="show_fewer">Show fewer</string>
     <plurals name="show_more">
         <item quantity="one">Show %1$s more</item>
@@ -438,6 +441,8 @@
     <string name="transaction_delete">Delete transaction</string>
     <string name="transaction_delete_title">Delete transaction?</string>
     <string name="transaction_delete_message">Both sides of a transfer will be removed. You can undo the change.</string>
+    <!-- Under "Delete transaction?" for a transaction that isn't a transfer (and has no transfer line), in place of transaction_delete_message. -->
+    <string name="transaction_delete_message_plain">You can undo the change.</string>
     <string name="transaction_schedule_action">Schedule</string>
     <string name="transaction_choose_account">Choose an account.</string>
     <string name="transaction_finish_sum">Finish the sum first.</string>
@@ -504,6 +509,9 @@
     <string name="target_more_needed_by_day">more needed by the %1$s</string>
     <string name="target_needed_by_date">needed by %1$s</string>
     <string name="target_more_needed_by_date">more needed by %1$s</string>
+    <!-- After an amount, for a loan's linked target whose earliest unpaid installment's date has gone by; %1$s is that date ("November 28th"). -->
+    <string name="target_needed_past_due">needed, past due since %1$s</string>
+    <string name="target_more_needed_past_due">more needed, past due since %1$s</string>
     <string name="target_needed_eventually">needed eventually</string>
     <string name="target_more_needed_eventually">more needed eventually</string>
     <string name="target_funded">Funded</string>
@@ -3829,7 +3837,7 @@
     <string name="review_save">Save the change</string>
     <!-- What closing, reopening or retyping an account touches beyond it, said before it's saved. -->
     <string name="review_impact_schedules">Scheduled transactions that use this account stay as they are.</string>
-    <!-- %1$s: the schedules' payees, e.g. "Rent, Gym". -->
+    <!-- %1$s: the schedules' payees, listed as the language lists names, e.g. "Rent, Gym, and Salary". -->
     <string name="review_impact_schedules_named">Scheduled transactions that use this account stay as they are: %1$s.</string>
     <string name="review_impact_loan_terms">Its loan details are kept.</string>
     <string name="review_impact_loan_off">Loan details won\'t be offered for this account type.</string>
@@ -3837,6 +3845,11 @@
     <!-- %1$s: the payment category's new name. -->
     <string name="review_impact_payment_renamed">Its payment category is renamed %1$s.</string>
     <string name="review_impact_payment_added">A payment category is added for it.</string>
+    <!-- %1$s: how many payoff plans have this account as their loan or as the account their payments come from. -->
+    <plurals name="review_impact_loans">
+        <item quantity="one">%1$s payoff plan uses this account.</item>
+        <item quantity="other">%1$s payoff plans use this account.</item>
+    </plurals>
     <!-- %1$s: the account's name. -->
     <string name="account_close_title">Close %1$s?</string>
     <string name="account_reopen_title">Reopen %1$s?</string>
@@ -4019,6 +4032,8 @@
     <string name="payoff_installment_next">Next: %1$s due %2$s.</string>
     <!-- What the payment category has set aside for the plan (%1$s) and what it still needs (%2$s). -->
     <string name="payoff_funding">%1$s set aside · %2$s still needed</string>
+    <!-- What the payment category has set aside (%1$s) of the month's whole payment to the loan (%2$s, the installment with any extra), and what it still needs (%3$s). -->
+    <string name="payoff_funding_of">%1$s of %2$s set aside · %3$s still needed</string>
     <!-- One of the next payments and what is set aside for it. %1$s is the due date, %2$s the amount due; in the short one, %2$s is how much is missing and %3$s the amount due. -->
     <string name="payoff_reservation_funded">%1$s: %2$s set aside</string>
     <string name="payoff_reservation_short">%1$s: %2$s short of %3$s</string>
@@ -4043,6 +4058,9 @@
     <string name="payoff_set_up_plan">Set up payoff plan</string>
     <string name="payoff_save_plan">Save plan</string>
     <string name="payoff_remove_plan">Remove plan</string>
+    <!-- Asked before a loan's payoff plan is removed. -->
+    <string name="payoff_remove_plan_title">Remove the payoff plan?</string>
+    <string name="payoff_remove_plan_message">Its loan details stay. You can undo this.</string>
     <string name="payoff_first_due_date">First due date</string>
     <string name="payoff_suggested_schedule">Suggested from the monthly transfer into this loan. Check it against your statement.</string>
     <string name="payoff_suggested_last_payment">Suggested from the day of your last payment. Check it against your statement.</string>
@@ -4091,7 +4109,7 @@
     <string name="payoff_resumed_transfers">Resumed the transfers to %1$s.</string>
     <!-- Comparing debts paid from one monthly amount. -->
     <string name="payoff_compare_debts">Compare debts</string>
-    <string name="payoff_compare_limit">Monthly amount for debts (%1$s)</string>
+    <string name="payoff_compare_limit">Each month for all of them (%1$s)</string>
     <string name="payoff_pay_extra_to">Pay extra to</string>
     <string name="payoff_highest_rate">Highest rate first</string>
     <string name="payoff_smallest_balance">Smallest balance first</string>
@@ -4100,8 +4118,10 @@
     <string name="payoff_compare_too_long">Paying these off takes more than 100 years at this amount.</string>
     <string name="payoff_compare_no_debts">No debts with loan details to compare.</string>
     <string name="payoff_compare_extra">%1$s a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.</string>
+    <!-- With no amount entered, the debts are compared at their minimums together, %1$s a month. -->
+    <string name="payoff_compare_minimums">Compared at the minimums together, %1$s a month. Enter more to see what paying extra does.</string>
     <!-- A debt in the comparison: %1$s owed, %2$s its rate, %3$s its minimum payment. -->
-    <string name="payoff_compare_debt">%1$s owed · %2$s · minimum %3$s</string>
+    <string name="payoff_compare_debt">Owed %1$s · %2$s · minimum %3$s</string>
     <string name="payoff_compare_interest">%1$s interest</string>
     <string name="payoff_all_paid_off">All paid off</string>
     <string name="payoff_time">Time</string>

@@ -1170,10 +1170,14 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
     }
     val share = if (slice != null && !small) slice.share else ""
     val link = slice != null && opens && slice.key != "__other"
-    // The hole's radius, less a little air, and each line's height at the reader's text size.
+    // The hole's radius, less a little air, and each line's height at the reader's text size. The hole
+    // doesn't grow with the text, so the words in it stop growing at 1.3 times: past that the figure
+    // would shrink back below its floor and be cut ("$358."). The legend under the ring keeps the
+    // reader's size.
     val hole = (size / 2 - 8.dp) * 0.62f - 5.dp
-    val big = with(density) { 22.sp.toDp() }
-    val line = with(density) { 16.sp.toDp() }
+    val cap = minOf(density.fontScale, MiddleTextScale) / density.fontScale
+    val big = with(density) { (22.sp * cap).toDp() }
+    val line = with(density) { (16.sp * cap).toDp() }
     val heights = listOfNotNull(big, line, if (link) line + 2.dp else null)
     val widths = run {
         var top = -heights.fold(0.dp) { sum, h -> sum + h } / 2
@@ -1186,19 +1190,22 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(figure, Modifier.widthIn(max = widths[0]).spokenAmounts(figure), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
-            maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 17.sp, stepSize = 0.5.sp))
+            maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 17.sp * cap, stepSize = 0.5.sp))
         Row(Modifier.widthIn(max = widths[1]), verticalAlignment = Alignment.CenterVertically) {
             // A long name gets smaller to fit the hole before it's cut short.
             BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
                 style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp))
-            if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp, maxLines = 1, style = Tabular)
+                autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
+            if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
         }
         if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths[2]),
-            style = TextStyle(color = ur.accent, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 12.sp, stepSize = 0.5.sp))
+            style = TextStyle(color = ur.accent, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
     }
 }
+
+/** The most the words in the ring's middle grow with the reader's text size: the hole doesn't grow. */
+private const val MiddleTextScale = 1.3f
 
 /**
  * A ranked bar under its name, amount and share. While a slice or row is picked ([picked] is
@@ -1215,12 +1222,20 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         val fade = if (picked == false) .45f else 1f
         // As on the ring: the picked row's colour comes nearer its group's own.
         val tint = if (picked == true) row.tint / 2 else row.tint
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).tinted(tint).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
-            Text(Money.own(row.label), Modifier.weight(1f), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(row.valueText, Modifier.padding(start = 8.dp).spokenAmounts(row.valueText), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-            row.detail?.let { Text(it, Modifier.widthIn(min = 52.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
-            if (picked == true && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.chart_see_transactions), Modifier.padding(start = 2.dp).size(18.dp), tint = ur.accent)
+        // The name beside its figures while its longest word fits; at the largest text the figures go
+        // under it, whole, rather than the name shrinking to a letter.
+        BesideOrUnder(gap = 8.dp, startLines = 1, underAtEnd = true, start = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).tinted(tint).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
+                Text(Money.own(row.label), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(row.valueText, Modifier.spokenAmounts(row.valueText), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                // Apart from the amount however wide the share grows.
+                row.detail?.let { Text(it, Modifier.padding(start = 8.dp).widthIn(min = 44.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), textAlign = TextAlign.End, maxLines = 1) }
+                if (picked == true && onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, stringResource(R.string.chart_see_transactions), Modifier.padding(start = 2.dp).size(18.dp), tint = ur.accent)
+            }
         }
         row.note?.let { Text(it, Modifier.padding(start = if (row.color != null) 18.dp else 0.dp).spokenAmounts(it), color = ur.muted.copy(alpha = fade), style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 1) }
         Box(Modifier.fillMaxWidth().height(10.dp)) {

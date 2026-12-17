@@ -249,10 +249,15 @@ internal object LoanQuote {
         }
     }
 
-    /** What the plan has set aside and still needs (brief 07's funding), once the engine fills it. */
+    /**
+     * What the plan has set aside and still needs (brief 07's funding), once the engine fills it, with
+     * the whole they're part of: the month's transfer, extra included, which can be more than the
+     * installment named before it ("$170.00 of $250.00 set aside · $80.00 still needed").
+     */
     fun funding(quote: JSONObject, currency: String): String? =
         if (quote.isNull("funded") || quote.isNull("remaining")) null
-        else Words[R.string.payoff_funding, money(quote.optLong("funded"), currency), money(quote.optLong("remaining"), currency)]
+        else Words[R.string.payoff_funding_of, money(quote.optLong("funded"), currency), money(quote.optLong("funded") + quote.optLong("remaining"), currency),
+            money(quote.optLong("remaining"), currency)]
 
     /** One of brief 07's funding reservations for the loan, as a line. */
     fun reservation(r: JSONObject, currency: String): String {
@@ -272,6 +277,18 @@ internal object LoanQuote {
         if (key.text("kind") == "loan") key.text("loanAccountId") == accountId
         else plan?.text("linkedScheduleId").orEmpty().let { it.isNotEmpty() && key.text("scheduleId") == it }
     }
+
+    /**
+     * The loan's late installments still to fund (brief 07's arrears): its own and its linked transfer's,
+     * one line per due date, oldest first. The header calls them late; the planner lists them first.
+     */
+    fun arrears(reply: JSONObject, accountId: String, plan: JSONObject?): List<JSONObject> = reply.rows("arrears").filter { a ->
+        a.text("loanAccountId") == accountId || plan?.text("linkedScheduleId").orEmpty().let { it.isNotEmpty() && a.text("scheduleId") == it }
+    }.sortedBy { it.text("earliest") }.distinctBy { it.text("earliest") }
+
+    /** A late installment as the header says it: "Late: $320.00 was due 12/05/2026." */
+    fun late(arrears: JSONObject, currency: String): String =
+        Words[R.string.payoff_installment_late, money(arrears.optLong("total"), currency), Money.date(arrears.text("earliest"))]
 
     /** The last day of the month after next: how far ahead the reservations are read. */
     fun reservationsThrough(today: String): String = YearMonth.parse(today.take(7)).plusMonths(2).atEndOfMonth().toString()
@@ -392,7 +409,10 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
         busy = true
         vm.runCommands(commands, onFailure = { busy = false }) { busy = false; toast(done, true) }
     }
-    @Composable fun action(label: String, onClick: () -> Unit) = TextButton(onClick, enabled = !busy) { Text(label, Modifier.spokenAmounts(label), color = ur.accent) }
+    // Flush with the sentence they answer, as the planner's Edit plan is.
+    @Composable fun action(label: String, onClick: () -> Unit) = TextButton(onClick, enabled = !busy, contentPadding = PaddingValues(horizontal = 0.dp, vertical = 8.dp)) {
+        Text(label, Modifier.spokenAmounts(label), color = ur.accent)
+    }
     @Composable fun note(text: String) = Text(text, Modifier.spokenAmounts(text), style = MaterialTheme.typography.bodySmall, color = ur.muted)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (waivers.isNotEmpty()) {
@@ -482,7 +502,8 @@ internal fun LoanIssues(quote: JSONObject, budget: JSONObject, vm: BudgetViewMod
                 // 04's lender's row and 05's charge that says no month: the person splits it.
                 "unknownCharge" -> action(stringResource(R.string.payoff_split_statement)) { splitting = r.text("transactionId") }
                 // A payment stood in for the plan's scheduled transfer, or the transfer went too.
-                "openOccurrence" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // One under the other: side by side, the second wraps on a phone.
+                "openOccurrence" -> Column {
                     action(stringResource(R.string.payoff_enter_transfer)) {
                         run("loanPostResidual", JSONObject().put("scheduleId", r.text("scheduleId")).put("scheduledDate", r.text("scheduledDate"))
                             .put("date", today).put("asOfDate", today), Words[R.string.payoff_entered_transfer])
@@ -693,6 +714,7 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
             toast(Words[R.string.payoff_saved_plan, name], true); close()
         }
     }
+    var removing by remember { mutableStateOf(false) }
     fun remove() {
         val plan = saved ?: return
         if (busy) return
@@ -776,9 +798,14 @@ internal fun LoanPlanSheet(account: JSONObject, budget: JSONObject, vm: BudgetVi
             Text(stringResource(if (paused) R.string.payoff_transfer_paused else R.string.payoff_transfer_on), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             SecondaryButton(stringResource(if (paused) R.string.payoff_resume_transfers else R.string.payoff_pause_transfers), { pause(paused) }, Modifier.fillMaxWidth(), enabled = !busy)
         }
-        if (saved != null) SecondaryButton(stringResource(R.string.payoff_remove_plan), ::remove, Modifier.fillMaxWidth(), enabled = !busy, icon = Icons.Outlined.Delete)
+        // Red, and asked first, as removing elsewhere is.
+        if (saved != null) SecondaryButton(stringResource(R.string.payoff_remove_plan), { removing = true }, Modifier.fillMaxWidth(), enabled = !busy, icon = Icons.Outlined.Delete, color = ur.negative)
         FormError(error ?: setupPage.error)
     }
+    if (removing) AlertDialog(onDismissRequest = { removing = false }, containerColor = ur.surface,
+        title = { Text(stringResource(R.string.payoff_remove_plan_title)) }, text = { Text(stringResource(R.string.payoff_remove_plan_message)) },
+        confirmButton = { TextButton({ removing = false; remove() }) { Text(stringResource(R.string.payoff_remove_plan), color = ur.negative) } },
+        dismissButton = { TextButton({ removing = false }) { Text(stringResource(R.string.common_cancel)) } })
 }
 
 /**
@@ -791,13 +818,17 @@ internal fun LoanCompareSheet(budget: JSONObject, vm: BudgetViewModel, open: ((S
     val currency = budget.text("currency")
     var limitText by remember { mutableStateOf("") }
     var strategy by remember { mutableStateOf("highestRate") }
-    val limit = if (limitText.isBlank()) 0L else runCatching { maxOf(0L, amountValue(limitText)) }.getOrNull()
+    val blank = limitText.isBlank()
+    val limit = if (blank) 0L else runCatching { maxOf(0L, amountValue(limitText)) }.getOrNull()
     val today = rememberLoanDay()
-    val page = rememberPage(vm, "loanCompare", Triple(limit, strategy, today), budget) {
+    val page = rememberPage(vm, "loanCompare", listOf(limit, blank, strategy, today), budget) {
         if (limit == null) null else {
             delay(150)
-            // Without an amount, the minimums together: the comparison starts from what's needed.
-            vm.await("loanCompare", JSONObject().put("asOfDate", today).put("limit", limit).put("strategy", strategy)).getOrThrow()
+            suspend fun ask(amount: Long) = vm.await("loanCompare", JSONObject().put("asOfDate", today).put("limit", amount).put("strategy", strategy)).getOrThrow()
+            // Without an amount, compared at the minimums together: it opens with every debt's payoff and
+            // interest, and an amount typed shows what more does.
+            val first = ask(limit)
+            if (blank && first.text("unavailable") == "short" && first.optLong("required") > 0) ask(first.optLong("required")) else first
         }
     }
     val c = page.value
@@ -812,7 +843,8 @@ internal fun LoanCompareSheet(budget: JSONObject, vm: BudgetViewModel, open: ((S
                 "never" -> stringResource(R.string.payoff_compare_never)
                 "tooLong" -> stringResource(R.string.payoff_compare_too_long)
                 "noDebts" -> stringResource(R.string.payoff_compare_no_debts)
-                else -> stringResource(R.string.payoff_compare_extra, money(c.optLong("extra"), currency))
+                else -> if (blank) stringResource(R.string.payoff_compare_minimums, money(c.optLong("required"), currency))
+                    else stringResource(R.string.payoff_compare_extra, money(c.optLong("extra"), currency))
             }
             Text(said, Modifier.spokenAmounts(said), style = MaterialTheme.typography.bodySmall, color = ur.muted)
             val byId = c.rows("debts").associateBy { it.text("accountId") }

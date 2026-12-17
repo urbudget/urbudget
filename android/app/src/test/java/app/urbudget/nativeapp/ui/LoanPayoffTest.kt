@@ -81,7 +81,8 @@ class LoanPayoffTest {
         assertEquals("The installment due 2027-01-20 is paid.", LoanQuote.installment(late.copyJson().put("status", "covered"), "USD"))
         // Funding only once brief 07 has read it.
         assertNull(LoanQuote.funding(JSONObject().put("funded", JSONObject.NULL).put("remaining", JSONObject.NULL), "USD"))
-        assertEquals("100.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
+        // Review 6 (A6-F41): with the whole they're part of, the month's transfer, which can be more than the installment.
+        assertEquals("100.00 of 350.00 set aside · 250.00 still needed", LoanQuote.funding(JSONObject().put("funded", 10_000).put("remaining", 25_000), "USD"))
     }
 
     /**
@@ -122,6 +123,18 @@ class LoanPayoffTest {
         assertEquals(listOf("2027-01-20"), LoanQuote.reservations(reply, "car", null).map { it.getString("dueDate") })
         assertEquals("2027-01-20: 150.00 short of 350.00", LoanQuote.reservation(LoanQuote.reservations(reply, "car", plan)[0], "USD"))
         assertEquals("2027-02-28", LoanQuote.reservationsThrough("2026-12-17"))
+    }
+
+    /** Review 6 (A6-F44): the loan's late installments are listed, once per due date, never another loan's. */
+    @Test fun aLoansLateInstallmentsAreListed() {
+        val reply = JSONObject().put("arrears", JSONArray()
+            .put(JSONObject().put("source", "loan").put("loanAccountId", "car").put("count", 1).put("earliest", "2026-12-05").put("latest", "2026-12-05").put("total", 32_000))
+            .put(JSONObject().put("source", "schedule").put("scheduleId", "car-transfer").put("count", 1).put("earliest", "2026-12-05").put("latest", "2026-12-05").put("total", 32_000))
+            .put(JSONObject().put("source", "loan").put("loanAccountId", "bike").put("count", 1).put("earliest", "2026-11-05").put("latest", "2026-11-05").put("total", 9_000)))
+        val late = LoanQuote.arrears(reply, "car", JSONObject().put("linkedScheduleId", "car-transfer"))
+        assertEquals(listOf("2026-12-05"), late.map { it.getString("earliest") })
+        assertEquals("Late: 320.00 was due 2026-12-05.", LoanQuote.late(late.single(), "USD"))
+        assertTrue(LoanQuote.arrears(JSONObject(), "car", null).isEmpty())
     }
 
     /**

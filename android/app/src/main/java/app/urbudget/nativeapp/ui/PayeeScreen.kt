@@ -166,7 +166,8 @@ private suspend fun payeeSheet(budget: JSONObject, name: String?): PayeeSheet {
             t.splits > 1 -> Words[R.string.category_split_count, "${t.splits}"]
             t.unassigned -> Words[R.string.category_unassigned]
             t.categoryId.isBlank() -> if (t.needsCategory) Words[R.string.category_needed] else null
-            else -> categories[t.categoryId] ?: Words[R.string.category_fallback]
+            // The path when a subcategory holds, as the register shows the same line.
+            else -> t.categoryName ?: categories[t.categoryId] ?: Words[R.string.category_fallback]
         }
         RecentLine(t.id.ifBlank { "${t.date}:${t.amount}" }, Money.date(t.date), Money.joined(listOfNotNull(accounts[t.accountId], category)), money(t.amount, currency), t.amount > 0)
     }

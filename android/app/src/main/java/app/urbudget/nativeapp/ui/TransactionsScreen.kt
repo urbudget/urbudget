@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -62,12 +63,12 @@ import app.urbudget.nativeapp.EditorCheckpoint
 import app.urbudget.nativeapp.BudgetEditGuard
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Investments
+import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.PayeeChoices
 import app.urbudget.nativeapp.SplitIdentity
 import app.urbudget.nativeapp.SubcategoryIndex
-import app.urbudget.nativeapp.subcategoryPath
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
@@ -519,6 +520,9 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // The Filters pill counts what its sheet sets (a category other than the one the register opened on is one); dates have their own pill.
     val sheetFilters = listOf(status, flagFilter, minimum, maximum).count { it.isNotBlank() } + (if (order != "newest") 1 else 0) + (if (category != categoryFilter) 1 else 0)
     val activeFilters = sheetFilters + if (from.isNotBlank() || through.isNotBlank()) 1 else 0
+    // Filtered to a subcategory, the child is the title and its parent the line under it: the bar's
+    // round buttons leave no room for the whole path, and the child is what tells it apart.
+    var parentTitle: String? = null
     val title = when {
         account != null -> account.text("name")
         category == "__none" -> stringResource(R.string.category_uncategorized)
@@ -529,7 +533,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 SubcategoryChoice.PLAIN -> stringResource(R.string.reports_no_subcategory)
                 else -> SubcategoryIndex.of(budget).let { index -> index.get(subcategory)?.let(index::displayName) }
             }
-            if (child == null) name else subcategoryPath(name, child)
+            if (child == null) name else child.also { parentTitle = name }
         }
         else -> stringResource(R.string.tab_transactions)
     }
@@ -554,7 +558,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 TextButton({ selected = if (allSelected) emptySet() else visibleIds.toSet() }, enabled = page.current) {
                     Text(if (allSelected) stringResource(R.string.selection_none) else stringResource(R.string.selection_all), color = ur.accent, fontWeight = FontWeight.Bold)
                 }
-            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through)
+            } else PhoneTopBar(title, subtitle = account?.let { accountTypeLabel(it) } ?: parentTitle ?: if (from.isNotBlank() || through.isNotBlank()) dateRangeLabel(from, through)
                 // Learn's practice budget says so on every page.
                 else if (practicing) stringResource(R.string.guide_practice_budget) else null,
                 onBack = onBack, actions = {
@@ -616,7 +620,11 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
                 if (scheduledShown) {
                     item(key = "scheduled", contentType = "band") {
                         val (incoming, outgoing) = scheduledSoon
-                        val soon = listOfNotNull(if (incoming != 0L) Money.signed(incoming, currency) else null, if (outgoing != 0L) money(outgoing, currency) else null)
+                        // Masked, the signs no longer tell money in from money out: each says which it is.
+                        val hidden = AmountPrivacy.hidden
+                        val soon = listOfNotNull(
+                            if (incoming != 0L) Money.signed(incoming, currency).let { if (hidden) stringResource(R.string.scheduled_band_in, it) else it } else null,
+                            if (outgoing != 0L) money(outgoing, currency).let { if (hidden) stringResource(R.string.scheduled_band_out, it) else it } else null)
                         Box(pageItem().then(if (beside) Modifier.clip(PaneListShape) else Modifier)) {
                             Band(stringResource(R.string.scheduled_band, "${schedules.size}"), trailing = if (soon.isEmpty()) null else stringResource(R.string.scheduled_band_30_days, soon.joinToString("  ")),
                                 open = scheduledOpen, onClick = { scheduledOpen = !scheduledOpen })
@@ -761,7 +769,7 @@ private fun RegisterPaneHint() {
 
 /** A date range as the register's pill shows it: "5 Oct 2026 – 4 Nov 2026", with the interface's month names. */
 private fun dateRangeLabel(from: String, through: String): String {
-    fun d(iso: String) = runCatching { Money.ltr(LocalDate.parse(iso).format(Money.pattern("d MMM yyyy"))) }.getOrDefault(iso)
+    fun d(iso: String) = runCatching { Money.dated(LocalDate.parse(iso).format(Money.pattern("d MMM yyyy"))) }.getOrDefault(iso)
     return when {
         from.isNotBlank() && through.isNotBlank() -> Words[R.string.date_range, d(from), d(through)]
         from.isNotBlank() -> Words[R.string.date_range_from, d(from)]
@@ -804,7 +812,7 @@ internal fun Band(text: String, trailing: String? = null, open: Boolean? = null,
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean, open: () -> Unit, select: () -> Unit, toggleCleared: () -> Unit,
                             approve: () -> Unit, jump: () -> Unit, ahead: Boolean = false) {
@@ -835,15 +843,18 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
                     ClearedMark(line.cleared, Modifier.padding(start = 6.dp).testTag("tx-cleared:${line.id}"), onClick = if (selecting || line.cleared == "reconciled") null else toggleCleared)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // Each chip readable to at least "Groceries ›…": chips that don't fit beside each other go
+                    // on to another line rather than shrinking to nothing, and the account's name gives way first.
+                    val scale = LocalDensity.current.fontScale.coerceIn(1f, 2f)
+                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         line.chips.forEach { chip ->
-                            if (chip.kind == ChipNeeds) TagChip(chip.text, Modifier.weight(1f, fill = false), fill = ur.attention.copy(alpha = if (ur.dark) .25f else 1f), color = if (ur.dark) ur.attention else ur.onAttention)
-                            // Money back keeps its few words whole, the categories before it giving way first.
-                            else if (chip.kind == ChipBack) TagChip(chip.text, Modifier.widthIn(max = 180.dp), fill = ur.positiveSoft, color = ur.positive)
-                            else TagChip(chip.text, if (chip.kind == ChipMore) Modifier else Modifier.weight(1f, fill = false))
+                            if (chip.kind == ChipNeeds) TagChip(chip.text, fill = ur.attention.copy(alpha = if (ur.dark) .25f else 1f), color = if (ur.dark) ur.attention else ur.onAttention)
+                            // Money back keeps its few words whole.
+                            else if (chip.kind == ChipBack) TagChip(chip.text, Modifier.widthIn(max = 180.dp * scale), fill = ur.positiveSoft, color = ur.positive)
+                            else TagChip(chip.text, if (chip.kind == ChipMore) Modifier else Modifier.widthIn(max = ChipWidest * scale))
                         }
                     }
-                    if (line.accountName.isNotBlank()) Text(Money.own(line.accountName), Modifier.padding(start = 8.dp), color = ur.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (line.accountName.isNotBlank()) Text(Money.own(line.accountName), Modifier.padding(start = 8.dp).widthIn(max = AccountWidest), color = ur.muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     // Approving is a labelled button under the amount, so it never reads as a second cleared mark.
                     // Tapped, it turns green with its tick for a beat, then shrinks away rather than vanishing.
                     // It comes back a beat after a selection ends, by when the rows that selection approved have gone.
@@ -945,9 +956,10 @@ private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency
             if (total != null) smsCreditLimit(account)?.let { limit -> Figure(stringResource(R.string.account_credit_left), money(limit + total.optLong("balance"), currency)) }
         }
         if (pay != null && !account.optBoolean("archived")) PrimaryButton(stringResource(R.string.card_make_payment), pay, Modifier.fillMaxWidth(), icon = Icons.Outlined.CreditCard)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton(stringResource(R.string.reconcile_action), reconcile, Modifier.weight(1f), enabled = total != null && !account.optBoolean("archived"), icon = Icons.Outlined.Lock)
-            SecondaryButton(stringResource(R.string.account_edit), edit, Modifier.weight(1f), icon = Icons.Outlined.Edit)
+        // Side by side while each fits on one line; at the largest text each on its own line.
+        EvenOrStacked {
+            SecondaryButton(stringResource(R.string.reconcile_action), reconcile, enabled = total != null && !account.optBoolean("archived"), icon = Icons.Outlined.Lock)
+            SecondaryButton(stringResource(R.string.account_edit), edit, icon = Icons.Outlined.Edit)
         }
     }
 }
@@ -1503,7 +1515,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
         if (deleted == original?.text("id")) cancel()
     }) { reimbursing = null } }
     if (removingEstimate && original != null) LoanEstimateSheet(original.text("id"), original.text("accountId"), budget, vm, removed = { cancel() }) { removingEstimate = false }
-    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) }, text = { Text(stringResource(R.string.transaction_delete_message)) },
+    // Only a transfer, or one with a transfer line, has another side to remove with it (A6-F60).
+    val transferred = original != null && (original.text("transferAccountId").isNotBlank() || original.rows("splits").any { it.text("transferAccountId").isNotBlank() })
+    if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(stringResource(R.string.transaction_delete_title)) },
+        text = { Text(stringResource(if (transferred) R.string.transaction_delete_message else R.string.transaction_delete_message_plain)) },
         containerColor = ur.surface,
         // Deleted, the form has nothing left to recover: its draft goes with it, as on Cancel.
         confirmButton = { TextButton({ withCurrentBudget(openedBudget, vm) { vm.deleteTransaction(original!!.text("id")); cancel() } }) { Text(stringResource(R.string.common_delete), color = ur.negative) } }, dismissButton = { TextButton({ confirmDelete = false }) { Text(stringResource(R.string.common_cancel)) } })
@@ -1555,8 +1570,9 @@ internal fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
                 if (value != null) Text(label, style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     leading?.let { it(); Spacer(Modifier.width(8.dp)) }
+                    // Two lines: a subcategory's path keeps the child, the only thing telling split lines apart.
                     Text(value ?: placeholder, style = MaterialTheme.typography.bodyLarge, fontWeight = if (value != null) FontWeight.Medium else FontWeight.Normal,
-                        color = if (value != null) ur.text else if (attention) ur.warning else ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = if (value != null) ur.text else if (attention) ur.warning else ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ur.muted)
@@ -1580,6 +1596,7 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
     // A new total (the amount changed under the split) is taken up by the line that fills itself.
     LaunchedEffect(total) { balanced(latest, total).takeIf { it != latest }?.let(update) }
     fun change(index: Int, edit: (SplitDraft) -> SplitDraft) = update(balanced(rows.mapIndexed { i, row -> if (i == index) edit(row) else row }, total))
+    val largeText = LocalDensity.current.fontScale >= SplitStackScale
     // A line added or taken away grows or shrinks the card, rather than the fields under it jumping.
     ListCard(modifier.testTag("split-card").animateContentSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1595,24 +1612,38 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
                 CompositionLocalProvider(LocalFieldFill provides ur.surface) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(ur.surface2).padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 2.dp)
                         .testTag("split-line:$index")) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part)
-                            Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.split_category)) { pickCategory(index) }
+                        val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part)
+                        val category = @Composable { modifier: Modifier ->
+                            Row(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.split_category)) { pickCategory(index) }
                                 .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(name ?: stringResource(R.string.category_choose), Modifier.weight(1f), color = if (name == null) ur.warning else ur.text,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    fontWeight = FontWeight.SemiBold, maxLines = if (largeText) 3 else 2, overflow = TextOverflow.Ellipsis)
                                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ur.muted)
                             }
-                            Box(Modifier.width(124.dp).padding(start = 6.dp)) {
+                        }
+                        val amount = @Composable { modifier: Modifier ->
+                            Box(modifier.padding(start = 6.dp)) {
                                 // A saved line's figure, or one worked out from the total, is masked until shown while amounts are hidden.
                                 PrivateAmountField(part.amount, { value -> change(index) { it.copy(amount = value, auto = false) } }, stringResource(R.string.amount_label),
                                     Modifier.testTag("split-amount:$index"))
                             }
+                        }
+                        val remove = @Composable {
                             IconButton({
                                 val rest = rows.filterIndexed { i, _ -> i != index }
                                 // Down to one line, it's one category again; a transfer line stays to be undone by hand.
                                 if (rest.size == 1 && rest[0].transfer.isBlank()) { update(rest); unsplit() } else update(balanced(rest, total))
                             }, Modifier.size(40.dp)) { Icon(Icons.Outlined.Close, stringResource(R.string.split_remove_line, "${index + 1}"), Modifier.size(18.dp), tint = ur.muted) }
+                        }
+                        // At large text the category takes the line and the amount field its own under it, so
+                        // neither the path nor the field's label ("Amoun / t") is broken.
+                        if (largeText) {
+                            category(Modifier.fillMaxWidth())
+                            Row(verticalAlignment = Alignment.CenterVertically) { amount(Modifier.weight(1f)); remove() }
+                        } else Row(verticalAlignment = Alignment.CenterVertically) {
+                            category(Modifier.weight(1f))
+                            amount(Modifier.width(124.dp))
+                            remove()
                         }
                         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -1634,6 +1665,15 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
         }
     }
 }
+
+/** The widest a register row's category chip grows: "Groceries › Pantry st…" at the default size. */
+private val ChipWidest = 150.dp
+
+/** The widest a register row's account name grows, so its chips keep the room. */
+private val AccountWidest = 120.dp
+
+/** The text size from which a split line puts its amount field under its category. */
+private const val SplitStackScale = 1.3f
 
 /** Payees: type to search or name a new one; transfers to the other accounts come first, as YNAB lists them. Without
  * [offersTransfers] there are none, for who paid something back, which an account of your own can't be. */

@@ -73,7 +73,9 @@ internal suspend fun payeeIndex(budget: JSONObject): List<PayeeInfo> {
 
 /** One of a payee's recent transactions, as its page lists them. */
 internal data class PayeeRecent(val id: String, val date: String, val accountId: String, val splits: Int, val categoryId: String, val amount: Long,
-                                 val unassigned: Boolean = false, val needsCategory: Boolean = false)
+                                 val unassigned: Boolean = false, val needsCategory: Boolean = false,
+                                 /** The category as the register names the line: its path when a subcategory holds ("Groceries › Produce"). */
+                                 val categoryName: String? = null)
 
 /** A payee's page: how many transactions, their total, and the latest six. */
 internal data class PayeeDetail(val count: Int, val total: Long, val recent: List<PayeeRecent>)
@@ -90,11 +92,13 @@ internal suspend fun payeeDetail(budget: JSONObject, name: String): PayeeDetail 
     }
     val newest = matching.sortedWith(compareByDescending<JSONObject> { it.str("date") }.thenByDescending { it.str("createdAt") })
     val uncategorized = Uncategorized(budget)
+    val children = SubcategoryIndex.of(budget)
     return PayeeDetail(matching.size, matching.sumOf { it.optLong("amount") }, newest.take(6).map { t ->
         val splits = t.records("splits")
         val first = splits.firstOrNull()
         PayeeRecent(t.str("id"), t.str("date"), t.str("accountId"), splits.size, first?.str("categoryId").orEmpty(), t.optLong("amount"),
-            first != null && uncategorized.unassigned(t, first), first != null && uncategorized.needs(t, first))
+            first != null && uncategorized.unassigned(t, first), first != null && uncategorized.needs(t, first),
+            if (splits.size == 1) children.lineName(t, first!!) else null)
     })
 }
 

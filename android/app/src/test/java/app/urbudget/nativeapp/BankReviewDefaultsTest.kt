@@ -63,7 +63,7 @@ class BankReviewDefaultsTest {
         assertEquals("Shop", row.payee)
         assertEquals("SHOP 123", row.bankText)
         assertEquals("2026-10-02 · Card", row.detail)
-        assertEquals("-5.00 SAR", row.amountText)
+        assertEquals("-5.00\u00A0SAR", row.amountText)
         assertTrue(row.options.contains("match:t1" to "Match: 2026-10-01 · Shop · Weekly"))
         assertEquals("review", row.options.first().first)
         val choice = bankReviewChoices(prepared, emptyMap(), true).getJSONObject(0)

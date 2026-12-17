@@ -243,12 +243,13 @@ private fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocke
         }
         if ((blocked && !on) || (on && !allowed)) add(stringResource(R.string.guide_reminder_blocked))
     }
-    SwitchRow(stringResource(R.string.guide_reminder), on, setOn, subtitle = lines.joinToString("\n"), subtitleLines = 6, divider = on)
+    // Each row has its symbol, in the column of the check-in's above it (A6-F96).
+    SwitchRow(stringResource(R.string.guide_reminder), on, setOn, subtitle = lines.joinToString("\n"), subtitleLines = 6, divider = on, icon = Icons.Outlined.NotificationsActive)
     if (!on) return
     var dayMenu by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     Box {
-        ListRow(stringResource(R.string.guide_reminder_day), Modifier.testTag("learn-reminder-day"), value = day(at.day), onClick = { dayMenu = true }, divider = true)
+        ListRow(stringResource(R.string.guide_reminder_day), Modifier.testTag("learn-reminder-day"), value = day(at.day), icon = Icons.Outlined.Today, onClick = { dayMenu = true }, divider = true)
         UrMenu(dayMenu, { dayMenu = false }) {
             // The region's week, as Reports' weeks start (localeWeekStart), whatever the app's language.
             val first = WeekFields.of(java.util.Locale.getDefault()).firstDayOfWeek
@@ -259,7 +260,7 @@ private fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocke
             }
         }
     }
-    ListRow(stringResource(R.string.guide_reminder_time), Modifier.testTag("learn-reminder-time"), value = clock, onClick = { picking = true })
+    ListRow(stringResource(R.string.guide_reminder_time), Modifier.testTag("learn-reminder-time"), value = clock, icon = Icons.Outlined.Schedule, onClick = { picking = true })
     if (picking) TimePickerSheet(at.hour, at.minute, { hour, minute ->
         picking = false
         if (hour != at.hour || minute != at.minute) setAt(at.copy(hour = hour, minute = minute))

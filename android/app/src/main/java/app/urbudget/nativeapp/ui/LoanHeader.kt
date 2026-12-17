@@ -121,7 +121,6 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
         if (paidOff && owed < 0) stringResource(R.string.payoff_credit, money(-owed, currency)).let {
             Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.text2)
         }
-        if (quote != null) LoanIssues(quote, budget, vm)
         if (owed > 0 && !archived) PrimaryButton(stringResource(R.string.loan_record_payment), { actions.record(account) }, Modifier.fillMaxWidth(), icon = Icons.Outlined.Payments)
         if (paidOff && linked != null && !linked.optBoolean("paused"))
             PrimaryButton(stringResource(R.string.payoff_confirm_paid_off), { asking = true }, Modifier.fillMaxWidth(), enabled = !confirming, icon = Icons.Outlined.CheckCircle)
@@ -129,6 +128,8 @@ internal fun LoanHeader(account: JSONObject, budget: JSONObject, balance: Long, 
             if (owed > 0) SecondaryButton(stringResource(R.string.loan_planner), { actions.plan(account) }, Modifier.weight(1f), icon = RisingChart)
             SecondaryButton(stringResource(R.string.loan_details), { actions.details(account) }, Modifier.weight(1f), icon = Icons.Outlined.Edit)
         }
+        // What needs a look comes after the actions, so a long list never pushes them off the screen.
+        if (quote != null) LoanIssues(quote, budget, vm)
         (problem ?: stringResource(charges)).let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = if (problem != null) ur.warning else ur.muted) }
         if (!loanType) Text(stringResource(R.string.loan_not_loan_type, accountTypes().firstOrNull { it.first == type }?.second?.lowercase() ?: type),
             style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -209,7 +210,8 @@ private fun CategoryLoan(category: JSONObject, terms: JSONObject, account: JSONO
             Text(standing, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).spokenAmounts(standing), style = MaterialTheme.typography.bodySmall,
                 color = if (due.optBoolean("overdue")) ur.warning else ur.muted)
         }
-        if (planRow) ListRow(stringResource(if (linked) R.string.target_edit_plan else R.string.payoff_set_up_plan), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges,
+        // The plan's own symbol, apart from the target rows' (Use as target).
+        if (planRow) ListRow(stringResource(if (linked) R.string.target_edit_plan else R.string.payoff_set_up_plan), titleColor = ur.accent, icon = Icons.Outlined.EventRepeat,
             onClick = { close(); open!!(account) }, chevron = false, divider = !linked && !targeted)
         if (!linked && !targeted) ListRow(stringResource(R.string.loan_use_as_target), titleColor = ur.accent, icon = Icons.Outlined.TrackChanges, onClick = ::useAsTarget, chevron = false)
     }
@@ -347,7 +349,9 @@ internal fun LoanPaymentSheet(loan: JSONObject, terms: JSONObject, budget: JSONO
             DateField(date, { date = it })
             PickerField(stringResource(R.string.category_label), categoryNames[category], stringResource(R.string.loan_payment_category_hint), { keypad = false; picking = true })
             if (planned) {
-                quote?.optJSONObject("firstOpen")?.let { LoanQuote.installment(it, currency).let { standing -> Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = ur.text2) } }
+                // A late installment in the warning colour, as the loan's card says it.
+                quote?.optJSONObject("firstOpen")?.let { open -> LoanQuote.installment(open, currency).let { standing ->
+                    Text(standing, Modifier.spokenAmounts(standing), style = MaterialTheme.typography.bodySmall, color = if (open.optBoolean("overdue")) ur.warning else ur.text2) } }
                 if (ahead) Text(stringResource(R.string.payoff_dated_ahead), style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 else {
                     val first = if (nextDue != null && LoanQuote.early(nextDue, date)) nextDue to stringResource(R.string.payoff_next_installment_on, Money.date(nextDue))

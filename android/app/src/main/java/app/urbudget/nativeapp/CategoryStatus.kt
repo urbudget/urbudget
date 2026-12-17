@@ -74,14 +74,19 @@ object CategoryStatuses {
      * "120.00 needed by the 31st", "20.00 more needed by 1 October", "45.00 more needed this month",
      * "2,000.00 more needed eventually", or "Funded" / "Fully spent" once the month's target is met.
      */
-    fun targetWords(category: JSONObject, summary: JSONObject?, state: CategoryStatus, monthFirst: Boolean): TargetWords? {
+    fun targetWords(category: JSONObject, summary: JSONObject?, state: CategoryStatus, monthFirst: Boolean,
+                    today: String = LocalDate.now().toString()): TargetWords? {
         val s = summary ?: JSONObject()
         val available = s.long("available")
         if (state.status == "underfunded") {
             val due = if (state.indicator == "scheduled") null else s.optJSONObject("targetDue")
             val more = available > 0 || (if (s.has("targetFundingFunded")) s.long("targetFundingFunded") else s.long("assigned")) > 0
+            // A linked loan target is due at its earliest unpaid installment, a missed one too: once that
+            // date has gone by it's past due, not a deadline ahead (A6-F12).
+            val pastDue = due != null && EffectiveTargets.of(s)?.optBoolean("overdue") == true && due.optString("date") < today
             val words = when {
                 due == null -> Words[if (more) R.string.target_more_needed_this_month else R.string.target_needed_this_month]
+                pastDue -> Words[if (more) R.string.target_more_needed_past_due else R.string.target_needed_past_due, deadline(due.optString("date"), monthFirst)]
                 due.optBoolean("monthly") -> Words[if (more) R.string.target_more_needed_by_day else R.string.target_needed_by_day,
                     ordinal(due.optString("date").drop(8).take(2).toIntOrNull() ?: 1)]
                 else -> Words[if (more) R.string.target_more_needed_by_date else R.string.target_needed_by_date, deadline(due.optString("date"), monthFirst)]

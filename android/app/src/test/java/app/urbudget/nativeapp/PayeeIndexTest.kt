@@ -61,6 +61,21 @@ class PayeeIndexTest {
         assertEquals("food", detail.recent[1].categoryId)
     }
 
+    /** Review 6 (A6-F71): a recent line names its subcategory's path, as the register does. */
+    @Test fun aRecentLineNamesItsSubcategory() = runTest {
+        EnglishWords.install()
+        val budget = JSONObject().put("accounts", org.json.JSONArray().put(JSONObject().put("id", "cash").put("name", "Cash").put("kind", "cash").put("onBudget", true)))
+            .put("categories", org.json.JSONArray().put(JSONObject().put("id", "food").put("name", "Groceries").put("group", "Everyday")))
+            .put("subcategories", org.json.JSONArray().put(JSONObject().put("id", "produce").put("categoryId", "food").put("name", "Produce")))
+            .put("transactions", org.json.JSONArray()
+                .put(JSONObject().put("id", "a").put("date", "2026-12-05").put("accountId", "cash").put("payee", "Market").put("amount", -1000)
+                    .put("splits", org.json.JSONArray().put(JSONObject().put("categoryId", "food").put("subcategoryId", "produce").put("amount", -1000))))
+                .put(JSONObject().put("id", "b").put("date", "2026-12-01").put("accountId", "cash").put("payee", "Market").put("amount", -500)
+                    .put("splits", org.json.JSONArray().put(JSONObject().put("categoryId", "food").put("amount", -500)))))
+        val recent = payeeDetail(budget, "Market").recent
+        assertEquals(listOf(subcategoryPath("Groceries", "Produce"), "Groceries"), recent.map { it.categoryName })
+    }
+
     // What a rule would change is the engine's payeeRulePreview now (payee_rules.rs and its tests, brief 03b).
     @Test fun bankTextIsNormalizedAsTheRulesReadIt() {
         assertEquals("pos amzn mktp 123", PayeeRules.normalize("POS*AMZN  MKTP-123"))

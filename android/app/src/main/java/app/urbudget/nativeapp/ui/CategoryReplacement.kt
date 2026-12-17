@@ -8,9 +8,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.EngineCodes
+import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import org.json.JSONObject
@@ -190,8 +192,9 @@ private fun KeepChoice(shown: JSONObject, name: String, destination: String, kee
 private fun Figures(month: JSONObject, destination: String?, currency: String) {
     val before = month.optJSONObject("before") ?: JSONObject()
     val after = month.optJSONObject("after") ?: JSONObject()
+    // Unassigned, as the picker above and the budget's banner name it.
     val rows = listOfNotNull(
-        stringResource(R.string.category_delete_ready_to_assign) to "readyToAssign",
+        stringResource(R.string.category_unassigned) to "readyToAssign",
         destination?.let { it to "replacement" },
         stringResource(R.string.category_delete_overspending) to "overspending",
         stringResource(R.string.category_delete_reserved) to "reserved",
@@ -199,7 +202,13 @@ private fun Figures(month: JSONObject, destination: String?, currency: String) {
     Text(stringResource(R.string.category_delete_figures, monthLabel(month.text("month"))), style = MaterialTheme.typography.titleSmall, color = ur.text)
     ListCard {
         rows.forEachIndexed { index, (label, key) ->
-            ListRow(label, value = beforeAndAfter(before.optLong(key), after.optLong(key), currency), chevron = false, divider = index < rows.lastIndex)
+            val value = beforeAndAfter(before.optLong(key), after.optLong(key), currency)
+            // The label beside its figures while it fits in two lines unbroken; at large text it takes
+            // the line and the figures go whole under it.
+            BesideOrUnder(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                start = { Text(Money.own(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text) },
+                end = { Text(maskArrows(value), Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = ur.text) })
+            if (index < rows.lastIndex) Hairline(start = 16.dp)
         }
     }
 }
