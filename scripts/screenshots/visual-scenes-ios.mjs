@@ -12,7 +12,11 @@ const tabs = ['Budget', 'Transactions', 'Accounts', 'Reports', 'More'];
 const up = { swipe: 'up', after: 1 };
 // In Arabic "Available" also heads every group on Budget, and a swipe there folds the group: use a row only the sheet has.
 const sheetUp = { swipe: 'up', on: 'Available', onAr: 'المُرحَّل من الشهر الماضي', contains: true, optional: true, after: 1 };
-const groceries = [{ scrollTo: 'Groceries' }, { tap: 'Groceries', kind: 'text', after: 1.5 }];
+// Budget-page rows. An earlier scene's tap can land on the pinned group header and fold Daily Spending, and
+// the fold is kept: open it again first. `center` brings the row out from under that header.
+const unfold = { tap: 'Expand Daily Spending', tapAr: 'توسيع', contains: true, optional: true, after: 1 };
+const budgetRow = (name) => [unfold, { scrollTo: name, center: true }, { tap: name, kind: 'text', after: 1.5 }];
+const groceries = budgetRow('Groceries');
 
 // Reference captures again (identical routes, reference seed).
 const reference = [
@@ -76,11 +80,11 @@ const release = [
   { name: 'loan-category-section', launch: ['-open', 'category'], stable: false, ipad: true },
   { name: 'linked-target', launch: ['-open', 'category'], steps: [{ swipe: 'up', after: 1.2 }], stable: false },
   { name: 'shared-loan-category', steps: [{ tap: 'Student & Personal Loans', kind: 'text', after: 1.5 }, { swipe: 'up', after: 1.2 }], stable: false },
-  { name: 'target-forecast-treatment', steps: [{ scrollTo: 'Guilt-Free Fun' }, { tap: 'Guilt-Free Fun', kind: 'text', after: 1.5 }, sheetUp, { scrollTo: 'Target, Set aside', contains: true, optional: true }, { tap: 'Target, Set aside', contains: true, after: 1.5 }, { tap: 'Edit target', optional: true, after: 1.5 }, { scrollTo: 'Forecast treatment', contains: true, optional: true }], ipad: true },
+  { name: 'target-forecast-treatment', steps: [...budgetRow('Guilt-Free Fun'), sheetUp, { scrollTo: 'Target, Set aside', contains: true, optional: true }, { tap: 'Target, Set aside', contains: true, after: 1.5 }, { tap: 'Edit target', optional: true, after: 1.5 }, { scrollTo: 'Forecast treatment', contains: true, optional: true }], ipad: true },
   { name: 'quick-assign-limit', launch: ['-open', 'assign'] },
   { name: 'quick-assign-limit-unassigned', launch: ['-open', 'unassigned'], steps: [{ scrollTo: 'Underfunded', contains: true }, { tap: 'Underfunded', contains: true, after: 2 }, { scrollTo: 'Only use available money', optional: true }] },
-  { name: 'category-delete-replacement', steps: [{ scrollTo: 'Snacks' }, { tap: 'Snacks', kind: 'text', after: 1.5 }, { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }], ipad: true },
-  { name: 'category-delete-keep', steps: [{ scrollTo: 'Snacks' }, { tap: 'Snacks', kind: 'text', after: 1.5 }, { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }, { tap: 'Move its history into', contains: true, after: 1.5 }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'subcategory', contains: true, optional: true }], conditions: ['light', 'ar'] },
+  { name: 'category-delete-replacement', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }], ipad: true },
+  { name: 'category-delete-keep', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }, { tap: 'Move its history into', contains: true, after: 1.5 }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'subcategory', contains: true, optional: true }], conditions: ['light', 'ar'] },
   { name: 'budget-actions-menu', steps: [{ tap: 'More actions', after: 1.2 }] },
 
   // Transactions

@@ -89,7 +89,23 @@ final class DriverTests: XCTestCase {
                 : NSPredicate(format: "label == %@ OR identifier == %@", target, target)
             for _ in 0..<(step["max"] as? Int ?? 8) {
                 let found = app.descendants(matching: .any).matching(predicate).allElementsBoundByIndex.first { $0.isHittable }
-                if found != nil { return }
+                if let found {
+                    // `center`: the list may still be coasting, and a row that stops near the top can sit
+                    // under a pinned group header, where a tap lands on the header. Let it stop, then drag
+                    // it slowly (no momentum) back toward the middle.
+                    if step["center"] as? Bool == true {
+                        Thread.sleep(forTimeInterval: 1.5)
+                        let window = app.windows.firstMatch.frame
+                        let y = (found.frame.midY - window.minY) / window.height
+                        if y < 0.3 {
+                            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+                            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: min(0.9, 0.35 + 0.45 - y)))
+                            start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+                            Thread.sleep(forTimeInterval: 1.0)
+                        }
+                    }
+                    return
+                }
                 if step["direction"] as? String == "down" { app.swipeDown() } else { app.swipeUp() }
                 Thread.sleep(forTimeInterval: 0.5)
             }
