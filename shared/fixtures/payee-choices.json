@@ -379,23 +379,6 @@
       {
         "accountId": "checking",
         "amount": -100,
-        "date": "2026-11-09",
-        "id": "x1",
-        "memo": "",
-        "payee": "Card Thing",
-        "splits": [
-          {
-            "amount": -100,
-            "categoryId": "card-payment"
-          }
-        ],
-        "status": "cleared",
-        "transferAccountId": null,
-        "transferStatus": null
-      },
-      {
-        "accountId": "checking",
-        "amount": -100,
         "date": "2026-10-09",
         "id": "g1",
         "memo": "",

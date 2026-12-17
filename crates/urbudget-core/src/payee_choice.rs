@@ -315,7 +315,6 @@ mod tests {
                   json!([{"categoryId": "groceries", "amount": -6000}, {"categoryId": "gifts", "amount": -2000}])),
                 t("u1", "2026-11-07", "checking", "Mystery", -300, one(json!("unc"), -300)),
                 t("w1", "2026-11-08", "checking", "Pending Shop", -400, one(Value::Null, -400)),
-                t("x1", "2026-11-09", "checking", "Card Thing", -100, one(json!("card-payment"), -100)),
                 t("g1", "2026-10-09", "checking", "Gone Shop", -100, one(json!("gifts"), -100)),
                 t("r1", "2026-10-10", "checking", "Refund Place", 500, one(json!("groceries"), 500)),
                 {"id": "t1", "date": "2026-11-10", "accountId": "checking", "payee": "Savings move", "memo": "", "amount": -1000,
@@ -353,9 +352,17 @@ mod tests {
     #[test]
     fn no_suggestion_is_an_explicit_answer_for_what_history_cannot_say() {
         let p = projection(&fixture());
-        for name in ["House Fund", "Brokerage Fee", "Costco", "Mystery", "Pending Shop", "Card Thing", "Savings move", "No Default", "Brand new", ""] {
+        for name in ["House Fund", "Brokerage Fee", "Costco", "Mystery", "Pending Shop", "Savings move", "No Default", "Brand new", ""] {
             assert_eq!(find(&p, Direction::Outflow, name), None, "{name}");
         }
+        // A payment category on spending is refused when saved; one from older or imported data still suggests nothing.
+        let mut b = fixture();
+        let mut legacy = b.transactions[0].clone();
+        legacy.id = "x1".into();
+        legacy.payee = "Card Thing".into();
+        legacy.splits[0].category_id = Some("card-payment".into());
+        b.transactions.push(legacy);
+        assert_eq!(find(&projection(&b), Direction::Outflow, "Card Thing"), None);
         // A deleted default category falls back to the payee's history; a deleted payee's default never applies.
         assert_eq!(find(&p, Direction::Outflow, "Gone Shop").unwrap().source, Source::History);
         assert_eq!(find(&p, Direction::Outflow, "Lidl"), None);
@@ -497,6 +504,8 @@ mod tests {
     fn the_shared_fixture_is_this_budget_and_the_engines_projection_for_it() {
         let path = format!("{}/../../shared/fixtures/payee-choices.json", env!("CARGO_MANIFEST_DIR"));
         let budget = fixture();
+        // The phones hand it to the engine, which takes only a budget it could have saved.
+        crate::domain::validate(&budget).unwrap();
         let projection = serde_json::to_value(projection(&budget)).unwrap();
         let normalize: Vec<Value> = ["Corner  Market!", "  ELECTRICITY ", "Café-Bar #12", "SQ *BLUE-BOTTLE  #12", "مطعم البيك", "***", "", "Ünïcödé Straße 9"]
             .iter()
