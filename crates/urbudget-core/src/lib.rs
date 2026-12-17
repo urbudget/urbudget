@@ -34,6 +34,7 @@ pub mod loans;
 pub mod occurrences;
 pub mod patch;
 pub mod reconciled;
+pub mod payee_choice;
 pub mod positions_file;
 pub mod quick_assign;
 pub mod reimburse;

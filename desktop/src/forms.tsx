@@ -18,6 +18,22 @@ import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
+import {
+  collapsed,
+  committed,
+  contextOf,
+  lookupKey,
+  opening,
+  picked,
+  reevaluated,
+  restored,
+  saving as savedChoice,
+  takeChoice,
+  typed,
+  type CategoryChoice,
+} from "./payeeChoice";
+import { usePayeeChoices } from "./usePayeeChoices";
+import { publishEditorChoice } from "./editorCheckpoint";
 import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money, tone } from "./format";
 import { getPref } from "./prefs";
@@ -604,6 +620,19 @@ export function CategoryForm({
   );
 }
 
+/** A line in the transaction form: the saved line it came from, as the form edits it. */
+type FormLine = Omit<Split, "amount" | "categoryId" | "memo" | "payee"> & {
+  categoryId: string;
+  amount: string;
+  memo: string;
+  payee: string;
+  rowKey: string;
+  savedCategoryId?: string | null;
+  subcategoryId?: unknown;
+};
+/** A new line carries nothing of another's. */
+const newFormLine = (): FormLine => ({ categoryId: "", amount: "", memo: "", payee: "", rowKey: id() });
+
 /** The transaction form's kinds, as its buttons name them. */
 const KIND_NAMES: Record<string, string> = { outflow: msg("Outflow"), inflow: msg("Inflow"), transfer: msg("Transfer") };
 
@@ -713,17 +742,15 @@ export function TransactionForm({
     setStatus(next > today() || !getPref("newCleared") ? "uncleared" : "cleared");
     setTransferStatus("uncleared");
   };
-  const [splits, setSplits] = useState<
-    (Omit<Split, "amount" | "categoryId" | "memo" | "payee"> & {
-      categoryId: string;
-      amount: string;
-      memo: string;
-      payee: string;
-    })[]
-  >(
+  // The lines, each the saved line it came from (all it carries: its id, what it pays back, its
+  // bank ids) or a clean new one, named by `rowKey` whatever its place. `savedCategoryId` is the
+  // saved line's category, whose detail (a subcategory) goes when the line's category changes.
+  const [splits, setSplits] = useState<FormLine[]>(
     initial?.splits.length
       ? initial.splits.map((s) => ({
           ...s,
+          rowKey: id(),
+          savedCategoryId: s.categoryId,
           memo: s.memo ?? "",
           payee: s.payee ?? "",
           // No category means none chosen yet in a new transaction's draft, and in spending that
@@ -731,12 +758,58 @@ export function TransactionForm({
           categoryId: s.categoryId ?? (isNew || uncategorizedTest(budget, "9999-12-31")(initial, s) ? "" : READY_TO_ASSIGN),
           amount: editableAmount(s.amount * (initial.amount < 0 ? -1 : 1)),
         }))
-      : [{ categoryId: "", amount: "", memo: "", payee: "" }],
+      : [newFormLine()],
   );
+  // With one line, its category and where it came from (payeeChoice.ts): on a new transaction one
+  // the payee suggested follows the payee until a category is chosen by hand. A draft from the
+  // register's row comes with the row's choice.
+  const [choice, setChoice] = useState<CategoryChoice>(() => {
+    const own = splits.length === 1 ? splits[0].categoryId || null : null;
+    if (!isNew) return opening(initial, null, own);
+    const handed = takeChoice(initial?.id);
+    return handed ? restored(handed) : opening(null, own);
+  });
+  const lines = splits.length === 1 ? [{ ...splits[0], categoryId: choice.categoryId ?? "" }] : splits;
+  const setLineCategory = (index: number, categoryId: string) =>
+    splits.length === 1 ? setChoice(picked(categoryId || null)) : setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)));
+  const addLine = () => {
+    if (splits.length > 1) return setSplits([...splits, newFormLine()]);
+    // The first line is the one there was, with all it carries; the new one starts clean.
+    setSplits([lines[0], newFormLine()]);
+    setChoice({ categoryId: null, provenance: "split" });
+  };
+  const removeLine = (index: number) => {
+    const next = splits.filter((_, i) => i !== index);
+    setSplits(next);
+    // One line left, even with the first taken away: its category, as that line has it.
+    if (next.length === 1) {
+      const categoryId = next[0].categoryId || null;
+      setChoice(isNew ? collapsed(categoryId) : { categoryId, provenance: "existing" });
+    }
+  };
   // A transfer needs a category when it crosses the budget's edge (accounts.ts onBudget).
   const outside = (x: string) => !budget.accounts.some((a) => a.id === x && onBudget(a));
   const needsCategory = kind !== "transfer" || outside(account) !== outside(other);
   const tracking = outside(account);
+  // A new transaction's category comes from the engine's suggestions for its payee, looked up
+  // when a payee is committed: chosen in the list, typed and left, or saved.
+  const choices = usePayeeChoices(isNew ? budget : null);
+  const payeeText = useRef(payee);
+  const [committedPayee, setCommittedPayee] = useState(payee);
+  const keyFor = (name: string) =>
+    lookupKey(contextOf(budget, account, kind === "transfer" ? other || "transfer" : null), kind === "inflow" ? "inflow" : "outflow", name);
+  const commit = (name: string) => {
+    setCommittedPayee(name);
+    setChoice((c) => committed(c, keyFor(name), choices));
+  };
+  // Money in or out, another account or a transfer: look the committed payee up again.
+  const lookup = keyFor(committedPayee);
+  useEffect(() => setChoice((c) => reevaluated(c, lookup, choices)), [lookup]);
+  useEffect(() => {
+    if (choices) setChoice((c) => (c.pending ? reevaluated(c, c.pending, choices) : c));
+  }, [choices]);
+  useEffect(() => publishEditorChoice("form", isNew ? { ...choice, payee: committedPayee } : null), [choice, committedPayee]);
+  useEffect(() => () => publishEditorChoice("form", null), []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -744,6 +817,10 @@ export function TransactionForm({
     e.preventDefault();
     if (saving.current || !e.currentTarget.reportValidity()) return;
     try {
+      // An untouched suggestion answers the payee as it is now (typed and saved straight away).
+      const final = kind === "transfer" ? choice : savedChoice(choice, keyFor(payeeText.current), choices);
+      if (final !== choice) setChoice(final);
+      const rows = splits.length === 1 ? [{ ...splits[0], categoryId: final.categoryId ?? "" }] : splits;
       const total = evaluateAmount(amount);
       if (total < 0)
         throw new Error(t("Enter a non-negative transaction amount."));
@@ -761,8 +838,10 @@ export function TransactionForm({
       // has one (uncategorized.ts).
       const parsed = !needsCategory
         ? []
-        : splits.map(({ unassigned: _, ...s }) => ({
+        : rows.map(({ unassigned: _, rowKey: _row, savedCategoryId, subcategoryId, ...s }) => ({
             ...s,
+            // A line keeps its detail only under the category it had.
+            ...(subcategoryId !== undefined && (s.categoryId === READY_TO_ASSIGN ? null : s.categoryId || null) === savedCategoryId ? { subcategoryId } : {}),
             // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
             ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
             categoryId:
@@ -778,7 +857,7 @@ export function TransactionForm({
                   transferStatus: s.transferStatus ?? "uncleared",
                 }
               : {}),
-            amount: (splits.length === 1 ? total : evaluateAmount(s.amount)) * sign,
+            amount: (rows.length === 1 ? total : evaluateAmount(s.amount)) * sign,
           }));
       if (
         needsCategory &&
@@ -904,20 +983,26 @@ export function TransactionForm({
         </select>
       </label>
     ) : (
-      <div className="field" data-form-stop="payee">
+      <div
+        className="field"
+        data-form-stop="payee"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit(payeeText.current);
+        }}
+      >
         <span>{t("Payee")}</span>
         <PayeeInput
           budget={budget}
           value={payee}
-          onChange={setPayee}
-          placeholder={t("Who was it for?")}
-          onPick={(info) => {
-            // Fill in the payee's usual category when none is chosen yet. Its usual "none" is
-            // Unassigned only for income; spending is left for a category.
-            if (info.categoryId === undefined || splits.length !== 1 || splits[0].categoryId) return;
-            if (info.categoryId === null && kind !== "inflow") return;
-            setSplits((rows) => [{ ...rows[0], categoryId: info.categoryId ?? READY_TO_ASSIGN }]);
+          onChange={(text) => {
+            setPayee(text);
+            payeeText.current = text;
+            setChoice(typed);
           }}
+          placeholder={t("Who was it for?")}
+          // Its saved default, else its latest category, for an untouched category; one with none
+          // clears what an earlier payee suggested.
+          onPick={(info) => commit(info.name)}
         />
       </div>
     );
@@ -936,25 +1021,25 @@ export function TransactionForm({
           type="button"
           className="text-button"
           data-form-stop="split"
-          onClick={() => setSplits((s) => [...s, { categoryId: "", amount: "", memo: "", payee: "" }])}
+          onClick={addLine}
         >
           <Plus size={14} />
           {t("Split transaction")}
         </button>
       </div>
-      {splits.map((s, index) => (
-        <div className="split-row" key={index}>
+      {lines.map((s, index) => (
+        <div className="split-row" key={s.rowKey}>
           <CategoryPicker
             budget={budget}
             label={t("Category {number}", { number: index + 1 })}
             value={s.categoryId || null}
-            onChange={(categoryId) => setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)))}
-            onClear={() => setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId: "" } : r)))}
+            onChange={(categoryId) => setLineCategory(index, categoryId ?? "")}
+            onClear={() => setLineCategory(index, "")}
             onCreate={
               onCreateCategory &&
               ((name) =>
                 void onCreateCategory(name).then((categoryId) => {
-                  if (categoryId) setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)));
+                  if (categoryId) setLineCategory(index, categoryId);
                 }))
             }
             readyToAssign={kind === "inflow" ? t(INCOME) : s.categoryId === READY_TO_ASSIGN ? t(FROM_UNASSIGNED) : false}
@@ -1029,7 +1114,7 @@ export function TransactionForm({
                 type="button"
                 className="icon-button"
                 aria-label={t("Remove split {number}", { number: index + 1 })}
-                onClick={() => setSplits((rows) => rows.filter((_, i) => i !== index))}
+                onClick={() => removeLine(index)}
               >
                 <X size={15} />
               </button>
@@ -1042,7 +1127,7 @@ export function TransactionForm({
       )}
       {/* What a category does here, where people get it wrong (docs/plans/learn-the-method-2.md). */}
       {kind === "inflow" &&
-        splits.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
+        lines.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
           <p className="help guide-form-hint">{t("Money in with a category is a refund to it. Pay and other income go to Unassigned.")}</p>
         )}
       {kind === "transfer" && !tracking && outside(other) && (

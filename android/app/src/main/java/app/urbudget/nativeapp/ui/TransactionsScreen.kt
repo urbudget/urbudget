@@ -64,6 +64,8 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Investments
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
+import app.urbudget.nativeapp.PayeeChoices
+import app.urbudget.nativeapp.SplitIdentity
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
@@ -992,14 +994,35 @@ private fun DatesSheet(preset: String, from: String, through: String, set: (Stri
 }
 
 /**
- * A split line as it's edited. [auto] is a new last line the user hasn't typed an amount into: it
- * takes what the others leave of the total ([balanced]).
+ * A split line as it's edited. [original] is the saved line it came from, with all it carries (its
+ * id, what it pays back, its bank ids), or an empty one for a new line. [auto] is a new last line
+ * the user hasn't typed an amount into: it takes what the others leave of the total ([balanced]).
  */
-private data class SplitDraft(val original: JSONObject, val category: String, val amount: String, val memo: String, val transfer: String = "", val payee: String = "", val transferStatus: String = "uncleared",
-                              val auto: Boolean = false, val key: String = UUID.randomUUID().toString())
+internal data class SplitDraft(val original: JSONObject, val category: String, val amount: String, val memo: String, val transfer: String = "", val payee: String = "", val transferStatus: String = "uncleared",
+                               val auto: Boolean = false, val key: String = UUID.randomUUID().toString())
 
-/** The lines as a new split starts: the whole total in the category chosen so far, and a line for the rest. */
-private fun firstSplit(category: String, total: Long) = listOf(SplitDraft(JSONObject(), category, amountText(total), ""), SplitDraft(JSONObject(), "", amountText(0), "", auto = true))
+/** The lines as a new split starts: the line there was ([single], with all it carries, and its memo) holding the whole total in the
+ * category chosen so far, and a clean line for the rest. */
+internal fun firstSplit(single: JSONObject?, category: String, total: Long) =
+    listOf(SplitDraft(single?.copyJson() ?: JSONObject(), category, amountText(total), single?.text("memo").orEmpty()), SplitDraft(JSONObject(), "", amountText(0), "", auto = true))
+
+/** The one line left when a split goes back to one category, as the form keeps it: the saved line it is (none for a new line), with its memo. */
+internal fun survivingLine(rows: List<SplitDraft>): JSONObject? {
+    val left = rows.firstOrNull() ?: return null
+    if (left.original.length() == 0 && left.memo.isEmpty()) return null
+    return left.original.copyJson().also { if (left.memo.isNotEmpty() || it.has("memo")) it.put("memo", left.memo) }
+}
+
+/** The transaction's one line with [category] ("" for none, Unassigned), built on the line it keeps ([single]: never another line's records). */
+internal fun singleLine(single: JSONObject?, category: String, cents: Long): JSONObject =
+    SplitIdentity.kept(single, category).put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category)
+        .put("unassigned", category == Unassigned).put("amount", cents)
+
+/** A split line as saved: its own saved line's fields, never another's. */
+internal fun splitLine(part: SplitDraft, sign: Long): JSONObject =
+    SplitIdentity.kept(part.original, part.category).put("categoryId", if (part.category.isBlank() || part.category == Unassigned) JSONObject.NULL else part.category)
+        .put("unassigned", part.category == Unassigned).put("amount", amountValue(part.amount) * sign).put("memo", part.memo).put("payee", part.payee.ifBlank { null } ?: JSONObject.NULL)
+        .put("transferAccountId", part.transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (part.transfer.isNotEmpty()) part.transferStatus else JSONObject.NULL)
 
 /** The lines with their last, while the user hasn't typed into it, holding what the others leave of [total] (none when they're over it). */
 private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
@@ -1022,7 +1045,9 @@ private fun balanced(rows: List<SplitDraft>, total: Long): List<SplitDraft> {
 internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initialAccount: String, vm: BudgetViewModel, close: () -> Unit, saveOverride: ((JSONObject) -> Unit)? = null, dialogTitle: String? = null, extraFields: (@Composable (dropDraft: () -> Unit) -> Unit)? = null,
                                summary: JSONObject? = null, host: FormHost? = null, categorizeTransfers: Boolean = true, fromGuide: Boolean = false,
                                /** A new transaction's payee, category, account and amount (cents), filled in by a widget (Quick add, the keypad) or a shopping run. */
-                               prefill: JSONObject? = null) {
+                               prefill: JSONObject? = null,
+                               /** Nothing saved yet: a new schedule's [original] is only its start. Its payee's category is suggested, as a new transaction's is. */
+                               fresh: Boolean = original == null) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
     val pane = (placed as? FormHost.Beside)?.pane
@@ -1068,8 +1093,14 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // Income with no category opens on Unassigned, marked or not, as the money counts it.
     // A category wins over a mark left from before it was given one: saving keeps the category.
     val unassignedLine = remember(budget) { Uncategorized(budget) }.let { u -> { part: JSONObject -> original != null && u.unassigned(original, part) } }
-    var category by remember { mutableStateOf(original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") }
-        ?: filled?.text("categoryId")?.takeIf { budget.row("categories", it) != null } ?: "") }
+    // The category and where it came from (PayeeChoices): on a new transaction one the payee suggested follows the payee until a
+    // category is chosen by hand; a widget's, a saved transaction's and a split's stay.
+    var choice by remember { mutableStateOf(PayeeChoices.opening(fresh, original?.rows("splits")?.size ?: 0,
+        original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") }.orEmpty(),
+        filled?.text("categoryId")?.takeIf { budget.row("categories", it) != null }.orEmpty())) }
+    val category = choice.category
+    // The saved line the one category keeps, with all it carries (none for a new one); after a split goes back to one line, that line.
+    var single by remember { mutableStateOf(original?.rows("splits")?.singleOrNull()?.copyJson()) }
     // Split lines are each one's share of the total, entered without a sign, as on the desktop.
     val splitSign = if ((original?.optLong("amount") ?: 0) < 0) -1 else 1
     var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (unassignedLine(it)) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared")) }.orEmpty()) }
@@ -1099,12 +1130,29 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val tracking = { id: String -> budget.row("accounts", id)?.text("kind") == "tracking" }
     val refunds = refundLine(direction, category.isNotBlank() && category != Unassigned, transfer.isNotBlank(), splitMode)
     val leaves = transfer.isNotBlank() && needsCategory && leavesBudget(direction, tracking(account), tracking(transfer))
+    // A new transaction's category comes from the engine's suggestions for this budget (payee_choice.rs), looked up when a
+    // payee is chosen and again before saving. One for an earlier revision is never used.
+    var choices by remember { mutableStateOf<PayeeChoices.Projection?>(null) }
+    DisposableEffect(budget) {
+        choices = null
+        val job = if (fresh) vm.query("payeeChoices", onError = {}) { choices = PayeeChoices.Projection(it) } else null
+        onDispose { job?.cancel() }
+    }
+    var committedPayee by remember { mutableStateOf(payee) }
+    fun keyFor(name: String) = PayeeChoices.key(PayeeChoices.context(budget, account, transfer), if (direction == "in") "inflow" else "outflow", name)
+    // Money in or out, another account or a transfer: the payee chosen last is looked up again; and a lookup waiting for the
+    // engine takes its answer when it comes.
+    val lookup = keyFor(committedPayee)
+    LaunchedEffect(lookup) { choice = PayeeChoices.reevaluated(choice, lookup, choices) }
+    LaunchedEffect(choices) { choices?.let { found -> choice.pending?.let { choice = PayeeChoices.answered(choice, it, found) } } }
     val rawDraft = JSONObject().put("account", account).put("payee", payee).put("date", date).put("memo", memo)
         .put("amountExpression", pad.text).put("direction", direction).put("status", status).put("transfer", transfer)
         .put("peerStatus", peerStatus).put("flag", flag).put("approved", approved).put("splitMode", splitMode)
-        .put("category", category).put("repeat", repeat).put("splits", JSONArray(splitRows.map {
+        .put("category", category).put("categoryChoice", choice.draft().put("payee", committedPayee))
+        .put("repeat", repeat).put("splits", JSONArray(splitRows.map {
             JSONObject().put("category", it.category).put("amount", it.amount).put("memo", it.memo)
                 .put("transfer", it.transfer).put("payee", it.payee).put("transferStatus", it.transferStatus)
+                .also { line -> it.original.text("id").takeIf(String::isNotBlank)?.let { id -> line.put("line", id) } }
         }))
     SideEffect { checkpoint.save(rawDraft) }
     // Beside the register, the app asks before dropping changes when another row or tab is chosen. What
@@ -1127,16 +1175,14 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 .put("date", date).put("accountId", account).put("payee", payee).put("memo", memo).put("amount", cents).put("status", status)
                 .put("approved", approved).put("flag", flag.ifBlank { null } ?: JSONObject.NULL)
                 .put("transferAccountId", transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (transfer.isNotEmpty()) peerStatus else JSONObject.NULL)
+            // An untouched suggestion answers the payee as it is now.
+            val final = PayeeChoices.saving(choice, keyFor(payee), choices).also { choice = it }
             val parts = if (!needsCategory) {
-                listOf((original?.rows("splits")?.singleOrNull()?.copyJson() ?: JSONObject()).put("categoryId", JSONObject.NULL).put("unassigned", false).put("amount", cents))
+                listOf(singleLine(single, "", cents).put("unassigned", false))
             } else if (splitMode) {
                 require(splitRows.size >= 2) { Words[R.string.split_two_lines] }
-                splitRows.map { part ->
-                    part.original.copyJson().put("categoryId", if (part.category.isBlank() || part.category == Unassigned) JSONObject.NULL else part.category)
-                        .put("unassigned", part.category == Unassigned).put("amount", amountValue(part.amount) * sign).put("memo", part.memo).put("payee", part.payee.ifBlank { null } ?: JSONObject.NULL)
-                        .put("transferAccountId", part.transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (part.transfer.isNotEmpty()) part.transferStatus else JSONObject.NULL)
-                }.also { require(it.sumOf { row -> row.optLong("amount") } == cents) { Words[R.string.split_must_equal_total] } }
-            } else listOf((original?.rows("splits")?.singleOrNull()?.copyJson() ?: JSONObject()).put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category).put("unassigned", category == Unassigned).put("amount", cents))
+                splitRows.map { part -> splitLine(part, sign) }.also { require(it.sumOf { row -> row.optLong("amount") } == cents) { Words[R.string.split_must_equal_total] } }
+            } else listOf(singleLine(single, final.category, cents))
             for (part in parts) {
                 if (transfer.isNotBlank() || Reimbursements.link(part) == null) {
                     part.remove(Reimbursements.LINK)
@@ -1242,7 +1288,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 // The split takes the category's place, under the fields it belongs with.
                 AnimatedVisibility(splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                     SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, ::categoryName,
-                        pickCategory = { keypad = false; splitPicker = it }, unsplit = { splitMode = false; category = splitRows.firstOrNull()?.category ?: "" },
+                        pickCategory = { keypad = false; splitPicker = it }, unsplit = {
+                            // One line again, even after the first was taken away: that line, as it is.
+                            splitMode = false; single = survivingLine(splitRows); choice = PayeeChoices.collapsed(fresh, splitRows.firstOrNull()?.category.orEmpty())
+                        },
                         modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")))
                 }
                 extraFields?.invoke { checkpoint.discard() }
@@ -1290,7 +1339,8 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                             FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories),
                                 modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")), onClick = {
                                 keypad = false; splitMode = true
-                                if (splitRows.size < 2) splitRows = firstSplit(category, pad.cents ?: 0L)
+                                if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L)
+                                choice = PayeeChoices.Choice("", "split")
                             })
                         }
                     }
@@ -1341,24 +1391,22 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     }
     when (picker) {
         "payee" -> PayeePickerSheet(budget, payees, account, payee, transfer, onPayee = { name ->
-            payee = name; transfer = ""
-            // The payee's usual category fills in when none is chosen yet; its usual "none" is Unassigned only for income.
-            val usual = payees.firstOrNull { it.name == name }?.category
-            when {
-                usual == null || splitMode || category.isNotBlank() -> Unit
-                usual == "__rta" || usual.isEmpty() -> if (direction == "in") category = Unassigned
-                else -> category = usual
-            }
-            picker = if (category.isBlank() && !splitMode) "category" else null
+            val before = choice
+            payee = name; transfer = ""; committedPayee = name
+            // Its saved default, else its latest category, for an untouched category; a payee with none clears what an earlier
+            // one suggested. The category's list opens next only when there was none to clear and none is on its way.
+            choice = PayeeChoices.committed(choice, keyFor(name), choices)
+            picker = if (choice.category.isBlank() && before.category.isBlank() && choice.pending == null && !splitMode) "category" else null
         }, onTransfer = { id -> transfer = id; picker = null }) { picker = null }
         "category" -> CategoryPickerSheet(budget, summary, date.take(7), category, stringResource(R.string.category_label), includeUnassigned = true, includeUncategorized = true, includePayment = false,
             top = {
                 Row(Modifier.fillMaxWidth().clickable { picker = null; splitMode = true
-                    if (splitRows.size < 2) splitRows = firstSplit(category, pad.cents ?: 0L)
+                    if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L)
+                    choice = PayeeChoices.Choice("", "split")
                 }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Outlined.CallSplit, null, tint = ur.accent); Text(stringResource(R.string.split_between_categories), Modifier.padding(start = 12.dp), color = ur.accent, fontWeight = FontWeight.SemiBold)
                 }
-            }, onPick = { category = it; picker = null }) { picker = null }
+            }, onPick = { choice = PayeeChoices.picked(it); picker = null }) { picker = null }
         "account" -> AccountPickerSheet(budget, summary, account, { account = it; if (transfer == it) transfer = ""; picker = null }) { picker = null }
     }
     splitPicker?.let { index ->

@@ -1,5 +1,4 @@
 import { leftUnassigned } from "./accounting";
-import { placeholder } from "./bankNames";
 import type { Budget, Transaction } from "./types";
 
 export type PayeeInfo = {
@@ -14,19 +13,13 @@ export type PayeeInfo = {
   fixed?: boolean;
 };
 
-/** What a payee's transactions are usually like, for filling in its next one (TransactionEditor). */
+/** What a payee's transactions are usually like, for filling in its next one (TransactionEditor).
+ * Its category isn't here: every editor takes that from the engine (payeeChoice.ts). */
 export type PayeeHabits = {
   /** Most of its transactions were money in. */
   income: boolean;
   /** Its most recent amount that way (signed cents), when it has transactions. */
   amount?: number;
-  /** The category to fill in: its default, else that of its latest transaction with one, where
-   * UNASSIGNED is income for Unassigned (or money taken from it on purpose); undefined when
-   * neither. */
-  category?: string;
-  /** The category can be taken as read: it's the default, or the only one among the payee's
-   * latest 10 transactions with a category. */
-  oneCategory: boolean;
   /** More than half of its latest 10 transactions typed in by hand had a memo. */
   memo: boolean;
 };
@@ -52,10 +45,8 @@ const defaultCategory = (p: StoredPayee, exists?: Set<string>) =>
 const latestFirst = (a: Transaction, c: Transaction) =>
   a.date !== c.date ? (a.date < c.date ? 1 : -1) : (a.createdAt ?? "") < (c.createdAt ?? "") ? 1 : -1;
 
-/** Each payee's habits, by name, from its transactions latest first and its default category. */
-export function payeeHabits(
-  b: Pick<Budget, "transactions" | "categories"> & Partial<Pick<Budget, "payees" | "accounts">>,
-) {
+/** Each payee's habits, by name, from its transactions latest first. */
+export function payeeHabits(b: Pick<Budget, "transactions">) {
   const byPayee = new Map<string, Transaction[]>();
   for (const t of b.transactions) {
     const name = t.payee.trim();
@@ -64,37 +55,16 @@ export function payeeHabits(
     list.push(t);
     byPayee.set(name, list);
   }
-  // A category counts, and so does Unassigned for income with none (as splitRole has it, marked
-  // or not) or money taken from it on purpose; spending still waiting for one doesn't, nor YNAB's
-  // Uncategorized, nor anything in an account off the budget, which has no categories.
-  const empty = new Set(b.categories.filter((c) => placeholder(b, c.id)).map((c) => c.id)).add("local-uncategorized");
-  const offBudget = new Set((b.accounts ?? []).filter((a) => a.kind === "tracking" || a.onBudget === false).map((a) => a.id));
-  const categoryOf = (t: Transaction) => {
-    const [only, ...rest] = t.splits;
-    if (rest.length || !only || only.transferAccountId || offBudget.has(t.accountId)) return null;
-    if (!only.categoryId) return only.amount >= 0 || leftUnassigned(t, only) ? UNASSIGNED : null;
-    return empty.has(only.categoryId) ? null : only.categoryId;
-  };
   const habits = new Map<string, PayeeHabits>();
   for (const [name, list] of byPayee) {
     list.sort(latestFirst);
     const income = list.filter((t) => t.amount > 0).length * 2 > list.length;
-    const categories = list.map(categoryOf).filter((c) => c !== null).slice(0, RECENT);
     const typed = list.filter(byHand).slice(0, RECENT);
     habits.set(name, {
       income,
       amount: list.find((t) => (t.amount > 0) === income)?.amount,
-      category: categories[0],
-      oneCategory: categories.length > 0 && categories.every((c) => c === categories[0]),
       memo: typed.filter((t) => t.memo.trim()).length * 2 > typed.length,
     });
-  }
-  const exists = new Set(b.categories.map((c) => c.id));
-  for (const p of b.payees ?? []) {
-    const category = defaultCategory(p, exists);
-    if (!listed(p) || category === undefined) continue;
-    const habit = habits.get(p.name) ?? { income: false, oneCategory: false, memo: false };
-    habits.set(p.name, { ...habit, category, oneCategory: true });
   }
   return habits;
 }
