@@ -85,8 +85,9 @@ internal fun LoanDetailsFields(budget: JSONObject, summary: JSONObject?, type: S
         if (imported) Text(stringResource(R.string.loan_imported), style = MaterialTheme.typography.bodySmall, color = ur.muted)
         else if (onUseImported != null) Notice(stringResource(R.string.loan_importable), tone = "info", action = stringResource(R.string.loan_use_imported), onAction = onUseImported)
         Field(value.rate, { onChange(value.copy(rate = it)) }, stringResource(R.string.loan_rate_field), true, modifier = Modifier.focusRequester(rateFocus))
-        Field(value.payment, { onChange(value.copy(payment = it)) }, stringResource(R.string.loan_payment_field, currency), true)
-        Field(value.fees, { onChange(value.copy(fees = it)) }, stringResource(if (mortgage) R.string.loan_escrow_field else R.string.loan_fees_field, currency), true)
+        // The saved payment and fees are figures of the budget's: masked until shown (Hide amounts). The rate stays.
+        PrivateAmountField(value.payment, { onChange(value.copy(payment = it)) }, stringResource(R.string.loan_payment_field, currency), ltr = false)
+        PrivateAmountField(value.fees, { onChange(value.copy(fees = it)) }, stringResource(if (mortgage) R.string.loan_escrow_field else R.string.loan_fees_field, currency), ltr = false)
         PickerField(stringResource(R.string.loan_payment_category), categoryNames[value.category], stringResource(R.string.loan_payment_category_hint), { picking = true },
             onClear = if (value.category.isNotBlank()) ({ onChange(value.copy(category = "")) }) else null)
         // Dated rates for a variable-rate loan, folded away until wanted, as the desktop folds them.
