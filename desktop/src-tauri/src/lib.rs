@@ -5,6 +5,7 @@ mod cloud;
 mod library;
 mod credentials;
 mod save;
+mod search;
 mod holdings;
 mod ibkr;
 mod simplefin;
@@ -782,6 +783,7 @@ pub fn run() {
             app.manage(cloud::Cloud::new(&directory));
             app.manage(simplefin::SimpleFin::new(&directory));
             app.manage(ibkr::Ibkr::new());
+            app.manage(urbudget_services::search::Sessions::default());
             assistant::manage(app, directory);
             Ok(())
         })
@@ -805,6 +807,13 @@ pub fn run() {
             guide_learn,
             practice_budget,
             guide_explain,
+            search::search_open,
+            search::search_query,
+            search::search_refresh,
+            search::search_sources,
+            search::search_resolve,
+            search::search_close,
+            search::search_registry,
             guide_tasks,
             guide_journey,
             guide_checkin,

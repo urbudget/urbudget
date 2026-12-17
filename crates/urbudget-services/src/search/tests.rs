@@ -1,0 +1,166 @@
+//! Search session lifecycle (Request 57, S15 parts that need no device): prepare once,
+//! superseded and stale requests, selective refresh and rebuild, language epochs, access and
+//! revalidation at selection.
+use super::*;
+use std::time::Duration;
+use urbudget_core::calendar::CalculationContext;
+
+const SAMPLE: &str = include_str!("../../../../docs/plans/2026-12-17-search-review/search-sample.json");
+
+fn sample() -> Budget {
+    serde_json::from_str(SAMPLE).unwrap()
+}
+
+fn context(token: &str) -> SearchContext {
+    SearchContext {
+        scene: "main".into(),
+        profile: String::new(),
+        budget: Some(BudgetIdentity { id: "b1".into(), token: token.into(), draft_generation: 0 }),
+        access: Access::Open,
+        platform: Platform::Ios,
+        capabilities: vec![],
+        handlers: vec![],
+        language: "en".into(),
+        attention_revision: None,
+        formatting: Formatting::default(),
+        privacy: Privacy::default(),
+        calculation: CalculationContext::new("2026-12", "2026-12-17").unwrap(),
+        page: PageContext::default(),
+    }
+}
+
+fn request(session: &str, n: u64, text: &str) -> SearchRequest {
+    SearchRequest { session: session.into(), request: n, text: text.into(), ..Default::default() }
+}
+
+fn ready(s: &Sessions, ctx: &SearchContext, b: Budget) -> String {
+    let opened = s.open(ctx, ClientSources::default(), Some(b)).unwrap();
+    assert_eq!(s.wait(&opened.session, Duration::from_secs(10)).unwrap(), SourceState::Complete);
+    opened.session
+}
+
+fn spent(page: &SearchPage) -> Option<i64> {
+    page.best.as_ref()?.answer.as_ref()?.figures.iter().find(|f| f.role == "spent")?.amount
+}
+
+#[test]
+fn app_and_learn_answer_before_the_budget_index_is_ready() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    // No copy yet published: a session for a closed budget shows app and Learn only.
+    let opened = s.open(&SearchContext { access: Access::UpdateRequired, ..ctx.clone() }, ClientSources::default(), None).unwrap();
+    assert_eq!(opened.budget, SourceState::Unavailable);
+    let page = s.query(&SearchContext { access: Access::UpdateRequired, ..ctx.clone() }, &request(&opened.session, 1, "reports")).unwrap();
+    assert!(page.best.is_some() && page.groups.iter().all(|g| !g.kind.private()));
+    assert_eq!(page.sources.iter().find(|x| x.source == SourceKind::Budget).unwrap().state, SourceState::Unavailable);
+}
+
+#[test]
+fn a_query_is_bound_to_its_session_context_and_request_number() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let id = ready(&s, &ctx, sample());
+    let page = s.query(&ctx, &request(&id, 5, "How much did I spend on groceries in December 2026?")).unwrap();
+    assert_eq!((page.session.as_str(), page.request, page.context_key.clone(), page.language_epoch), (id.as_str(), 5, ctx.key(), 1));
+    assert_eq!(spent(&page), Some(6420));
+    // An older or repeated number is refused.
+    assert!(s.query(&ctx, &request(&id, 5, "maple")).unwrap_err().starts_with(errors::STALE_REQUEST));
+    assert!(s.query(&ctx, &request(&id, 4, "maple")).unwrap_err().starts_with(errors::STALE_REQUEST));
+    // Another budget revision than the one prepared: refresh first.
+    assert!(s.query(&context("t2"), &request(&id, 6, "maple")).unwrap_err().starts_with(errors::STALE_CONTEXT));
+    // A closed session is gone.
+    s.close(&id);
+    assert!(s.query(&ctx, &request(&id, 7, "maple")).unwrap_err().starts_with(errors::NO_SESSION));
+    // A cursor holds only for its own query.
+    let id = ready(&s, &ctx, sample());
+    let first = s.query(&ctx, &SearchRequest { group: Some(GroupKind::Transactions), page_size: Some(1), ..request(&id, 1, "maple") }).unwrap();
+    let cursor = first.next_cursor.clone().unwrap();
+    let next = s.query(&ctx, &SearchRequest { group: Some(GroupKind::Transactions), page_size: Some(1), cursor: Some(cursor.clone()), ..request(&id, 2, "maple") }).unwrap();
+    assert_ne!(next.groups[0].hits[0].key, first.groups[0].hits[0].key);
+    assert!(s.query(&ctx, &SearchRequest { group: Some(GroupKind::Transactions), cursor: Some(cursor), ..request(&id, 3, "market") }).unwrap_err().starts_with(errors::STALE_REQUEST));
+}
+
+#[test]
+fn a_newer_request_supersedes_a_running_one() {
+    let s = Arc::new(Sessions::default());
+    let ctx = context("t1");
+    let mut big = sample();
+    let template = big.transactions[2].clone();
+    for n in 0..60_000 {
+        let mut t = template.clone();
+        t.id = format!("bulk-{n}");
+        big.transactions.push(t);
+    }
+    let id = ready(&s, &ctx, big);
+    let (s2, ctx2, id2) = (s.clone(), ctx.clone(), id.clone());
+    let slow = std::thread::spawn(move || s2.query(&ctx2, &request(&id2, 1, "apples")));
+    // Issued while the first may still be scanning: the first either finished or comes back
+    // superseded, never as the latest page.
+    std::thread::sleep(Duration::from_millis(1));
+    let latest = s.query(&ctx, &request(&id, 2, "soap")).unwrap();
+    assert!(!latest.superseded);
+    let first = slow.join().unwrap().unwrap();
+    assert!(first.superseded || first.request == 1);
+    // Whatever happened to it, the client shows only request 2.
+    assert_eq!(latest.request, 2);
+}
+
+#[test]
+fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let before = sample();
+    let id = ready(&s, &ctx, before.clone());
+    // An edit: one more grocery purchase, saved as t2.
+    let mut after = before.clone();
+    let mut t = after.transactions[1].clone();
+    t.id = "new".into();
+    t.memo = "Weekend shop".into();
+    after.transactions.push(t);
+    let patch = Patch::diff(&before, &after);
+    let next = context("t2");
+    let mut rebuilt = false;
+    let opened = s.refresh(&id, &next, Some(patch), Some("t1"), || { rebuilt = true; Ok(Some(after.clone())) }).unwrap();
+    assert!(!rebuilt, "a patch on the prepared token never copies the budget again");
+    assert_eq!(opened.context_key, next.key());
+    assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
+    let page = s.query(&next, &request(&id, 1, "weekend")).unwrap();
+    assert!(page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).any(|h| h.key == "transaction:new"));
+    assert_eq!(spent(&s.query(&next, &request(&id, 2, "How much did I spend on groceries in December 2026?")).unwrap()), Some(8420));
+    // A patch against another token: one rebuild from a new copy.
+    let mut rebuilt = 0;
+    s.refresh(&id, &context("t3"), Some(Patch::default()), Some("t1"), || { rebuilt += 1; Ok(Some(after.clone())) }).unwrap();
+    assert_eq!(rebuilt, 1);
+    assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
+}
+
+#[test]
+fn a_language_change_starts_a_new_epoch_even_after_switching_back() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let id = ready(&s, &ctx, sample());
+    let english = s.query(&ctx, &request(&id, 1, "reports")).unwrap();
+    let arabic = s.query(&SearchContext { language: "ar".into(), ..ctx.clone() }, &request(&id, 2, "reports")).unwrap();
+    let back = s.query(&ctx, &request(&id, 3, "reports")).unwrap();
+    assert_eq!((english.language_epoch, arabic.language_epoch, back.language_epoch), (1, 2, 3));
+}
+
+#[test]
+fn a_destination_is_revalidated_at_selection() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let id = ready(&s, &ctx, sample());
+    let d = |key: &str, args: DestinationArgs| SearchDestination { key: DestinationKey::new(key), args };
+    let ok = s.resolve(&id, &ctx, d("transactions.focus", DestinationArgs { transaction_id: Some("mixed".into()), line_keys: vec!["mixed:0".into()], revision: Some("t1".into()), ..Default::default() })).unwrap();
+    assert!(ok.valid, "{ok:?}");
+    let gone = s.resolve(&id, &ctx, d("transactions.focus", DestinationArgs { transaction_id: Some("deleted".into()), ..Default::default() })).unwrap();
+    assert_eq!((gone.valid, gone.reason.as_deref()), (false, Some("missing")));
+    let moved = s.resolve(&id, &ctx, d("transactions.focus", DestinationArgs { transaction_id: Some("mixed".into()), revision: Some("t0".into()), ..Default::default() })).unwrap();
+    assert_eq!(moved.reason.as_deref(), Some("stale"));
+    let no_access = s.resolve(&id, &SearchContext { access: Access::UpdateRequired, ..ctx.clone() }, d("accounts.register", DestinationArgs { account_id: Some("checking".into()), ..Default::default() })).unwrap();
+    assert_eq!(no_access.reason.as_deref(), Some("access"));
+    // Android has no Bank names page.
+    let android = s.resolve(&id, &SearchContext { platform: Platform::Android, ..ctx.clone() }, d("payees.bankNames", DestinationArgs::default())).unwrap();
+    assert_eq!(android.reason.as_deref(), Some("capability"));
+    assert!(s.resolve(&id, &ctx, d("no.such.key", DestinationArgs::default())).unwrap_err().starts_with(errors::BAD_DESTINATION));
+}
