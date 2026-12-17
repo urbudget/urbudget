@@ -4197,4 +4197,132 @@
     <!-- Review payment lines: another interest or fee line. -->
     <string name="payoff_add_line">Add a line</string>
     <string name="payoff_remove_line">Remove line</string>
+    <!-- Search UrBudget (Request 57): the magnifier on every bar, the search screen, its answers and the register's search views. -->
+    <!-- The magnifier's label on every bar, the search field's hint, and the More sheet's header button. -->
+    <string name="search_open">Search UrBudget</string>
+    <string name="search_close">Close search</string>
+    <string name="search_clear">Clear search</string>
+    <!-- Search's scopes, a row of choices under the field. -->
+    <string name="search_scope_all">All</string>
+    <string name="search_scope_transactions">Transactions</string>
+    <string name="search_scope_budget">Budget</string>
+    <string name="search_scope_go_to">Go to</string>
+    <string name="search_scope_learn">Learn</string>
+    <!-- Before anything is typed. -->
+    <string name="search_zero_title">Search payees, transactions, categories, settings and Learn</string>
+    <string name="search_zero_hint">Try “spent on groceries this month” or “dark mode”.</string>
+    <string name="search_best_match">Best match</string>
+    <!-- Result groups' headings. -->
+    <string name="search_group_payees">Payees</string>
+    <string name="search_group_transactions">Transactions</string>
+    <string name="search_group_saved_views">Saved views</string>
+    <string name="search_group_categories">Categories</string>
+    <string name="search_group_accounts">Accounts</string>
+    <string name="search_group_bills">Bills</string>
+    <string name="search_group_loans">Loans</string>
+    <string name="search_group_holdings">Holdings</string>
+    <string name="search_group_attention">Needs attention</string>
+    <string name="search_group_go_to">Go to</string>
+    <string name="search_group_learn">Learn</string>
+    <!-- A group's rows open in place: up to three show first. -->
+    <string name="search_show_more">Show more</string>
+    <string name="search_show_fewer">Show fewer</string>
+    <string name="search_see_all_transactions">See all matching transactions</string>
+    <!-- A row's own control that opens its related links under it. -->
+    <string name="search_related">Related</string>
+    <string name="search_related_hide">Hide related</string>
+    <!-- Related links, by what they open. -->
+    <string name="search_related_spending_this_month">Spending this month</string>
+    <string name="search_related_how_it_adds_up">How it adds up</string>
+    <string name="search_related_activity">Activity</string>
+    <string name="search_related_target">Target</string>
+    <string name="search_related_definition">Definition</string>
+    <string name="search_related_lesson">Lesson</string>
+    <string name="search_related_payee_history">Payee history</string>
+    <string name="search_related_payee_rules">Payee rules</string>
+    <string name="search_related_card_payment">Card payment</string>
+    <string name="search_related_scenario">Try a one-off payment</string>
+    <string name="search_related_record_payment">Record a payment</string>
+    <string name="search_related_set_up_plan">Set up a payoff plan</string>
+    <string name="search_related_schedule">Scheduled transaction</string>
+    <string name="search_related_register">Transactions</string>
+    <string name="search_related_reimbursed_by">Reimbursed by</string>
+    <string name="search_related_reimburses">Reimburses</string>
+    <string name="search_related_explain_category">Explain this category</string>
+    <!-- What search understood: both ends of the period, as days. -->
+    <string name="search_period">From %1$s to %2$s</string>
+    <!-- Suggestions beside the results; nothing changes until one is chosen. -->
+    <string name="search_did_you_mean">Did you mean “%1$s”?</string>
+    <string name="search_use_period">Use %1$s</string>
+    <string name="search_add_filter">Add filter: %1$s</string>
+    <!-- How the results stand. -->
+    <string name="search_loading">Searching…</string>
+    <string name="search_no_matches">No matches for “%1$s”</string>
+    <string name="search_unavailable">Search isn\'t available right now.</string>
+    <string name="search_budget_loading">Still looking in your budget…</string>
+    <string name="search_budget_partial">Some of your budget couldn\'t be searched, so this list may be incomplete.</string>
+    <string name="search_budget_unavailable">Your budget couldn\'t be searched just now. Settings and Learn are still here.</string>
+    <string name="search_no_longer_there">That\'s no longer there. The results have been refreshed.</string>
+    <!-- A memo matched while amounts are hidden: the memo itself isn't shown. -->
+    <string name="search_matched_memo">Matched memo</string>
+    <string name="search_inactive">Hidden or closed</string>
+    <string name="search_choose_one">Choose one</string>
+    <!-- On a page's own search field, and on Help: search everything, or Learn, with the same words. -->
+    <string name="search_all_of_urbudget">Search all of UrBudget</string>
+    <string name="search_learn">Search Learn</string>
+    <!-- The register's sliders button: opens its own search and filters. -->
+    <string name="search_filter_transactions">Search and filter transactions</string>
+    <!-- Answers, worded here from the figures search reads. %1$s is the count in plurals. -->
+    <plurals name="search_answer_spent_across">
+        <item quantity="one">%2$s spent across %1$s transaction</item>
+        <item quantity="other">%2$s spent across %1$s transactions</item>
+    </plurals>
+    <string name="search_answer_available_in">%1$s available in %2$s</string>
+    <string name="search_answer_balance_of">%1$s: %2$s</string>
+    <string name="search_answer_payee_default">Today %1$s gets %2$s (its saved default).</string>
+    <string name="search_answer_payee_history">Today %1$s gets %2$s (from its history).</string>
+    <string name="search_answer_payee_none">%1$s has no category it gets yet.</string>
+    <string name="search_answer_payee_saved_in">Its receipts were saved in %1$s.</string>
+    <plurals name="search_answer_refunds">
+        <item quantity="one">%1$s refund</item>
+        <item quantity="other">%1$s refunds</item>
+    </plurals>
+    <plurals name="search_answer_bills_due">
+        <item quantity="one">%1$s bill due %2$s</item>
+        <item quantity="other">%1$s bills due %2$s</item>
+    </plurals>
+    <plurals name="search_answer_short_bills">
+        <item quantity="one">%1$s bill is short</item>
+        <item quantity="other">%1$s bills are short</item>
+    </plurals>
+    <string name="search_answer_no_short_bills">No short bills from %1$s to %2$s</string>
+    <string name="search_answer_linked_entry">%1$s on %2$s: linked entry</string>
+    <string name="search_answer_no_linked_entry">%1$s on %2$s: no linked entry found</string>
+    <plurals name="search_answer_loan_payoff">
+        <item quantity="one">Paid off in %2$s, %1$s payment</item>
+        <item quantity="other">Paid off in %2$s, %1$s payments</item>
+    </plurals>
+    <string name="search_answer_planless_loan">No payoff plan: monthly requirement unavailable</string>
+    <string name="search_answer_loan_owed">%1$s due this month, %2$s overdue, %3$s optional extra</string>
+    <string name="search_answer_holding_value">%1$s: %2$s on %3$s</string>
+    <plurals name="search_answer_attention">
+        <item quantity="one">%1$s thing needs attention</item>
+        <item quantity="other">%1$s things need attention</item>
+    </plurals>
+    <string name="search_answer_partial">Some of this couldn\'t be read, so it may be incomplete.</string>
+    <!-- Undo or Redo found by search: asked first, never done from the result. -->
+    <string name="search_confirm_undo">Undo the last change?</string>
+    <string name="search_confirm_redo">Redo the change you undid?</string>
+    <!-- The register opened from search: its states, and why it can't be saved as a view. -->
+    <string name="search_register_view">Search results</string>
+    <string name="search_register_not_savable">Search results are a list of transactions, not filters, so they can\'t be saved as a view.</string>
+    <string name="search_register_missing">This transaction isn\'t in this register anymore.</string>
+    <string name="search_register_loading">Finding matches…</string>
+    <string name="search_register_stale">Updating the matches. Amounts that may have changed are hidden until then.</string>
+    <string name="search_register_empty">Nothing matches this search.</string>
+    <plurals name="search_register_more_filters">
+        <item quantity="one">%1$s more filter</item>
+        <item quantity="other">%1$s more filters</item>
+    </plurals>
+    <string name="views_problem_newer">A newer version of UrBudget saved this view. Update UrBudget to open it.</string>
 </resources>

@@ -1,0 +1,279 @@
+package app.urbudget.nativeapp
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.time.LocalDate
+
+/**
+ * The register's filters as the shared matcher's query (Request 57, register contract section 2):
+ * `{text, terms[], dates?}`. The register keeps its own filter model ([SavedViews.State]); this is
+ * the one place it becomes the wire form, for a `register_query` and for a schema 2 saved view.
+ *
+ * The phone's amount fields are inclusive (At least, At most), so they are `>=` and `<=`; a strict
+ * bound (`>`, `<`) or an amount typed into the search text stays as it was written.
+ */
+object RegisterQueries {
+    private const val NEEDS_CATEGORY = "__none"
+    private val STATUSES = mapOf("uncleared" to "uncleared", "cleared" to "cleared", "reconciled" to "reconciled", "notReconciled" to "unreconciled")
+    private val FIELDS = setOf("text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization", "kind")
+    private val OPS = setOf("=", ">", "<", ">=", "<=")
+
+    /** The query a live register sends: its dates as the days the pills show, so the list and the pills agree. */
+    fun live(state: SavedViews.State): JSONObject = query(state, emptyMap(), names = false, live = true)
+
+    /** The query a schema 2 view keeps: a preset as its key. [categoryNames] names category chips (`value`) when [named]. */
+    fun saved(state: SavedViews.State, categoryNames: Map<String, String>, named: Boolean = true): JSONObject = query(state, categoryNames, named, live = false)
+
+    private fun query(state: SavedViews.State, categoryNames: Map<String, String>, names: Boolean, live: Boolean): JSONObject {
+        val terms = JSONArray()
+        when (state.status) {
+            "" -> Unit
+            "approval" -> terms.put(JSONObject().put("field", "approval").put("value", "needed"))
+            else -> STATUSES[state.status]?.let { terms.put(JSONObject().put("field", "status").put("value", it)) }
+        }
+        when (state.flag) {
+            "" -> Unit
+            "__any" -> terms.put(JSONObject().put("field", "flag").put("value", "any"))
+            "__none" -> terms.put(JSONObject().put("field", "flag").put("value", "none"))
+            else -> terms.put(JSONObject().put("field", "flag").put("value", state.flag))
+        }
+        when (state.category) {
+            "" -> Unit
+            NEEDS_CATEGORY -> terms.put(JSONObject().put("field", "categorization").put("value", "needed"))
+            else -> terms.put(JSONObject().put("field", "category").put("value", if (names) categoryNames[state.category].orEmpty() else "").put("id", state.category).apply {
+                SubcategoryChoice.selector(state.subcategory)?.let { put("subcategory", it) }
+            })
+        }
+        state.minimum?.let { terms.put(JSONObject().put("field", "amount").put("op", ">=").put("value", kotlin.math.abs(it))) }
+        state.maximum?.let { terms.put(JSONObject().put("field", "amount").put("op", "<=").put("value", kotlin.math.abs(it))) }
+        val carried = state.carried()
+        for (i in 0 until carried.length()) carried.optJSONObject(i)?.let(terms::put)
+        val json = JSONObject().put("text", state.search).put("terms", terms)
+        if (live) {
+            if (state.from.isNotEmpty() || state.through.isNotEmpty()) json.put("dates", JSONObject().put("preset", "custom").apply {
+                if (state.from.isNotEmpty()) put("from", state.from)
+                if (state.through.isNotEmpty()) put("to", state.through)
+            })
+        } else {
+            val preset = if (state.preset in SavedViews.PRESETS) state.preset else "all"
+            json.put("dates", JSONObject().put("preset", preset).apply {
+                if (preset == "custom") {
+                    if (state.from.isNotEmpty()) put("from", state.from)
+                    if (state.through.isNotEmpty()) put("to", state.through)
+                }
+            })
+        }
+        return json
+    }
+
+    /** Whether this version reads every part of a saved [query]: known fields, operators and presets. */
+    fun readable(query: JSONObject): Boolean {
+        if (query.has("text") && query.opt("text") !is String) return false
+        val terms = query.optJSONArray("terms") ?: if (query.has("terms")) return false else JSONArray()
+        for (i in 0 until terms.length()) {
+            val term = terms.optJSONObject(i) ?: return false
+            val field = term.optString("field")
+            if (field !in FIELDS) return false
+            if (field == "amount" && (term.optString("op") !in OPS || term.opt("value") !is Number)) return false
+        }
+        val dates = query.optJSONObject("dates") ?: return !query.has("dates")
+        return dates.optString("preset") in SavedViews.PRESETS
+    }
+
+    /**
+     * A schema 2 query as the register's filters on [today]: the chips it has a filter for become
+     * that filter (one each); the rest ride along in [SavedViews.State.terms], sent and written back
+     * as they were.
+     */
+    fun stateOf(query: JSONObject, account: String, today: LocalDate): SavedViews.State {
+        var status = ""; var flag = ""; var category = ""; var subcategory = ""
+        var minimum: Long? = null; var maximum: Long? = null
+        val carried = JSONArray()
+        val terms = query.optJSONArray("terms") ?: JSONArray()
+        for (i in 0 until terms.length()) {
+            val term = terms.optJSONObject(i) ?: continue
+            val value = term.optString("value")
+            val receipt = !term.has("scope") || term.optString("scope") == "receipt"
+            val taken = when (term.optString("field")) {
+                "status" -> {
+                    val mapped = STATUSES.entries.firstOrNull { it.value == value }?.key
+                    (status.isEmpty() && mapped != null && term.length() == 2).also { if (it) status = mapped!! }
+                }
+                "approval" -> (status.isEmpty() && value == "needed" && term.length() == 2).also { if (it) status = "approval" }
+                "flag" -> (flag.isEmpty() && value.isNotEmpty() && term.length() == 2).also {
+                    if (it) flag = when (value) { "any" -> "__any"; "none" -> "__none"; else -> value }
+                }
+                "categorization" -> (category.isEmpty() && value == "needed" && term.length() == 2).also { if (it) category = NEEDS_CATEGORY }
+                "category" -> {
+                    val id = if (term.has("id") && !term.isNull("id")) term.optString("id") else ""
+                    val choice = term.optJSONObject("subcategory")?.let { s ->
+                        when (s.optString("mode")) { "none" -> SubcategoryChoice.PLAIN; "id" -> s.optString("id").ifEmpty { null }; else -> null }
+                    }
+                    val known = term.keys().asSequence().all { it in setOf("field", "value", "id", "subcategory", "detail") }
+                    (category.isEmpty() && id.isNotEmpty() && known && (!term.has("subcategory") || choice != null) && !term.has("detail")).also {
+                        if (it) { category = id; subcategory = choice ?: "" }
+                    }
+                }
+                "amount" -> {
+                    val op = term.optString("op")
+                    val bound = term.optLong("value")
+                    val plain = receipt && term.length() == 3 && term.opt("value") is Number
+                    when {
+                        plain && op == ">=" && minimum == null -> { minimum = bound; true }
+                        plain && op == "<=" && maximum == null -> { maximum = bound; true }
+                        else -> false
+                    }
+                }
+                else -> false
+            }
+            if (!taken) carried.put(term)
+        }
+        val dates = query.optJSONObject("dates")
+        val preset = dates?.optString("preset")?.takeIf { it in SavedViews.PRESETS } ?: "all"
+        val (from, through) = if (preset == "custom") day(dates?.optString("from").orEmpty(), false) to day(dates?.optString("to").orEmpty(), true)
+            else SavedViews.range(preset, today)
+        return SavedViews.State(account = account, search = query.optString("text"), status = status, flag = flag, category = category,
+            preset = preset, from = from, through = through, minimum = minimum, maximum = maximum, subcategory = subcategory,
+            terms = if (carried.length() == 0) "" else carried.toString())
+    }
+
+    /**
+     * Search's handoff chips (the engine's FilterChips) as the register's filters, with [text] as its
+     * search: the ones it has a filter for become that filter, the rest ride along as chips.
+     */
+    fun fromChips(chips: JSONArray, text: String, account: String): SavedViews.State {
+        var state = SavedViews.State(account = account, search = text)
+        val carried = JSONArray()
+        for (i in 0 until chips.length()) {
+            val chip = chips.optJSONObject(i) ?: continue
+            when (chip.optString("kind")) {
+                "dateRange" -> state = state.copy(preset = "custom", from = chip.optString("from"), through = chip.optString("to"))
+                "account" -> carried.put(JSONObject().put("field", "account").put("value", "").put("id", chip.optString("accountId")))
+                "category" -> {
+                    val sub = if (chip.optBoolean("plain")) SubcategoryChoice.PLAIN else chip.optString("subcategoryId").takeIf { chip.has("subcategoryId") && !chip.isNull("subcategoryId") }.orEmpty()
+                    if (state.category.isEmpty()) state = state.copy(category = chip.optString("categoryId"), subcategory = sub)
+                    else carried.put(JSONObject().put("field", "category").put("value", "").put("id", chip.optString("categoryId")).apply { SubcategoryChoice.selector(sub)?.let { put("subcategory", it) } })
+                }
+                "payeeIs" -> carried.put(JSONObject().put("field", "payee").put("value", chip.optString("payee")).put("exact", true))
+                "inflow", "outflow", "split", "transfer" -> carried.put(JSONObject().put("field", "kind").put("value", chip.optString("kind")))
+                "needsCategory" -> if (state.category.isEmpty()) state = state.copy(category = NEEDS_CATEGORY) else carried.put(JSONObject().put("field", "categorization").put("value", "needed"))
+                "unapproved" -> if (state.status.isEmpty()) state = state.copy(status = "approval") else carried.put(JSONObject().put("field", "approval").put("value", "needed"))
+                "flagged" -> if (state.flag.isEmpty()) state = state.copy(flag = "__any") else carried.put(JSONObject().put("field", "flag").put("value", "any"))
+            }
+        }
+        return state.copy(terms = if (carried.length() == 0) "" else carried.toString())
+    }
+
+    /** A month bound as an inclusive day (the desktop's custom ranges may keep months). */
+    private fun day(value: String, end: Boolean): String {
+        if (value.length != 7) return value
+        val month = runCatching { java.time.YearMonth.parse(value) }.getOrNull() ?: return value
+        return (if (end) month.atEndOfMonth() else month.atDay(1)).toString()
+    }
+
+    /**
+     * [written] with every field of [old] this version doesn't know kept as found, at every level:
+     * objects merge key by key, and a chip keeps its own unknown keys when the same chip (same field
+     * and known values) is written again.
+     */
+    fun keepUnknown(old: JSONObject, written: JSONObject): JSONObject = merge(old, written, TOP)
+
+    private val TOP = setOf("id", "name", "schema", "budget", "account", "query", "order")
+    private val KNOWN = mapOf(
+        "query" to setOf("text", "terms", "dates"), "dates" to setOf("preset", "from", "to"), "order" to setOf("key", "desc"),
+    )
+
+    private fun merge(old: JSONObject, written: JSONObject, known: Set<String>): JSONObject {
+        val out = JSONObject()
+        old.keys().forEach { key -> if (key !in known) out.put(key, old.get(key)) }
+        written.keys().forEach { key ->
+            val now = written.get(key)
+            val before = old.opt(key)
+            out.put(key, when {
+                now is JSONObject && before is JSONObject && key in KNOWN -> merge(before, now, KNOWN.getValue(key))
+                now is JSONArray && before is JSONArray && key == "terms" -> mergeTerms(before, now)
+                else -> now
+            })
+        }
+        return out
+    }
+
+    private fun mergeTerms(old: JSONArray, written: JSONArray): JSONArray {
+        val unused = (0 until old.length()).mapNotNull { old.optJSONObject(it) }.toMutableList()
+        val out = JSONArray()
+        for (i in 0 until written.length()) {
+            val term = written.optJSONObject(i) ?: continue
+            val same = unused.firstOrNull { before -> term.keys().asSequence().all { CanonicalJson.write(before.opt(it)) == CanonicalJson.write(term.opt(it)) } }
+            if (same == null) { out.put(term); continue }
+            unused.remove(same)
+            val merged = JSONObject()
+            same.keys().forEach { merged.put(it, same.get(it)) }
+            term.keys().forEach { merged.put(it, term.get(it)) }
+            out.put(merged)
+        }
+        return out
+    }
+}
+
+/**
+ * JSON written the same way on every platform (register contract section 4, "Bytes"): compact, object
+ * keys sorted by code point at every level, slashes and non-ASCII text as they are, integers as
+ * integers. What `JSON.stringify` of sorted objects and `JSONSerialization` with `.sortedKeys` and
+ * `.withoutEscapingSlashes` write.
+ */
+object CanonicalJson {
+    fun write(value: Any?): String = StringBuilder().also { append(it, value) }.toString()
+
+    private val byCodePoint = Comparator<String> { a, b ->
+        var i = 0; var j = 0
+        while (i < a.length && j < b.length) {
+            val x = a.codePointAt(i); val y = b.codePointAt(j)
+            if (x != y) return@Comparator x.compareTo(y)
+            i += Character.charCount(x); j += Character.charCount(y)
+        }
+        (a.length - i).compareTo(b.length - j)
+    }
+
+    private fun append(out: StringBuilder, value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> out.append("null")
+            is JSONObject -> {
+                out.append('{')
+                value.keys().asSequence().toList().sortedWith(byCodePoint).forEachIndexed { i, key ->
+                    if (i > 0) out.append(',')
+                    string(out, key); out.append(':'); append(out, value.opt(key))
+                }
+                out.append('}')
+            }
+            is JSONArray -> {
+                out.append('[')
+                for (i in 0 until value.length()) { if (i > 0) out.append(','); append(out, value.opt(i)) }
+                out.append(']')
+            }
+            is String -> string(out, value)
+            is Boolean -> out.append(value)
+            is Int, is Long, is Short, is Byte -> out.append(value.toString())
+            is Double -> out.append(if (value == Math.floor(value) && !value.isInfinite() && kotlin.math.abs(value) < 1e15) value.toLong().toString() else value.toString())
+            is Float -> append(out, value.toDouble())
+            is Number -> out.append(JSONObject.numberToString(value))
+            else -> string(out, value.toString())
+        }
+    }
+
+    private fun string(out: StringBuilder, text: String) {
+        out.append('"')
+        for (c in text) {
+            when (c) {
+                '"' -> out.append("\\\"")
+                '\\' -> out.append("\\\\")
+                '\n' -> out.append("\\n")
+                '\r' -> out.append("\\r")
+                '\t' -> out.append("\\t")
+                '\b' -> out.append("\\b")
+                '\u000C' -> out.append("\\f")
+                else -> if (c < ' ') out.append("\\u").append(String.format("%04x", c.code)) else out.append(c)
+            }
+        }
+        out.append('"')
+    }
+}

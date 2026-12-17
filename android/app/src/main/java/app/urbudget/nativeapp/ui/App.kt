@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,6 +60,12 @@ import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SavedViews
+import app.urbudget.nativeapp.search.RegisterHandoff
+import app.urbudget.nativeapp.search.RegisterReadsHolder
+import app.urbudget.nativeapp.search.SearchRoute
+import app.urbudget.nativeapp.search.SearchRoutes
+import app.urbudget.nativeapp.search.SearchScope
 import app.urbudget.nativeapp.TourStops
 import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.WeeklyReminder
@@ -86,8 +93,19 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     val state by vm.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val preferences = remember { UiPreferences(NativePreferences(context.applicationContext)) }
+    // Search UrBudget (Request 57): one session for the window, above Welcome and the budget's own
+    // content, so it outlives a page change, a rotation or a fold and ends with the budget or profile.
+    val searchScope = rememberCoroutineScope()
+    val search = remember { SearchController(searchScope) }
+    val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
+    val profile = SavedViews.profileOf(syncStatus) ?: "local"
     // Every form, picker and report belongs to one library entry, even when two budgets are identical.
-    CompositionLocalProvider(LocalPreferences provides preferences) { ProvideFold { key(state.budgetIdentity) { BudgetContent(vm, state) } } }
+    CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search) {
+        ProvideFold {
+            key(state.budgetIdentity) { BudgetContent(vm, state) }
+            SearchHost(search, state.budgetIdentity, profile)
+        }
+    }
 }
 
 /** Budget, Transactions, Accounts and Reports are tabs; More opens a drawer of everything else. */
@@ -1189,6 +1207,12 @@ private fun OverflowMenu(vm: BudgetViewModel, sync: Int?, openSync: () -> Unit, 
 @Composable
 private fun MoreDrawer(budget: JSONObject, close: () -> Unit, open: (String) -> Unit, bankImport: () -> Unit, ynabImport: () -> Unit) {
     UrSheet(close) {
+        // A fixed header over the budget's card: More's name, and Search UrBudget at its trailing edge.
+        // Search opens over the sheet; closing it leaves the sheet as it was.
+        Row(Modifier.fillMaxWidth().padding(start = Gutter, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.tab_more), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge, color = ur.text)
+            SearchLauncher()
+        }
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Gutter).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface2).clickable { open("Budget library") }.padding(14.dp),
                 verticalAlignment = Alignment.CenterVertically) {

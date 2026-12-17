@@ -117,7 +117,18 @@ private data class RegisterScope(val account: String, val category: String, val 
                                  val language: Any?, val today: String)
 
 /** A register's lines, and how many of its transactions wait for approval, worked out together so they change together. */
-private class RegisterContent(val lines: List<RegisterLine>, val awaiting: Int)
+private class RegisterContent(val lines: List<RegisterLine>, val awaiting: Int, val missing: Boolean = false, val matcher: Boolean = false)
+
+/**
+ * What the shared matcher is asked for this register (Request 57): the query's wire form (null with
+ * nothing to match: the whole register), the budget revision it reads, and search's handoff: the
+ * ids that are the whole membership (an empty set is an empty view), the receipt to focus and its
+ * lines. A plain data class of strings, so it keys the page.
+ */
+internal data class RegisterAsk(
+    val query: String? = null, val revision: String = "", val budgetKey: String? = null, val ids: Set<String>? = null,
+    val focus: String? = null, val lineKeys: List<String> = emptyList(), val empty: Boolean = false,
+)
 
 /** Where the register keeps its lines, for the last accounts or categories it showed. */
 private const val RegisterPage = "register"
@@ -126,10 +137,29 @@ private const val RegisterPage = "register"
 private const val RegisterScopes = 2
 
 /** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
-private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String): RegisterContent {
+private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String, ask: RegisterAsk = RegisterAsk()): RegisterContent {
     val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget)) } }
-    val lines = traced("ui.registerLines") { registerLines(index.matching(filter), filter.order, filter.account, budget, today) }
-    return RegisterContent(lines, index.awaitingApproval(filter.account))
+    val awaiting = index.awaitingApproval(filter.account)
+    if (ask.empty) return RegisterContent(emptyList(), awaiting, matcher = true)
+    // A focused receipt: the whole register, scrolled to it; gone (or not on this account's side), the missing state, never another row.
+    if (ask.focus != null) {
+        val entry = index.entry(ask.focus)?.takeIf { filter.account.isEmpty() || filter.account in it.accountAmounts }
+            ?: return RegisterContent(emptyList(), awaiting, missing = true)
+        val lines = mapOf(entry.id to ask.lineKeys.mapNotNull { it.substringAfterLast(':').toIntOrNull() })
+        return RegisterContent(registerLines(index.matching(filter), filter.order, filter.account, budget, today, lines, ask.focus), awaiting)
+    }
+    // Membership and matched lines from the shared matcher; the account's side, the order and the drawing stay here.
+    val matches = ask.query?.let { query ->
+        RegisterReadsHolder.of(ask.budgetKey)?.let { reads -> withContext(Dispatchers.IO) { reads.matches(ask.revision, JSONObject(query), filter.account, today) } }
+    }
+    val entries = when {
+        matches != null -> index.select(ask.ids?.let { matches.members intersect it } ?: matches.members, filter.account, filter.order)
+        ask.ids != null && ask.query == null -> index.select(ask.ids, filter.account, filter.order)
+        ask.ids != null -> index.matching(filter).filter { it.id in ask.ids }
+        else -> index.matching(filter)
+    }
+    val lines = traced("ui.registerLines") { registerLines(entries, filter.order, filter.account, budget, today, matches?.lines.orEmpty()) }
+    return RegisterContent(lines, awaiting, matcher = matches != null)
 }
 
 /** What Export asks the engine for, of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves ([ids]). */
@@ -218,7 +248,14 @@ private fun ApprovalNotice(count: Int, review: () -> Unit, modifier: Modifier) {
     val id: String, val date: String, val payee: String, val transfer: Boolean, val card: Boolean, val otherAccount: String,
     val amount: Long, val amountText: String, val chips: List<TxChip>, val accountName: String, val memo: String,
     val cleared: String, val future: Boolean, val flag: String, val approved: Boolean,
+    /** The lines a search matched (a split's, a transfer leg's), opened under the row; none when the whole receipt matched. */
+    val matched: List<MatchedLine> = emptyList(),
+    /** The receipt search opened the register on: scrolled to and highlighted for a moment, never selected. */
+    val focused: Boolean = false,
 ) : RegisterLine
+
+/** A matched line under its receipt: its category or transfer, its own amount, memo and flag. */
+@Immutable private data class MatchedLine(val label: String, val amountText: String, val memo: String, val flag: String)
 
 private const val ChipNormal = 0
 private const val ChipNeeds = 1
@@ -232,7 +269,8 @@ private fun dayLabel(iso: String, monthFirst: Boolean) = runCatching {
 }.getOrDefault(iso)
 
 /** Turns the matching entries into lines: day bands when sorted by date, and each transaction formatted. */
-private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, accountFilter: String, budget: JSONObject, today: String): List<RegisterLine> {
+private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, accountFilter: String, budget: JSONObject, today: String,
+                          matchedLines: Map<String, List<Int>> = emptyMap(), focus: String? = null): List<RegisterLine> {
     val currency = budget.text("currency")
     val monthFirst = budget.text("dateFormat") == "mdy"
     val accounts = budget.rows("accounts").associateBy { it.text("id") }
@@ -265,17 +303,36 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
             else -> listOf(TxChip(subcategories.lineName(t, splits.first()) ?: Words[R.string.category_fallback], ChipNormal))
         } + listOfNotNull(backChip(entry, currency))
         val otherName = otherAccount?.text("name") ?: Words[R.string.account_fallback]
+        // The lines the search matched, opened under the row: on a leg's side, its own memo, flag and amount.
+        val matched = matchedLines[entry.id].orEmpty().mapNotNull { ordinal ->
+            val part = splits.getOrNull(ordinal) ?: return@mapNotNull null
+            val legTo = part.text("transferAccountId")
+            val leg = accountFilter.isNotBlank() && legTo == accountFilter
+            val source = part.optJSONObject("transferSource")
+            val lineAmount = if (leg) -part.optLong("amount") else part.optLong("amount")
+            val label = when {
+                legTo.isNotBlank() -> Words[if (lineAmount < 0) R.string.transfer_line_to else R.string.transfer_line_from,
+                    (if (leg) accounts[t.text("accountId")] else accounts[legTo])?.text("name") ?: Words[R.string.account_fallback]]
+                0 in entry.needsCategory && splits.size == 1 -> Words[R.string.category_needed]
+                else -> splitName(t, part, categories, uncategorized, subcategories)
+            }
+            MatchedLine(label, Money.signed(lineAmount, currency), (if (leg) source?.text("memo") else null)?.ifBlank { null } ?: part.text("memo"),
+                if (leg) source?.text("flag_color").orEmpty() else "")
+        }
+        val legMatch = matched.firstOrNull { it.flag.isNotEmpty() || it.memo.isNotEmpty() }?.takeIf { accountFilter.isNotBlank() && side !== entry.primary }
         lines.add(TxLine(
             id = entry.id, date = entry.date,
             payee = if (transferId.isNotBlank()) Words[if (amount < 0) R.string.transfer_line_to else R.string.transfer_line_from, otherName] else t.text("payee").ifBlank { Words[R.string.payee_none] },
             transfer = transferId.isNotBlank(), card = transferId.isNotBlank() && otherAccount?.text("kind") == "credit", otherAccount = other,
             amount = amount, amountText = Money.signed(amount, currency), chips = chips,
             accountName = if (accountFilter.isBlank()) accounts[t.text("accountId")]?.text("name").orEmpty() else "",
-            memo = side.memo,
+            memo = legMatch?.memo ?: side.memo,
             cleared = if (accountFilter.isBlank()) entry.status else entry.accountStatuses[accountFilter]?.firstOrNull() ?: entry.status,
             future = entry.date > today,
-            flag = side.flag,
+            flag = legMatch?.flag?.ifEmpty { null } ?: side.flag,
             approved = entry.approved,
+            matched = matched,
+            focused = entry.id == focus,
         ))
     }
     return lines
