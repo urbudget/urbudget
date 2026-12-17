@@ -326,6 +326,8 @@ struct LibraryView: View {
     private func libraryAction(_ action: String, _ entry: JSON) {
         run {
             _ = try await store.service("library_" + action, ["id": entry["id"]], changesBudget: action == "review_deletion")
+            // Gone for good: its saved views go too, for every profile (SavedViews).
+            if action == "purge" { SavedViews.forget(.standard, budget: SavedViews.key(of: entry)) }
             store.reload()
             sync.syncSoon()
             if action == "review_deletion" { dismiss() }
@@ -387,6 +389,7 @@ struct LibraryView: View {
     private func read() async throws -> LibraryState {
         var state = LibraryState()
         state.budgets = try await store.listBudgets()
+        SavedViews.forgetPurged(.standard, entries: state.budgets)
         if store.budget != nil {
             state.backups = try await store.service("list_backups").array.filter(\.isObject).map(LibraryBackup.init)
             state.keep = Int(try await store.service("backup_retention").int)
@@ -423,7 +426,10 @@ struct LibraryView: View {
     /// Deletes for good every budget in Trash that lives only on this device.
     private func emptyTrash() {
         run {
+            let trash = try await store.listBudgets().filter { ["trashed", "recovery"].contains($0.text("lifecycle")) }
             let result = try await store.service("library_empty_trash")
+            let left = Set(try await store.listBudgets().filter { $0.text("lifecycle") != "purged" }.map { $0.text("id") })
+            for entry in trash where !left.contains(entry.text("id")) { SavedViews.forget(.standard, budget: SavedViews.key(of: entry)) }
             store.reload()
             if let failed = result.rows("failed").first {
                 throw AppError(failed.text("error"))

@@ -250,22 +250,6 @@ private let datePresets: [(id: String, label: String)] = [
     ("last12", String(localized: "Last 12 months")), ("ytd", String(localized: "Year to date")), ("lastYear", String(localized: "Last year")),
 ]
 
-private func datePreset(_ id: String) -> (String, String) {
-    let now = Dates.currentMonth
-    func months(_ back: Int) -> (String, String) { (Dates.monthBounds(Dates.addMonths(now, -back)).0, Dates.monthBounds(now).1) }
-    switch id {
-    case "thisMonth": return months(0)
-    case "lastMonth": return Dates.monthBounds(Dates.addMonths(now, -1))
-    case "last3": return months(2)
-    case "last6": return months(5)
-    case "last12": return months(11)
-    case "ytd": return ("\(now.prefix(4))-01-01", Dates.monthBounds(now).1)
-    case "lastYear":
-        let year = Dates.year(now) - 1
-        return ("\(year)-01-01", "\(year)-12-31")
-    default: return ("", "")
-    }
-}
 
 private func dateRangeLabel(_ from: String, _ through: String) -> String {
     switch (from.isEmpty, through.isEmpty) {
@@ -368,6 +352,11 @@ struct TransactionsList: View {
     /// The transactions a card of the assistant asked to see: the list shows them alone, as a
     /// filter that Clear takes off.
     @State private var only: Set<String>
+    /// The dates' rule, kept as chosen (a preset's key, "custom" or "all"), never guessed from the dates.
+    @State private var datePreset: String
+    /// The budget's saved views (SavedViews), and the one this register was opened on.
+    @State private var savedViews: SavedViewsModel
+    @Environment(\.scenePhase) private var scenePhase
 
     init(target: RegisterTarget) {
         self.target = target
@@ -379,6 +368,45 @@ struct TransactionsList: View {
         // A register opened on a search (a report's payee) lists what it found from the start,
         // not everything in the range first.
         _query = State(initialValue: target.search)
+        _datePreset = State(initialValue: target.from.isEmpty && target.through.isEmpty ? "all" : "custom")
+        _savedViews = State(initialValue: SavedViewsModel(current: target.view?.id))
+        // A saved view opened from another register starts this one on it.
+        if let view = target.view?.state {
+            _status = State(initialValue: view.status); _flag = State(initialValue: view.flag); _category = State(initialValue: view.category)
+            _datePreset = State(initialValue: view.preset); _from = State(initialValue: view.from); _through = State(initialValue: view.through)
+            _minimum = State(initialValue: view.minimum.map { Money.editable($0) } ?? ""); _maximum = State(initialValue: view.maximum.map { Money.editable($0) } ?? "")
+            _order = State(initialValue: view.order); _search = State(initialValue: view.search); _query = State(initialValue: view.search)
+        }
+    }
+
+    /// Where saved views are kept: this budget's, for the signed-in profile (none until that's known).
+    private var viewScope: SavedViews.Scope? {
+        guard let budget = store.budgetKey, let profile = SavedViews.profile(of: sync.status) else { return nil }
+        return SavedViews.Scope(profile: profile, budget: budget)
+    }
+    /// The register's filters as a view keeps them.
+    private var viewState: SavedViews.State {
+        SavedViews.State(account: target.account, search: search, status: status, flag: flag, category: category, preset: datePreset,
+                         from: from, through: through, minimum: minimum.isEmpty ? nil : try? Money.parse(minimum),
+                         maximum: maximum.isEmpty ? nil : try? Money.parse(maximum), order: order)
+    }
+    /// A view's filters, here, or on another account's register.
+    private func applyView(_ id: String, _ view: SavedViews.State) {
+        guard view.account == target.account else {
+            jump = RegisterTarget(account: view.account, view: .init(id: id, state: view))
+            return
+        }
+        status = view.status; flag = view.flag; category = view.category; order = view.order
+        datePreset = view.preset; from = view.from; through = view.through
+        minimum = view.minimum.map { Money.editable($0) } ?? ""; maximum = view.maximum.map { Money.editable($0) } ?? ""
+        search = view.search; only = []
+        if !view.search.isEmpty { searching = true }
+    }
+    /// A preset (this month, the last 3 months) moves on with the date.
+    private func rollDates() {
+        guard SavedViews.relative(datePreset) else { return }
+        let (a, b) = SavedViews.range(datePreset)
+        if a != from || b != through { from = a; through = b }
     }
 
     private var filter: RegisterIndex.Filter {
@@ -492,6 +520,10 @@ struct TransactionsList: View {
             }
             // Another filter's rows start from the top of theirs.
             .onChange(of: filter) { _, _ in window.startOver() }
+            .onChange(of: viewScope, initial: true) { _, scope in savedViews.use(scope) }
+            // Coming back to the app, and as the day turns while it's open, a preset moves on.
+            .onChange(of: scenePhase) { _, phase in if phase == .active { rollDates() } }
+            .task { for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) { rollDates() } }
             .task(id: allApproved) {
                 guard allApproved, (try? await Task.sleep(for: .seconds(1.6))) != nil else { return }
                 withAnimation(.snappy) { allApproved = false }
@@ -561,8 +593,9 @@ struct TransactionsList: View {
                 }
             }
             .sheet(isPresented: $moreFilters) {
-                RegisterFiltersSheet(minimum: $minimum, maximum: $maximum, from: $from, through: $through)
+                RegisterFiltersSheet(minimum: $minimum, maximum: $maximum, from: $from, through: $through, preset: $datePreset)
             }
+            .savedViewsAlerts(savedViews, budget: store.budget ?? [:], state: viewState, apply: applyView)
             .confirmationDialog("Delete \(transactionCount(selected.count))?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) { onSelection("delete") { String(localized: "Deleted \($0).") } }
             } message: {
@@ -844,7 +877,7 @@ struct TransactionsList: View {
     }
 
     private func clearFilters() {
-        status = ""; flag = ""; order = "newest"; from = ""; through = ""; category = target.category; minimum = ""; maximum = ""; only = []
+        status = ""; flag = ""; order = "newest"; from = ""; through = ""; datePreset = "all"; category = target.category; minimum = ""; maximum = ""; only = []
     }
 
     /// Opens the account's form, with its balance as the summary has it: the form reads an
@@ -1035,12 +1068,16 @@ struct TransactionsList: View {
             }
             .pickerStyle(.menu)
             Button { moreFilters = true } label: { Label("Amount and custom dates…", systemImage: "slider.horizontal.3") }
+            // The one chosen is marked by its rule, never by dates that happen to match a preset.
             Menu("Dates") {
-                Button("Any date") { from = ""; through = "" }
+                Button { from = ""; through = ""; datePreset = "all" } label: { checked(String(localized: "Any date"), datePreset == "all") }
                 ForEach(datePresets, id: \.id) { preset in
-                    Button(preset.label) { (from, through) = datePreset(preset.id) }
+                    Button { (from, through) = SavedViews.range(preset.id); datePreset = preset.id } label: { checked(preset.label, datePreset == preset.id) }
                 }
             }
+            SavedViewsMenu(model: savedViews, budget: store.budget ?? [:], state: viewState,
+                           savable: (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
+                           apply: applyView)
             if target.category.isEmpty {
                 Button { pickingCategory = true } label: {
                     Label(category.isEmpty || category == NeedsCategory ? "Category…" : "Category: \(categoryName(category))", systemImage: "tag")
@@ -1065,6 +1102,11 @@ struct TransactionsList: View {
             Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .accessibilityLabel("Filters and actions")
+    }
+
+    /// A menu choice, ticked when it's the one in force.
+    @ViewBuilder private func checked(_ title: String, _ on: Bool) -> some View {
+        if on { Label(title, systemImage: "checkmark") } else { Text(title) }
     }
 
     /// Whether the list shows less than the whole register, so an export takes just what it shows.
@@ -1662,13 +1704,18 @@ private struct RegisterFiltersSheet: View {
     @Binding var maximum: String
     @Binding var from: String
     @Binding var through: String
+    /// The dates' rule: a range set here is "custom"; one opened on a preset stays it unless its days change.
+    @Binding var preset: String
     @State private var custom: Bool
+    private let opened: (String, String)
 
-    init(minimum: Binding<String>, maximum: Binding<String>, from: Binding<String>, through: Binding<String>) {
+    init(minimum: Binding<String>, maximum: Binding<String>, from: Binding<String>, through: Binding<String>, preset: Binding<String>) {
         _minimum = minimum
         _maximum = maximum
         _from = from
         _through = through
+        _preset = preset
+        opened = (from.wrappedValue, through.wrappedValue)
         // A range already set opens on its two days: switched on once the sheet was up, the
         // sheet was laid out without them first and then again with them.
         _custom = State(initialValue: !from.wrappedValue.isEmpty || !through.wrappedValue.isEmpty)
@@ -1694,7 +1741,7 @@ private struct RegisterFiltersSheet: View {
                 }
                 Section {
                     Button("Clear these filters", role: .destructive) {
-                        minimum = ""; maximum = ""; from = ""; through = ""; custom = false
+                        minimum = ""; maximum = ""; from = ""; through = ""; custom = false; preset = "all"
                     }
                 }
             }
@@ -1710,6 +1757,7 @@ private struct RegisterFiltersSheet: View {
             if from.isEmpty { from = Dates.addDays(Dates.today, -30) }
             if through.isEmpty { through = Dates.today }
             if from > through { (from, through) = (through, from) }
+            if preset == "all" || (from, through) != opened { preset = "custom" }
         }
         dismiss()
     }
