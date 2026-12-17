@@ -227,10 +227,14 @@ it("matches one unused account side only when the engine has evidence for it, ne
   const unrelated = { ...plain, suggestedAction: "review" as const, matchReason: "noMerchantEvidence" as const };
   view.rerender(<ImportReview budget={demoBudget()} rows={[unrelated]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toBe("Same amount, another payee — choose");
+  // Marked as the row that needs a choice, its reason whole in the tooltip (A6-F25).
+  expect(actionInput().closest(".combobox")!.classList.contains("needs-choice")).toBe(true);
+  expect(actionInput().title).toBe("Same amount, another payee — choose");
   // Suggested: chosen for the user, and sent back with its suggestion for the engine to check.
   const row = { ...plain, suggestedAction: "match" as const, suggestedMatchId: "payment", matchReason: "sameMerchant" as const };
   view.rerender(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toContain("Match:");
+  expect(actionInput().closest(".combobox")!.classList.contains("needs-choice")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   expect(onImport).toHaveBeenCalledWith([{ row, action: "match", matchId: "payment" }], 1);
   // Chosen by the user instead, it goes without the suggestion.

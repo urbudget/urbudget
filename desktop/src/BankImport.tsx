@@ -424,6 +424,9 @@ export function ImportReview({
                     ) : (
                       <Combobox
                         label={t("Import action {number}", { number: index + 1 })}
+                        // A row waiting for a choice is marked, so "1 row needs a choice" can be
+                        // found; its reason is the field's tooltip when the column cuts it (A6-F25).
+                        className={choice(r) === "review" ? "needs-choice" : ""}
                         disabled={busy}
                         value={choice(r)}
                         onChange={(value) => setChoices({ ...choices, [r.id]: value })}
