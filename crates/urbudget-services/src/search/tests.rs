@@ -164,3 +164,30 @@ fn a_destination_is_revalidated_at_selection() {
     assert_eq!(android.reason.as_deref(), Some("capability"));
     assert!(s.resolve(&id, &ctx, d("no.such.key", DestinationArgs::default())).unwrap_err().starts_with(errors::BAD_DESTINATION));
 }
+
+#[test]
+fn a_malformed_attention_summary_is_refused_and_never_read_as_all_clear() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let id = ready(&s, &ctx, sample());
+    let group = |kind: AttentionKind, count| ClientAttentionGroup { kind, availability: Availability::Complete, count: Some(count), destination: String::new(), handle: "h1".into() };
+    let state = |groups| ClientAttentionState { profile_id: String::new(), budget_id: "b1".into(), source_revision: "r1".into(), as_of: "2026-12-17T09:00:00Z".into(), groups };
+    // A budget kind sent by a client, the same kind twice, a handle too long: each refused.
+    for bad in [
+        state(vec![group(AttentionKind::Overspent, 0)]),
+        state(vec![group(AttentionKind::SyncReview, 0), group(AttentionKind::SyncReview, 1)]),
+        state(vec![ClientAttentionGroup { handle: "x".repeat(129), ..group(AttentionKind::ImportReview, 1) }]),
+    ] {
+        let sources = ClientSources { attention: Some(bad), ..Default::default() };
+        assert!(s.set_sources(&id, sources.clone()).is_err());
+        assert!(s.open(&ctx, sources, Some(sample())).is_err());
+    }
+    // A valid one: its group is a row of the attention answer with the client's handle.
+    s.set_sources(&id, ClientSources { attention: Some(state(vec![group(AttentionKind::SyncReview, 2)])), ..Default::default() }).unwrap();
+    let page = s.query(&ctx, &request(&id, 1, "What needs attention?")).unwrap();
+    let best = page.best.unwrap();
+    let a = best.answer.as_ref().unwrap();
+    assert!(a.figures.iter().any(|f| f.role == "syncReview" && f.count == Some(2)), "{:?}", a.figures);
+    assert!(best.related.iter().any(|r| r.destination.as_ref().is_some_and(|d| d.key.0 == "sync.review" && d.args.handle.as_deref() == Some("h1"))));
+    assert_ne!(a.summary, "nothingNeedsAttention");
+}

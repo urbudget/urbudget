@@ -6,13 +6,24 @@
 //!   `ResolvedQuery` (`search::matcher`). Plan section 4, "Receipts": every word must match one
 //!   line's own fields together with the receipt's shared fields; amounts match a receipt or a
 //!   line by magnitude; chips narrow.
-//! - `needs_category`: the shared-reads agent's Needs-a-category read (`attention::needs_category`):
-//!   `ledger::needs_category` on each line dated through the as-of day.
+//!
+//! The Needs-a-category chip reads the shared set (`attention::needs_category`, through
+//! `answers::Caches`), so its transactions and lines are the check-in's, widget's, Budget's and
+//! register's.
 use super::contract::{FilterChip, MatchedField};
 use super::index::{BudgetIndex, TxEntry};
 use super::text;
 use crate::domain::Transaction;
 use serde_json::Value;
+use std::collections::HashMap;
+
+/// The shared Needs-a-category set by transaction id: the line ordinals that need one.
+pub type NeedsLines<'a> = HashMap<&'a str, Vec<u32>>;
+
+/// `needs` as a lookup for the chip.
+pub fn needs_lines(needs: &crate::attention::NeedsCategory) -> NeedsLines<'_> {
+    needs.transactions.iter().map(|t| (t.transaction_id.as_str(), t.lines.iter().map(|l| l.ordinal as u32).collect())).collect()
+}
 
 /// A query term: folded words, and any that read as an amount in the budget's format.
 #[derive(Clone, Debug, Default)]
@@ -73,7 +84,7 @@ pub struct Matched {
 }
 
 /// Whether the chips admit `t`, and which lines they leave (None: every line).
-fn chips(index: &BudgetIndex, t: &Transaction, filters: &[FilterChip], as_of: &str) -> Option<Option<Vec<u32>>> {
+fn chips(t: &Transaction, filters: &[FilterChip], needs: Option<&NeedsLines>) -> Option<Option<Vec<u32>>> {
     let mut lines: Option<Vec<u32>> = None;
     let mut narrow = |keep: Vec<u32>| {
         lines = Some(match lines.take() {
@@ -149,14 +160,9 @@ fn chips(index: &BudgetIndex, t: &Transaction, filters: &[FilterChip], as_of: &s
                 }
             }
             FilterChip::NeedsCategory => {
-                if t.date.as_str() > as_of {
-                    return None;
-                }
-                let keep: Vec<u32> = (0..t.splits.len() as u32).filter(|&i| crate::ledger::needs_category(&index.budget, t, &t.splits[i as usize])).collect();
-                if keep.is_empty() {
-                    return None;
-                }
-                narrow(keep);
+                // Without the shared set (its read failed) the chip matches nothing.
+                let keep = needs.and_then(|n| n.get(t.id.as_str()))?;
+                narrow(keep.clone());
             }
             FilterChip::Unapproved => {
                 if t.extra.get("approved").and_then(Value::as_bool) != Some(false) {
@@ -222,14 +228,14 @@ fn line_field(e: &TxEntry, line: usize, word: &str, amount: Option<i64>, t: &Tra
 
 /// Every saved transaction the words and chips match, in index order. `imported` searches the
 /// bank's payee text for clients that show it. With no words, the chips alone decide.
-pub fn matching(index: &BudgetIndex, terms: &Terms, filters: &[FilterChip], as_of: &str, imported: bool, mut cancelled: impl FnMut() -> bool) -> Option<Vec<Matched>> {
+pub fn matching(index: &BudgetIndex, terms: &Terms, filters: &[FilterChip], needs: Option<&NeedsLines>, imported: bool, mut cancelled: impl FnMut() -> bool) -> Option<Vec<Matched>> {
     let mut out = vec![];
     for (n, e) in index.transactions.iter().enumerate() {
         if n % 4096 == 0 && cancelled() {
             return None;
         }
         let t = index.tx(e);
-        let Some(allowed) = chips(index, t, filters, as_of) else { continue };
+        let Some(allowed) = chips(t, filters, needs) else { continue };
         if terms.words.is_empty() {
             if !filters.is_empty() {
                 out.push(Matched { pos: e.pos, lines: allowed.unwrap_or_default(), field: MatchedField::Text });
@@ -273,19 +279,6 @@ pub fn matching(index: &BudgetIndex, terms: &Terms, filters: &[FilterChip], as_o
     Some(out)
 }
 
-/// The Needs-a-category set through the as-of day: (transaction id, line ordinals).
-pub fn needs_category(index: &BudgetIndex, as_of: &str) -> Vec<(String, Vec<u32>)> {
-    let b = &index.budget;
-    b.transactions
-        .iter()
-        .filter(|t| t.date.as_str() <= as_of)
-        .filter_map(|t| {
-            let lines: Vec<u32> = (0..t.splits.len() as u32).filter(|&i| crate::ledger::needs_category(b, t, &t.splits[i as usize])).collect();
-            (!lines.is_empty()).then(|| (t.id.clone(), lines))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,9 +300,11 @@ mod tests {
     #[test]
     fn a_line_matches_with_its_own_fields_and_the_receipts_shared_ones() {
         let index = BudgetIndex::build(Arc::new(crate::search::tests::sample()), BudgetIdentity::default());
+        let needs = crate::attention::needs_category(&index.budget, "2026-12-17").unwrap();
+        let lines = needs_lines(&needs);
         let find = |q: &str, filters: &[FilterChip]| -> Vec<(String, Vec<u32>)> {
             let units = text::units(&text::fold(q));
-            matching(&index, &Terms::new(&units, "."), filters, "2026-12-17", true, || false)
+            matching(&index, &Terms::new(&units, "."), filters, Some(&lines), true, || false)
                 .unwrap()
                 .into_iter()
                 .map(|m| (index.budget.transactions[m.pos as usize].id.clone(), m.lines))
@@ -329,5 +324,10 @@ mod tests {
         // Every word must match, in any order.
         assert_eq!(find("market maple", &[]).len(), 3);
         assert!(find("maple vault", &[]).is_empty());
+        // The Needs-a-category chip keeps the shared read's transactions and lines, no others.
+        let chip: Vec<(String, Vec<u32>)> = find("", &[FilterChip::NeedsCategory]);
+        let shared: Vec<(String, Vec<u32>)> = needs.transactions.iter().map(|t| (t.transaction_id.clone(), t.lines.iter().map(|l| l.ordinal as u32).collect())).collect();
+        let sorted = |mut v: Vec<(String, Vec<u32>)>| { v.sort(); v };
+        assert_eq!(sorted(chip), sorted(shared));
     }
 }

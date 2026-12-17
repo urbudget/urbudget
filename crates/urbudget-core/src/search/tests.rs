@@ -162,7 +162,7 @@ fn s08_subcategory_answers_match_the_resolver() {
 #[test]
 fn s08_plain_spending_counts_only_lines_without_a_child() {
     let env = Env::new(a4(), "2026-10", "2026-10-20");
-    let ask = super::answers::Ask { index: &env.index, ctx: &env.ctx, caches: &env.caches };
+    let ask = super::answers::Ask { index: &env.index, ctx: &env.ctx, caches: &env.caches, client: None };
     let p = super::intents::period_for("viewedMonth", &env.ctx.calculation).unwrap();
     let hit = super::answers::answer(&ask, IntentKey::Spending, Some(&SubjectRef::Category { category_id: "food".into() }), Some(p)).unwrap().unwrap();
     let a = hit.answer.unwrap();
@@ -369,3 +369,36 @@ fn every_english_positive_example_is_recognized_and_every_ambiguous_one_gives_no
     }
 }
 
+
+/// S04 (engine side): the attention answer is the attention read's groups, and the
+/// Needs-a-category chip lists the shared set's transactions and lines.
+#[test]
+fn s04_attention_and_needs_a_category_come_from_the_shared_reads() {
+    let mut env = Env::new(engine(), "2026-12", "2026-12-17");
+    let budget_id = env.ctx.budget.as_ref().map(|b| b.id.clone());
+    let read = crate::attention::attention(&env.index.budget, &env.ctx.calculation, &crate::attention::Options::default(), None, budget_id.as_deref()).unwrap();
+    let page = env.ask("What needs attention?");
+    let a = answer(&page);
+    let kind = |k: AttentionKind| serde_json::to_value(k).unwrap().as_str().unwrap().to_owned();
+    let expected: Vec<(String, Option<u32>)> = read.groups.iter()
+        .filter(|g| !(g.availability == Availability::Complete && g.count == Some(0)))
+        .map(|g| (kind(g.kind), g.count.map(|c| c as u32))).collect();
+    let shown: Vec<(String, Option<u32>)> = a.figures.iter().map(|f| (f.role.clone(), f.count)).collect();
+    assert_eq!(shown, expected);
+    assert!(shown.contains(&("needsCategory".into(), Some(1))), "{shown:?}");
+    assert_eq!(a.summary == "nothingNeedsAttention", read.all_clear);
+    // The chip: exactly the shared set.
+    let needs = crate::attention::needs_category(&env.index.budget, "2026-12-17").unwrap();
+    let page = env.request(&SearchRequest { session: "s1".into(), request: 3, filters: vec![FilterChip::NeedsCategory], ..Default::default() });
+    let mut listed: Vec<String> = page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter()))
+        .filter_map(|h| h.key.strip_prefix("transaction:").map(str::to_owned)).collect();
+    listed.sort();
+    let mut shared: Vec<String> = needs.transactions.iter().map(|t| t.transaction_id.clone()).collect();
+    shared.sort();
+    assert_eq!(listed, shared);
+    // A client summary of another budget is left out and the answer never reads all clear.
+    env.attention = Some(ClientAttentionState { profile_id: String::new(), budget_id: "other".into(), source_revision: "r".into(), as_of: "2026-12-17T09:00:00Z".into(), groups: vec![] });
+    let page = env.ask("What needs attention?");
+    assert!(answer(&page).partial);
+    assert_ne!(answer(&page).summary, "nothingNeedsAttention");
+}

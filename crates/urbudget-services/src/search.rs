@@ -95,6 +95,11 @@ impl Session {
     }
 }
 
+/// Refuses a client attention summary that fails `ClientAttentionState::validate`.
+fn checked(sources: &ClientSources) -> Result<(), String> {
+    sources.attention.as_ref().map_or(Ok(()), |a| a.validate())
+}
+
 /// Every open search session, one per scene or window.
 #[derive(Default)]
 pub struct Sessions {
@@ -137,6 +142,7 @@ impl Sessions {
     /// Prepares a session for `context.scene`, replacing that scene's earlier one. `copy` is the
     /// budget the host read for `context.budget` (None with no budget open or no access).
     pub fn open(&self, context: &SearchContext, sources: ClientSources, copy: Option<Budget>) -> Result<Opened, String> {
+        checked(&sources)?;
         let n = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
         let id = format!("{}-{n}", context.scene.replace('.', "_"));
         let closed = !context.access.private_rows() || copy.is_none() || context.budget.is_none();
@@ -192,8 +198,8 @@ impl Sessions {
             (_, SourceState::Loading) => BudgetSource::Loading,
             _ => BudgetSource::Unavailable,
         };
-        let attention = sources.attention.as_ref().filter(|a| context.budget.as_ref().is_some_and(|b| b.id == a.budget_id));
-        let src = Sources { budget, learn: &learn, saved_views: Some(&sources.saved_views), attention };
+        // The attention read leaves out, and never calls all clear, a summary of another budget.
+        let src = Sources { budget, learn: &learn, saved_views: Some(&sources.saved_views), attention: sources.attention.as_ref() };
         let binding = Binding { session: s.id.clone(), request: request.request, context_key: context.key(), language_epoch: epoch };
         let latest = &s.latest;
         let wanted = request.request;
@@ -236,7 +242,10 @@ impl Sessions {
         Ok(Opened { session: s.id.clone(), context_key: context.key(), language_epoch: epoch, budget: state })
     }
 
+    /// The client's saved views and attention summary. A summary that isn't typed as promised
+    /// is refused, never read as all clear; the session keeps what it had.
     pub fn set_sources(&self, session: &str, sources: ClientSources) -> Result<(), String> {
+        checked(&sources)?;
         let s = self.get(session)?;
         *s.sources.lock().unwrap_or_else(|e| e.into_inner()) = sources;
         Ok(())

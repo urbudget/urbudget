@@ -25,6 +25,7 @@ pub struct Caches {
     summaries: Mutex<HashMap<String, Arc<Summary>>>,
     projection: OnceLock<Arc<Projection>>,
     accounts: OnceLock<Result<Arc<crate::accounts::View>, String>>,
+    needs: Mutex<HashMap<String, Arc<crate::attention::NeedsCategory>>>,
 }
 
 impl Caches {
@@ -44,6 +45,16 @@ impl Caches {
     pub fn accounts(&self, b: &crate::domain::Budget) -> Result<Arc<crate::accounts::View>, String> {
         self.accounts.get_or_init(|| crate::accounts::view(b).map(Arc::new)).clone()
     }
+    /// The shared Needs-a-category set through `as_of` (`attention::needs_category`): the same
+    /// transactions and lines as the check-in, widget, Budget and register.
+    pub fn needs_category(&self, b: &crate::domain::Budget, as_of: &str) -> Result<Arc<crate::attention::NeedsCategory>, String> {
+        if let Some(n) = self.needs.lock().unwrap_or_else(|e| e.into_inner()).get(as_of) {
+            return Ok(n.clone());
+        }
+        let n = Arc::new(crate::attention::needs_category(b, as_of)?);
+        self.needs.lock().unwrap_or_else(|e| e.into_inner()).insert(as_of.to_owned(), n.clone());
+        Ok(n)
+    }
 }
 
 /// What an answer reads.
@@ -51,6 +62,8 @@ pub struct Ask<'a> {
     pub index: &'a BudgetIndex,
     pub ctx: &'a SearchContext,
     pub caches: &'a Caches,
+    /// The client's attention summary, merged by the attention read (checked by services).
+    pub client: Option<&'a ClientAttentionState>,
 }
 
 impl Ask<'_> {
@@ -911,105 +924,47 @@ fn holding(ask: &Ask, subject: &SubjectRef) -> Option<SearchHit> {
 // -------------------------------------------------------------------------------------------
 // Attention
 
-/// Adapter for the shared-reads attention read (`attention::attention`): the budget's own groups
-/// this engine can read today (overspent, Needs a category, unapproved, flagged, missed
-/// payments) and the client's typed groups. Groups overlap and are never added into one total;
-/// a group whose read failed is unavailable, and nothing is all clear unless every group is
-/// complete and empty.
+/// The attention read (`attention::attention`), as the attention overview shows it: each group
+/// its own figure (kind, availability, count when known) and destination, the client's groups
+/// with their handles. Groups overlap and are never added into one total; a group whose read
+/// failed is unavailable, and nothing is all clear unless the read says so.
 fn attention(ask: &Ask) -> Result<SearchHit, String> {
     let ix = ask.index;
-    let ctx = ask.calc();
     let mut a = base(ask, IntentKey::Attention, None, None, "attention");
-    let mut rel = vec![];
-    let mut group = |kind: AttentionKind, availability: Availability, count: Option<usize>, d: SearchDestination| {
-        let mut f = figure(serde_json::to_value(kind).ok().and_then(|v| v.as_str().map(str::to_owned)).as_deref().unwrap_or(""));
-        f.count = count.map(|c| c as u32);
-        f.detail = serde_json::to_value(availability).ok().and_then(|v| v.as_str().map(str::to_owned));
-        a.figures.push(f);
-        if count != Some(0) {
-            rel.push(related(&a.figures.last().unwrap().role, d));
+    let budget_id = ask.ctx.budget.as_ref().map(|b| b.id.as_str());
+    let read = match crate::attention::attention(&ix.budget, ask.calc(), &crate::attention::Options::default(), ask.client, budget_id) {
+        Ok(read) => read,
+        // A read that failed (no local day) is never all clear.
+        Err(_) => {
+            a.partial = true;
+            return Ok(answer_hit(ask, IntentKey::Attention, None, a, Some(to("attention.overview", DestinationArgs::default())), vec![]));
         }
-        availability == Availability::Complete && count == Some(0)
     };
-    let mut clear = true;
-    let month = Some(ctx.as_of_month.clone());
-    let as_of = if ctx.has_day() { ctx.as_of_date.clone() } else { format!("{}-31", ctx.as_of_month) };
-    let now = CalculationContext { view_month: ctx.as_of_month.clone(), ..ctx.clone() };
-    match ask.caches.summary(&ix.budget, &ctx.as_of_month, &now) {
-        Ok(s) => {
-            let over = s.categories.iter().filter(|r| r.available < 0 && ix.category(&r.id).is_some_and(|c| !c.hidden)).count();
-            clear &= group(AttentionKind::Overspent, Availability::Complete, Some(over), to("budget.overspent", DestinationArgs { month: month.clone(), ..Default::default() }));
+    let name = |v: serde_json::Result<serde_json::Value>| v.ok().and_then(|v| v.as_str().map(str::to_owned));
+    let mut rel = vec![];
+    for g in &read.groups {
+        let role = name(serde_json::to_value(g.kind)).unwrap_or_default();
+        let complete_empty = g.availability == Availability::Complete && g.count == Some(0);
+        if complete_empty {
+            continue;
         }
-        Err(_) => clear &= group(AttentionKind::Overspent, Availability::Unavailable, None, to("budget.overspent", DestinationArgs { month, ..Default::default() })),
-    }
-    let needs = super::adapter::needs_category(ix, &as_of).len();
-    clear &= group(AttentionKind::NeedsCategory, Availability::Complete, Some(needs), to("transactions.needsCategory", DestinationArgs::default()));
-    let unapproved = ix.budget.transactions.iter().filter(|t| t.extra.get("approved").and_then(serde_json::Value::as_bool) == Some(false)).count();
-    clear &= group(AttentionKind::Unapproved, Availability::Complete, Some(unapproved), to("transactions.unapproved", DestinationArgs::default()));
-    let flagged = ix.budget.transactions.iter().filter(|t| t.extra.get("flag").and_then(serde_json::Value::as_str).is_some_and(|f| !f.is_empty())).count();
-    clear &= group(AttentionKind::Flagged, Availability::Complete, Some(flagged), to("transactions.flagged", DestinationArgs::default()));
-    if ctx.has_day() {
-        match crate::occurrences::read(&ix.budget, ctx, &ctx.as_of_date) {
-            Ok(occ) => {
-                let availability = if occ.incomplete { Availability::Partial } else { Availability::Complete };
-                clear &= group(AttentionKind::OverdueBills, availability, Some(occ.arrears.len()), to("schedules.missed", DestinationArgs::default()));
-            }
-            Err(_) => clear &= group(AttentionKind::OverdueBills, Availability::Unavailable, None, to("schedules.missed", DestinationArgs::default())),
+        a.figures.push(Figure { count: g.count.map(|c| c as u32), detail: name(serde_json::to_value(g.availability)), ..figure(&role) });
+        let args = match (g.kind, &g.handle) {
+            (_, Some(handle)) => DestinationArgs { handle: Some(handle.clone()), ..Default::default() },
+            (AttentionKind::Overspent | AttentionKind::Underfunded, None) => DestinationArgs { month: Some(read.month.clone()), ..Default::default() },
+            _ => DestinationArgs::default(),
+        };
+        let d = SearchDestination { key: DestinationKey(g.destination.clone()), args };
+        // A client's own key is shown only when it is registered with the arguments it needs.
+        if super::registry::check(&d).is_ok() {
+            rel.push(related(&role, d));
         }
     }
-    // The client's own groups, only for this budget. A missing summary is never all clear.
-    let client = ask.ctx.budget.as_ref().map(|b| b.id.clone());
-    let _ = client;
-    a.partial = !clear;
-    a.figures.retain(|f| f.count != Some(0) || f.detail.as_deref() != Some("complete"));
-    if a.figures.is_empty() && clear {
+    a.partial = !read.complete || read.client_mismatch;
+    if read.all_clear {
         a.summary = "nothingNeedsAttention".into();
     }
     Ok(answer_hit(ask, IntentKey::Attention, None, a, Some(to("attention.overview", DestinationArgs::default())), rel))
-}
-
-/// The client's attention groups merged into an attention answer: each its own row with the
-/// client's handle. A summary for another budget is left out, and any group not complete keeps
-/// the answer from claiming an all-clear.
-pub fn merge_client_attention(hit: &mut SearchHit, state: Option<&ClientAttentionState>, budget_id: Option<&str>) {
-    let Some(a) = hit.answer.as_mut() else { return };
-    let Some(state) = state.filter(|s| Some(s.budget_id.as_str()) == budget_id) else {
-        a.partial = true;
-        if a.summary == "nothingNeedsAttention" {
-            a.summary = "attention".into();
-        }
-        return;
-    };
-    for g in state.groups.iter().filter(|g| g.kind.from_client() && g.availability != Availability::Unsupported) {
-        let role = serde_json::to_value(g.kind).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-        let complete_empty = g.availability == Availability::Complete && g.count == Some(0);
-        if !complete_empty {
-            a.figures.push(Figure { count: g.count.map(|c| c as u32), detail: serde_json::to_value(g.availability).ok().and_then(|v| v.as_str().map(str::to_owned)), ..figure(&role) });
-            let key = if g.destination.is_empty() {
-                match g.kind {
-                    AttentionKind::SyncReview => "sync.review",
-                    AttentionKind::ImportReview => "imports.review",
-                    AttentionKind::SavedViewRepair => "savedViews.repair",
-                    _ => "bankMessages.pending",
-                }
-                .to_owned()
-            } else {
-                g.destination.clone()
-            };
-            if super::registry::get(&key).is_some() {
-                let d = SearchDestination { key: DestinationKey(key), args: DestinationArgs { handle: Some(g.handle.clone()), ..Default::default() } };
-                if super::registry::check(&d).is_ok() {
-                    hit.related.push(Related { role, destination: Some(d), link: None, title: None });
-                }
-            }
-        }
-        if g.availability != Availability::Complete {
-            a.partial = true;
-        }
-        if !complete_empty && a.summary == "nothingNeedsAttention" {
-            a.summary = "attention".into();
-        }
-    }
 }
 
 /// The categories a payee's spending went to over all history (for a payee row's labels).

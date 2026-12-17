@@ -184,7 +184,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
             IntentKey::Define | IntentKey::HowTo | IntentKey::Open => {}
             _ => {
                 if let Some((ix, caches)) = budget {
-                    let ask = Ask { index: ix, ctx, caches };
+                    let ask = Ask { index: ix, ctx, caches, client: src.attention };
                     let resolution = match (subject, words) {
                         (Some(s), _) => Resolution::One(s.clone()),
                         (None, Some(w)) => answers::resolve(&ask, *intent, w),
@@ -202,11 +202,6 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
                         Resolution::Many(list) => best = Some(answers::choices(&ask, *intent, &list, period.as_ref())),
                         Resolution::None if !needs_subject && words.is_none() => best = answers::answer(&ask, *intent, None, period.clone())?,
                         Resolution::None => {}
-                    }
-                    if *intent == IntentKey::Attention {
-                        if let Some(h) = best.as_mut() {
-                            answers::merge_client_attention(h, src.attention, ctx.budget.as_ref().map(|b| b.id.as_str()));
-                        }
                     }
                 }
             }
@@ -247,9 +242,15 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
             }
         }
         if wanted(GroupKind::Transactions) && (!terms.words.is_empty() || !req.filters.is_empty()) {
-            let as_of = if ctx.calculation.has_day() { ctx.calculation.as_of_date.clone() } else { format!("{}-31", ctx.calculation.as_of_month) };
             let imported = ctx.platform != Platform::Android;
-            let Some(found) = adapter::matching(ix, &terms, &req.filters, &as_of, imported, cancelled) else {
+            // The chip's set is the shared read's, through the local day (the month's last
+            // day for a month-only context).
+            let needs = req.filters.contains(&FilterChip::NeedsCategory).then(|| {
+                let as_of = if ctx.calculation.has_day() { Some(ctx.calculation.as_of_date.clone()) } else { last_day(&ctx.calculation.as_of_month) };
+                as_of.and_then(|d| caches.needs_category(&ix.budget, &d).ok())
+            }).flatten();
+            let lines = needs.as_deref().map(adapter::needs_lines);
+            let Some(found) = adapter::matching(ix, &terms, &req.filters, lines.as_ref(), imported, cancelled) else {
                 page.superseded = true;
                 return Ok(page);
             };
@@ -473,7 +474,7 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
     let month = ctx.calculation.view_month.clone();
     let summary = caches.summary(&ix.budget, &month, &ctx.calculation).ok();
     let available = |id: &str| summary.as_ref().and_then(|s| s.categories.iter().find(|c| c.id == id)).map(|c| c.available);
-    let ask = Ask { index: ix, ctx, caches };
+    let ask = Ask { index: ix, ctx, caches, client: None };
     let loans = answers::loan_accounts(&ask);
     let view = caches.accounts(&ix.budget).ok();
     if wanted(GroupKind::Categories) {
@@ -734,4 +735,10 @@ fn cursor_offset(c: &str, b: &Binding, req: &SearchRequest) -> Result<usize, Str
         return Err(stale());
     }
     offset.parse().map_err(|_| stale())
+}
+
+/// The last day of `month` ("YYYY-MM").
+fn last_day(month: &str) -> Option<String> {
+    let first = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()?;
+    Some((first.checked_add_months(chrono::Months::new(1))? - chrono::Duration::days(1)).to_string())
 }
