@@ -623,3 +623,7 @@ fn every_typed_write_is_one_engine_method() {
         assert!(run_method(base(json!({})), m, &json!({})).is_err(), "{m} refuses empty params");
     }
 }
+
+// ---------- Review area 3 (reviews/area3-loans.md) ----------
+
+mod review_area3;
