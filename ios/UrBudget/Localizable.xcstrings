@@ -18375,6 +18375,24 @@
             "value": "%lld bereits importiert"
           }
         },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld already imported"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld already imported"
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -18455,6 +18473,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld Budget, %lld Kredit, %lld Tracking"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$#@budget@, %2$#@credit@, %3$#@tracking@"
+          },
+          "substitutions": {
+            "budget": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg budget"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg budget"
+                    }
+                  }
+                }
+              }
+            },
+            "credit": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg credit"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg credit"
+                    }
+                  }
+                }
+              }
+            },
+            "tracking": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tracking"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tracking"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "es": {
@@ -22147,6 +22233,34 @@
             "value": "%lld von %lld Anfragen heute genutzt"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$#@requests@ used today"
+          },
+          "substitutions": {
+            "requests": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg request"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg requests"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -22787,6 +22901,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld durch deine Empfängerregeln umbenannt"
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld renamed by your payee rules"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld renamed by your payee rules"
+                }
+              }
+            }
           }
         },
         "es": {
@@ -23990,6 +24122,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld ausgewählt"
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld selected"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld selected"
+                }
+              }
+            }
           }
         },
         "es": {
@@ -27038,6 +27188,34 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld · %lld pausiert"
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld · %2$#@paused@"
+          },
+          "substitutions": {
+            "paused": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg paused"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg paused"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "es": {
@@ -54628,6 +54806,34 @@
             }
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Categorize these 200 of the %1$#@count@ in %2$@."
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new transactions"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg new transactions"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -58248,6 +58454,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld Kategoriemonate mit dem YNAB-Plan abgeglichen: Alle Beträge stimmen überein."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Checked %lld category month against YNAB's plan: every amount matches."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Checked %lld category months against YNAB's plan: every amount matches."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -77518,6 +77742,24 @@
             "value": "Alle %lld fälligen buchen"
           }
         },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enter all %lld due"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Enter all %lld due"
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -78746,6 +78988,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Die %lld fälligen geplanten Buchungen wurden gebucht."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Entered the %lld schedule that was due."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Entered the %lld schedules that were due."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -173260,6 +173520,34 @@
             "value": "Bis %@ · %lld von %lld Anfragen heute"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Through %1$@ · %2$lld of %3$#@requests@ today"
+          },
+          "substitutions": {
+            "requests": {
+              "argNum": 3,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg request"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg requests"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -198225,6 +198513,24 @@
           "stringUnit": {
             "state": "translated",
             "value": "Nur die ersten 200 von %lld ausgewählten Buchungen werden angehängt."
+          }
+        },
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only the first 200 of %lld selected transactions are attached."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Only the first 200 of %lld selected transactions are attached."
+                }
+              }
+            }
           }
         },
         "es": {
@@ -253998,6 +254304,34 @@
             "value": "%lld von %lld Aufgaben erledigt"
           }
         },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld of %2$#@tasks@ done"
+          },
+          "substitutions": {
+            "tasks": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg task"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg tasks"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "es": {
           "stringUnit": {
             "state": "translated",
@@ -267299,33 +267633,244 @@
       }
     },
     "%@: no loans": {},
-    "%lld archived": {},
+    "%lld archived": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld archived"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld archived"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld due since %@": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "%1$lld due since %2$@"
+            "state": "translated",
+            "value": "%1$#@due@ since %2$@"
+          },
+          "substitutions": {
+            "due": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg due"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg due"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
     },
-    "%lld estimated charges are removed.": {},
-    "%lld lines get the subcategory.": {},
+    "%lld estimated charges are removed.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld estimated charge is removed."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld estimated charges are removed."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld lines get the subcategory.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld line gets the subcategory."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld lines get the subcategory."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld lines get the subcategory; %lld can't have one and stay %@'s own.": {
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "%1$lld lines get the subcategory; %2$lld can't have one and stay %3$@'s own."
+            "state": "translated",
+            "value": "%1$#@lines@ the subcategory; %2$#@kept@ %3$@'s own."
+          },
+          "substitutions": {
+            "lines": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg line gets"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg lines get"
+                    }
+                  }
+                }
+              }
+            },
+            "kept": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg can't have one and stays"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg can't have one and stay"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
     },
-    "%lld more": {},
-    "%lld more bills short": {},
-    "%lld payee defaults": {},
-    "%lld subcategories": {},
+    "%lld more": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld more bills short": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more bill short"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld more bills short"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld payee defaults": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld payee default"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld payee defaults"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "%lld subcategories": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld subcategory"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%lld subcategories"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "%lld. %@": {
       "localizations": {
         "en": {
@@ -267364,7 +267909,28 @@
     "A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.": {},
     "A payment may be for the next installment, due %@. It counts as extra principal until you choose.": {},
     "A planned loan couldn't be projected, so its payments are missing here.": {},
-    "A scheduled bill due in the next %lld days whose category doesn't have enough yet": {},
+    "A scheduled bill due in the next %lld days whose category doesn't have enough yet": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A scheduled bill due in the next %lld day whose category doesn't have enough yet"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "A scheduled bill due in the next %lld days whose category doesn't have enough yet"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "A scheduled transfer for the installment due %@ came after it, with more than it needed.": {},
     "A subcategory it uses is gone.": {},
     "Activity also counts %@ moved to or from investments, which Spending leaves out.": {},
@@ -267476,7 +268042,28 @@
     },
     "Deleted subcategory": {},
     "Due date": {},
-    "Due in the next %lld days.": {},
+    "Due in the next %lld days.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due in the next %lld day."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Due in the next %lld days."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Due now": {},
     "Due within": {},
     "Each month": {},
@@ -267524,8 +268111,30 @@
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Its %1$lld cost lines (%2$@) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."
+            "state": "translated",
+            "value": "Its %1$#@lines@ (%2$@) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."
+          },
+          "substitutions": {
+            "lines": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg cost line"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg cost lines"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -267627,7 +268236,28 @@
     "Not entered yet": {},
     "Not included: %@.": {},
     "Not saved. Your change is still here to try again.": {},
-    "Nothing overspent, and bills due in the next %lld days have what they need.": {},
+    "Nothing overspent, and bills due in the next %lld days have what they need.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing overspent, and bills due in the next %lld day have what they need."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Nothing overspent, and bills due in the next %lld days have what they need."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "Of which interest and fees": {},
     "Older UrBudget apps don't ask first.": {},
     "Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.": {},
@@ -267670,8 +268300,30 @@
       "localizations": {
         "en": {
           "stringUnit": {
-            "state": "new",
-            "value": "Paid off %1$@: %2$lld payments, the last %3$@, with %4$@ of interest."
+            "state": "translated",
+            "value": "Paid off %1$@: %2$#@payments@, the last %3$@, with %4$@ of interest."
+          },
+          "substitutions": {
+            "payments": {
+              "argNum": 2,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payment"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%arg payments"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
