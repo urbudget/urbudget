@@ -361,6 +361,49 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
     }
 }
 
+/**
+ * [start] and [end] on one line while [start] fits beside [end] without a word broken, in at most
+ * [startLines] lines (null: any); otherwise [start] takes the width and [end] goes under it, at the
+ * start edge or with [underAtEnd] the end. [end] keeps its own width while it fits the line, so a
+ * figure stays whole at the largest text: a label over its figure, as the budget rows' large layout.
+ */
+@Composable
+internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
+                           start: @Composable () -> Unit, end: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
+        val first = starts.firstOrNull()
+        val second = ends.firstOrNull()
+        val width = if (constraints.hasBoundedWidth) constraints.maxWidth else
+            (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
+        val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
+        val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
+        val beside = first == null || second == null || (room > 0 && first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+            val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
+            first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
+        }))
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        if (beside) {
+            val e = second?.measure(loose)
+            val s = first?.measure(androidx.compose.ui.unit.Constraints(maxWidth = if (e == null) width else (width - e.width - gap.roundToPx()).coerceAtLeast(0)))
+            val height = maxOf(s?.height ?: 0, e?.height ?: 0, constraints.minHeight)
+            layout(width, height) {
+                s?.placeRelative(0, (height - s.height) / 2)
+                e?.placeRelative(width - e.width, (height - e.height) / 2)
+            }
+        } else {
+            val s = first!!.measure(loose)
+            val e = second!!.measure(loose)
+            val between = 2.dp.roundToPx()
+            val height = maxOf(s.height + between + e.height, constraints.minHeight)
+            val top = (height - s.height - between - e.height) / 2
+            layout(width, height) {
+                s.placeRelative(0, top)
+                e.placeRelative(if (underAtEnd) width - e.width else 0, top + s.height + between)
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                            color: Color = ur.accent, icon: ImageVector? = null) {

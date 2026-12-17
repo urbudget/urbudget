@@ -115,4 +115,14 @@ class AmountPrivacyTest {
         assertTrue("found the app's document saves", launches >= 6)
         assertEquals("saved without asking about real amounts", emptyList<String>(), unasked)
     }
+
+    /** Review 6 (A6-F101): an arrow between masks is lifted to their middle; beside figures it stays where it is. */
+    @Test fun anArrowBetweenMasksIsLifted() {
+        assertTrue(app.urbudget.nativeapp.ui.maskArrows("12.00 → 15.00").spanStyles.isEmpty())
+        val masked = app.urbudget.nativeapp.ui.maskArrows("${AmountPrivacy.MASK} → ${AmountPrivacy.MASK}")
+        assertEquals("••• → •••", masked.text)
+        assertEquals(listOf(4 until 5), masked.spanStyles.map { it.start until it.end })
+        assertEquals(androidx.compose.ui.text.style.BaselineShift(app.urbudget.nativeapp.ui.MaskArrowLift), masked.spanStyles.single().item.baselineShift)
+        assertEquals(1, app.urbudget.nativeapp.ui.maskArrows("\u2068•••\u2069 ← \u2068•••\u2069").spanStyles.size)
+    }
 }

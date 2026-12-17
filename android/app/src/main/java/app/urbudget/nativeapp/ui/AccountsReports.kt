@@ -420,7 +420,9 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
             val upgrade = protect && !protecting && budget.optInt("schemaVersion", 2) < 3
             SwitchRow(stringResource(R.string.account_protect_reconciled), protect, { protect = it },
                 subtitle = listOfNotNull(stringResource(R.string.account_protect_reconciled_help), stringResource(R.string.account_protect_reconciled_older),
-                    if (upgrade) stringResource(R.string.account_protect_reconciled_upgrade) else null).joinToString(" "))
+                    if (upgrade) stringResource(R.string.account_protect_reconciled_upgrade) else null).joinToString(" "),
+                // Every sentence: what older apps do and what turning it on needs are read whole.
+                subtitleLines = Int.MAX_VALUE)
         }
         FormError(error)
     }

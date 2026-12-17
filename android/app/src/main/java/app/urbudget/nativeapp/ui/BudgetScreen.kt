@@ -715,10 +715,12 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
     // in from the last month's.
     val fill by animateColorAsState(when { amount > 0 -> ur.positive; amount < 0 -> ur.negative; else -> ur.zeroSoft }, tween(260), label = "unassigned")
     val ink by animateColorAsState(if (amount == 0L) ur.text else if (ur.dark) ur.bg else Color.White, tween(260), label = "unassigned text")
-    Row(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
+    // The figure is never cut: when "Unassigned ›" leaves it too little room (the largest text), the
+    // name goes under it.
+    BesideOrUnder(modifier.fillMaxWidth().heightIn(min = 68.dp).clip(RoundedCornerShape(18.dp)).background(fill)
         .clickable(role = Role.Button, onClickLabel = stringResource(R.string.unassigned_assign), onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
+        startLines = null, start = {
+        Column {
             // While amounts are hidden the figure stays put: which way it rolls would say what changed.
             key(month) { AnimatedContent(amount.takeUnless { AmountPrivacy.hidden }, transitionSpec = {
                 val up = (targetState ?: 0L) > (initialState ?: 0L)
@@ -731,8 +733,11 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
             Text(when { amount > 0 -> stringResource(R.string.unassigned_tap_to_assign); amount < 0 -> stringResource(R.string.unassigned_over_assigned); else -> stringResource(R.string.unassigned_all_assigned) },
                 color = ink.copy(alpha = .85f), style = MaterialTheme.typography.bodySmall)
         }
-        Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+    }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.category_unassigned), color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = ink)
+        }
     }
 }
 
