@@ -380,3 +380,20 @@ it("A16 schedule: split, take the first line away and collapse, then post the te
   await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save schedule" })));
   expect(save.mock.calls[0][0].transaction.splits).toEqual([{ categoryId: "groceries", amount: -9000, memo: "", payee: "" }]);
 });
+
+it("A20 schedule: another parent drops the template's old subcategory, and an untouched one keeps it", async () => {
+  const schedule = (): Schedule => ({ id: "bill", nextDate: "2999-01-02", anchorDate: "2998-12-02", frequency: "monthly", paused: false, transaction: record() });
+  const save = vi.fn();
+  render(<ScheduleDialog budget={budget()} schedule={schedule()} save={save} close={() => {}} />);
+  pickCategory(formCategory(), "Groceries");
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save schedule" })));
+  const [moved] = save.mock.calls[0][0].transaction.splits;
+  expect(moved).toMatchObject({ id: "s1", categoryId: "groceries", bankImportIds: ["bank-1"] });
+  expect(moved).not.toHaveProperty("subcategoryId");
+  cleanup();
+  const kept = vi.fn();
+  render(<ScheduleDialog budget={budget()} schedule={schedule()} save={kept} close={() => {}} />);
+  fireEvent.change(screen.getByLabelText("Amount (SAR)"), { target: { value: "95" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save schedule" })));
+  expect(kept.mock.calls[0][0].transaction.splits[0]).toMatchObject({ id: "s1", categoryId: "bills", subcategoryId: "sc-x", amount: -9500 });
+});
