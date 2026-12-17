@@ -64,6 +64,18 @@ private val byCodePoints = Comparator<String> { a, b ->
     x.size.compareTo(y.size)
 }
 
+/** Text isolated for right-to-left display: a name keeps its own direction inside a path. */
+fun isolate(text: String) = "\u2068$text\u2069"
+
+/** A path as the app shows it, "Food & Drinks › Coffee", each name isolated. */
+fun subcategoryPath(category: String, subcategory: String): String = Words[R.string.subcategory_path, isolate(category), isolate(subcategory)]
+
+/** Which lines under a category a filter means: all, the category's own spending (a child that doesn't
+ * hold counts as its own) or one child. */
+data class SubcategorySelector(val categoryId: String, val detail: Detail = Detail.All, val subcategoryId: String? = null) {
+    enum class Detail { All, Plain, Child }
+}
+
 /** A budget's subcategories, indexed once per revision ([of]). */
 class SubcategoryIndex(budget: JSONObject) {
     /** Every definition, in saved order. */
@@ -115,10 +127,66 @@ class SubcategoryIndex(budget: JSONObject) {
     fun eligible(transaction: JSONObject, line: JSONObject): Boolean {
         if (!canHaveChildren(line.stringAt("categoryId"))) return false
         val account = transaction.stringAt("accountId") ?: return false
-        val here = onBudget[account] ?: return false
-        val peer = line.stringAt("transferAccountId") ?: transaction.stringAt("transferAccountId") ?: return here
+        return carries(account, line.stringAt("transferAccountId") ?: transaction.stringAt("transferAccountId"))
+    }
+
+    /** Whether a line of an ordinary category in [accountId], moving money to [transferAccountId] if any,
+     * could carry detail: what an editor asks before offering subcategories. */
+    fun carries(accountId: String, transferAccountId: String?): Boolean {
+        val here = onBudget[accountId] ?: return false
+        val peer = transferAccountId?.takeIf { it.isNotEmpty() } ?: return here
         val there = onBudget[peer] ?: return false
-        return there != here && (if (here) peer else account) !in invested
+        return there != here && (if (here) peer else accountId) !in invested
+    }
+
+    /** The children a new choice may name: an ordinary category's active ones, in saved order. */
+    fun activeChildren(categoryId: String?): List<Subcategory> =
+        if (categoryId == null || !canHaveChildren(categoryId)) emptyList() else children(categoryId).filter { !it.archived }
+
+    /** A subcategory's name as lists show it: same-named children of one parent (offline additions) get
+     * their place in id order, "Coffee (2)", until one is renamed. */
+    fun displayName(s: Subcategory): String {
+        val key = subcategoryNameKey(s.name)
+        val same = byParent[s.categoryId].orEmpty().count { subcategoryNameKey(it.name) == key }
+        return if (same > 1) Words[R.string.subcategory_numbered, s.name, Money.count(ordinal(s).toLong())] else s.name
+    }
+
+    /** "Food & Drinks › Coffee", each name isolated for right-to-left text. */
+    fun pathText(s: Subcategory): String = subcategoryPath(categoryNames[s.categoryId] ?: "", displayName(s))
+
+    /** What a line shows for its category: its path when it carries a child that holds (archived ones
+     * too: history keeps its label), else its category's name; null with no category. */
+    fun lineName(transaction: JSONObject, line: JSONObject): String? {
+        val parent = categoryNames[line.stringAt("categoryId") ?: return null] ?: return null
+        return when (val found = resolve(transaction, line)) {
+            is SubcategoryResolution.Valid -> subcategoryPath(parent, displayName(found.subcategory))
+            else -> parent
+        }
+    }
+
+    /** Which lines a filter, a report or a saved view means under a category, as Rust's
+     * `subcategories::Selector` reads it (brief 08's filters use this). */
+    fun matches(transaction: JSONObject, line: JSONObject, selector: SubcategorySelector): Boolean {
+        if (line.stringAt("categoryId") != selector.categoryId) return false
+        val child = (resolve(transaction, line) as? SubcategoryResolution.Valid)?.subcategory?.id
+        return when (selector.detail) {
+            SubcategorySelector.Detail.All -> true
+            SubcategorySelector.Detail.Plain -> child == null
+            SubcategorySelector.Detail.Child -> child != null && child == selector.subcategoryId
+        }
+    }
+
+    /**
+     * The child a saved line keeps from an editor's choice ([line] as it will be saved, its
+     * `subcategoryId` the one chosen). A choice that holds is written; one the line can no longer carry
+     * goes, unless it's [saved]'s own left as it was (stale data stays until changed on purpose). A
+     * payee's suggestion ([activeOnly]) is written only while its child is active.
+     */
+    fun childToSave(transaction: JSONObject, line: JSONObject, saved: JSONObject?, activeOnly: Boolean = false): String? {
+        val child = line.stringAt("subcategoryId")?.takeIf { it.isNotEmpty() } ?: return null
+        if (saved != null && saved.stringAt("categoryId") == line.stringAt("categoryId") && saved.stringAt("subcategoryId") == child) return child
+        val found = resolve(transaction, line) as? SubcategoryResolution.Valid ?: return null
+        return if (activeOnly && found.subcategory.archived) null else child
     }
 
     private fun resolve(categoryId: String?, child: String?, canCarry: () -> Boolean): SubcategoryResolution {

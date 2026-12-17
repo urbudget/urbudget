@@ -262,15 +262,20 @@ internal object PayeeChoices {
 
     fun reset() = NONE
 
-    /** What the form opens with: a new transaction's preset (a widget's category), a saved one's own category (even none), or its split. */
-    fun opening(isNew: Boolean, splits: Int, own: String, preset: String = ""): Choice = when {
+    /** What the form opens with: a new transaction's preset (a widget's category), a saved one's own category (even none) with its
+     * subcategory as it is ([ownChild], even one that no longer holds, until changed), or its split. */
+    fun opening(isNew: Boolean, splits: Int, own: String, preset: String = "", ownChild: String? = null): Choice = when {
         isNew -> if (preset.isNotBlank()) Choice(preset, "preset") else NONE
         splits > 1 -> Choice("", "split")
-        else -> Choice(own, "existing")
+        else -> Choice(own, "existing", ownChild?.ifBlank { null })
     }
 
-    /** One category again, after a split is taken back to one line: that line's, as chosen. */
-    fun collapsed(isNew: Boolean, category: String) = if (!isNew) Choice(category, "existing") else if (category.isNotBlank()) Choice(category, "manual") else NONE
+    /** One category again, after a split is taken back to one line: that line's, as chosen, with its subcategory. */
+    fun collapsed(isNew: Boolean, category: String, subcategory: String? = null) = when {
+        !isNew -> Choice(category, "existing", subcategory?.ifBlank { null })
+        category.isNotBlank() -> Choice(category, "manual", subcategory?.ifBlank { null })
+        else -> NONE
+    }
 
     /** A kept draft. One from before choices had a source is taken as chosen on purpose when it has a category; an untouched suggestion is checked again once the engine answers. */
     fun restored(d: JSONObject?): Choice {
@@ -301,4 +306,14 @@ internal object SplitIdentity {
         if (line.has("subcategoryId") && before != now) line.remove("subcategoryId")
         return line
     }
+
+    /** The saved line's subcategory while [category] is still its own, else none. */
+    fun child(original: JSONObject?, category: String): String? {
+        val now = if (category.isBlank() || category == PayeeChoices.UNASSIGNED) "" else category
+        return original?.takeIf { it.str("categoryId") == now }?.str("subcategoryId")?.ifBlank { null }
+    }
+
+    /** [line] with [subcategory] as its subcategory, or none. */
+    fun withChild(line: JSONObject, subcategory: String?): JSONObject =
+        if (subcategory.isNullOrEmpty()) line.apply { remove("subcategoryId") } else line.put("subcategoryId", subcategory)
 }

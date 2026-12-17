@@ -66,6 +66,7 @@ import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.PayeeChoices
 import app.urbudget.nativeapp.SplitIdentity
+import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.payeeIndex
 import app.urbudget.nativeapp.RegisterIndex
@@ -235,6 +236,8 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
     val accounts = budget.rows("accounts").associateBy { it.text("id") }
     val categories = budget.rows("categories").associate { it.text("id") to it.text("name") }
     val uncategorized = Uncategorized(budget, today)
+    // A line with a subcategory shows its path, "Food & Drinks › Coffee" (Request 35).
+    val subcategories = SubcategoryIndex.of(budget)
     val lines = ArrayList<RegisterLine>(entries.size + 64)
     val byDay = order == "newest" || order == "oldest"
     var day = ""
@@ -251,13 +254,13 @@ private fun registerLines(entries: List<RegisterIndex.Entry>, order: String, acc
         val splits = t.rows("splits")
         val chips = when {
             splits.size > 1 -> splits.take(2).mapIndexed { i, part ->
-                TxChip("${if (i in entry.needsCategory) Words[R.string.category_needed] else splitName(t, part, categories, uncategorized)} ${money(part.optLong("amount"), currency)}", if (i in entry.needsCategory) ChipNeeds else ChipNormal)
+                TxChip("${if (i in entry.needsCategory) Words[R.string.category_needed] else splitName(t, part, categories, uncategorized, subcategories)} ${money(part.optLong("amount"), currency)}", if (i in entry.needsCategory) ChipNeeds else ChipNormal)
             } + if (splits.size > 2) listOf(TxChip(Money.ltr("+${splits.size - 2}"), ChipMore)) else emptyList()
             0 in entry.needsCategory -> listOf(TxChip(Words[R.string.category_needed], ChipNeeds))
             splits.isEmpty() -> emptyList()
             uncategorized.unassigned(t, splits.first()) -> listOf(TxChip(Words[R.string.category_unassigned], ChipNormal))
             splits.first().text("categoryId").isBlank() -> emptyList()
-            else -> listOf(TxChip(categories[splits.first().text("categoryId")] ?: Words[R.string.category_fallback], ChipNormal))
+            else -> listOf(TxChip(subcategories.lineName(t, splits.first()) ?: Words[R.string.category_fallback], ChipNormal))
         } + listOfNotNull(backChip(entry, currency))
         val otherName = otherAccount?.text("name") ?: Words[R.string.account_fallback]
         lines.add(TxLine(
@@ -714,7 +717,11 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
         reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }
     if (bulkCategory) CategoryPickerSheet(budget, summary, LocalDate.now().toString().take(7), "", stringResource(R.string.bulk_categorize, "${selected.size}"), includeUnassigned = true, includePayment = false,
-        onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false }) { bulkCategory = false }
+        onPick = { id -> withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter)); selected = emptySet() }; bulkCategory = false },
+        // Subcategories are offered when every entry chosen can take one: unsplit spending from a budget account.
+        children = ChildOffer(null, bulkTakesChild(budget, chosen())) { id, child ->
+            withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "category", id, accountFilter, child)); selected = emptySet() }; bulkCategory = false
+        }) { bulkCategory = false }
     if (confirmDelete) AlertDialog(onDismissRequest = { confirmDelete = false }, title = { Text(countText(R.plurals.delete_transactions_title, selected.size)) },
         text = { Text(stringResource(R.string.delete_transactions_message)) }, containerColor = ur.surface,
         confirmButton = { TextButton({ withCurrentBudget(budget, vm) { vm.runCommand("workflow", bulkAction(chosen(), "delete", "", accountFilter)); selected = emptySet() }; confirmDelete = false }) { Text(stringResource(R.string.common_delete), color = ur.negative) } },
@@ -740,8 +747,20 @@ private fun dateRangeLabel(from: String, through: String): String {
     }
 }
 
-private fun bulkAction(ids: Set<String>, operation: String, value: String, account: String) =
-    JSONObject().put("action", JSONObject().put("type", "bulk").put("ids", JSONArray(ids.toList())).put("operation", operation).put("value", value).put("accountId", account.ifBlank { "all" }))
+private fun bulkAction(ids: Set<String>, operation: String, value: String, account: String, subcategory: String? = null) =
+    JSONObject().put("action", JSONObject().put("type", "bulk").put("ids", JSONArray(ids.toList())).put("operation", operation).put("value", value).put("accountId", account.ifBlank { "all" })
+        .also { action -> subcategory?.let { action.put("subcategoryId", it) } })
+
+/** Whether every transaction in [ids] can take a subcategory with bulk categorize: unsplit, no transfer, from a budget account. */
+internal fun bulkTakesChild(budget: JSONObject, ids: Set<String>): Boolean {
+    if (ids.isEmpty()) return false
+    val index = SubcategoryIndex.of(budget)
+    val chosen = budget.rows("transactions").filter { it.text("id") in ids }
+    return chosen.size == ids.size && chosen.all { t ->
+        val splits = t.rows("splits")
+        t.text("transferAccountId").isBlank() && splits.size == 1 && splits[0].text("transferAccountId").isBlank() && index.carries(t.text("accountId"), null)
+    }
+}
 
 internal fun accountTypeLabel(account: JSONObject) = accountTypes().firstOrNull { it.first == account.text("accountType") }?.second
     ?: when (account.text("kind")) { "credit" -> Words[R.string.account_kind_credit]; "tracking" -> Words[R.string.account_kind_tracking]; else -> Words[R.string.account_kind_cash] }
@@ -830,11 +849,11 @@ private fun TransactionLine(line: TxLine, selecting: Boolean, selected: Boolean,
 /** The cleared mark's column at a row's end: its 28dp and the 6dp before it. Lines under the amount stop short of it. */
 private val ClearedColumn = 34.dp
 
-private fun splitName(t: JSONObject, part: JSONObject, categories: Map<String, String>, uncategorized: Uncategorized) = when {
+private fun splitName(t: JSONObject, part: JSONObject, categories: Map<String, String>, uncategorized: Uncategorized, subcategories: SubcategoryIndex) = when {
     part.text("transferAccountId").isNotBlank() -> Words[R.string.transfer_label]
     // Money in with no category is income, for Unassigned, marked or not.
     uncategorized.unassigned(t, part) -> Words[R.string.category_unassigned]
-    else -> categories[part.text("categoryId")] ?: Words[R.string.category_uncategorized]
+    else -> subcategories.lineName(t, part) ?: Words[R.string.category_uncategorized]
 }
 
 /** A scheduled transaction atop the list: payee and amount, category and next date, Enter and Skip. */
@@ -851,7 +870,7 @@ private fun ScheduleLine(schedule: JSONObject, budget: JSONObject, categories: M
     val category = when {
         split.size > 1 -> stringResource(R.string.category_split)
         unassigned -> stringResource(R.string.category_to_unassigned)
-        else -> split.firstOrNull()?.text("categoryId")?.let { categories[it] }
+        else -> split.firstOrNull()?.let { SubcategoryIndex.of(budget).lineName(t, it) }
     }
     val transferName = remember(budget, t) { budget.row("accounts", t.text("transferAccountId"))?.text("name") }
     Column(Modifier.background(ur.surface).then(if (paused) Modifier.alpha(.55f) else Modifier)) {
@@ -999,12 +1018,14 @@ private fun DatesSheet(preset: String, from: String, through: String, set: (Stri
  * the user hasn't typed an amount into: it takes what the others leave of the total ([balanced]).
  */
 internal data class SplitDraft(val original: JSONObject, val category: String, val amount: String, val memo: String, val transfer: String = "", val payee: String = "", val transferStatus: String = "uncleared",
-                               val auto: Boolean = false, val key: String = UUID.randomUUID().toString())
+                               val auto: Boolean = false, val key: String = UUID.randomUUID().toString(),
+                               /** The line's subcategory, chosen with its category (its saved line's own until changed). */
+                               val subcategory: String? = null)
 
 /** The lines as a new split starts: the line there was ([single], with all it carries, and its memo) holding the whole total in the
  * category chosen so far, and a clean line for the rest. */
-internal fun firstSplit(single: JSONObject?, category: String, total: Long) =
-    listOf(SplitDraft(single?.copyJson() ?: JSONObject(), category, amountText(total), single?.text("memo").orEmpty()), SplitDraft(JSONObject(), "", amountText(0), "", auto = true))
+internal fun firstSplit(single: JSONObject?, category: String, total: Long, subcategory: String? = SplitIdentity.child(single, category)) =
+    listOf(SplitDraft(single?.copyJson() ?: JSONObject(), category, amountText(total), single?.text("memo").orEmpty(), subcategory = subcategory), SplitDraft(JSONObject(), "", amountText(0), "", auto = true))
 
 /** The one line left when a split goes back to one category, as the form keeps it: the saved line it is (none for a new line), with its memo. */
 internal fun survivingLine(rows: List<SplitDraft>): JSONObject? {
@@ -1013,14 +1034,16 @@ internal fun survivingLine(rows: List<SplitDraft>): JSONObject? {
     return left.original.copyJson().also { if (left.memo.isNotEmpty() || it.has("memo")) it.put("memo", left.memo) }
 }
 
-/** The transaction's one line with [category] ("" for none, Unassigned), built on the line it keeps ([single]: never another line's records). */
-internal fun singleLine(single: JSONObject?, category: String, cents: Long): JSONObject =
-    SplitIdentity.kept(single, category).put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category)
+/** The transaction's one line with [category] ("" for none, Unassigned) and [subcategory] (by default the saved line's own while its
+ * category stays), built on the line it keeps ([single]: never another line's records). */
+internal fun singleLine(single: JSONObject?, category: String, cents: Long, subcategory: String? = SplitIdentity.child(single, category)): JSONObject =
+    SplitIdentity.withChild(SplitIdentity.kept(single, category), subcategory.takeIf { category.isNotBlank() && category != Unassigned })
+        .put("categoryId", if (category.isBlank() || category == Unassigned) JSONObject.NULL else category)
         .put("unassigned", category == Unassigned).put("amount", cents)
 
 /** A split line as saved: its own saved line's fields, never another's. */
 internal fun splitLine(part: SplitDraft, sign: Long): JSONObject =
-    SplitIdentity.kept(part.original, part.category).put("categoryId", if (part.category.isBlank() || part.category == Unassigned) JSONObject.NULL else part.category)
+    SplitIdentity.withChild(SplitIdentity.kept(part.original, part.category), part.subcategory.takeIf { part.category.isNotBlank() && part.category != Unassigned }).put("categoryId", if (part.category.isBlank() || part.category == Unassigned) JSONObject.NULL else part.category)
         .put("unassigned", part.category == Unassigned).put("amount", amountValue(part.amount) * sign).put("memo", part.memo).put("payee", part.payee.ifBlank { null } ?: JSONObject.NULL)
         .put("transferAccountId", part.transfer.ifBlank { null } ?: JSONObject.NULL).put("transferStatus", if (part.transfer.isNotEmpty()) part.transferStatus else JSONObject.NULL)
 
@@ -1047,7 +1070,10 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                                /** A new transaction's payee, category, account and amount (cents), filled in by a widget (Quick add, the keypad) or a shopping run. */
                                prefill: JSONObject? = null,
                                /** Nothing saved yet: a new schedule's [original] is only its start. Its payee's category is suggested, as a new transaction's is. */
-                               fresh: Boolean = original == null) {
+                               fresh: Boolean = original == null,
+                               /** Whether the category list offers subcategories. A bank text's review keeps the form parent-only and puts its
+                                * own choice in [extraFields] ([SubcategoryReviewPicker]); a saved line's own child stays while its category does. */
+                               allowSubcategories: Boolean = true) {
     val placed = host ?: if (wideWindow()) FormHost.SideWindow else FormHost.Screen
     val formTour = rememberFormTour(FormTours.TRANSACTION, fromGuide, isPracticeBudget(budget))
     val pane = (placed as? FormHost.Beside)?.pane
@@ -1097,13 +1123,14 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // category is chosen by hand; a widget's, a saved transaction's and a split's stay.
     var choice by remember { mutableStateOf(PayeeChoices.opening(fresh, original?.rows("splits")?.size ?: 0,
         original?.rows("splits")?.firstOrNull()?.let { if (unassignedLine(it)) Unassigned else it.text("categoryId") }.orEmpty(),
-        filled?.text("categoryId")?.takeIf { budget.row("categories", it) != null }.orEmpty())) }
+        filled?.text("categoryId")?.takeIf { budget.row("categories", it) != null }.orEmpty(),
+        ownChild = original?.rows("splits")?.firstOrNull()?.text("subcategoryId"))) }
     val category = choice.category
     // The saved line the one category keeps, with all it carries (none for a new one); after a split goes back to one line, that line.
     var single by remember { mutableStateOf(original?.rows("splits")?.singleOrNull()?.copyJson()) }
     // Split lines are each one's share of the total, entered without a sign, as on the desktop.
     val splitSign = if ((original?.optLong("amount") ?: 0) < 0) -1 else 1
-    var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (unassignedLine(it)) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared")) }.orEmpty()) }
+    var splitRows by remember { mutableStateOf(original?.rows("splits")?.map { SplitDraft(it, if (unassignedLine(it)) Unassigned else it.text("categoryId"), amountText(it.optLong("amount") * splitSign), it.text("memo"), it.text("transferAccountId"), it.text("payee"), it.text("transferStatus", "uncleared"), subcategory = it.text("subcategoryId").ifBlank { null }) }.orEmpty()) }
     var repeat by remember { mutableStateOf("never") }
     var repeatMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -1118,6 +1145,12 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     val accountName = { id: String -> budget.row("accounts", id)?.text("name") }
     val unassignedName = stringResource(R.string.category_unassigned)
     fun categoryName(id: String) = when (id) { "" -> null; Unassigned -> unassignedName; else -> budget.row("categories", id)?.text("name") }
+    // Subcategories (Request 35): offered where the line can carry one, shown as the category's path while the child holds.
+    val subcategories = remember(budget) { SubcategoryIndex.of(budget) }
+    fun carries(lineTransfer: String = "") = allowSubcategories && subcategories.carries(account, lineTransfer.ifBlank { transfer }.ifBlank { null })
+    fun holds(id: String, child: String?, lineTransfer: String = "") = child != null && subcategories.get(child)?.categoryId == id && carries(lineTransfer)
+    fun lineLabel(id: String, child: String?, lineTransfer: String = "") =
+        if (holds(id, child, lineTransfer)) subcategories.pathText(subcategories.get(child!!)!!) else categoryName(id)
     val today = LocalDate.now().toString()
     val schedule = saveOverride == null && date > today && status == "uncleared" && (transfer.isBlank() || peerStatus == "uncleared")
     // Repeat makes a new transaction a schedule too; it's offered while adding one.
@@ -1182,7 +1215,13 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
             } else if (splitMode) {
                 require(splitRows.size >= 2) { Words[R.string.split_two_lines] }
                 splitRows.map { part -> splitLine(part, sign) }.also { require(it.sumOf { row -> row.optLong("amount") } == cents) { Words[R.string.split_must_equal_total] } }
-            } else listOf(singleLine(single, final.category, cents))
+            } else listOf(singleLine(single, final.category, cents, if (allowSubcategories) final.subcategory else SplitIdentity.child(single, final.category)))
+            // Each line keeps the child chosen with its category only where it holds (its saved line's own as it was stays);
+            // a payee's suggested child only while it's active.
+            val savedLines = if (splitMode) splitRows.map { it.original } else listOf(single)
+            parts.forEachIndexed { i, part ->
+                SplitIdentity.withChild(part, subcategories.childToSave(record, part, savedLines.getOrNull(i), activeOnly = !splitMode && final.provenance == "suggested"))
+            }
             for (part in parts) {
                 if (transfer.isNotBlank() || Reimbursements.link(part) == null) {
                     part.remove(Reimbursements.LINK)
@@ -1248,8 +1287,14 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                     }, stringResource(R.string.payee_choose), divider = true, modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "payee"))) { keypad = false; picker = "payee" }
                     AnimatedVisibility(!splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                         Column {
-                            FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), categoryName(category), stringResource(R.string.category_choose),
-                                divider = !refunds && !leaves, attention = category.isBlank(), modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "category"))) { keypad = false; picker = "category" }
+                            val stale = choice.subcategory != null && category.isNotBlank() && category != Unassigned && !holds(category, choice.subcategory) && allowSubcategories
+                            FormRow(Icons.Outlined.Category, stringResource(R.string.category_label), lineLabel(category, choice.subcategory), stringResource(R.string.category_choose),
+                                divider = !refunds && !leaves && !stale, attention = category.isBlank(), modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "category"))) { keypad = false; picker = "category" }
+                            // A saved subcategory that no longer holds here counts as the category's own spending, and stays until cleared or replaced.
+                            if (stale) Row(Modifier.fillMaxWidth().padding(start = 52.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(stringResource(R.string.subcategory_unavailable), Modifier.weight(1f), style = MaterialTheme.typography.bodySmall, color = ur.warning)
+                                TextButton({ choice = PayeeChoices.picked(category) }, Modifier.heightIn(min = 48.dp).testTag("subcategory-clear")) { Text(stringResource(R.string.subcategory_clear)) }
+                            }
                             // What the category means here, at the moment of choosing it (docs/plans/learn-the-method-2.md, part 2).
                             AnimatedVisibility(refunds || leaves, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
                                 Column {
@@ -1287,14 +1332,20 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 }
                 // The split takes the category's place, under the fields it belongs with.
                 AnimatedVisibility(splitMode && needsCategory, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-                    SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, ::categoryName,
+                    SplitCard(splitRows, { splitRows = it }, pad.cents ?: 0L, currency, { part -> lineLabel(part.category, part.subcategory, part.transfer) },
                         pickCategory = { keypad = false; splitPicker = it }, unsplit = {
-                            // One line again, even after the first was taken away: that line, as it is.
-                            splitMode = false; single = survivingLine(splitRows); choice = PayeeChoices.collapsed(fresh, splitRows.firstOrNull()?.category.orEmpty())
+                            // One line again, even after the first was taken away: that line, as it is, with its subcategory.
+                            splitMode = false; single = survivingLine(splitRows)
+                            choice = PayeeChoices.collapsed(fresh, splitRows.firstOrNull()?.category.orEmpty(), splitRows.firstOrNull()?.subcategory)
                         },
                         modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")))
                 }
-                extraFields?.invoke { checkpoint.discard() }
+                // Another form's fields read the line being edited (LocalEditorLine): a review's own subcategory choice, say.
+                extraFields?.let { fields ->
+                    CompositionLocalProvider(LocalEditorLine provides EditorLine(budget, if (splitMode) "" else category, subcategories.carries(account, transfer.ifBlank { null }))) {
+                        fields { checkpoint.discard() }
+                    }
+                }
                 ListCard {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.Top) {
                         Icon(Icons.AutoMirrored.Outlined.Notes, null, Modifier.size(22.dp), tint = ur.muted)
@@ -1339,7 +1390,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                             FormRow(Icons.AutoMirrored.Outlined.CallSplit, stringResource(R.string.split_label), null, stringResource(R.string.split_between_categories),
                                 modifier = Modifier.tourTarget(formTarget(FormTours.TRANSACTION, "split")), onClick = {
                                 keypad = false; splitMode = true
-                                if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L)
+                                if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L, choice.subcategory)
                                 choice = PayeeChoices.Choice("", "split")
                             })
                         }
@@ -1401,17 +1452,21 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
         "category" -> CategoryPickerSheet(budget, summary, date.take(7), category, stringResource(R.string.category_label), includeUnassigned = true, includeUncategorized = true, includePayment = false,
             top = {
                 Row(Modifier.fillMaxWidth().clickable { picker = null; splitMode = true
-                    if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L)
+                    if (splitRows.size < 2) splitRows = firstSplit(single, category, pad.cents ?: 0L, choice.subcategory)
                     choice = PayeeChoices.Choice("", "split")
                 }.padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Outlined.CallSplit, null, tint = ur.accent); Text(stringResource(R.string.split_between_categories), Modifier.padding(start = 12.dp), color = ur.accent, fontWeight = FontWeight.SemiBold)
                 }
-            }, onPick = { choice = PayeeChoices.picked(it); picker = null }) { picker = null }
+            }, onPick = { choice = PayeeChoices.picked(it); picker = null },
+            children = ChildOffer(choice.subcategory, carries()) { parent, child -> choice = PayeeChoices.picked(parent, child); picker = null }) { picker = null }
         "account" -> AccountPickerSheet(budget, summary, account, { account = it; if (transfer == it) transfer = ""; picker = null }) { picker = null }
     }
     splitPicker?.let { index ->
         CategoryPickerSheet(budget, summary, date.take(7), splitRows.getOrNull(index)?.category.orEmpty(), stringResource(R.string.split_category), includeUnassigned = true, includeUncategorized = true, includePayment = false,
-            onPick = { value -> splitRows = splitRows.mapIndexed { i, row -> if (i == index) row.copy(category = value) else row }; splitPicker = null }) { splitPicker = null }
+            onPick = { value -> splitRows = splitRows.mapIndexed { i, row -> if (i == index) row.copy(category = value, subcategory = null) else row }; splitPicker = null },
+            children = splitRows.getOrNull(index)?.let { row -> ChildOffer(row.subcategory, carries(row.transfer)) { parent, child ->
+                splitRows = splitRows.mapIndexed { i, r -> if (i == index) r.copy(category = parent, subcategory = child) else r }; splitPicker = null
+            } }) { splitPicker = null }
     }
     // It records against the expense as saved, whatever is being changed here.
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm, onDeleted = { deleted ->
@@ -1486,7 +1541,7 @@ internal fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
  * out all but one line goes back to one category.
  */
 @Composable
-private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit, total: Long, currency: String, categoryName: (String) -> String?,
+private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit, total: Long, currency: String, categoryName: (SplitDraft) -> String?,
                       pickCategory: (Int) -> Unit, unsplit: () -> Unit, modifier: Modifier = Modifier) {
     val assigned = rows.sumOf { runCatching { amountValue(it.amount) }.getOrDefault(0L) }
     val left = total - assigned
@@ -1510,7 +1565,7 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(ur.surface2).padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 2.dp)
                         .testTag("split-line:$index")) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part.category)
+                            val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part)
                             Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.split_category)) { pickCategory(index) }
                                 .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(name ?: stringResource(R.string.category_choose), Modifier.weight(1f), color = if (name == null) ur.warning else ur.text,
