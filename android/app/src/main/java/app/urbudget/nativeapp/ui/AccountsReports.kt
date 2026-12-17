@@ -35,7 +35,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.urbudget.nativeapp.accountBadges
 import app.urbudget.nativeapp.records
-import app.urbudget.nativeapp.upsertRecord
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -130,19 +129,24 @@ internal fun AccountsScreen(budget: JSONObject, summary: JSONObject?, open: (JSO
     fun move(line: AccountLine, section: AccountSection, delta: Int) {
         val index = section.lines.indexOfFirst { it.id == line.id }
         val neighbour = section.lines.getOrNull(index + delta) ?: return
+        // Only the section's own places change, and only from the order shown (AccountTypes.moveWithinSection).
+        val shown = section.lines.map { it.id }
         withCurrentBudget(budget, vm) {
-            vm.editBudget { draft -> draft.put("accounts", AccountTypes.moveAccount(draft.optJSONArray("accounts") ?: JSONArray(), line.id, neighbour.id, delta > 0)) }
+            vm.editBudget { draft ->
+                AccountTypes.moveWithinSection(draft.records("accounts"), line.id, neighbour.id, delta > 0, shown)?.let { draft.put("accounts", JSONArray(it)) }
+            }
         }
     }
+    // Closing and reopening are one engine edit (accounts.rs update), with its Undo the same edit back.
     fun setClosed(line: AccountLine, archived: Boolean) = withCurrentBudget(budget, vm) {
-        vm.upsert("accounts", JSONObject().put("id", line.id).put("archived", archived))
+        vm.saveAccountChange("accountUpdate", JSONObject().put("id", line.id).put("archived", archived))
         val message = when {
             !archived -> Words[R.string.account_reopened, line.name]
             line.balance != 0L -> Words[R.string.account_closed_with_balance, line.name, line.balanceText]
             else -> Words[R.string.account_closed_toast, line.name]
         }
         // Its Undo puts this account back as it was, whatever has changed since.
-        toasts?.show(message, ToastAction(undo, undo = true) { vm.upsert("accounts", JSONObject().put("id", line.id).put("archived", !archived)) })
+        toasts?.show(message, ToastAction(undo, undo = true) { vm.saveAccountChange("accountUpdate", JSONObject().put("id", line.id).put("archived", !archived)) })
     }
     Box(Modifier.fillMaxSize()) {
         GlassTop(Modifier.fillMaxSize(), top = {
@@ -235,18 +239,6 @@ private fun AccountRow(line: AccountLine, modifier: Modifier, divider: Boolean, 
     }
 }
 
-/** Adds an account as the view model's saveAccount does, with the note and net-worth choice the form also takes. */
-private fun createAccount(budget: JSONObject, record: JSONObject) {
-    val id = record.getString("id")
-    require(budget.records("accounts").none { it.optString("id") == id }) { Words[R.string.account_exists] }
-    budget.upsertRecord("accounts", record)
-    // The payment group keeps the name every device and the YNAB import know it by, whatever the app's language.
-    if (record.optString("kind") == "credit" && budget.records("categories").none { it.optString("paymentAccountId") == id }) {
-        budget.upsertRecord("categories", JSONObject().put("id", UUID.randomUUID().toString()).put("name", record.getString("name"))
-            .put("group", "Credit Card Payments").put("target", 0).put("paymentAccountId", id))
-    }
-}
-
 /**
  * Adding or editing an account. A debt's loan details are part of it, as on the desktop: `focusLoan`
  * opens it at them (a loan's "Loan details", or recording a payment before there are any). Its tour
@@ -263,8 +255,13 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
     val balanceNow = remember { original?.let { account -> vm.state.value.summary?.rows("accounts")?.firstOrNull { it.text("id") == account.text("id") }?.optLong("balance") ?: account.optLong("openingBalance") } ?: 0L }
     var name by remember { mutableStateOf(original?.text("name") ?: "") }
     val existingKind = original?.text("kind")?.ifBlank { null }
-    var type by remember { mutableStateOf(if (original == null) "checking" else AccountTypes.forEditing(original, balanceNow)) }
+    val startType = remember { if (original == null) "checking" else AccountTypes.forEditing(original, balanceNow) }
+    var type by remember { mutableStateOf(startType) }
     val kind = AccountTypes.kindFor(type)
+    // A new debt's balance is typed as its size, and said to be owed (the default) or a positive
+    // balance. An existing account's stays signed, as saved: an overpaid card keeps its credit.
+    val sized = original == null && AccountTypes.isLiability(type)
+    var mode by remember { mutableStateOf("owed") }
     // A new account's balance starts empty, as on iPhone: a "0.00" already there would have the typed
     // balance added after it ("0.003500"). Left empty, it's saved as 0.
     var balance by remember { mutableStateOf(original?.let { amountText(it.optLong("openingBalance")) } ?: "") }
@@ -301,32 +298,34 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             require(name.isNotBlank()) { Words[R.string.account_name_required] }
-            val opening = amountValue(balance.ifBlank { "0" })
+            val typed = amountValue(balance.ifBlank { "0" })
+            val opening = if (sized) AccountTypes.signedOpening(typed, mode) else typed
             // Only tracking accounts can stay out of net worth.
             val counted = kind != "tracking" || netWorth
             // Saved only when touched; null terms remove them.
             val changeLoan = showLoan && loanChanged
             val terms = if (changeLoan) loanTermsOf(accountId, loan, savedLoan) else null
             val creditLimit = if (kind == "credit" && limit.isNotBlank()) amountValue(limit).also { require(it > 0) { Words[R.string.account_credit_limit_positive] } } else null
+            // One engine change (accounts.rs): the account with a card's payment category (renamed with it, by
+            // id), a cleared limit taken away, and the loan's details when they changed.
             if (original == null) {
-                if (note.isBlank() && counted && terms == null && creditLimit == null) vm.saveAccount(id = accountId, name = name, kind = kind, openingBalance = opening, accountType = type)
-                else {
-                    val record = JSONObject().put("id", accountId).put("name", name.trim()).put("kind", kind).put("openingBalance", opening)
-                        .put("archived", false).put("accountType", type).put("note", note).put("netWorth", counted)
-                    creditLimit?.let { record.put("creditLimit", it) }
-                    vm.editBudget { draft -> createAccount(draft, record); terms?.let { draft.upsertRecord("loans", it) } }
-                }
+                // The balance as typed, with what it means: the engine signs it, once.
+                val params = JSONObject().put("id", accountId).put("name", name.trim()).put("accountType", type)
+                    .put("balance", if (sized) kotlin.math.abs(typed) else typed).put("balanceMode", if (sized) mode else "signed")
+                    .put("note", note).put("netWorth", counted)
+                creditLimit?.let { params.put("creditLimit", it) }
+                vm.saveAccountChange("accountCreate", params, terms)
             } else {
-                val record = original.copyJson().put("name", name.trim()).put("accountType", type).put("note", note).put("openingBalance", opening)
-                    .put("archived", archived).put("netWorth", counted)
-                creditLimit?.let { record.put("creditLimit", it) }
-                // A limit cleared on a card: the record's merge keeps keys, so it's taken away, in the same change as the rest.
-                val clearLimit = kind == "credit" && creditLimit == null && original.has("creditLimit")
-                when {
-                    changeLoan -> vm.saveAccountLoan(record, terms, clearLimit)
-                    clearLimit -> vm.saveAccountWithoutLimit(record)
-                    else -> vm.upsert("accounts", record)
-                }
+                val change = JSONObject().put("id", accountId)
+                if (name.trim() != original.text("name")) change.put("name", name.trim())
+                // A type left as the form found it stays as saved: renaming an imported tracked card never makes it a debt.
+                if (type != startType) change.put("accountType", type)
+                if (note != original.text("note")) change.put("note", note)
+                if (opening != original.optLong("openingBalance")) change.put("openingBalance", opening)
+                if (archived != original.optBoolean("archived")) change.put("archived", archived)
+                if (counted != AccountTypes.inNetWorth(original)) change.put("netWorth", counted)
+                if (kind == "credit" && creditLimit != smsCreditLimit(original)) change.put("creditLimit", creditLimit ?: JSONObject.NULL)
+                vm.saveAccountChange("accountUpdate", change, terms, removeLoan = changeLoan && terms == null)
             }
         }.onSuccess { close() }.onFailure { error = it.message }
     }, tour = formTour) {
@@ -334,10 +333,20 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
         Box(Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "type"))) { Choice(stringResource(R.string.account_type), type, typeChoices, { type = it }) }
         Notice(when (kind) { "cash" -> stringResource(R.string.account_kind_cash_help); "credit" -> stringResource(R.string.account_kind_credit_help); else -> stringResource(R.string.account_kind_tracking_help) },
             tone = "info", icon = iconForType(type, kind))
-        Field(balance, { balance = it }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")), true,
+        Field(balance, { typedNow ->
+            // A debt's size: a pasted minus means owed, and goes.
+            if (sized && typedNow.trimStart().startsWith("-") || sized && typedNow.trimStart().startsWith("−")) { mode = "owed"; balance = typedNow.trimStart().drop(1).trimStart() }
+            else balance = typedNow
+        }, if (original == null) stringResource(R.string.account_current_balance, budget.text("currency")) else stringResource(R.string.account_opening_balance, budget.text("currency")), true,
             modifier = Modifier.tourTarget(formTarget(FormTours.ACCOUNT, "balance")))
+        if (sized) {
+            Segmented(listOf("owed" to stringResource(R.string.account_balance_owed), "positive" to stringResource(R.string.account_balance_positive)), mode, { mode = it })
+            val preview = runCatching { AccountTypes.signedOpening(amountValue(balance.ifBlank { "0" }), mode) }.getOrNull()
+            if (preview != null) Text(stringResource(R.string.account_balance_starts, money(preview, budget.text("currency"))), style = MaterialTheme.typography.bodySmall.merge(Tabular),
+                color = if (preview < 0) ur.negative else ur.muted)
+        }
         // How to write what's owed, on an account that is a debt; a checking account's form doesn't mention debt.
-        val balanceHelp = listOfNotNull(if (AccountTypes.isLiability(type)) stringResource(R.string.account_owed_negative) else null,
+        val balanceHelp = listOfNotNull(if (AccountTypes.isLiability(type) && !sized) stringResource(R.string.account_owed_negative) else null,
             if (original == null) null else stringResource(R.string.account_opening_changes_history)).joinToString(" ")
         if (balanceHelp.isNotEmpty()) Text(balanceHelp, style = MaterialTheme.typography.bodySmall, color = ur.muted)
         if (kind == "credit") {

@@ -179,6 +179,9 @@ targets:
       # The patch cases Rust, Kotlin and TypeScript apply too (BudgetPatchTests).
       - path: ../shared/fixtures/patch-cases.json
         buildPhase: resources
+      # The account rules Rust, Kotlin and TypeScript check too (AccountRulesTests).
+      - path: ../shared/fixtures/accounts.json
+        buildPhase: resources
       - path: ../shared/fixtures/investments-report.json
         buildPhase: resources
       - path: ../shared/fixtures/investments-report-expected.json

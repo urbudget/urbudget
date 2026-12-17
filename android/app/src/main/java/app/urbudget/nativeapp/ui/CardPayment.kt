@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
@@ -31,7 +32,7 @@ import java.util.UUID
  * category, the whole balance, or another amount, from the cash account that paid it last.
  */
 @Composable
-internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, close: () -> Unit) {
+internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONObject?, vm: BudgetViewModel, addAccount: (() -> Unit)? = null, close: () -> Unit) {
     val openedBudget = remember { budget }
     val toast = LocalToast.current
     val currency = budget.text("currency")
@@ -42,7 +43,9 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
     val owed = remember { maxOf(0L, -(balances[cardId] ?: 0)) }
     val aside = remember { maxOf(0L, category?.let { c -> summary?.rows("categories")?.firstOrNull { it.text("id") == c.text("id") }?.optLong("available") } ?: 0) }
     val paymentId = remember { UUID.randomUUID().toString() }
-    val sources = remember(budget) { budget.rows("accounts").filter { it.text("kind") == "cash" && !it.optBoolean("archived") } }
+    // Only an open cash account in the budget pays a card, and only an open card in the budget with its
+    // payment category takes one (AccountTypes, accounts.rs).
+    val sources = remember(budget, cardId) { budget.row("accounts", cardId)?.let { AccountTypes.paymentSources(budget, it) }.orEmpty() }
     var from by remember {
         mutableStateOf(budget.rows("transactions").filter { t -> t.text("transferAccountId") == cardId && t.optLong("amount") < 0 && sources.any { it.text("id") == t.text("accountId") } }
             .maxByOrNull { it.text("date") }?.text("accountId")
@@ -63,12 +66,13 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
     val pay = {
         runCatching {
             requireCurrentBudget(openedBudget, vm)
-            require(from.isNotBlank()) { Words[R.string.loan_payment_account_required] }
+            // One that can no longer pay it is never swapped for another: the person chooses again.
+            require(sources.any { it.text("id") == from }) { Words[R.string.loan_payment_account_required] }
             require(amount > 0) { Words[R.string.loan_payment_amount_required] }
-            vm.saveTransaction(JSONObject().put("id", paymentId).put("accountId", from).put("date", date).put("payee", "").put("memo", memo)
-                .put("amount", -amount).put("status", "uncleared").put("approved", true).put("flag", JSONObject.NULL)
-                .put("transferAccountId", cardId).put("transferStatus", "uncleared")
-                .put("splits", JSONArray().put(JSONObject().put("categoryId", JSONObject.NULL).put("unassigned", false).put("amount", -amount))))
+            // A transfer with no category line, checked and recorded in the engine (accounts.rs card_payment):
+            // not income, it uses up what's set aside. Dated ahead, it waits as a scheduled payment.
+            vm.runCommand("cardPayment", JSONObject().put("id", paymentId).put("cardId", cardId).put("fromId", from).put("amount", amount)
+                .put("date", date).put("memo", memo).put("status", "uncleared").put("through", LocalDate.now().toString()))
             toast(Words[R.string.card_paid_toast, money(amount, currency), card.text("name")], true)
         }.onSuccess { close() }.onFailure { error = it.message }
     }
@@ -93,15 +97,18 @@ internal fun CardPaymentSheet(cardId: String, budget: JSONObject, summary: JSONO
                 Hairline(start = 52.dp)
                 Option("other", stringResource(R.string.card_another_amount), if (choice == "other") (if (pad.isSum) Money.ltr(pad.display()) else money(pad.cents ?: 0, currency)) else stringResource(R.string.card_type_on_keypad), null)
             }
+            if (sources.isEmpty()) Notice(stringResource(R.string.card_payment_no_source), tone = "attention", icon = Icons.Outlined.CreditCard,
+                action = if (addAccount != null) stringResource(R.string.account_add) else null, onAction = addAccount?.let { add -> { close(); add() } })
             ListCard {
-                ListRow(stringResource(R.string.date_from), subtitle = sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.account_choose), onClick = { picking = true; keypad = false }, divider = true)
+                ListRow(stringResource(R.string.date_from), subtitle = sources.firstOrNull { it.text("id") == from }?.text("name") ?: stringResource(R.string.account_choose),
+                    onClick = { if (sources.isNotEmpty()) { picking = true; keypad = false } }, divider = true)
                 ListRow(stringResource(R.string.common_date), subtitle = Money.date(date), onClick = { dating = true; keypad = false })
             }
             Field(memo, { memo = it }, stringResource(R.string.memo_optional))
             Text(stringResource(R.string.card_payment_help),
                 color = ur.muted, style = MaterialTheme.typography.bodySmall)
             FormError(error)
-            if (!keypad) PrimaryButton(stringResource(R.string.loan_pay_amount, money(amount, currency)), { pay() }, Modifier.fillMaxWidth(), enabled = amount > 0, icon = Icons.Outlined.CreditCard)
+            if (!keypad) PrimaryButton(stringResource(R.string.loan_pay_amount, money(amount, currency)), { pay() }, Modifier.fillMaxWidth(), enabled = amount > 0 && sources.isNotEmpty(), icon = Icons.Outlined.CreditCard)
         }
         if (keypad) AmountKeypad(pad, { keypad = false })
     }

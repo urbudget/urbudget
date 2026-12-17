@@ -5,10 +5,11 @@ import { money, monthName } from "./format";
 import { TransactionLines, type ActivityLine } from "./TransactionLines";
 import { newestFirst } from "./order";
 import type { Account, Budget, Transaction } from "./types";
+import { onBudget as inBudget } from "./accounts";
 import { t, tn, useLanguage } from "./i18n";
 
 export type { ActivityLine };
-export const onBudget = (a?: Account) => !!a && (a.onBudget ?? a.kind !== "tracking");
+export const onBudget = (a?: Account) => !!a && inBudget(a);
 
 /**
  * The transactions behind a category's Activity for a month, counted the way the budget

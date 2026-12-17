@@ -2,7 +2,7 @@
 //! `edit_budget` both run these, so one command can't behave differently on the two paths.
 use crate::domain::{self, Budget, Summary};
 use crate::patch::Patch;
-use crate::{bank_csv, bank_import, bank_statement, engine, ledger, loans, reimburse, reports, schedules, sms_import, t, workflows, ynab};
+use crate::{accounts, bank_csv, bank_import, bank_statement, engine, ledger, loans, reimburse, reports, schedules, sms_import, t, workflows, ynab};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -106,6 +106,9 @@ pub fn changes_budget(method: &str) -> bool {
             | "smsBatchApply"
             | "reimburse"
             | "unreimburse"
+            | "cardPayment"
+            | "accountCreate"
+            | "accountUpdate"
     )
 }
 
@@ -193,6 +196,18 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         "unreimburse" => {
             budget = reimburse::reverse(budget, &required::<String>(p, "transactionId")?, &required::<String>(p, "expenseId")?,
                 optional::<bool>(p, "deleteTransaction")?)?;
+        }
+        // A card paid from a budget cash account, as one transfer (`accounts::card_payment`).
+        "cardPayment" => {
+            let payment = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid card payment: {error}"))?;
+            budget = accounts::card_payment(budget, payment)?;
+        }
+        // An account with its payment category, and an edit to one with it (`accounts::create`, `update`).
+        "accountCreate" => {
+            budget = accounts::create(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account: {error}"))?)?;
+        }
+        "accountUpdate" => {
+            budget = accounts::update(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?)?;
         }
         _ => return Err(format!("Unknown engine method: {method}")),
     }
@@ -354,6 +369,23 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
+        // touches; a card payment's sources and figures; where an ordinary purchase starts.
+        "accountView" => encode(accounts::view(budget)?),
+        "accountUpdatePreview" => encode(accounts::update_impact(
+            budget,
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?,
+        )?),
+        "cardPaymentPreview" => encode(accounts::card_payment_preview(
+            budget,
+            &required::<String>(p, "cardId")?,
+            optional::<String>(p, "fromId")?.as_deref(),
+            optional::<String>(p, "month")?.as_deref(),
+        )?),
+        "purchaseAccount" => encode(accounts::purchase_account(
+            budget,
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid purchase context: {error}"))?,
+        )),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -418,11 +450,11 @@ mod tests {
 
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse"] {
+        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"] {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount"] {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }

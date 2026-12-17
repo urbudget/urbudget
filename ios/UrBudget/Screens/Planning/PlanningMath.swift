@@ -341,7 +341,7 @@ enum PlanningCardMath {
         let category = budget.rows("categories").first { $0.text("paymentAccountId") == cardId }?.text("id")
         let available = category.flatMap { id in summary.rows("categories").first { $0.text("id") == id } }?.long("available") ?? 0
         let aside = max(0, available)
-        let sources = budget.rows("accounts").filter { $0.text("kind") == "cash" && !$0.flag("archived") }
+        let sources = budget.row("accounts", id: cardId).map { AccountTypes.paymentSources(budget, card: $0) } ?? []
         return Opening(owed: owed, aside: aside, from: usualSource(sources, balances: balances),
                        choice: aside > 0 ? "aside" : owed > 0 ? "balance" : "other")
     }

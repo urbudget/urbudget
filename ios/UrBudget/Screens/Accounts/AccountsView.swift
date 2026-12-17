@@ -43,7 +43,8 @@ private func accountSections(budget: JSON, summary: JSON?) -> [AccountSection] {
                            balance: balance, balanceText: balances == nil ? "—" : money(balance, currency),
                            approvals: badges.approvals[id] ?? 0, needsCategory: badges.uncategorized[id] ?? 0,
                            inNetWorth: worth, archived: account.flag("archived"),
-                           loan: loans.contains(id) || account.text("kind") == "tracking" && AccountTypes.isLiability(type))
+                           // A tracked debt of a loan type, or one with details saved: never an imported tracking card (LoanMath).
+                           loan: LoanMath.hasLoan(account, balance: balance, saved: loans))
     }
     let kinds = [("cash", String(localized: "Cash")), ("credit", String(localized: "Credit")),
                  ("tracking", String(localized: "Tracking")), ("closed", String(localized: "Closed"))]
@@ -293,7 +294,8 @@ struct AccountsView: View {
     @ViewBuilder private func menu(_ line: AccountLine, _ section: AccountSection) -> some View {
         Button { form = AccountFormRequest(account: line.account, balance: line.balance) } label: { Label("Edit account", systemImage: "pencil") }
         Button { reconciling = line.account } label: { Label("Reconcile", systemImage: "lock") }.disabled(line.archived)
-        if line.account.text("kind") == "credit" && !line.archived {
+        // Only an open card in the budget with its payment category takes a payment here (AccountTypes).
+        if AccountTypes.cardDestination(line.account, paymentAccounts: AccountTypes.paymentAccounts(store.budget ?? [:])) {
             Button { paying = line.id } label: { Label("Make a payment", systemImage: "creditcard") }
         }
         if line.loan {
@@ -306,7 +308,8 @@ struct AccountsView: View {
         Divider()
         Button {
             let archived = !line.archived
-            store.upsert("accounts", ["id": .string(line.id), "archived": .bool(archived)]) {
+            // One engine edit (accounts.rs update); Undo takes it back.
+            store.runCommand("accountUpdate", ["id": .string(line.id), "archived": .bool(archived)]) {
                 store.showToast(closingMessage(line, archived: archived), undo: true)
             }
         } label: {
@@ -324,8 +327,12 @@ struct AccountsView: View {
     private func move(_ line: AccountLine, _ section: AccountSection, _ delta: Int) {
         guard let index = section.lines.firstIndex(where: { $0.id == line.id }), section.lines.indices.contains(index + delta) else { return }
         let neighbour = section.lines[index + delta].id
+        // Only the section's own places change, and only from the order shown (AccountTypes.moveWithinSection).
+        let shown = section.lines.map(\.id)
         store.edit { budget in
-            budget["accounts"] = .array(AccountTypes.move(budget["accounts"].array, id: line.id, neighbour: neighbour, after: delta > 0))
+            if let moved = AccountTypes.moveWithinSection(budget["accounts"].array, id: line.id, neighbour: neighbour, after: delta > 0, shown: shown) {
+                budget["accounts"] = .array(moved)
+            }
         }
     }
 }
@@ -336,8 +343,12 @@ struct AccountForm: View {
     var request: AccountFormRequest
     @State private var name: String
     @State private var type: String
+    /// The type the form opened on: left so, an edit leaves the saved type as it is.
+    private let startType: String
     /// Empty for a new account (the field shows 0.00), so typing doesn't start by deleting it.
     @State private var balance: String
+    /// A new debt's balance is typed as its size: owed (the default) or a positive balance.
+    @State private var mode = "owed"
     /// A credit account's limit; empty for none.
     @State private var creditLimit: String
     @State private var note: String
@@ -354,8 +365,9 @@ struct AccountForm: View {
         let original = request.account
         _name = State(initialValue: original?.text("name") ?? "")
         // An untyped account is read as the accounts list reads it: an imported debt stays a debt.
-        _type = State(initialValue: original.map { AccountTypes.forEditing($0, balance: request.balance ?? $0.long("openingBalance")) }
-                      ?? request.type ?? "checking")
+        let startType = original.map { AccountTypes.forEditing($0, balance: request.balance ?? $0.long("openingBalance")) } ?? request.type ?? "checking"
+        self.startType = startType
+        _type = State(initialValue: startType)
         _balance = State(initialValue: original.map { Money.editable($0.long("openingBalance")) } ?? "")
         _creditLimit = State(initialValue: original.flatMap { AccountTypes.creditLimit($0) }.map { Money.editable($0) } ?? "")
         _note = State(initialValue: original?.text("note") ?? "")
@@ -377,29 +389,34 @@ struct AccountForm: View {
                   confirm: original == nil ? String(localized: "Add") : String(localized: "Save"),
                   enabled: !name.trimmingCharacters(in: .whitespaces).isEmpty) {
             let typed = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : try Money.parse(balance)
-            // A new card or loan starts with what's owed, typed with a minus sign or without.
-            let opening = AccountTypes.openingBalance(typed, type: type, new: original == nil)
+            let sized = original == nil && AccountTypes.isLiability(type)
             // Only tracking accounts can stay out of net worth.
             let counted = kind != "tracking" || netWorth
             // Only credit accounts have a limit; blank means none.
             let credit = kind == "credit"
             let limit = try credit ? AccountTypes.parseCreditLimit(creditLimit) : nil
+            let trimmed = name.trimmingCharacters(in: .whitespaces)
+            // One engine change (accounts.rs): the account with a card's payment category (renamed with it,
+            // by id) and a cleared limit taken away. Fields this form doesn't show are kept.
             if let original {
-                let id = original.text("id")
-                let record: JSON = ["id": .string(id), "name": .string(name.trimmingCharacters(in: .whitespaces)),
-                                    "accountType": .string(type), "note": .string(note), "openingBalance": .int(opening),
-                                    "archived": .bool(archived), "netWorth": .bool(counted)]
-                // Fields this form doesn't show are kept. A credit account's limit is set, or removed when
-                // the field is cleared; any other account keeps whatever it has.
-                try await store.editing { budget in
-                    try BudgetRepository.verify(budget, "accounts", original)
-                    try budget.upsertRecord("accounts", record)
-                    if credit { AccountTypes.setCreditLimit(limit, account: id, in: &budget) }
-                }
+                var change: JSON = ["id": .string(original.text("id"))]
+                if trimmed != original.text("name") { change["name"] = .string(trimmed) }
+                // A type left as the form found it stays as saved: renaming an imported tracked card never makes it a debt.
+                if type != startType { change["accountType"] = .string(type) }
+                if note != original.text("note") { change["note"] = .string(note) }
+                if typed != original.long("openingBalance") { change["openingBalance"] = .int(typed) }
+                if archived != original.flag("archived") { change["archived"] = .bool(archived) }
+                if counted != AccountTypes.inNetWorth(original) { change["netWorth"] = .bool(counted) }
+                if credit && limit != AccountTypes.creditLimit(original) { change["creditLimit"] = limit.map { .int($0) } ?? .null }
+                try await store.committing("accountUpdate", change, original: ("accounts", original))
             } else {
-                try await store.saveAccount(name: name, kind: kind, openingBalance: opening, accountType: type, note: note, netWorth: counted, creditLimit: limit)
-                let added = name.trimmingCharacters(in: .whitespaces)
-                store.showToast(String(localized: "Added \(added)."))
+                // The balance as typed, with what it means: the engine signs it, once.
+                var account: JSON = ["id": .string(UUID().uuidString.lowercased()), "name": .string(trimmed), "accountType": .string(type),
+                                     "balance": .int(sized ? Int64(clamping: typed.magnitude) : typed), "balanceMode": .string(sized ? mode : "signed"),
+                                     "note": .string(note), "netWorth": .bool(counted)]
+                if let limit { account["creditLimit"] = .int(limit) }
+                try await store.committing("accountCreate", account)
+                store.showToast(String(localized: "Added \(trimmed)."))
             }
         } content: {
             Section {
@@ -414,6 +431,24 @@ struct AccountForm: View {
             Section {
                 AmountField(title: balanceTitle(new: original == nil), text: $balance)
                     .guideField("balance")
+                    // A new debt's size: a pasted minus means owed, and goes.
+                    .onChange(of: balance) { _, value in
+                        let trimmed = value.trimmingCharacters(in: .whitespaces)
+                        guard original == nil, AccountTypes.isLiability(type), let first = trimmed.first, first == "-" || first == "−" else { return }
+                        mode = "owed"
+                        balance = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                    }
+                if original == nil && AccountTypes.isLiability(type) {
+                    Picker("Balance", selection: $mode) {
+                        Text("Money owed").tag("owed")
+                        Text("Positive balance").tag("positive")
+                    }
+                    .pickerStyle(.segmented)
+                    if let preview = openingPreview {
+                        Text("Starts at \(money(preview, store.currency))").font(.footnote).monospacedDigit()
+                            .foregroundStyle(preview < 0 ? Color.urNegative : .secondary)
+                    }
+                }
             } footer: {
                 Text(balanceFooter(new: original == nil))
             }
@@ -458,6 +493,12 @@ struct AccountForm: View {
         }
     }
 
+    /// A new debt's balance as it will start, signed.
+    private var openingPreview: Int64? {
+        let typed = balance.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : (try? Money.parse(balance))
+        return typed.map { AccountTypes.signedOpening($0, mode: mode) }
+    }
+
     private func balanceTitle(new: Bool) -> String {
         let currency = store.currency
         return new ? String(localized: "Current balance (\(currency))") : String(localized: "Opening balance (\(currency))")
@@ -465,8 +506,9 @@ struct AccountForm: View {
 
     /// How to enter a debt, and for an existing account what changing its balance or kind means.
     private func balanceFooter(new: Bool) -> String {
+        // A new debt's balance says itself whether it's owed (the picker above), so it needs no sign.
         let debt: String? = AccountTypes.isLiability(type)
-            ? new ? String(localized: "Enter what you owe, with or without a minus sign.") : String(localized: "Enter what you owe as a negative amount.")
+            ? new ? nil : String(localized: "Enter what you owe as a negative amount.")
             : new ? String(localized: "For debt, enter a negative balance.") : nil
         let history: String? = new ? nil : String(localized: "Changing an opening balance changes the account’s entire history.")
         let kinds: String? = new ? nil

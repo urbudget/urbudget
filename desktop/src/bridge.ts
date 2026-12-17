@@ -24,6 +24,7 @@ import type {
 import type { SetupAnswers, SetupPreview } from "./setup";
 import type { Checkin, Explanation, ExplainSubject, Journey, Learn, LessonCard, TaskState, Tip } from "./guideState";
 import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
+import type { AccountUpdateImpact, AccountUpdateRequest, CardPaymentRequest, NewAccountRequest } from "./accounts";
 export const desktop = isTauri();
 
 // The engine writes the templates in its language, so they're asked once it has the window's and
@@ -363,6 +364,16 @@ export const api = {
   reimburse: (budget: Budget, request: ReimburseRequest) => change(budget, "reimburse_transaction", { request }),
   unreimburse: (budget: Budget, transactionId: string, expenseId: string, deleteTransaction: boolean) =>
     change(budget, "unreimburse_transaction", { transactionId, expenseId, deleteTransaction }),
+  /** Brief 02 (accounts.rs): a card paid from a budget cash account, as one transfer; refused,
+   * never swapped, when either account can't take part. */
+  cardPayment: (budget: Budget, payment: CardPaymentRequest) => change(budget, "card_payment", { payment }),
+  /** An account and, for a card, its payment category, as one change. */
+  accountCreate: (budget: Budget, account: NewAccountRequest) => change(budget, "account_create", { account }),
+  /** An edit to an account with its payment category (by id), as one change. */
+  accountUpdate: (budget: Budget, change_: AccountUpdateRequest) => change(budget, "account_update", { change: change_ }),
+  /** What an account edit touches beyond the account. */
+  accountUpdatePreview: (budget: Budget, change_: AccountUpdateRequest) =>
+    read<AccountUpdateImpact>(budget, "account_update_preview", { change: change_ }),
   /**
    * What every quick-assign option would change for these categories, in one call: per option,
    * the categories whose Assigned changes, or null for an option that can't run.

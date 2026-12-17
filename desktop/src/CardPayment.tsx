@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CreditCard } from "lucide-react";
+import { CreditCard, Plus } from "lucide-react";
 import { Modal } from "./forms";
 import { DateInput } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
@@ -7,6 +7,7 @@ import { getPref } from "./prefs";
 import { AppliedChangeError } from "./useBudget";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
 import { t } from "./i18n";
+import { cardDestination, paymentSource } from "./accounts";
 
 type Choice = "aside" | "balance" | "other";
 
@@ -22,6 +23,7 @@ export function CardPaymentForm({
   available,
   close,
   pay,
+  onAddAccount,
 }: {
   budget: Budget;
   card: Account;
@@ -31,6 +33,8 @@ export function CardPaymentForm({
   available?: Map<string, number>;
   close: () => void;
   pay: (t: Transaction) => Promise<void>;
+  /** Adds an account, when none can pay the card. */
+  onAddAccount?: () => void;
 }) {
   const category = budget.categories.find((c) => c.paymentAccountId === card.id);
   // A failed save may already be reflected in the recovery draft and its balances. Keep the
@@ -38,7 +42,9 @@ export function CardPaymentForm({
   const [owed] = useState(() => Math.max(0, -(balances.get(card.id)?.balance ?? 0)));
   const [aside] = useState(() => Math.max(0, category ? (available?.get(category.id) ?? 0) : 0));
   const [paymentId] = useState(id);
-  const sources = budget.accounts.filter((a) => a.kind === "cash" && !a.archived);
+  // Only an open cash account in the budget pays a card (accounts.ts paymentSource), and only an
+  // open card in the budget with its payment category takes one.
+  const sources = cardDestination(budget, card) ? budget.accounts.filter((a) => paymentSource(a) && a.id !== card.id) : [];
   const balanceOf = (a: Account) => balances.get(a.id)?.balance ?? 0;
   // The account that paid this card last; else checking, then anything but savings, then the most in it.
   const [from, setFrom] = useState(() => {
@@ -149,10 +155,22 @@ export function CardPaymentForm({
             />
           </label>
         </fieldset>
+        {!sources.length && (
+          <p className="help">
+            {t("Add a cash account in your budget to pay the card from.")}{" "}
+            {onAddAccount && (
+              <button type="button" className="link-button" onClick={onAddAccount}>
+                <Plus size={14} aria-hidden /> {t("Add account")}
+              </button>
+            )}
+          </p>
+        )}
         <div className="form-grid">
           <label>
             {t("From")}
-            <select value={from} onChange={(e) => setFrom(e.target.value)}>
+            <select value={source ? from : ""} onChange={(e) => setFrom(e.target.value)} disabled={!sources.length}>
+              {/* One that can no longer pay it is never swapped for another: the person chooses. */}
+              {!source && <option value="">{t("Choose an account.")}</option>}
               {sources.map((a) => (
                 <option key={a.id} value={a.id}>
                   {t("{name} ({amount})", { name: a.name, amount: money(balanceOf(a)) })}

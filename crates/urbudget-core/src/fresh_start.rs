@@ -92,6 +92,7 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
     if next.currency != source.currency {
         return Err(t!("A fresh start must keep the source budget's currency."));
     }
+    crate::accounts::preserve_imported_types(&mut next, source);
     let mut history: History = serde_json::from_value(
         source.extra.get(KEY).cloned().unwrap_or(json!({})),
     ).map_err(|_| t!("The fresh-start history could not be read."))?;

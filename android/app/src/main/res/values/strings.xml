@@ -3617,4 +3617,13 @@
         <item quantity="one">Nothing overspent, and bills due in the next %1$s day have what they need.</item>
         <item quantity="other">Nothing overspent, and bills due in the next %1$s days have what they need.</item>
     </plurals>
+    <!-- Brief 02 -->
+    <!-- A new card's or loan's balance: what's typed is owed (stored below zero). -->
+    <string name="account_balance_owed">Money owed</string>
+    <!-- A new card's balance: what's typed is a credit on the card (stored above zero). -->
+    <string name="account_balance_positive">Positive balance</string>
+    <!-- Under a new debt's balance: the signed balance it will start at, e.g. "Starts at -300.00 SAR". -->
+    <string name="account_balance_starts">Starts at %1$s</string>
+    <!-- Paying a card when no open cash account in the budget can pay it. -->
+    <string name="card_payment_no_source">Add a cash account in your budget to pay the card from.</string>
 </resources>

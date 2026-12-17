@@ -26,7 +26,7 @@ import { getPref, usePref } from "./prefs";
 import { frequencies } from "./Planning";
 import { LoanHeader } from "./LoanHeader";
 import { HoldingsHeader, holdingsOf } from "./Investments";
-import { creditLeft } from "./accounts";
+import { cardDestination, creditLeft } from "./accounts";
 import { reportTransactionIds, type LineQuery } from "./reports/TransactionsDialog";
 import { BulkBar, RegisterToolbar, anyFilter, emptyFilters, type Filters } from "./RegisterToolbar";
 import {
@@ -419,7 +419,7 @@ export function TransactionsPage({
               <div className="spacer" />
               {account && (
                 <>
-                  {account.kind === "credit" && !account.archived && onPayCard && (
+                  {cardDestination(budget, account) && onPayCard && (
                     <button className="primary" onClick={() => onPayCard(account)}>
                       <CreditCard size={15} /> {t("Make payment")}
                     </button>

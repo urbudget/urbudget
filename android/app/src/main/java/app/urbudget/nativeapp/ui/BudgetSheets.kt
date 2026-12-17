@@ -26,6 +26,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
 import app.urbudget.nativeapp.Money
@@ -244,7 +245,9 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
             if (!editingAssigned) {
                 // A loan's payment category: the loans it pays, and paying them (LoanHeader.kt).
                 CategoryLoans(category, budget, summary, vm, close)
-                if (payment) PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
+                // Only an open card in the budget takes a payment (AccountTypes.cardDestination).
+                if (payment && budget.rows("accounts").firstOrNull { it.text("id") == paymentAccount }?.let { AccountTypes.cardDestination(it, AccountTypes.paymentAccounts(budget)) } == true)
+                    PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
                     SecondaryButton(if (category.optLong("target") > 0 || category.optJSONObject("goal") != null) stringResource(R.string.target_edit) else stringResource(R.string.target_create), { page = "target" },

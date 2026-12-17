@@ -42,7 +42,7 @@ import { Sidebar, useSidebarLayout, type Page } from "./Sidebar";
 import { ManageBudgetsDialog, NewBudgetDialog } from "./BudgetDialogs";
 import { SampleBanner, Welcome, FirstRunWelcome, isUntouched } from "./Welcome";
 import { SetupWalkthrough, type SetupSession } from "./SetupWalkthrough";
-import { cardPaymentCategory } from "./accounts";
+import { accountChange, purchaseAccount } from "./accounts";
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
@@ -563,10 +563,9 @@ export default function App() {
     },
     add: () => setDialog({ type: "transaction", isNew: true, guided: true }),
     import: () => {
-      // A bank's file goes into an account the money is spent from: the first that isn't a card.
-      const open = budget?.accounts.filter((a) => !a.archived && a.kind !== "tracking") ?? [];
-      const account = open.find((a) => a.kind === "cash") ?? open[0];
-      if (account) openImport({ account: account.id });
+      // A bank's file goes into an account the money is spent from: the first budget account, Cash then Credit.
+      const account = budget && purchaseAccount(budget.accounts);
+      if (account) openImport({ account });
       else openSettings("import");
     },
     addAccount: () => setDialog({ type: "account", guided: true }),
@@ -1000,6 +999,7 @@ export default function App() {
         onSync={(account) => setDialog({ type: "bankSync", account })}
         onSyncDetails={(account) => setDialog({ type: "bankSyncDetails", account })}
         onLoan={loanActions.plan}
+        onSetArchived={(account, archived) => model.transform((b) => api.accountUpdate(b, { id: account.id, archived })).catch(fail)}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
@@ -1107,11 +1107,10 @@ export default function App() {
               }}
               onSetup={(step) => setSetup({ mode: "budget", step })}
               onKeepUp={(route) => {
-                // A bank's file goes into an account the money is spent from: the first that isn't a card.
-                const open = budget.accounts.filter((a) => !a.archived && a.kind !== "tracking");
-                const account = open.find((a) => a.kind === "cash") ?? open[0];
+                // A bank's file goes into an account the money is spent from: the first budget account, Cash then Credit.
+                const account = purchaseAccount(budget.accounts);
                 if (route === "type") setDialog({ type: "transaction", isNew: true });
-                else if (route === "file" && account) openImport({ account: account.id });
+                else if (route === "file" && account) openImport({ account });
                 else openSettings("import");
               }}
               onPayCard={(id) => {
@@ -1216,7 +1215,7 @@ export default function App() {
               onAsk={(text) => ask({ text })}
               openBudget={switchBudget}
               onBankSync={() => setDialog({ type: "bankSync" })}
-              onBankImport={() => openImport({ account: accountId !== "all" && budget.accounts.some((a) => a.id === accountId && !a.archived) ? accountId : (budget.accounts.find((a) => !a.archived)?.id ?? "") })}
+              onBankImport={() => openImport({ account: purchaseAccount(budget.accounts, { scope: accountId !== "all" ? accountId : undefined }) ?? "" })}
               theme={theme}
               setTheme={setTheme}
               cloud={cloud}
@@ -1324,19 +1323,28 @@ export default function App() {
           focusLoan={dialog.focusLoan}
           guided={dialog.guided}
           close={close}
-          save={(account, loan) => {
-            edit((d) => {
-              const index = d.accounts.findIndex((a) => a.id === account.id);
-              if (index < 0) d.accounts.push(account);
-              else d.accounts[index] = account;
+          save={async (account, loan, opening) => {
+            const initial = dialog.account;
+            // One change in the engine (accounts.rs): the account with its payment category (a card's
+            // follows its name, by id), and with the loan's details when they changed.
+            await model.transform(async (b) => {
+              const existing = initial && b.accounts.find((a) => a.id === account.id);
+              let next = existing
+                ? await api.accountUpdate(b, accountChange(existing, account))
+                : await api.accountCreate(b, {
+                    id: account.id,
+                    name: account.name,
+                    accountType: account.accountType ?? "checking",
+                    balance: opening?.balance ?? account.openingBalance,
+                    balanceMode: opening?.balanceMode ?? "signed",
+                    note: account.note || null,
+                    netWorth: account.netWorth,
+                    creditLimit: account.creditLimit ?? null,
+                  });
               // A loan's details, by account (null removes them).
-              if (loan !== undefined && (loan || d.loans?.some((l) => l.accountId === account.id)))
-                d.loans = [...(d.loans ?? []).filter((l) => l.accountId !== account.id), ...(loan ? [loan] : [])];
-              if (account.kind !== "credit" || account.onBudget === false) return;
-              // A card's payment category follows the card's name, as in YNAB.
-              const payment = d.categories.find((c) => c.paymentAccountId === account.id);
-              if (payment) payment.name = account.name;
-              else d.categories.push(cardPaymentCategory(account));
+              if (loan !== undefined && (loan || next.loans?.some((l) => l.accountId === account.id)))
+                next = { ...next, loans: [...(next.loans ?? []).filter((l) => l.accountId !== account.id), ...(loan ? [loan] : [])] };
+              return next;
             });
             close();
           }}
@@ -1443,8 +1451,21 @@ export default function App() {
           balances={balances}
           available={available}
           close={close}
+          onAddAccount={() => setDialog({ type: "account" })}
           pay={async (payment) => {
-            await transformCalculated((b) => saveTransaction(b, payment));
+            // Checked and recorded in the engine (accounts.rs card_payment); dated ahead, it waits as a scheduled payment.
+            await transformCalculated((b) =>
+              api.cardPayment(b, {
+                id: payment.id,
+                cardId: payment.transferAccountId!,
+                fromId: payment.accountId,
+                amount: -payment.amount,
+                date: payment.date,
+                memo: payment.memo,
+                status: payment.status,
+                through: today(),
+              }),
+            );
             close();
             const from = budget.accounts.find((a) => a.id === payment.accountId)?.name ?? "";
             const paid = { amount: money(-payment.amount), card: dialog.account.name, account: from };

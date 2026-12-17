@@ -517,9 +517,9 @@ struct TransactionEditor: View {
         loaded = true
         // The window's split went or came back with this form open: it carries on as it stood.
         if let carried = host?.carried(for: request.id) { restore(carried); return }
-        let defaultAccount = request.account.isEmpty
-            ? (accounts.first { $0.text("kind") != "tracking" } ?? accounts.first)?.text("id") ?? ""
-            : request.account
+        // An open register's or widget's account, else the first budget account, Cash then Credit
+        // (AccountTypes.purchaseAccount); with none, the person chooses.
+        let defaultAccount = AccountTypes.purchaseAccount(store.budget?.rows("accounts") ?? [], scope: request.account) ?? ""
         guard let original else {
             account = defaultAccount
             status = newStatus

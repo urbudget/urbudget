@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import { api } from "./bridge";
-import { accountType, isLoanType } from "./accounts";
+import { loanCapable } from "./accounts";
 import { activeFormat, shiftMonth } from "./format";
 import { usePageData } from "./ui";
 import {
@@ -43,8 +43,7 @@ export const loanTerms = (b: Pick<Budget, "loans">, accountId: string) =>
   b.loans?.find((t) => t.accountId === accountId);
 
 /** Whether an account has loan details to show or add: a tracking debt, or any account with them saved. */
-export const hasLoan = (b: Pick<Budget, "loans">, a: Account, balance?: number) =>
-  !!loanTerms(b, a.id) || (a.kind === "tracking" && isLoanType(accountType(a, balance)));
+export const hasLoan = (b: Pick<Budget, "loans">, a: Account, balance?: number) => loanCapable(b, a, balance);
 
 /** What's still owed on a loan account, from its balance. */
 export const owedOn = (balance: number) => Math.max(0, -balance);

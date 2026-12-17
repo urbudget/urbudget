@@ -19,9 +19,9 @@ import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
 import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
-import { editableAmount, errorText, evaluateAmount } from "./format";
+import { editableAmount, errorText, evaluateAmount, money, tone } from "./format";
 import { getPref } from "./prefs";
-import { ACCOUNT_TYPES, accountType, creditLimitOf, isLiability, isLoanType, kindForType, typeName } from "./accounts";
+import { ACCOUNT_TYPES, accountType, creditLimitOf, isLiability, isLoanType, kindForType, onBudget, purchaseAccount, signedOpening, typeName, type BalanceMode } from "./accounts";
 import { api } from "./bridge";
 import { loanTerms } from "./Planning";
 import { LoanDetailsFields, loanDraft, loanTermsOf } from "./LoanDetails";
@@ -198,11 +198,13 @@ export function AccountForm({
   /** Opened from the guide (Add an account): its tour starts by itself the first time. */
   guided?: boolean;
   close: () => void;
-  /** `loan` is the loan details to save, null to remove them, or left out when unchanged. */
-  save: (a: Account, loan?: LoanTerms | null) => void;
+  /** `loan` is the loan details to save, null to remove them, or left out when unchanged.
+   * `opening`, for a new debt, is the balance as typed and what it means (accounts.ts
+   * signedOpening), for the engine to sign; the account carries the signed result too. */
+  save: (a: Account, loan?: LoanTerms | null, opening?: { balance: number; balanceMode: BalanceMode }) => void | Promise<void>;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [type, setType] = useState(() => {
+  const [startType] = useState(() => {
     if (!initial) return "checking";
     const selected = accountType(initial, current);
     // Imported descriptions can differ from the stored accounting kind (a tracked card).
@@ -211,11 +213,22 @@ export function AccountForm({
       ? selected
       : accountType({ ...initial, accountType: undefined, source: undefined }, current);
   });
+  const [type, setType] = useState(startType);
   const kind = kindForType(type);
   const [netWorth, setNetWorth] = useState(initial?.netWorth !== false);
   const [balance, setBalance] = useState(
     editableAmount(initial?.openingBalance ?? 0),
   );
+  // A new debt's balance is typed as its size, and said to be owed (the default) or a credit.
+  // An existing account's stays signed, as saved: an overpaid card keeps its credit.
+  const sized = !initial && isLiability(type);
+  const [mode, setMode] = useState<"owed" | "positive">("owed");
+  let opening: number | null = null;
+  try {
+    opening = sized ? signedOpening(evaluateAmount(balance || "0"), mode) : null;
+  } catch {
+    // Shown once the balance reads as money.
+  }
   // A credit account's limit, blank for none.
   const [limit, setLimit] = useState(() => {
     const cents = initial && creditLimitOf(initial);
@@ -275,16 +288,23 @@ export function AccountForm({
               netWorth: kind !== "tracking" || netWorth,
               onBudget: kind !== "tracking" && initial?.onBudget !== false,
               note: accountNote,
-              openingBalance: evaluateAmount(balance),
+              openingBalance: sized ? signedOpening(evaluateAmount(balance), mode) : evaluateAmount(balance),
               archived,
             };
+            // A type left as the form found it stays as saved: renaming an imported tracked card
+            // never makes it a debt with loan details.
+            if (initial && type === startType) {
+              if (initial.accountType === undefined) delete account.accountType;
+              else account.accountType = initial.accountType;
+            }
             // A credit account's limit; blank (or zero) removes it.
             if (kind === "credit") {
               if (creditLimit > 0) account.creditLimit = creditLimit;
               else delete account.creditLimit;
             }
-            if (terms === undefined) save(account);
-            else save(account, terms);
+            const sizedOpening = sized ? { balance: Math.abs(evaluateAmount(balance)), balanceMode: mode } : undefined;
+            const done = sizedOpening ? save(account, terms, sizedOpening) : terms === undefined ? save(account) : save(account, terms);
+            if (done) void done.catch((e: unknown) => setError(errorText(e)));
           } catch (e) {
             setError(errorText(e));
           }
@@ -321,7 +341,14 @@ export function AccountForm({
               required
               inputMode="decimal"
               value={balance}
-              onChange={(e) => setBalance(e.target.value)}
+              onChange={(e) => {
+                const typed = e.target.value;
+                // A debt's size: a pasted minus means owed, and goes.
+                if (sized && /^\s*[-−]/.test(typed)) {
+                  setMode("owed");
+                  setBalance(typed.replace(/^\s*[-−]\s*/, ""));
+                } else setBalance(typed);
+              }}
             />
           </label>
           {kind === "credit" && (
@@ -336,6 +363,19 @@ export function AccountForm({
             </label>
           )}
         </div>
+        {sized && (
+          <div className="balance-mode">
+            <div className="segmented small" role="radiogroup" aria-label={t("Balance")}>
+              <button type="button" role="radio" aria-checked={mode === "owed"} className={mode === "owed" ? "selected" : ""} onClick={() => setMode("owed")}>
+                {t("Money owed")}
+              </button>
+              <button type="button" role="radio" aria-checked={mode === "positive"} className={mode === "positive" ? "selected" : ""} onClick={() => setMode("positive")}>
+                {t("Positive balance")}
+              </button>
+            </div>
+            {opening !== null && <span className={`num ${tone(opening)}`}>{t("Starts at {amount}", { amount: money(opening) })}</span>}
+          </div>
+        )}
         {initial && (
           <p className="help">
             {t("To switch between cash, credit, and tracking, create a new account so past transactions keep their budget treatment.")}
@@ -345,7 +385,7 @@ export function AccountForm({
           {kind === "tracking"
             ? `${t("Tracking accounts hold things you own or owe outside the budget; their changes don't affect your categories.")} `
             : `${t("Budget accounts hold the money you give jobs to.")} `}
-          {isLiability(type) ? `${t("Enter what you owe as a negative amount.")} ` : ""}
+          {isLiability(type) && !sized ? `${t("Enter what you owe as a negative amount.")} ` : ""}
           {t("This balance is the starting point, before any transactions you add.")}
         </p>
         {kind === "tracking" && (
@@ -621,12 +661,9 @@ export function TransactionForm({
         ? "inflow"
         : "outflow",
   );
-  const [account, setAccount] = useState(
-    initialAccount ??
-      budget.accounts.find((a) => a.id === defaultAccount && !a.archived)?.id ??
-      budget.accounts.find((a) => !a.archived)?.id ??
-      "",
-  );
+  // An open register's account, else the first budget account, Cash then Credit (accounts.ts);
+  // with none, the person chooses.
+  const [account, setAccount] = useState(initialAccount ?? purchaseAccount(budget.accounts, { scope: defaultAccount }) ?? "");
   const [other, setOther] = useState(
     initialOther ??
       budget.accounts.find((a) => a.id !== account && !a.archived)?.id ??
@@ -695,12 +732,10 @@ export function TransactionForm({
         }))
       : [{ categoryId: "", amount: "", memo: "", payee: "" }],
   );
-  const needsCategory =
-    kind !== "transfer" ||
-    (budget.accounts.find((a) => a.id === account)?.kind === "tracking") !==
-      (budget.accounts.find((a) => a.id === other)?.kind === "tracking");
-  const tracking =
-    budget.accounts.find((a) => a.id === account)?.kind === "tracking";
+  // A transfer needs a category when it crosses the budget's edge (accounts.ts onBudget).
+  const outside = (x: string) => !budget.accounts.some((a) => a.id === x && onBudget(a));
+  const needsCategory = kind !== "transfer" || outside(account) !== outside(other);
+  const tracking = outside(account);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -730,11 +765,7 @@ export function TransactionForm({
             // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
             ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
             categoryId:
-              s.transferAccountId &&
-              (budget.accounts.find((a) => a.id === s.transferAccountId)
-                ?.kind !==
-                "tracking") ===
-                !tracking
+              s.transferAccountId && outside(s.transferAccountId) === tracking
                 ? null
                 : s.categoryId === "__rta"
                   ? null
@@ -811,6 +842,7 @@ export function TransactionForm({
           : t("Account")}
       </span>
       <select value={account} onChange={(e) => setAccount(e.target.value)}>
+        {!account && <option value="">{t("Choose an account.")}</option>}
         {budget.accounts
           .filter((a) => !a.archived || a.id === initialAccount)
           .map((a) => (
@@ -1012,7 +1044,7 @@ export function TransactionForm({
         splits.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
           <p className="help guide-form-hint">{t("Money in with a category is a refund to it. Pay and other income go to Unassigned.")}</p>
         )}
-      {kind === "transfer" && !tracking && budget.accounts.find((a) => a.id === other)?.kind === "tracking" && (
+      {kind === "transfer" && !tracking && outside(other) && (
         <p className="help guide-form-hint">{t("This leaves your budget, so it needs a category, like spending.")}</p>
       )}
     </div>
@@ -1178,9 +1210,7 @@ export function ScheduleDialog({
       schedule?.transaction ?? {
         id: id(),
         date: "",
-        accountId:
-          budget.accounts.find((a) => a.id === defaultAccount && !a.archived)?.id ??
-          budget.accounts.find((a) => !a.archived)?.id ?? "",
+        accountId: purchaseAccount(budget.accounts, { scope: defaultAccount }) ?? "",
         payee: "",
         memo: "",
         amount: 0,
