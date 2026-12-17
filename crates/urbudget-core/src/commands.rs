@@ -236,6 +236,21 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<Vec<String>>(p, "categories")?,
             optional(p, "limitToAvailable")?.unwrap_or(true),
         )?),
+        // Selected Underfunded with or without the limit to free money, in figures (quick_assign.rs).
+        "underfundedPreview" => encode(crate::quick_assign::underfunded_preview(
+            budget,
+            &required::<String>(p, "month")?,
+            &required::<Vec<String>>(p, "categories")?,
+            required(p, "limitToAvailable")?,
+            optional::<String>(p, "asOfMonth")?.as_deref(),
+        )?),
+        // How the Forecast counts a category's target, for the target editors (forecast_treatment.rs).
+        "forecastTreatment" => encode(crate::forecast_treatment::read(
+            budget,
+            &required::<String>(p, "categoryId")?,
+            &required::<String>(p, "today")?,
+            optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
+        )?),
         "schedules" => encode(schedules::read(budget)?),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot(budget, &required::<String>(p, "today")?)?),
