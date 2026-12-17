@@ -330,7 +330,7 @@ struct TransactionEditor: View {
                     if !splitMode && needsCategory {
                         NavigationLink(value: EditorRoute.category) {
                             formRow("tag", String(localized: "Category"), lineLabel(category, choice.subcategory), placeholder: String(localized: "Choose category"),
-                                    attention: category.isEmpty, note: categoryNote)
+                                    attention: category.isEmpty, note: categoryNote, lines: 2)
                         }
                         .guideField("category")
                         if staleChild {
@@ -479,7 +479,13 @@ struct TransactionEditor: View {
                     }
                 }
             } message: {
-                Text("Both sides of a transfer will be removed. You can undo the change.")
+                // Transfers only: a purchase has no other side to mention.
+                let saved = original ?? [:]
+                if !saved.text("transferAccountId").isEmpty || saved.rows("splits").contains(where: { !$0.text("transferAccountId").isEmpty }) {
+                    Text("Both sides of a transfer will be removed. You can undo the change.")
+                } else {
+                    Text("You can undo the change.")
+                }
             }
         }
         // The tour is the form's, drawn over it and its bar inside the cover.
@@ -701,12 +707,14 @@ struct TransactionEditor: View {
         return refund ? String(localized: "Money in with a category is a refund to it. Pay and other income go to Unassigned.") : nil
     }
 
+    /// `lines`: the category's path takes two ("Coffee & Cafés › Espresso bar"), so the
+    /// subcategory isn't cut away at large text or in a longer language.
     private func formRow(_ icon: String, _ label: String, _ value: String?, placeholder: String, attention: Bool = false,
-                         note: String? = nil) -> some View {
+                         note: String? = nil, lines: Int = 1) -> some View {
         Label {
             VStack(alignment: .leading, spacing: 1) {
                 if value != nil { Text(label).font(.caption).foregroundStyle(Color.secondary) }
-                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(1)
+                Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(lines)
                 if let note {
                     Text(note).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 3)
@@ -768,6 +776,8 @@ struct TransactionEditor: View {
                             HStack {
                                 Text(splitName(part))
                                     .fontWeight(.semibold)
+                                    // A path that wraps keeps to the line's start, not centred under it.
+                                    .multilineTextAlignment(.leading)
                                     .foregroundStyle(part.category.isEmpty && part.transfer.isEmpty ? Color.urWarning : .primary)
                                 Image(systemName: "chevron.forward").font(.caption.weight(.bold)).foregroundStyle(Color.urTertiary)
                             }

@@ -392,6 +392,9 @@ private struct QuickAssignPreview: View {
     @State private var remember: Bool?
     /// Why applying it failed.
     @State private var applyError: String?
+    /// Hidden amounts (AmountPrivacy): the review's figures show with its own eye, as desktop's
+    /// Quick assign and the category delete's review do.
+    @State private var reveal = AmountReveal()
     private var preview: JSON? { previewed.value }
     private var failed: String? { applyError ?? previewed.error }
 
@@ -514,7 +517,7 @@ private struct QuickAssignPreview: View {
                                 currency: String) -> some View {
         let returning = returns > assigns
         let net = money(returning ? returns - assigns : assigns - returns, currency)
-        let unassigned = AppLanguage.leftToRight("\(money(summary.long("readyToAssign"), currency)) → \(money(after.long("readyToAssign"), currency))")
+        let unassigned = AppLanguage.change(money(summary.long("readyToAssign"), currency), money(after.long("readyToAssign"), currency))
         return Section {
             HStack(alignment: .top) {
                 Figure(label: returning ? String(localized: "Returns") : String(localized: "Assigns"), value: net,
@@ -522,6 +525,15 @@ private struct QuickAssignPreview: View {
                 Spacer()
                 Figure(label: String(localized: "Unassigned"), value: unassigned,
                        color: after.long("readyToAssign") < 0 ? .urNegative : .primary, alignment: .trailing)
+            }
+        } header: {
+            // The eye, only while amounts are hidden: what the change does can be checked without
+            // turning Hide amounts off everywhere.
+            if AmountPrivacy.shared.hidden {
+                HStack {
+                    Spacer()
+                    AmountRevealButton(reveal: reveal).textCase(nil)
+                }
             }
         } footer: {
             Text("\(changed) of \(visible) categories change.")
@@ -532,7 +544,7 @@ private struct QuickAssignPreview: View {
         Section {
             ForEach(rows) { row in
                 let change = row.after - row.before
-                ValueRow(title: row.name, value: Money.plus(change, currency: currency),
+                ValueRow(title: row.name, value: plus(change, currency),
                          subtitle: rowDetail(row, currency: currency), color: change > 0 ? .urPositive : .urNegative)
             }
         }
@@ -540,8 +552,20 @@ private struct QuickAssignPreview: View {
 
     /// "120.00 → 150.00 · Available 30.00".
     private func rowDetail(_ row: QuickRow, currency: String) -> String {
-        let change = AppLanguage.leftToRight("\(money(row.before, currency)) → \(money(row.after, currency))")
+        let change = AppLanguage.change(money(row.before, currency), money(row.after, currency))
         return String(localized: "\(change) · Available \(money(row.availableAfter, currency))")
+    }
+
+    /// A figure as the review shows it: exact while its eye holds, else as the app writes it (the
+    /// mask while amounts are hidden). Every figure of the review goes through these two.
+    private func money(_ cents: Int64, _ currency: String) -> String {
+        reveal.revealed ? exactMoney(cents, currency) : Money.format(cents, currency: currency)
+    }
+
+    /// A change with its "+", as `Money.plus` writes it, under the same eye.
+    private func plus(_ cents: Int64, _ currency: String) -> String {
+        guard reveal.revealed else { return Money.plus(cents, currency: currency) }
+        return cents > 0 ? AppLanguage.leftToRight("+" + Money.plainExact(cents, currency: currency)) : exactMoney(cents, currency)
     }
 
     /// Which categories the option works on, under its explanation.
@@ -586,7 +610,8 @@ private struct QuickAssignPreview: View {
         attempt($applyError, saving: $saving) {
             try await store.committing("workflow", params)
             if figured { QuickAssignLimit.remember(keep ? limited : nil, for: budgetKey) }
-            let amount = money(Int64(change.magnitude), store.currency)
+            // The toast outlives the review and its eye: masked while amounts are hidden.
+            let amount = Money.format(Int64(change.magnitude), currency: store.currency)
             store.showToast(change >= 0 ? String(localized: "\(mode.label): assigned \(amount).")
                                         : String(localized: "\(mode.label): returned \(amount)."), undo: true)
             done()

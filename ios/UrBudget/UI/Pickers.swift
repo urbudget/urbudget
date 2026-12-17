@@ -37,6 +37,7 @@ private let childPrefix = "\u{0}sc:"
 struct CategoryPicker: View {
     @Environment(BudgetStore.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
     var title: String
     var month: String
     var selected: String
@@ -103,6 +104,9 @@ struct CategoryPicker: View {
         let currency = store.currency
         // Worked out once for the list and for what follows it.
         let groups = groups
+        // When any category opens its subcategories, every row keeps the chevron's room, so the
+        // Available pills stay in one column.
+        let slot = search.trimmingCharacters(in: .whitespaces).isEmpty && groups.contains { $0.entries.contains { !$0.children.isEmpty } }
         AppList {
             if search.isEmpty && (onSplit != nil || includeUnassigned || includeUncategorized) {
                 Section {
@@ -112,10 +116,10 @@ struct CategoryPicker: View {
                     if includeUnassigned {
                         row(id: Unassigned, name: String(localized: "Unassigned"), detail: String(localized: "Available to assign"),
                             available: store.summary?.long("readyToAssign"),
-                            status: nil, currency: currency)
+                            status: nil, currency: currency, slot: slot)
                     }
                     if includeUncategorized {
-                        row(id: "", name: String(localized: "Uncategorized"), detail: nil, available: nil, status: nil, currency: currency)
+                        row(id: "", name: String(localized: "Uncategorized"), detail: nil, available: nil, status: nil, currency: currency, slot: slot)
                     }
                 }
             }
@@ -127,7 +131,8 @@ struct CategoryPicker: View {
                     ForEach(group.entries) { entry in
                         if query.isEmpty || "\(entry.name) \(entry.group)".lowercased().contains(query) {
                             row(id: entry.id, name: entry.name, detail: nil, available: entry.available, status: entry.status, currency: currency,
-                                chosen: entry.id == selected && held == nil, count: query.isEmpty ? entry.children.count : 0, open: open.contains(entry.id)) {
+                                chosen: entry.id == selected && held == nil, count: query.isEmpty ? entry.children.count : 0, open: open.contains(entry.id),
+                                slot: slot) {
                                 opened = open.symmetricDifference([entry.id])
                             }
                         }
@@ -169,22 +174,41 @@ struct CategoryPicker: View {
         }
     }
 
+    /// `slot`: the room of the subcategories' chevron kept on a row without one.
     private func row(id: String, name: String, detail: String?, available: Int64?, status: String?, currency: String,
-                     chosen: Bool? = nil, count: Int = 0, open: Bool = false, toggle: (() -> Void)? = nil) -> some View {
+                     chosen: Bool? = nil, count: Int = 0, open: Bool = false, slot: Bool = false, toggle: (() -> Void)? = nil) -> some View {
         let chosen = chosen ?? (id == selected)
+        let names = VStack(alignment: .leading, spacing: 2) {
+            Text(name).fontWeight(chosen ? .semibold : .regular).foregroundStyle(Color.primary)
+            if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+        let figures = HStack {
+            if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold).accessibilityHidden(true) }
+            if let available {
+                AvailablePill(text: money(available, currency), status: status ?? (available < 0 ? "negative" : available > 0 ? "positive" : "zero"))
+            }
+        }
         return HStack(spacing: 0) {
             Button {
                 choose(id, searching: $searching, picked: $picked, report: report)
             } label: {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(name).fontWeight(chosen ? .semibold : .regular).foregroundStyle(Color.primary)
-                        if let detail { Text(detail).font(.footnote).foregroundStyle(Color.secondary) }
-                    }
-                    Spacer()
-                    if chosen { Image(systemName: "checkmark").foregroundStyle(Color.urAccent).fontWeight(.semibold).accessibilityHidden(true) }
-                    if let available {
-                        AvailablePill(text: money(available, currency), status: status ?? (available < 0 ? "negative" : available > 0 ? "positive" : "zero"))
+                Group {
+                    // At accessibility sizes the pill goes under the name, as the budget rows
+                    // stack, so the name keeps the row's width and isn't broken mid-word.
+                    if typeSize.isAccessibilitySize {
+                        VStack(alignment: .leading, spacing: 4) {
+                            names
+                            HStack {
+                                Spacer(minLength: 0)
+                                figures
+                            }
+                        }
+                    } else {
+                        HStack {
+                            names
+                            Spacer()
+                            figures
+                        }
                     }
                 }
                 .contentShape(Rectangle())
@@ -202,6 +226,8 @@ struct CategoryPicker: View {
                 .buttonStyle(.borderless)
                 .accessibilityLabel(open ? Text("Hide subcategories of \(name)") : Text("Show subcategories of \(name)"))
                 .accessibilityIdentifier("subcategories-toggle")
+            } else if slot {
+                Color.clear.frame(width: 44, height: 1).accessibilityHidden(true)
             }
         }
     }

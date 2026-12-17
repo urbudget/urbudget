@@ -4,6 +4,8 @@ import SwiftUI
 struct BankReviewOption: Identifiable, Hashable, Sendable {
     var id: String
     var label: String
+    /// A line under the label: which scheduled occurrence "schedule" enters.
+    var detail: String? = nil
 }
 
 /// A bank row as its review shows it, built off the main thread from the engine's preview; the
@@ -251,7 +253,8 @@ enum BankReview {
             }
             // A schedule's occurrence not entered yet: the person says whether this is it, after adding it plainly.
             if !duplicate && row["scheduleLink"].isObject, let at = options.firstIndex(where: { $0.id == "new" }) {
-                options.insert(BankReviewOption(id: "schedule", label: BankStatementText.scheduleLink(row["scheduleLink"])), at: at + 1)
+                let link = BankStatementText.scheduleLink(row["scheduleLink"])
+                options.insert(BankReviewOption(id: "schedule", label: link.label, detail: link.detail), at: at + 1)
             }
             let bankPayee = row.text("payee")
             let renamed = row.text("rename")
@@ -380,27 +383,45 @@ struct BankReviewItem: View {
                     Text(BankReview.waiting(row.reason, possibleDuplicate: row.possibleDuplicate))
                         .font(.footnote.weight(.semibold)).foregroundStyle(Color.urWarning)
                 } else if decision == row.initial, row.suggested == "match", let because = BankReview.because(row.reason) {
-                    Label(because, systemImage: "checkmark.seal").font(.footnote).foregroundStyle(Color.secondary)
+                    // The symbol close to its words, as a footnote's (a Label leaves a list icon's gap).
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "checkmark.seal").accessibilityHidden(true)
+                        Text(because)
+                    }
+                    .font(.footnote).foregroundStyle(Color.secondary)
                 }
                 chooser.padding(.top, 4)
             }
         }
         .padding(.vertical, 4)
+        // The line under the row starts where the row does, never at a label's words.
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
     }
 
     private var chooser: some View {
-        let label = row.options.first { $0.id == decision }?.label ?? decision
+        let chosen = row.options.first { $0.id == decision }
+        let label = chosen?.label ?? decision
         let attention = decision == "review"
         return Menu {
             Picker("What to do", selection: Binding(get: { decision }, set: { choose($0) })) {
                 ForEach(row.options) { option in
-                    Label(option.label, systemImage: Self.symbol(option.id)).tag(option.id)
+                    // A second text is the menu item's subtitle.
+                    Label {
+                        Text(option.label)
+                        if let detail = option.detail { Text(detail) }
+                    } icon: {
+                        Image(systemName: Self.symbol(option.id))
+                    }
+                    .tag(option.id)
                 }
             }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: Self.symbol(decision))
-                Text(label).multilineTextAlignment(.leading).lineLimit(2)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(label).multilineTextAlignment(.leading).lineLimit(2)
+                    if let detail = chosen?.detail { Text(detail).font(.footnote).multilineTextAlignment(.leading).lineLimit(2) }
+                }
                 Spacer(minLength: 4)
                 Image(systemName: "chevron.up.chevron.down").font(.caption.weight(.semibold))
             }
@@ -413,7 +434,7 @@ struct BankReviewItem: View {
         }
         .disabled(!enabled)
         .accessibilityLabel("What to do with \(row.payee)")
-        .accessibilityValue(label)
+        .accessibilityValue([label, chosen?.detail].compactMap { $0 }.joined(separator: ", "))
     }
 
     static func symbol(_ choice: String) -> String {

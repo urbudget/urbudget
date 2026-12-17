@@ -57,6 +57,20 @@ enum AppLanguage {
         isRightToLeft && !text.isEmpty ? "\u{2066}" + text + "\u{2069}" : text
     }
 
+    /// Names joined as a sentence lists them in the app's language: "Rent, Salary and Insurance",
+    /// with "،" and "و" in Arabic. In Arabic each name is isolated, so a Latin one keeps its order.
+    static func list(_ items: [String]) -> String {
+        let parts = isRightToLeft ? items.map { "\u{2068}" + $0 + "\u{2069}" } : items
+        return parts.formatted(.list(type: .and).locale(Locale(identifier: code)))
+    }
+
+    /// A figure before and after a change, "120.00 → 150.00". In Arabic it reads right to left
+    /// like the delete review's mirrored arrow: the figure before on the right, "←", the one after.
+    static func change(_ before: String, _ after: String) -> String {
+        guard isRightToLeft else { return "\(before) → \(after)" }
+        return "\u{2067}\u{2068}\(before)\u{2069} ← \u{2068}\(after)\u{2069}\u{2069}"
+    }
+
     /// Tells the engine the language for the messages it writes (errors, sync and import status).
     /// Older engines don't know the request; the app carries on in English messages then.
     static func tellEngine() {

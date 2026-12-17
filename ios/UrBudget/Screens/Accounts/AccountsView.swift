@@ -502,7 +502,9 @@ struct AccountForm: View {
                     }
                 }
             } footer: {
-                Text(balanceFooter(new: original == nil))
+                // No footer at all when there's nothing to say: an empty one leaves a gap.
+                let footer = balanceFooter(new: original == nil)
+                if !footer.isEmpty { Text(footer) }
             }
             if kind == "credit" {
                 Section {

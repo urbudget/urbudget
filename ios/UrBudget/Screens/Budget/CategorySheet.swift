@@ -195,6 +195,20 @@ struct CategorySheet: View {
         withAnimation(.snappy) { categoryId = id }
     }
 
+    /// A name longer than the bar between Close and the three buttons shows in full (on the
+    /// narrowest phone, about a dozen letters fit).
+    static func longName(_ name: String) -> Bool { name.count > 12 }
+
+    /// A loan payoff plan's symbol: a balance coming down, not the target's.
+    static let planSymbol = "chart.line.downtrend.xyaxis"
+
+    /// The loan whose plan is this category's target, when it is linked to just one that exists.
+    private func soleLinkedLoan(_ category: JSON) -> String? {
+        guard EffectiveTarget.linked(category: category, summary: total) else { return nil }
+        let ids = EffectiveTarget.loanIds(category).filter { store.budget?.row("accounts", id: $0) != nil }
+        return ids.count == 1 ? ids[0] : nil
+    }
+
     /// The loans this category pays, with each loan's account, as the desktop's inspector lists them.
     private var loans: [(terms: JSON, account: JSON)] {
         guard let budget = store.budget else { return [] }
@@ -231,9 +245,13 @@ struct CategorySheet: View {
             if category["goal"].text("goal_type") == "LOAN" || plan != nil {
                 // A linked goal's target is the plan, and a plan saved without category funding is
                 // still the plan (A5-07; LoanHeader.tsx): edit the plan, never replace it with a payment target.
-                if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
+                // The target's own row edits a sole linked loan's plan, so it isn't offered twice.
+                if owed > 0 && soleLinkedLoan(category) != id {
+                    Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
+                }
             } else if owed > 0 {
-                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
+                // A plan's own symbol: the target rows have the target's.
+                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: Self.planSymbol) }
             }
             if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
                 Button {
@@ -303,8 +321,9 @@ struct CategorySheet: View {
         return AppList {
             Section {
                 VStack(spacing: 4) {
-                    // Beside the budget the bar has no room for a title, so the name leads here.
-                    if close != nil {
+                    // Beside the budget the bar has no room for a title, so the name leads here; so
+                    // does a long name, which the bar between its buttons would cut ("Student & P…").
+                    if close != nil || Self.longName(category.text("name")) {
                         Text(category.text("name")).font(.title3.weight(.semibold)).multilineTextAlignment(.center).padding(.bottom, 4)
                             .accessibilityAddTraits(.isHeader)
                     }
@@ -424,9 +443,15 @@ struct CategorySheet: View {
                     Button { move(categoryId, available < 0 ? "from" : "to") } label: {
                         Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
-                    NavigationLink(value: CategoryRoute.target) {
-                        Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
-                              : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                    // A target that is one loan's plan opens that plan's form, the loan card's own
+                    // Edit plan, which the card then leaves to this row (one control, one place).
+                    if let planned = soleLinkedLoan(category) {
+                        Button { loanFor = LoanEditor.planOf(planned) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
+                    } else {
+                        NavigationLink(value: CategoryRoute.target) {
+                            Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
+                                  : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                        }
                     }
                 }
                 // Covering is the Cover overspending button above, so the sum's own is left out.
@@ -459,7 +484,7 @@ struct CategorySheet: View {
         .groupedList()
         .tightTop()
         // Beside the budget the name leads the page itself (the bar there often has no room for it).
-        .navigationTitle(close == nil ? category.text("name") : "")
+        .navigationTitle(close == nil && !Self.longName(category.text("name")) ? category.text("name") : "")
         .inlineTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Close") { leave() } }
@@ -890,10 +915,17 @@ private struct TargetEditor: View {
         let currency = store.currency
         if let read, read.flag("offer") {
             Section {
-                Picker("Forecast treatment", selection: $treatment) {
-                    Text("Automatic: \(forecastTreatmentName(read.text("automatic")))").tag("automatic")
-                    Text("Everyday spending").tag("everyday")
-                    Text("Money set aside").tag("setAside")
+                // The label above its choice: "Automatic: Everyday spending" beside the label
+                // would drop under it, indented (A6-F89).
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Forecast treatment")
+                    Picker("Forecast treatment", selection: $treatment) {
+                        Text("Automatic: \(forecastTreatmentName(read.text("automatic")))").tag("automatic")
+                        Text("Everyday spending").tag("everyday")
+                        Text("Money set aside").tag("setAside")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                 }
             } footer: {
                 Text(amounts: forecastTreatmentHelp(read, choice: treatment, currency: currency))
@@ -1141,6 +1173,65 @@ func replacementSummary(_ shown: JSON) -> JSON? {
     return month.isEmpty ? nil : shown["months"].array.first { $0.text("month") == month }
 }
 
+/// A before-and-after figure of a category delete. Amounts never wrap: beside the label while they
+/// leave it room (the label wraps there, as before), else under it (always at accessibility
+/// sizes, as the budget rows stack), and before over "→ after" when one line of figures is too wide.
+private struct DeleteFigureRow: View {
+    var label: String
+    var before: Int64
+    var after: Int64
+    var currency: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The least room the label keeps beside the figures (`CategoryLine`'s names keep 108).
+    @ScaledMetric(relativeTo: .body) private var labelRoom: CGFloat = 108
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if !typeSize.isAccessibilitySize {
+                HStack {
+                    Text(label).frame(minWidth: labelRoom, idealWidth: labelRoom, maxWidth: .infinity, alignment: .leading)
+                    figures
+                }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                figures.frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label)
+                VStack(alignment: .trailing, spacing: 2) {
+                    amount(before).foregroundStyle(Color.secondary)
+                    HStack(spacing: 6) {
+                        arrow
+                        amount(after)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+        }
+        .monospacedDigit()
+        .accessibilityElement(children: .combine)
+    }
+
+    private var figures: some View {
+        HStack(spacing: 6) {
+            amount(before).foregroundStyle(Color.secondary)
+            arrow
+            amount(after)
+        }
+        .fixedSize()
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.forward").font(.caption).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
+    }
+
+    /// One unbroken line, shrinking a little before it would have to break.
+    private func amount(_ cents: Int64) -> some View {
+        AmountText(cents, currency).lineLimit(1).minimumScaleFactor(0.7)
+    }
+}
+
 /// Deleting a category moves its history into another one, or Unassigned, and can keep it as a
 /// subcategory of the one it moves to (brief 03b). The engine's `categoryReplacementPreview` says
 /// what uses it, what moves and the month's figures before and after; the delete carries that
@@ -1313,7 +1404,8 @@ private struct DeleteCategoryView: View {
         let currency = store.currency
         let before = month["before"], after = month["after"]
         Section {
-            figureRow(String(localized: "Ready to Assign"), before.long("readyToAssign"), after.long("readyToAssign"), currency)
+            // The engine's readyToAssign is what the app calls Unassigned everywhere else.
+            figureRow(String(localized: "Unassigned"), before.long("readyToAssign"), after.long("readyToAssign"), currency)
             if replacement != Unassigned {
                 figureRow(destination, before.long("replacement"), after.long("replacement"), currency)
             }
@@ -1331,15 +1423,7 @@ private struct DeleteCategoryView: View {
     }
 
     private func figureRow(_ label: String, _ before: Int64, _ after: Int64, _ currency: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            AmountText(before, currency).foregroundStyle(Color.secondary)
-            Image(systemName: "arrow.forward").font(.caption).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
-            AmountText(after, currency)
-        }
-        .monospacedDigit()
-        .accessibilityElement(children: .combine)
+        DeleteFigureRow(label: label, before: before, after: after, currency: currency)
     }
 
     /// "3 transactions, 1 schedule, its assigned money", from the engine's usage.
@@ -1487,6 +1571,8 @@ private struct ActivitySpendingSection: View {
     var open: (SubcategoryChoice) -> Void
     @State private var spending = Loaded<ActivitySpending>()
     @State private var attempt = 0
+    /// The least room a name keeps beside its figure (`CategoryLine`'s names keep 108).
+    @ScaledMetric(relativeTo: .body) private var nameRoom: CGFloat = 108
 
     var body: some View {
         let currency = store.currency
@@ -1517,15 +1603,28 @@ private struct ActivitySpendingSection: View {
     }
 
     private func row(_ name: String, _ amount: Int64, _ currency: String, about: String? = nil, bold: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).fontWeight(bold ? .semibold : .regular).lineLimit(2)
-                    if let about { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+        let names = VStack(alignment: .leading, spacing: 2) {
+            Text(name).fontWeight(bold ? .semibold : .regular).lineLimit(2)
+            if let about { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+        let figure = Text(amounts: money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
+        let chevron = Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+        return Button(action: action) {
+            // The name keeps a word's room beside the figure; with less (large text in the
+            // inspector) the figure goes under it, rather than "Spend- / ing".
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    names.frame(minWidth: nameRoom, idealWidth: nameRoom, maxWidth: .infinity, alignment: .leading)
+                    figure.fixedSize()
+                    chevron
                 }
-                Spacer(minLength: 10)
-                Text(amounts: money(amount, currency)).fontWeight(bold ? .semibold : .regular).monospacedDigit().lineLimit(1)
-                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        names
+                        figure.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    chevron
+                }
             }
             .foregroundStyle(Color.primary)
             .contentShape(Rectangle())

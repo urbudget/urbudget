@@ -1240,7 +1240,9 @@ struct LoanPaymentSheet: View {
     @ViewBuilder private func plannedSection(_ currency: String) -> some View {
         Section {
             if let open = quote.flatMap({ $0["firstOpen"].isObject ? $0["firstOpen"] : nil }) {
+                // Late in the warning colour, as the loan card and the register's header show it.
                 Text(amounts: LoanQuote.installment(open, currency)).font(.subheadline)
+                    .foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
             }
             if ahead {
                 Text("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")
@@ -1254,10 +1256,8 @@ struct LoanPaymentSheet: View {
                     }
                     Text("Extra principal only").tag("principal")
                 }
-                LabeledContent("Of which interest and fees") {
-                    TextField(Money.editable(0), text: $costText).decimalKeyboard().multilineTextAlignment(.trailing).monospacedDigit()
-                        .privateAmount(costText, title: String(localized: "Of which interest and fees"))
-                }
+                // Its own row, whose label wraps rather than being cut ("Of which interest an…").
+                AmountField(title: String(localized: "Of which interest and fees"), text: $costText)
             }
             if (cost ?? 0) > 0 && !ahead {
                 Picker("Charge type", selection: $component) {

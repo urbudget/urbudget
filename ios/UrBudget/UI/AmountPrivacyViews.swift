@@ -137,6 +137,9 @@ private struct PrivateAmountModifier: ViewModifier {
     var text: String
     var title: String
     var alignment: Alignment
+    /// A field drawn with a border (a split line's, `.roundedBorder`): it keeps its box while
+    /// masked, so it still looks like a field to tap, and only its figure goes.
+    var bordered = false
     @State private var reveal = AmountReveal()
     @FocusState private var focused: Bool
 
@@ -144,7 +147,10 @@ private struct PrivateAmountModifier: ViewModifier {
         let masked = PrivateAmount.masked(text, revealed: reveal.revealed)
         content
             .focused($focused)
-            .opacity(masked ? 0 : 1)
+            // The figure is never drawn while masked: a bordered field's text in clear ink, any
+            // other field not at all.
+            .foregroundStyle(masked && bordered ? AnyShapeStyle(Color.clear) : AnyShapeStyle(HierarchicalShapeStyle.primary))
+            .opacity(masked && !bordered ? 0 : 1)
             .accessibilityHidden(masked)
             .overlay(alignment: alignment) {
                 if masked {
@@ -153,6 +159,8 @@ private struct PrivateAmountModifier: ViewModifier {
                         focused = true
                     } label: {
                         Text(verbatim: AmountPrivacy.mask).monospacedDigit().frame(maxWidth: .infinity, alignment: alignment)
+                            // Where the figure sits inside the border (`.roundedBorder`'s inset).
+                            .padding(.horizontal, bordered ? 7 : 0)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -178,8 +186,8 @@ enum PrivateAmount {
 extension View {
     /// An amount text field under hidden amounts: the figure it holds shows as the mask until the
     /// field is tapped or focused (`title` is its name for VoiceOver).
-    func privateAmount(_ text: String, title: String, alignment: Alignment = .trailing) -> some View {
-        modifier(PrivateAmountModifier(text: text, title: title, alignment: alignment))
+    func privateAmount(_ text: String, title: String, alignment: Alignment = .trailing, bordered: Bool = false) -> some View {
+        modifier(PrivateAmountModifier(text: text, title: title, alignment: alignment, bordered: bordered))
     }
 }
 
