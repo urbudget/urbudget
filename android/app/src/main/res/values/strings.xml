@@ -3889,7 +3889,6 @@
     <!-- Two subcategories of one category with the same name (added offline on two devices): its place among them, "Coffee (2)". -->
     <string name="subcategory_numbered">%1$s (%2$s)</string>
     <string name="subcategory_label">Subcategory</string>
-    <string name="subcategory_none">No subcategory</string>
     <!-- Under a category field: the line's saved subcategory no longer holds here (removed, another category's, or the line can't have one). -->
     <string name="subcategory_unavailable">Subcategory unavailable</string>
     <string name="subcategory_clear">Clear</string>
@@ -3907,7 +3906,6 @@
     <string name="subcategories_title">Subcategories</string>
     <string name="subcategories_explain">Every subcategory spends from %1$s: its money, target and Available stay the category’s.</string>
     <string name="subcategory_new">New subcategory</string>
-    <string name="subcategory_name">Subcategory name</string>
     <string name="subcategory_rename_title">Rename subcategory</string>
     <string name="subcategory_rename">Rename %1$s</string>
     <string name="subcategory_archive">Archive %1$s</string>
