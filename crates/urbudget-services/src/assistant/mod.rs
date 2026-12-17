@@ -179,7 +179,7 @@ pub struct AssistantState {
     /// The budget each waiting proposal was last made again on (`budget_stamp`), so a
     /// conversation is brought up to date once per change to the budget, not at every look.
     checked: Mutex<HashMap<String, u64>>,
-    /// What's waiting in the budget (`next_steps`), counted once per state of it and month.
+    /// What's waiting in the budget (`next_steps`), counted once per state of it, month and day.
     counted: Mutex<Option<(u64, String, [usize; 3])>>,
 }
 
@@ -822,20 +822,22 @@ fn next_steps(db: &Database, assistant: &Assistant, folder: &Path, id: &str, pat
         return Ok(vec![]);
     }
     let month = month.unwrap_or_else(|| chrono::Local::now().format("%Y-%m").to_string());
+    // The local day too: what needs a category is the app's one set through today (attention.rs).
+    let today = urbudget_core::calendar::local_today();
+    let of = format!("{month} {today}");
     let stamp = budget_stamp(db, &patch)?;
     let counts = {
         let known = lock(&assistant.counted).clone();
-        match known.filter(|(at, of, _)| *at == stamp && *of == month) {
+        match known.filter(|(at, key, _)| *at == stamp && *key == of) {
             Some((_, _, counts)) => counts,
             None => {
                 let counts = db.read(patch, |b| {
-                    let names = tools::Names::new(b);
                     let overspent = crate::engine::calculate(b, &month)?.categories.iter().filter(|c| c.available < 0).count();
-                    let uncategorized = b.transactions.iter().filter(|t| names.needs_category(t)).count();
+                    let uncategorized = urbudget_core::attention::needs_category(b, &today)?.count;
                     let unapproved = b.transactions.iter().filter(|t| t.extra.get("approved") == Some(&json!(false))).count();
                     Ok([overspent, uncategorized, unapproved])
                 })?;
-                *lock(&assistant.counted) = Some((stamp, month.clone(), counts));
+                *lock(&assistant.counted) = Some((stamp, of.clone(), counts));
                 counts
             }
         }

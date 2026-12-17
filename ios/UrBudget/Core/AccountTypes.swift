@@ -202,24 +202,16 @@ enum AccountTypes {
     }
 }
 
-/// What an account row marks: transactions waiting for approval, and spending that needs a category.
+/// What an account row marks: transactions waiting for approval, and spending that needs a
+/// category, by the budget account it spends: the engine's one set (`needs`, NeedsCategoryKeep).
 struct AccountBadges {
     var approvals: [String: Int] = [:]
     var uncategorized: [String: Int] = [:]
 
-    init(budget: JSON, today: String = Dates.today) {
-        let checker = Uncategorized(budget: budget, today: today)
-        let tracking = Set(budget.rows("accounts").filter { !AccountTypes.onBudget($0) }.map { $0.text("id") })
-        for t in budget.rows("transactions") {
-            let account = t.text("accountId")
-            if t["approved"] == .bool(false) { approvals[account, default: 0] += 1 }
-            var affected: Set<String> = []
-            for s in t.rows("splits") where checker.needs(t, s) {
-                let peer = s.text("transferAccountId").isEmpty ? t.text("transferAccountId") : s.text("transferAccountId")
-                let owner = tracking.contains(account) ? peer : account
-                if !owner.isEmpty { affected.insert(owner) }
-            }
-            for owner in affected { uncategorized[owner, default: 0] += 1 }
+    init(budget: JSON, needs: Uncategorized.Counts?) {
+        for t in budget.rows("transactions") where t["approved"] == .bool(false) {
+            approvals[t.text("accountId"), default: 0] += 1
         }
+        uncategorized = needs?.byAccount ?? [:]
     }
 }

@@ -328,6 +328,9 @@ fn finish(
             });
             return Ok(ImportResult { review_id: Some(id), conflicts, ..ImportResult::of(snapshot, started, incremental) });
         }
+        // YNAB's new amount for a payment matched here would leave the match on other cents:
+        // refused, as the same edit is in the app (review 3, A3-3).
+        urbudget_core::loan_records::validate_write(Some(&local), &merged)?;
         merged
     };
     let directory = state.store()?.folder().join("imports");
@@ -419,6 +422,7 @@ pub async fn resolve_ynab(
         if !conflicts.is_empty() {
             return Err(t!("Choose Local or YNAB for every conflict."));
         }
+        urbudget_core::loan_records::validate_write(Some(&pending.local), &budget)?;
         let state = db;
         let mut store = state.store()?;
         if store.status()?.token != expected_token {

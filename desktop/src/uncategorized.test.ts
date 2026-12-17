@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { uncategorizedCounts, uncategorizedTest } from "./uncategorized";
+import { uncategorizedTest } from "./uncategorized";
 import type { Account, Budget, Split, Transaction } from "./types";
+import fixture from "../../shared/fixtures/needs-category.json";
 
 const account = (id: string, kind: Account["kind"] = "cash"): Account => ({ id, name: id, kind, openingBalance: 0, archived: false });
 const budget = (transactions: Transaction[]): Budget => ({
@@ -72,30 +73,34 @@ describe("spending that needs a category", () => {
     expect(needs(t, t.splits[1])).toBe(true);
   });
 
-  it("counts them by the budget account they spend", () => {
-    const b = budget([
-      tx("a", -100),
-      tx("b", -200),
-      tx("c", -300, [{ categoryId: null }], { accountId: "card" }),
-      tx("d", 300, [{ categoryId: null }], { accountId: "loan", transferAccountId: "checking" }),
-      tx("e", -400, [{ categoryId: "food" }]),
-    ]);
-    const { total, amount, byAccount } = uncategorizedCounts(b, NOW);
-    expect(total).toBe(4);
-    expect(amount).toBe(900);
-    expect(Object.fromEntries(byAccount)).toEqual({ checking: 3, card: 1 });
+  it("never asks for one for a starting balance, as the engine doesn't", () => {
+    const needs = uncategorizedTest(budget([]), NOW);
+    const opening = tx("Starting Balance", -5000, [{ categoryId: null }], { accountId: "card", startingBalance: true });
+    expect(needs(opening)).toBe(false);
+    expect(needs({ ...opening, payee: "Card opening" })).toBe(true);
   });
+  // How many, and by account: the engine's set (attention.rs tests it_counts_them_by_the_budget_account_they_spend
+  // and a_tracking_side_split_counts_once_for_every_account_it_spends_with_no_category).
+});
 
-  it("counts a tracking-side split once for every account with uncategorized spending", () => {
-    const b = budget([tx("several payments", 1000, [
-      { categoryId: "food", amount: 100, transferAccountId: "card" },
-      { categoryId: null, amount: 200, transferAccountId: "checking" },
-      { categoryId: null, amount: 300, transferAccountId: "checking" },
-      { categoryId: null, amount: 400, transferAccountId: "savings" },
-    ], { accountId: "loan" })]);
-    const { total, amount, byAccount } = uncategorizedCounts(b, NOW);
-    expect(total).toBe(1);
-    expect(amount).toBe(900);
-    expect(Object.fromEntries(byAccount)).toEqual({ checking: 1, savings: 1 });
+/**
+ * The engine's one set (shared/fixtures/needs-category.json, attention.rs): every count is its
+ * answer, and the row label's rule marks exactly its transactions. The first seven cases are the
+ * search review's measured ones (S04).
+ */
+describe("the engine's Needs-a-category set", () => {
+  it.each(fixture.cases.map((c) => [c.name, c] as const))("%s: the row label marks exactly its transactions", (_name, c) => {
+    const budget = c.budget as unknown as Budget;
+    const needs = uncategorizedTest(budget, fixture.asOfDate);
+    const marked = budget.transactions.filter((t) => needs(t)).map((t) => t.id).sort();
+    expect(marked).toEqual(c.read.transactions.map((t) => t.transactionId).sort());
+    // Each line it lists is one the rule marks, and no other.
+    for (const t of budget.transactions) {
+      const lines = c.read.transactions.find((e) => e.transactionId === t.id)?.lines.map((l) => l.ordinal) ?? [];
+      expect(t.splits.flatMap((s, i) => (needs(t, s) ? [i] : []))).toEqual(lines);
+    }
+  });
+  it("counts the seven measured cases as the review expects", () => {
+    expect(fixture.cases.slice(0, 7).map((c) => c.read.count)).toEqual([0, 0, 1, 1, 0, 1, 0]);
   });
 });

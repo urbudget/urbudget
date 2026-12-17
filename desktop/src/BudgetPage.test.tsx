@@ -8,6 +8,7 @@ vi.mock("./bridge", () => ({
     reports: vi.fn(async () => ({ ageOfMoney: 23 })),
     guideTip: vi.fn(async () => null),
     guideJourney: vi.fn(async () => null),
+    needsCategory: vi.fn(async (_b: unknown, asOfDate: string) => ({ asOfDate, count: 0, amount: 0, byAccount: {}, transactions: [] })),
   },
   read: vi.fn(),
 }));
@@ -508,20 +509,27 @@ it.each([
   expect(inspector.querySelector(".inspector-amount")?.textContent).toContain("110.00 SAR");
 });
 
-it("says how much spending needs a category, and opens it", () => {
+it("says how much spending needs a category, as the engine's one set counts it, and opens just those", async () => {
+  // The count is the engine's (attention.rs needs_category), asked for through today.
   onTheFifteenth();
+  const day = today();
+  vi.mocked(api.needsCategory).mockResolvedValueOnce({ asOfDate: day, count: 2, amount: 9000, byAccount: { checking: 2 }, transactions: [] });
+  const { onOpenRegister } = setup(demoBudget());
+  expect(vi.mocked(api.needsCategory).mock.calls.at(-1)?.[1]).toBe(day);
+  const notice = await screen.findByRole("status");
+  await vi.waitFor(() => expect(notice.querySelector("strong")!.textContent).toBe("2 transactions need a category"));
+  expect(notice.textContent).toContain(`${money(9000, { symbol: true })} counts as overspending until they have one.`);
+  fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
+  expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", needsCategoryOn: day });
+});
+
+it("says nothing needs a category until the engine has counted", () => {
+  vi.mocked(api.needsCategory).mockImplementationOnce(() => new Promise(() => {}));
   const b = demoBudget();
   const t = b.transactions[0];
-  b.transactions.push(
-    { ...t, id: "u1", date: t.date, splits: [{ categoryId: null, amount: t.amount }] },
-    { ...t, id: "u2", date: t.date, splits: [{ categoryId: null, amount: t.amount }] },
-  );
-  const { onOpenRegister } = setup(b);
-  const notice = screen.getByRole("status");
-  expect(notice.querySelector("strong")!.textContent).toBe("2 transactions need a category");
-  expect(notice.textContent).toContain("counts as overspending until they have one.");
-  fireEvent.click(within(notice).getByRole("button", { name: "Review" }));
-  expect(onOpenRegister).toHaveBeenCalledWith({ accountId: "all", uncategorized: true });
+  b.transactions.push({ ...t, id: "u1", splits: [{ categoryId: null, amount: t.amount }] });
+  setup(b);
+  expect(screen.queryByText(/needs? a category$/)).toBeNull();
 });
 
 it("covering an overspent category by its Assigned counts as the plan bending, as moving money does", () => {
