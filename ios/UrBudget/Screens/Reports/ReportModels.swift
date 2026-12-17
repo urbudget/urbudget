@@ -2938,7 +2938,8 @@ extension ReportMath {
             let other: String
             if let e = item.event {
                 let peer = ctx.accountName(e.peerId)
-                title = (e.payee.isEmpty ? noPayee : e.payee) + (e.scheduleId == nil ? entered : "")
+                let unnamed = ctx.transferTitle(schedule: e.scheduleId, peer: e.peerId, from: e.accountId, amount: e.amount) ?? noPayee
+                title = (e.payee.isEmpty ? unnamed : e.payee) + (e.scheduleId == nil ? entered : "")
                 other = [ctx.accountName(e.accountId), e.peerId != nil ? String(localized: "Transfer: \(peer)")
                     : e.categoryId.map { categoryName[$0] ?? "" } ?? (e.needsCategory ? ReportMath.needsCategory : String(localized: "Unassigned"))]
                     .filter { !$0.isEmpty }.joined(separator: " · ")
@@ -2962,7 +2963,9 @@ extension ReportMath {
         }
         // Due now, as the engine scoped it to the accounts asked for (either side of a transfer).
         let dueNow = data.dueNow.map { d -> ReportForecastDueRow in
-            let named = d.payee.isEmpty ? (d.kind == "loan" ? ctx.accountName(d.loanAccountId) : d.categoryId.map { categoryName[$0] ?? "" } ?? "") : d.payee
+            // Named as Coming up and the register name it: a transfer with no payee after its other end.
+            let named = !d.payee.isEmpty ? d.payee : d.kind == "loan" ? ctx.accountName(d.loanAccountId)
+                : ctx.transferTitle(schedule: d.scheduleId, from: d.accountId, amount: d.amount) ?? d.categoryId.map { categoryName[$0] ?? "" } ?? ""
             let counted = d.date.map { String(localized: "Counted on \(Money.date($0))") }
                 ?? (d.amount > 0 ? String(localized: "Not counted until it's entered") : String(localized: "Not counted: the forecast ends today"))
             return ReportForecastDueRow(key: "\(d.kind):\(d.scheduleId ?? d.loanAccountId ?? ""):\(d.dueDate)", title: named.isEmpty ? noPayee : named,

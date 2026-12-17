@@ -67,7 +67,10 @@ struct CategoryStatus: Equatable, Sendable {
         if status == "underfunded" {
             let due = indicator == "scheduled" ? JSON.null : s["targetDue"]
             let more = available > 0 || (s.has("targetFundingFunded") ? s.long("targetFundingFunded") : s.long("assigned")) > 0
-            return Words(amount: needed, words: Self.neededWords(due: due, more: more, monthFirst: monthFirst))
+            // A linked loan goal's date is its earliest open installment, a missed one included
+            // (funding.rs): once that day has passed it's worded as overdue, not as a deadline ahead.
+            let overdue = EffectiveTarget.of(s)?.flag("overdue") == true && due.isObject && !due["monthly"].bool && due.text("date") < Dates.today
+            return Words(amount: needed, words: Self.neededWords(due: due, more: more, overdue: overdue, monthFirst: monthFirst))
         }
         if status == "negative" || status == "credit" { return nil }
         if eventually > 0 {
@@ -79,8 +82,13 @@ struct CategoryStatus: Equatable, Sendable {
         return s.long("activity") < 0 ? Words(amount: nil, words: String(localized: "Fully spent")) : nil
     }
 
-    /// "needed this month", "more needed by the 31st", "needed by 1 October": the words after the amount.
-    private static func neededWords(due: JSON, more: Bool, monthFirst: Bool) -> String {
+    /// "needed this month", "more needed by the 31st", "needed by 1 October", "needed, overdue since
+    /// 28 November": the words after the amount.
+    static func neededWords(due: JSON, more: Bool, overdue: Bool = false, monthFirst: Bool) -> String {
+        if overdue {
+            let date = Dates.deadline(due.text("date"), monthFirst: monthFirst)
+            return more ? String(localized: "more needed, overdue since \(date)") : String(localized: "needed, overdue since \(date)")
+        }
         if !due.isObject {
             return more ? String(localized: "more needed this month") : String(localized: "needed this month")
         }

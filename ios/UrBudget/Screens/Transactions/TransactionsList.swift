@@ -242,7 +242,8 @@ extension PageWarm {
 }
 
 /// A transfer's payee line: "To: Savings" for money going out, "From: Savings" for money coming in.
-private func transferLabel(amount: Int64, _ account: String?) -> String {
+/// A schedule's transfer and Forecast's rows with no payee are named the same way.
+func transferLabel(amount: Int64, _ account: String?) -> String {
     let name = account ?? String(localized: "Account")
     return amount < 0 ? String(localized: "To: \(name)") : String(localized: "From: \(name)")
 }
@@ -1507,7 +1508,7 @@ private struct ScheduleLine: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Image(systemName: "repeat").foregroundStyle(Color.secondary)
-                Text(title(t))
+                Text(title(t, amount: amount))
                     .font(.body.weight(.semibold)).foregroundStyle(Color.secondary).lineLimit(1)
                 Spacer()
                 Text(amounts: Money.plus(amount, currency: currency)).figure(17, weight: .semibold)
@@ -1553,11 +1554,31 @@ private struct ScheduleLine: View {
         }
     }
 
-    /// The payee, else the account a transfer goes to, else "Scheduled".
-    private func title(_ t: JSON) -> String {
+    /// Enter and Skip.
+    @ViewBuilder private func actions(next: String, today: String) -> some View {
+        Button("Enter") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id"))]) {
+                store.showToast(String(localized: "Entered \(name)."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.urAccent)
+        Button("Skip") {
+            store.runCommand("applySchedules", ["through": .string(today), "selected": .string(schedule.text("id")), "skip": true]) {
+                store.showToast(String(localized: "Skipped \(name) on \(Money.date(next))."), undo: true)
+            }
+        }
+        .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small).tint(.secondary)
+    }
+
+    /// The payee, else a transfer named after the account at its other end from this register's
+    /// side, as an entered transfer's row is ("From: Everyday Checking" in the loan's register,
+    /// "To: Auto Loan" elsewhere), else "Scheduled".
+    private func title(_ t: JSON, amount: Int64) -> String {
         if !t.text("payee").isEmpty { return t.text("payee") }
-        guard let transferName = store.budget?.row("accounts", id: t.text("transferAccountId"))?.text("name") else { return String(localized: "Scheduled") }
-        return String(localized: "Transfer: \(transferName)")
+        let transfer = t.text("transferAccountId")
+        let other = !account.isEmpty && transfer == account ? t.text("accountId") : transfer
+        guard !transfer.isEmpty, let name = store.budget?.row("accounts", id: other)?.text("name") else { return String(localized: "Scheduled") }
+        return transferLabel(amount: amount, name)
     }
 
     /// "Split", "To Unassigned" or the category's name, for the chip.

@@ -1202,7 +1202,9 @@ struct LoanPaymentSheet: View {
     @ViewBuilder private func plannedSection(_ currency: String) -> some View {
         Section {
             if let open = quote.flatMap({ $0["firstOpen"].isObject ? $0["firstOpen"] : nil }) {
+                // Late in the warning colour, as the loan card and the register's header show it.
                 Text(amounts: LoanQuote.installment(open, currency)).font(.subheadline)
+                    .foregroundStyle(open.flag("overdue") ? Color.urWarning : Color.primary)
             }
             if ahead {
                 Text("A payment dated ahead goes to the next installment. What it counts toward, and its interest and fees, are chosen once it's paid.")

@@ -189,6 +189,20 @@ struct CategorySheet: View {
         withAnimation(.snappy) { categoryId = id }
     }
 
+    /// A name longer than the bar between Close and the three buttons shows in full (on the
+    /// narrowest phone, about a dozen letters fit).
+    static func longName(_ name: String) -> Bool { name.count > 12 }
+
+    /// A loan payoff plan's symbol: a balance coming down, not the target's.
+    static let planSymbol = "chart.line.downtrend.xyaxis"
+
+    /// The loan whose plan is this category's target, when it is linked to just one that exists.
+    private func soleLinkedLoan(_ category: JSON) -> String? {
+        guard EffectiveTarget.linked(category: category, summary: total) else { return nil }
+        let ids = EffectiveTarget.loanIds(category).filter { store.budget?.row("accounts", id: $0) != nil }
+        return ids.count == 1 ? ids[0] : nil
+    }
+
     /// The loans this category pays, with each loan's account, as the desktop's inspector lists them.
     private var loans: [(terms: JSON, account: JSON)] {
         guard let budget = store.budget else { return [] }
@@ -212,9 +226,13 @@ struct CategorySheet: View {
             if category["goal"].text("goal_type") == "LOAN" || plan != nil {
                 // A linked goal's target is the plan, and a plan saved without category funding is
                 // still the plan (A5-07; LoanHeader.tsx): edit the plan, never replace it with a payment target.
-                if owed > 0 { Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: "target") } }
+                // The target's own row edits a sole linked loan's plan, so it isn't offered twice.
+                if owed > 0 && soleLinkedLoan(category) != id {
+                    Button { loanFor = LoanEditor.planOf(id) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
+                }
             } else if owed > 0 {
-                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: "target") }
+                // A plan's own symbol: the target rows have the target's.
+                Button { loanFor = LoanEditor.planOf(id) } label: { Label("Set up payoff plan", systemImage: Self.planSymbol) }
             }
             if category["goal"].text("goal_type") != "LOAN" && !targeted && payment > 0 && plan == nil {
                 Button {
@@ -405,9 +423,15 @@ struct CategorySheet: View {
                     Button { move(categoryId, available < 0 ? "from" : "to") } label: {
                         Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
-                    NavigationLink(value: CategoryRoute.target) {
-                        Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
-                              : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                    // A target that is one loan's plan opens that plan's form, the loan card's own
+                    // Edit plan, which the card then leaves to this row (one control, one place).
+                    if let planned = soleLinkedLoan(category) {
+                        Button { loanFor = LoanEditor.planOf(planned) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
+                    } else {
+                        NavigationLink(value: CategoryRoute.target) {
+                            Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
+                                  : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
+                        }
                     }
                 }
                 // Covering is the Cover overspending button above, so the sum's own is left out.
@@ -871,10 +895,17 @@ private struct TargetEditor: View {
         let currency = store.currency
         if let read, read.flag("offer") {
             Section {
-                Picker("Forecast treatment", selection: $treatment) {
-                    Text("Automatic: \(forecastTreatmentName(read.text("automatic")))").tag("automatic")
-                    Text("Everyday spending").tag("everyday")
-                    Text("Money set aside").tag("setAside")
+                // The label above its choice: "Automatic: Everyday spending" beside the label
+                // would drop under it, indented (A6-F89).
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Forecast treatment")
+                    Picker("Forecast treatment", selection: $treatment) {
+                        Text("Automatic: \(forecastTreatmentName(read.text("automatic")))").tag("automatic")
+                        Text("Everyday spending").tag("everyday")
+                        Text("Money set aside").tag("setAside")
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
                 }
             } footer: {
                 Text(amounts: forecastTreatmentHelp(read, choice: treatment, currency: currency))

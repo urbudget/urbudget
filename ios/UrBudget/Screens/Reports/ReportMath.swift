@@ -586,6 +586,10 @@ enum ReportMath {
         var context = ReportBudget(currency: budget.text("currency"), accounts: accounts, categories: categories, groupOf: groupOf, nameOf: nameOf,
                                    spendingGroups: spending, earliestMonth: String(earliest.prefix(7)))
         context.held = Set(budget.rows(Investments.key).map { $0.text("accountId") })
+        for schedule in budget.rows("schedules") {
+            let t = schedule["transaction"]
+            if !t.text("transferAccountId").isEmpty { context.scheduleEnds[schedule.text("id")] = [t.text("accountId"), t.text("transferAccountId")] }
+        }
         return context
     }
 
@@ -1344,6 +1348,9 @@ struct ReportBudget: Sendable {
     var axisUnit: String?
     /// The accounts something keeps holdings for.
     var held: Set<String> = []
+    /// A transfer schedule's two accounts (its own, then the one it moves money to or from), by
+    /// schedule id: Forecast names a transfer with no payee after its other end, as the register does.
+    var scheduleEnds: [String: [String]] = [:]
 
     init(currency: String, accounts: [ReportAccount], categories: [ReportCategory], groupOf: [String: String], nameOf: [String: String],
          spendingGroups: [String], earliestMonth: String) {
@@ -1377,6 +1384,16 @@ struct ReportBudget: Sendable {
     }
 
     func accountName(_ id: String?) -> String { id.flatMap { accountsById[$0]?.name } ?? "" }
+
+    /// A transfer with no payee, named after the account at its other end from `account`'s side
+    /// ("To: Auto Loan"): by its schedule, else by the budget account at the other end; nil when
+    /// it isn't a transfer.
+    func transferTitle(schedule: String?, peer: String? = nil, from account: String, amount: Int64) -> String? {
+        if let schedule, let ends = scheduleEnds[schedule], ends.count == 2 {
+            return transferLabel(amount: amount, accountName(ends[0] == account ? ends[1] : ends[0]))
+        }
+        return peer.map { transferLabel(amount: amount, accountName($0)) }
+    }
 }
 
 // MARK: Ranges and filters
