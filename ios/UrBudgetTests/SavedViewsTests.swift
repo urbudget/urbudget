@@ -135,7 +135,8 @@ final class SavedViewsTests: XCTestCase {
         XCTAssertEqual(SavedViews.problems(with { $0.category = .init(id: NeedsCategory, subcategory: .init(mode: "none")) }, in: b), [.unreadable])
         XCTAssertEqual(SavedViews.problems(with { $0.predicates.status = "pending" }, in: b), [.unreadable])
         XCTAssertEqual(SavedViews.problems(with { $0.order = "random" }, in: b), [.unreadable])
-        XCTAssertEqual(SavedViews.problems(with { $0.schema = 2 }, in: b), [.unreadable])
+        // Schema 2 is this build's own (Request 57); a schema after it is one it can't read.
+        XCTAssertEqual(SavedViews.problems(with { $0.schema = 3 }, in: b), [.unreadable])
     }
 
     func testAViewThisVersionCantReadIsListedAndKeptAsItWas() throws {

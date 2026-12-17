@@ -122,7 +122,9 @@ private struct SavedViewsAlerts: ViewModifier {
                    isPresented: Binding(get: { model.repairing != nil }, set: { if !$0 { model.repairing = nil } }),
                    presenting: model.repairing) { repair in
                 Button("Remove them and open") { open(repair) }
-                    .disabled(!model.writable || repair.view.schema != SavedViews.schema)
+                    // Repair only what this build understands, in the schemas it reads (Request 57).
+                    .disabled(!model.writable || !SavedViews.readableSchemas.contains(repair.view.schema)
+                              || repair.problems.contains(.unreadable) && repair.view.schema == 2 || repair.problems.contains(.newer))
                 Button("Delete view", role: .destructive) { delete(repair.view) }
                 Button("Cancel", role: .cancel) { model.repairing = nil }
             } message: { repair in
@@ -136,6 +138,7 @@ private struct SavedViewsAlerts: ViewModifier {
         case .category: String(localized: "A category it uses was deleted or merged.")
         case .subcategory: String(localized: "A subcategory it uses is gone.")
         case .unreadable: String(localized: "It has a filter this version of UrBudget can’t use.")
+        case .newer: String(localized: "A newer version of UrBudget saved this view. Update UrBudget on this device to open it.")
         }
     }
 

@@ -13,9 +13,17 @@ import Foundation
 /// opening, on coming back to the app and as the day turns; a custom range keeps its days.
 /// Accounts and categories are kept by id. A missing account, category or subcategory, or a filter
 /// this version can't read, asks for repair before the view lists more than it did (`problems`).
+///
+/// Search UrBudget (Request 57, register contract section 4): views created or edited here are
+/// written as schema 2 (`query` and `order {key, desc}`, no `predicates`, canonical bytes), schema 1
+/// views are read as they are and never rewritten until edited, and a schema this build doesn't
+/// know is listed as a newer version's, with no repair. The list stays version 1.
 enum SavedViews {
     static let version = 1
-    static let schema = 1
+    /// The schema views are written in.
+    static let schema = 2
+    /// The schemas this build reads (and repairs).
+    static let readableSchemas: Set<Int> = [1, 2]
     static let presets = ["thisMonth", "lastMonth", "last3", "last6", "last12", "ytd", "lastYear", "all", "custom"]
     static let statuses: Set<String> = ["", "uncleared", "cleared", "reconciled", "notReconciled", "approval"]
     static let orders: Set<String> = ["newest", "oldest", "amount", "payee"]
@@ -62,6 +70,30 @@ enum SavedViews {
         var category: Category?
         var predicates: Predicates
         var order: String
+        /// Schema 2's query and order as stored (nil for schema 1).
+        var query: RegisterQuery?
+        var sort: Sort?
+        /// A schema 2 view's top-level fields this build doesn't know, written back as found.
+        var unknown: [String: JSONText] = [:]
+        /// A schema 1 view as found: written back unchanged until it's edited.
+        var stored: JSONText?
+        /// A schema a newer UrBudget wrote: listed, never repaired here.
+        var newer = false
+
+        private enum CodingKeys: String, CodingKey { case id, name, schema, budget, account, dates, category, predicates, order }
+
+        init(id: String, name: String, schema: Int, budget: String, account: String, dates: Dates, category: Category?,
+             predicates: Predicates, order: String, query: RegisterQuery? = nil, sort: Sort? = nil) {
+            self.id = id; self.name = name; self.schema = schema; self.budget = budget; self.account = account
+            self.dates = dates; self.category = category; self.predicates = predicates; self.order = order
+            self.query = query; self.sort = sort
+        }
+
+        /// Schema 2's `order`.
+        struct Sort: Hashable {
+            var key: String
+            var desc: Bool
+        }
 
         struct Dates: Codable, Equatable {
             var preset: String
@@ -86,7 +118,7 @@ enum SavedViews {
         }
     }
 
-    enum Problem: String { case account, category, subcategory, unreadable }
+    enum Problem: String { case account, category, subcategory, unreadable, newer }
 
     // MARK: Profiles and dates
 
@@ -143,28 +175,171 @@ enum SavedViews {
         guard let stored = raw(defaults, scope), stored["version"] as? Int == version, let views = stored["views"] as? [Any] else { return [] }
         return views.compactMap { item in
             guard let object = item as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: object) else { return nil }
-            if let view = try? JSONDecoder().decode(View.self, from: data) { return view }
-            // One this version can't read whole is still listed, to repair or delete.
+            let schema = object["schema"] as? Int
+            if schema == 2, let json = try? JSON.parse(data), let view = schema2(json) { return view }
+            if schema == 1, var view = try? JSONDecoder().decode(View.self, from: data) {
+                view.stored = (try? JSON.parse(data)).map(JSONText.init)
+                return view
+            }
+            // One this version can't read whole is still listed, to repair or delete; a newer
+            // schema's says so, and offers no repair.
             guard let id = object["id"] as? String, !id.isEmpty else { return nil }
-            return View(id: id, name: object["name"] as? String ?? "", schema: -1, budget: scope.budget, account: "",
-                        dates: .init(preset: "all"), category: nil, predicates: .init(search: "", status: "", flag: ""), order: "newest")
+            var unreadable = View(id: id, name: object["name"] as? String ?? "", schema: -1, budget: scope.budget, account: "",
+                                  dates: .init(preset: "all"), category: nil, predicates: .init(search: "", status: "", flag: ""), order: "newest")
+            unreadable.newer = (schema ?? 0) > schemaMax
+            return unreadable
         }
     }
     private static func write(_ defaults: UserDefaults, _ scope: Scope, _ views: [View]) {
         guard writable(defaults, scope) else { return }
         if views.isEmpty { defaults.removeObject(forKey: scope.key); return }
+        // One this version couldn't read is written back as it was found.
+        var found: [String: JSON] = [:]
+        if let data = defaults.data(forKey: scope.key), let stored = try? JSON.parse(data) {
+            for object in stored["views"].array where !object.text("id").isEmpty { found[object.text("id")] = object }
+        }
+        let list: [String] = views.compactMap { view in
+            switch view.schema {
+            case -1: return found[view.id].map(CanonicalJSON.string)
+            // Schema 1 as found, never rewritten.
+            case 1: return (view.stored?.json ?? legacyJSON(view)).map(CanonicalJSON.string)
+            default: return CanonicalJSON.string(json(of: view))
+            }
+        }
+        // Each view in its exact bytes (register contract section 4), in the list's `{version, views}`.
+        let text = "{\"version\":\(version),\"views\":[" + list.joined(separator: ",") + "]}"
+        defaults.set(Data(text.utf8), forKey: scope.key)
+    }
+
+    /// The highest schema this build reads.
+    private static var schemaMax: Int { readableSchemas.max() ?? schema }
+
+    /// A schema 1 view as the earlier builds wrote it.
+    private static func legacyJSON(_ view: View) -> JSON? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        // One this version couldn't read is written back as it was found.
-        var found: [String: Any] = [:]
-        for case let object as [String: Any] in raw(defaults, scope)?["views"] as? [Any] ?? [] { if let id = object["id"] as? String { found[id] = object } }
-        let list: [Any] = views.compactMap { view in
-            if view.schema == -1 { return found[view.id] }
-            return (try? encoder.encode(view)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
+        return (try? encoder.encode(view)).flatMap { try? JSON.parse($0) }
+    }
+
+    /// A schema 2 view's object: top-level `account`, `query`, `order {key, desc}`, no `predicates`;
+    /// fields this build doesn't know kept as found.
+    static func json(of view: View) -> JSON {
+        var object: [String: JSON] = [:]
+        for (key, value) in view.unknown { object[key] = value.json }
+        object["id"] = .string(view.id)
+        object["name"] = .string(view.name)
+        object["schema"] = .int(2)
+        object["budget"] = .string(view.budget)
+        object["account"] = .string(view.account)
+        object["query"] = (view.query ?? query(of: state(of: view))).json
+        let sort = view.sort ?? sort(of: view.order)
+        object["order"] = ["desc": .bool(sort.desc), "key": .string(sort.key)]
+        return .object(object)
+    }
+
+    /// Reads a schema 2 view; nil when its required fields aren't there.
+    static func schema2(_ json: JSON) -> View? {
+        guard json.isObject, !json.text("id").isEmpty, case .string(let account)? = json.has("account") ? json["account"] : nil,
+              let query = RegisterQuery(json: json["query"]), json["order"].isObject else { return nil }
+        let sort = View.Sort(key: json["order"].text("key"), desc: json["order"]["desc"].bool)
+        var view = View(id: json.text("id"), name: json.text("name"), schema: 2, budget: json.text("budget"), account: account,
+                        dates: .init(preset: "all"), category: nil, predicates: .init(search: query.text, status: "", flag: ""),
+                        order: order(of: sort), query: query, sort: sort)
+        for (key, value) in json.object where !["id", "name", "schema", "budget", "account", "query", "order"].contains(key) {
+            view.unknown[key] = JSONText(value)
         }
-        if let data = try? JSONSerialization.data(withJSONObject: ["version": version, "views": list], options: .sortedKeys) {
-            defaults.set(data, forKey: scope.key)
+        // The fields the phone's register edits, read from the query (nil when it has more than that).
+        if let state = state(of: query, account: account) {
+            view.dates = state.dates
+            view.category = state.category
+            view.predicates = state.predicates
         }
+        return view
+    }
+
+    /// Phones sort newest, oldest, by amount or by payee; any other key opens newest first.
+    static func sort(of order: String) -> View.Sort {
+        switch order {
+        case "oldest": return .init(key: "date", desc: false)
+        case "amount": return .init(key: "amount", desc: false)
+        case "payee": return .init(key: "payee", desc: false)
+        default: return .init(key: "date", desc: true)
+        }
+    }
+
+    static func order(of sort: View.Sort) -> String {
+        switch (sort.key, sort.desc) {
+        case ("date", false): return "oldest"
+        case ("amount", false): return "amount"
+        case ("payee", false): return "payee"
+        default: return "newest"
+        }
+    }
+
+    /// A state's filters as the shared query: the search field's words, then status, flag,
+    /// category and the inclusive amount bounds of the phone's fields, and the dates' rule.
+    static func query(of state: State) -> RegisterQuery {
+        var terms: [RegisterTerm] = []
+        switch state.status {
+        case "": break
+        case "approval": terms.append(.approval)
+        case "notReconciled": terms.append(.status("unreconciled"))
+        default: terms.append(.status(state.status))
+        }
+        switch state.flag {
+        case "": break
+        case "__any": terms.append(.flag("any"))
+        case "__none": terms.append(.flag("none"))
+        default: terms.append(.flag(state.flag))
+        }
+        if state.category == NeedsCategory {
+            terms.append(.categorization)
+        } else if !state.category.isEmpty {
+            let child: RegisterTerm.Subcategory?
+            switch SubcategoryChoice(key: state.category == Unassigned ? "" : state.subcategory) {
+            case .all: child = nil
+            case .plain: child = RegisterTerm.Subcategory.none
+            case .child(let id): child = .child(id)
+            }
+            terms.append(.category(value: "", id: state.category, subcategory: child, detail: nil))
+        }
+        // The phone's At least and At most are inclusive, by size.
+        if let minimum = state.minimum { terms.append(.amount(op: ">=", value: minimum.magnitude > Int64.max.magnitude ? 0 : Int64(minimum.magnitude), scope: nil)) }
+        if let maximum = state.maximum { terms.append(.amount(op: "<=", value: Int64(maximum.magnitude), scope: nil)) }
+        let preset = presets.contains(state.preset) ? state.preset : "all"
+        let dates: RegisterDates? = preset == "all" ? nil
+            : preset == "custom" ? RegisterDates(preset: preset, from: state.from.isEmpty ? nil : state.from, to: state.through.isEmpty ? nil : state.through)
+            : RegisterDates(preset: preset)
+        return RegisterQuery(text: state.search, terms: terms, dates: dates)
+    }
+
+    /// A query's terms as the phone's fields, when they're all ones it edits (one of each).
+    private static func state(of query: RegisterQuery, account: String) -> (dates: View.Dates, category: View.Category?, predicates: View.Predicates)? {
+        var status = "", flag = ""
+        var category: View.Category?
+        var minimum: Int64?, maximum: Int64?
+        for term in query.terms {
+            switch term {
+            case .status(let value) where status.isEmpty:
+                guard ["uncleared", "cleared", "reconciled", "unreconciled"].contains(value) else { return nil }
+                status = value == "unreconciled" ? "notReconciled" : value
+            case .approval where status.isEmpty: status = "approval"
+            case .flag(let value) where flag.isEmpty: flag = value == "any" ? "__any" : value == "none" ? "__none" : value
+            case .categorization where category == nil: category = .init(id: NeedsCategory)
+            case .category(_, let id?, let child, _) where category == nil:
+                switch child {
+                case nil: category = .init(id: id)
+                case .none?: category = .init(id: id, subcategory: .init(mode: "none"))
+                case .child(let childId)?: category = .init(id: id, subcategory: .init(mode: "id", id: childId))
+                }
+            case .amount(">=", let value, let scope) where minimum == nil && (scope == nil || scope == "receipt"): minimum = value
+            case .amount("<=", let value, let scope) where maximum == nil && (scope == nil || scope == "receipt"): maximum = value
+            default: return nil
+            }
+        }
+        guard query.unknown.isEmpty else { return nil }
+        let dates = query.dates.map { View.Dates(preset: $0.preset, from: $0.from, to: $0.to) } ?? View.Dates(preset: "all")
+        return (dates, category, View.Predicates(search: query.text, status: status, flag: flag, minimum: minimum, maximum: maximum))
     }
 
     /// The view of `state`: a preset as its key, never as the days it covers now.
@@ -176,7 +351,7 @@ enum SavedViews {
         return View(id: id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), schema: schema, budget: scope.budget, account: state.account,
                     dates: dates, category: state.category.isEmpty ? nil : .init(id: state.category, subcategory: selector(state)),
                     predicates: .init(search: state.search, status: state.status, flag: state.flag, minimum: state.minimum, maximum: state.maximum),
-                    order: state.order)
+                    order: state.order, query: query(of: state), sort: sort(of: state.order))
     }
     /// A real category's choice of lines as a view keeps it; the register's own choices keep none.
     private static func selector(_ state: State) -> View.Subcategory? {
@@ -208,14 +383,29 @@ enum SavedViews {
     static func update(_ defaults: UserDefaults, _ scope: Scope, id: String, _ state: State) -> View? {
         var views = load(defaults, scope)
         guard let index = views.firstIndex(where: { $0.id == id }) else { return nil }
-        views[index] = view(scope, name: views[index].name, state, id: id)
+        let old = views[index]
+        var made = view(scope, name: old.name, state, id: id)
+        if old.schema == 2 {
+            made.unknown = old.unknown
+            made.query?.unknown = old.query?.unknown ?? [:]
+            // A key phones don't sort by is written back unchanged while the register sorts newest.
+            if let sort = old.sort, order(of: sort) == "newest", sort != self.sort(of: "newest"), state.order == "newest" { made.sort = sort }
+        }
+        views[index] = made
         write(defaults, scope, views)
         return views[index]
     }
     static func rename(_ defaults: UserDefaults, _ scope: Scope, id: String, to name: String) {
         write(defaults, scope, load(defaults, scope).map { view in
+            guard view.id == id else { return view }
             var renamed = view
-            if view.id == id { renamed.name = name.trimmingCharacters(in: .whitespacesAndNewlines) }
+            switch view.schema {
+            // Edited from this release: written as schema 2 (a schema 1 view converted, its bounds inclusive).
+            case 1: renamed = self.view(scope, name: name, state(of: view), id: id)
+            case 2: renamed.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            // One this version can't read is left as it is.
+            default: break
+            }
             return renamed
         })
     }
@@ -263,7 +453,10 @@ enum SavedViews {
     /// What stops `view` opening as saved in `budget`. Hidden categories, archived subcategories
     /// and closed accounts with history are all still there, so they're no problem.
     static func problems(_ view: View, in budget: JSON) -> [Problem] {
-        guard view.schema == schema, presets.contains(view.dates.preset), orders.contains(view.order) else { return [.unreadable] }
+        if view.newer { return [.newer] }
+        guard readableSchemas.contains(view.schema), presets.contains(view.dates.preset), orders.contains(view.order) else { return [.unreadable] }
+        // A schema 2 query with more than the phone's fields can't open here as saved.
+        if view.schema == 2, let query = view.query, state(of: query, account: view.account) == nil { return [.unreadable] }
         var found: [Problem] = []
         func add(_ problem: Problem) { if !found.contains(problem) { found.append(problem) } }
         if !statuses.contains(view.predicates.status) { add(.unreadable) }
@@ -314,6 +507,7 @@ enum SavedViews {
 
     /// Whether the register shows what `view` says (to offer Update when it doesn't).
     static func shows(_ view: View, _ state: State) -> Bool {
-        self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id) == view
+        let made = self.view(Scope(profile: "", budget: view.budget), name: view.name, state, id: view.id)
+        return self.state(of: made) == self.state(of: view) && made.account == view.account
     }
 }
