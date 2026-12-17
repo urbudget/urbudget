@@ -173,9 +173,12 @@ fn add_loan_interest(b: &mut Budget, accounts: &[Value]) -> Result<(), String> {
                 else { return None };
             Some((t.date.as_str(), amount, t.account_id == id && t.payee == "Starting Balance"))
         }).collect();
-        let charged: HashSet<&str> = ledger.iter()
-            .filter(|t| t.account_id == id && crate::fresh_start::is_interest(t))
-            .map(|t| &t.date[..7]).collect();
+        // The month each charge covers (`loan_charges`): a moved legacy charge counts for the
+        // month its ID names.
+        let charged: HashSet<String> = ledger.iter()
+            .filter(|t| t.account_id == id)
+            .flat_map(|t| crate::loan_charges::classify(t))
+            .filter_map(|f| f.period.month().map(str::to_owned)).collect();
         let owed_more = moves.iter().map(|m| m.1).sum::<i64>() - shown_money(&a["balance"]);
         let Some(mut month) = moves.iter().map(|m| m.0[..7].to_owned()).min() else { continue };
         // Interest so far in milliunits, and in the cents charged for it.

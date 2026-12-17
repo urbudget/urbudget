@@ -1118,6 +1118,7 @@ fn message(b: &Budget, issue: &Issue) -> String {
         }
         (_, Location::History) => t!("The fresh-start history could not be read."),
         (_, Location::Schedule { .. }) => t!("Invalid scheduled transaction details."),
+        (MissingLoanAccount, Location::Loan { .. }) if issue.part == Part::Terms => t!("Missing loan account"),
         (_, Location::Loan { .. }) if issue.part != Part::Terms => t!("The payoff plan for {name} is invalid.", name = loan),
         _ => t!("Invalid loan terms"),
     }

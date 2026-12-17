@@ -120,8 +120,10 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
             reference = Some(month);
         }
         "saveTransaction" => {
-            budget = workflows::upsert_transaction(budget, required(p, "transaction")?)?;
-            if let Some(through) = optional::<String>(p, "through")? {
+            // Whether a future payment becomes a schedule is decided before any loan charge.
+            let through = optional::<String>(p, "through")?;
+            budget = workflows::upsert_transaction_through(budget, required(p, "transaction")?, through.as_deref())?;
+            if let Some(through) = through {
                 schedules::schedule_future(&mut budget, &through)?;
             }
         }
@@ -152,20 +154,24 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 &required::<String>(p, "through")?,
             )?);
         }
+        // `through`, the caller's today (the local day when absent): a payment for a later day
+        // becomes a one-time schedule and posts its charge when it is entered.
         "loanRecord" => {
-            loans::record(
+            loans::record_through(
                 &mut budget,
                 &required(p, "terms")?,
                 &required::<String>(p, "from")?,
                 required(p, "amount")?,
                 &required::<String>(p, "date")?,
                 &required::<String>(p, "id")?,
+                &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
             )?;
         }
         "applyLoanPayments" => {
-            loans::apply_new_payments(
+            loans::apply_new_payments_through(
                 &mut budget,
                 &required::<std::collections::HashSet<String>>(p, "ids")?,
+                &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
             )?;
         }
         // With `remember`, the account keeps how this file read for its next one.
