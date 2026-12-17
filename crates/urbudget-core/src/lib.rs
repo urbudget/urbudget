@@ -30,6 +30,7 @@ pub mod schedules;
 pub mod setup;
 pub mod sms_import;
 pub mod sms_templates;
+pub mod spending;
 pub mod store;
 pub mod sync_merge;
 pub mod sync_storage;
