@@ -301,7 +301,7 @@ internal fun TipCard(tip: GuideTip, currency: String, month: String, modifier: M
                 }
                 Column(Modifier.weight(1f).padding(start = 12.dp, top = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(tip.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text)
-                    Text(text, style = MaterialTheme.typography.bodyMedium, color = ur.text2)
+                    Text(text, Modifier.spokenAmounts(text), style = MaterialTheme.typography.bodyMedium, color = ur.text2)
                 }
                 IconButton(hide, Modifier.size(44.dp).testTag("guide-tip-hide")) {
                     Icon(Icons.Outlined.Close, stringResource(R.string.guide_hide_tip), Modifier.size(18.dp), tint = ur.muted)
