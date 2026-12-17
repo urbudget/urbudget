@@ -226,7 +226,8 @@ internal fun ReimburseSheet(expenseId: String, budget: JSONObject, summary: JSON
                             ListRow(line.text("payee").ifBlank { name }, Modifier.testTag("reimbursement:${line.text("transactionId")}"),
                                 subtitle = Money.joined(listOf(Money.date(line.text("date")), name).filter { it.isNotBlank() }),
                                 value = Money.signed(line.optLong("amount"), currency), valueColor = ur.positive, chevron = false, divider = index < back.lastIndex,
-                                trailing = {
+                                // At the largest text the amount and its action go under the payee and date, which stay whole.
+                                stackable = true, trailing = {
                                     val action = line.text("reversal")
                                     if (action == "delete" || action == "choose") {
                                         SmallAction(stringResource(if (action == "delete") R.string.common_delete else R.string.common_undo),
@@ -366,9 +367,13 @@ private fun ExpenseCard(expense: JSONObject, budget: JSONObject, accountNames: M
     val uncategorized = stringResource(R.string.category_uncategorized)
     val split = stringResource(R.string.category_split)
     val category = remember(budget, expense, unassigned) {
-        val line = lines.singleOrNull()
+        // A split whose lines all share one category (two of its subcategories, say) is named by it, as
+        // on the iPhone and the desktop; "Split" is for lines in different categories.
+        val line = lines.singleOrNull() ?: lines.firstOrNull()?.takeIf { first ->
+            first.text("categoryId").isNotBlank() && lines.all { it.text("categoryId") == first.text("categoryId") }
+        }
         when {
-            lines.size > 1 -> split
+            lines.size > 1 && line == null -> split
             line == null -> null
             line.text("categoryId").isNotBlank() -> budget.row("categories", line.text("categoryId"))?.text("name") ?: Words[R.string.category_fallback]
             Uncategorized(budget).unassigned(expense, line) -> unassigned

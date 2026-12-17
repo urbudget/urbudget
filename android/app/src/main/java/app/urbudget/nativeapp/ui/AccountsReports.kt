@@ -232,7 +232,8 @@ private fun AccountRow(line: AccountLine, modifier: Modifier, divider: Boolean, 
         ListRow(line.name, subtitle = line.subtitle, icon = iconForType(line.type, line.kind),
             iconTint = when { outside -> ur.muted; line.kind == "cash" -> ur.positive; line.kind == "credit" -> ur.accent; else -> ur.text2 },
             iconFill = when { outside -> ur.zeroSoft; line.kind == "cash" -> ur.positiveSoft; line.kind == "credit" -> ur.accentSoft; else -> ur.zeroSoft },
-            titleColor = if (outside) ur.text2 else ur.text, onClick = open, onLongClick = { menu = true }, divider = divider, trailing = {
+            // At the largest text the balance goes under the name rather than breaking it inside a word.
+            titleColor = if (outside) ur.text2 else ur.text, onClick = open, onLongClick = { menu = true }, divider = divider, stackable = true, trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // A mark coming or going eases in beside the balance rather than popping.
                     AnimatedVisibility(line.needsCategory > 0, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) { AttentionDot() }

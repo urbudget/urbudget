@@ -46,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -945,9 +946,10 @@ private fun AccountSummaryCard(account: JSONObject, total: JSONObject?, currency
             if (total != null) smsCreditLimit(account)?.let { limit -> Figure(stringResource(R.string.account_credit_left), money(limit + total.optLong("balance"), currency)) }
         }
         if (pay != null && !account.optBoolean("archived")) PrimaryButton(stringResource(R.string.card_make_payment), pay, Modifier.fillMaxWidth(), icon = Icons.Outlined.CreditCard)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SecondaryButton(stringResource(R.string.reconcile_action), reconcile, Modifier.weight(1f), enabled = total != null && !account.optBoolean("archived"), icon = Icons.Outlined.Lock)
-            SecondaryButton(stringResource(R.string.account_edit), edit, Modifier.weight(1f), icon = Icons.Outlined.Edit)
+        // Side by side while each fits on one line; at the largest text each on its own line.
+        EvenOrStacked {
+            SecondaryButton(stringResource(R.string.reconcile_action), reconcile, enabled = total != null && !account.optBoolean("archived"), icon = Icons.Outlined.Lock)
+            SecondaryButton(stringResource(R.string.account_edit), edit, icon = Icons.Outlined.Edit)
         }
     }
 }
@@ -1555,8 +1557,9 @@ internal fun FormRow(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
                 if (value != null) Text(label, style = MaterialTheme.typography.bodySmall, color = ur.muted)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     leading?.let { it(); Spacer(Modifier.width(8.dp)) }
+                    // Two lines: a subcategory's path keeps the child, the only thing telling split lines apart.
                     Text(value ?: placeholder, style = MaterialTheme.typography.bodyLarge, fontWeight = if (value != null) FontWeight.Medium else FontWeight.Normal,
-                        color = if (value != null) ur.text else if (attention) ur.warning else ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = if (value != null) ur.text else if (attention) ur.warning else ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (onClick != null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = ur.muted)
@@ -1580,6 +1583,7 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
     // A new total (the amount changed under the split) is taken up by the line that fills itself.
     LaunchedEffect(total) { balanced(latest, total).takeIf { it != latest }?.let(update) }
     fun change(index: Int, edit: (SplitDraft) -> SplitDraft) = update(balanced(rows.mapIndexed { i, row -> if (i == index) edit(row) else row }, total))
+    val largeText = LocalDensity.current.fontScale >= SplitStackScale
     // A line added or taken away grows or shrinks the card, rather than the fields under it jumping.
     ListCard(modifier.testTag("split-card").animateContentSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1595,24 +1599,38 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
                 CompositionLocalProvider(LocalFieldFill provides ur.surface) {
                     Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(ur.surface2).padding(start = 4.dp, end = 2.dp, top = 6.dp, bottom = 2.dp)
                         .testTag("split-line:$index")) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part)
-                            Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.split_category)) { pickCategory(index) }
+                        val name = if (part.transfer.isNotBlank()) stringResource(R.string.transfer_label) else categoryName(part)
+                        val category = @Composable { modifier: Modifier ->
+                            Row(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClickLabel = stringResource(R.string.split_category)) { pickCategory(index) }
                                 .heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text(name ?: stringResource(R.string.category_choose), Modifier.weight(1f), color = if (name == null) ur.warning else ur.text,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    fontWeight = FontWeight.SemiBold, maxLines = if (largeText) 3 else 2, overflow = TextOverflow.Ellipsis)
                                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ur.muted)
                             }
-                            Box(Modifier.width(124.dp).padding(start = 6.dp)) {
+                        }
+                        val amount = @Composable { modifier: Modifier ->
+                            Box(modifier.padding(start = 6.dp)) {
                                 // A saved line's figure, or one worked out from the total, is masked until shown while amounts are hidden.
                                 PrivateAmountField(part.amount, { value -> change(index) { it.copy(amount = value, auto = false) } }, stringResource(R.string.amount_label),
                                     Modifier.testTag("split-amount:$index"))
                             }
+                        }
+                        val remove = @Composable {
                             IconButton({
                                 val rest = rows.filterIndexed { i, _ -> i != index }
                                 // Down to one line, it's one category again; a transfer line stays to be undone by hand.
                                 if (rest.size == 1 && rest[0].transfer.isBlank()) { update(rest); unsplit() } else update(balanced(rest, total))
                             }, Modifier.size(40.dp)) { Icon(Icons.Outlined.Close, stringResource(R.string.split_remove_line, "${index + 1}"), Modifier.size(18.dp), tint = ur.muted) }
+                        }
+                        // At large text the category takes the line and the amount field its own under it, so
+                        // neither the path nor the field's label ("Amoun / t") is broken.
+                        if (largeText) {
+                            category(Modifier.fillMaxWidth())
+                            Row(verticalAlignment = Alignment.CenterVertically) { amount(Modifier.weight(1f)); remove() }
+                        } else Row(verticalAlignment = Alignment.CenterVertically) {
+                            category(Modifier.weight(1f))
+                            amount(Modifier.width(124.dp))
+                            remove()
                         }
                         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -1634,6 +1652,9 @@ private fun SplitCard(rows: List<SplitDraft>, update: (List<SplitDraft>) -> Unit
         }
     }
 }
+
+/** The text size from which a split line puts its amount field under its category. */
+private const val SplitStackScale = 1.3f
 
 /** Payees: type to search or name a new one; transfers to the other accounts come first, as YNAB lists them. Without
  * [offersTransfers] there are none, for who paid something back, which an account of your own can't be. */

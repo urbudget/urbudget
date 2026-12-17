@@ -404,6 +404,31 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
     }
 }
 
+/**
+ * Buttons side by side at equal widths while each fits its share on one line; otherwise each on a line
+ * of its own, the full width, so "Reconcile" never reads "Reconcil / e" at the largest text.
+ */
+@Composable
+internal fun EvenOrStacked(modifier: Modifier = Modifier, gap: Dp = 10.dp, content: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(content, modifier) { buttons, constraints ->
+        val width = constraints.maxWidth
+        val space = gap.roundToPx()
+        if (buttons.isEmpty()) return@Layout layout(width, 0) {}
+        val share = ((width - space * (buttons.size - 1)) / buttons.size).coerceAtLeast(0)
+        if (buttons.all { it.maxIntrinsicWidth(Int.MAX_VALUE) <= share }) {
+            val placed = buttons.map { it.measure(androidx.compose.ui.unit.Constraints.fixedWidth(share)) }
+            val height = placed.maxOf { it.height }
+            layout(width, height) { placed.forEachIndexed { i, b -> b.placeRelative(i * (share + space), (height - b.height) / 2) } }
+        } else {
+            val placed = buttons.map { it.measure(androidx.compose.ui.unit.Constraints.fixedWidth(width)) }
+            layout(width, placed.sumOf { it.height } + space * (placed.size - 1)) {
+                var y = 0
+                placed.forEach { b -> b.placeRelative(0, y); y += b.height + space }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
                            color: Color = ur.accent, icon: ImageVector? = null) {
@@ -545,7 +570,7 @@ internal fun Hairline(modifier: Modifier = Modifier, start: Dp = 0.dp) {
 internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: String? = null, value: String? = null, valueColor: Color = ur.text,
                      icon: ImageVector? = null, iconTint: Color = ur.accent, iconFill: Color = ur.accentSoft, titleColor: Color = ur.text,
                      onClick: (() -> Unit)? = null, onLongClick: (() -> Unit)? = null, chevron: Boolean = onClick != null,
-                     divider: Boolean = false, subtitleLines: Int = 3, trailing: (@Composable () -> Unit)? = null) {
+                     divider: Boolean = false, subtitleLines: Int = 3, stackable: Boolean = false, trailing: (@Composable () -> Unit)? = null) {
     Column(modifier) {
         Row(Modifier.fillMaxWidth()
             .then(if (onClick != null || onLongClick != null) Modifier.combinedClickable(onClick = { onClick?.invoke() }, onLongClick = onLongClick) else Modifier)
@@ -556,13 +581,27 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
                 }
                 Spacer(Modifier.width(14.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            // [stackable]: the value and trailing go under the words when they'd leave them too little
+            // room for a word (the largest text), rather than breaking names and dates inside a word.
+            if (stackable && (value != null || trailing != null)) BesideOrUnder(Modifier.weight(1f), start = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                }
+            }) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (value != null) Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
+                    trailing?.let { Box(Modifier.padding(start = if (value != null) 10.dp else 0.dp)) { it() } }
+                }
+            } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
                 Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
             }
-            if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
-            trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            if (!stackable || (value == null && trailing == null)) {
+                if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = FontWeight.SemiBold, color = valueColor, maxLines = 1)
+                trailing?.let { Box(Modifier.padding(start = 10.dp)) { it() } }
+            }
             if (chevron) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = ur.muted)
         }
         if (divider) Hairline(start = if (icon != null) 68.dp else 16.dp)

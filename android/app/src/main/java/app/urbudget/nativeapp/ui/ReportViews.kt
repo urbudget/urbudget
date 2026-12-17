@@ -58,7 +58,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -1413,8 +1412,9 @@ private fun LoanRowActions(accountId: String, openRegister: ((String) -> Unit)?,
             if (openRegister != null) ListRow(stringResource(R.string.payoff_open_register), icon = Icons.AutoMirrored.Outlined.ReceiptLong, divider = account != null,
                 onClick = { close(); openRegister(accountId) })
             if (loans != null && account != null) {
-                // Without details, each opens the account form at them (App's LoanActions).
-                ListRow(stringResource(R.string.payoff_loan_details_payoff), icon = Icons.Outlined.AccountBalance, divider = open,
+                // Without details, each opens the account form at them (App's LoanActions). Named as the
+                // register header's button that opens the same planner.
+                ListRow(stringResource(R.string.loan_planner), icon = RisingChart, divider = open,
                     onClick = { close(); loans.plan(account) })
                 if (open) ListRow(stringResource(R.string.loan_record_payment), icon = Icons.Outlined.Payments, onClick = { close(); loans.record(account) })
             }
