@@ -268837,6 +268837,21 @@
         }
       }
     },
+    "Add a subcategory to %@": {},
+    "Add subcategory": {},
+    "Add subcategory…": {},
+    "Spent %@": {},
+    "spent %@ in %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "spent %1$@ in %2$@"
+          }
+        }
+      }
+    },
+    "subcategory of %@": {},
     "%lld loans": {
       "comment": "Loans whose payment category is the category being deleted, in the list of what uses it: \"It has 5 transactions, 1 loan, its assigned money.\"",
       "localizations": {
