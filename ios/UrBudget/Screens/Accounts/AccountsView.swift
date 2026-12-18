@@ -113,7 +113,7 @@ struct AccountsView: View {
     @State private var loanFor: String?
     /// Brief 01: a close or reopen that touches more than the account, said first.
     @State private var closing: Closing?
-    private struct Closing { var line: AccountLine; var archived: Bool; var lines: [String] }
+    private struct Closing: Identifiable { let id = UUID(); var line: AccountLine; var archived: Bool; var lines: [String] }
     @State private var addShrink = AddButtonShrink()
     @State private var launchPage: AccountsLaunch?
 
@@ -142,13 +142,9 @@ struct AccountsView: View {
             .overlay(alignment: .bottomTrailing) { AddTransactionButton(shrink: addShrink) }
             .startPaneContent()
             .sheet(item: $form) { AccountForm(request: $0) }
-            .confirmationDialog(closingTitle, isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
-                                titleVisibility: .visible, presenting: closing) { asked in
-                Button(asked.archived ? String(localized: "Close account") : String(localized: "Reopen account")) { setClosed(asked.line, asked.archived) }
-                Button("Cancel", role: .cancel) {}
-            } message: { asked in
-                Text(asked.lines.joined(separator: "\n"))
-            }
+            .impactQuestion($closing, title: { closingTitle($0) }, lines: \.lines,
+                            action: { $0.archived ? String(localized: "Close account") : String(localized: "Reopen account") },
+                            confirm: { setClosed($0.line, $0.archived) }, dismissed: { closing = nil })
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
             .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(accountId: loan.value, terms: store.budget?.rows("loans").first { $0.text("accountId") == loan.value }) }
             .sheet(item: Binding(get: { reconciling.map { IdentifiedJSON(value: $0) } }, set: { reconciling = $0?.value })) { ReconcileSheet(account: $0.value) }
@@ -364,8 +360,7 @@ struct AccountsView: View {
         }
     }
 
-    private var closingTitle: String {
-        guard let closing else { return "" }
+    private func closingTitle(_ closing: Closing) -> String {
         let name = closing.line.name
         return closing.archived ? String(localized: "Close \(name)?") : String(localized: "Reopen \(name)?")
     }
@@ -385,6 +380,84 @@ struct AccountsView: View {
         store.edit { budget in
             if let moved = AccountTypes.moveWithinSection(budget["accounts"].array, id: line.id, neighbour: neighbour, after: delta > 0, shown: shown) {
                 budget["accounts"] = .array(moved)
+            }
+        }
+    }
+}
+
+extension View {
+    /// What a close, reopen or type change touches beyond the account, asked before it's made
+    /// (brief 01): `item`'s question, its lines, and one action beside Cancel. `dismissed` runs
+    /// when it goes away without the action.
+    fileprivate func impactQuestion<Item: Identifiable>(_ item: Binding<Item?>, title: @escaping (Item) -> String, lines: @escaping (Item) -> [String],
+                                                        action: @escaping (Item) -> String, confirm: @escaping (Item) -> Void,
+                                                        dismissed: @escaping () -> Void) -> some View {
+        modifier(ImpactQuestionModifier(item: item, title: title, lines: lines, action: action, confirm: confirm, dismissed: dismissed))
+    }
+}
+
+/// The question as a confirmation dialog; but where that would be a popover (a regular width, an
+/// iPad's) at accessibility sizes, a sheet: the popover is too short there for the question, and
+/// cut its only action at its foot ("Close / account", A6-F6), so the words scroll above the action
+/// pinned at the sheet's foot. A phone's action sheet scrolls its words with its actions in view.
+private struct ImpactQuestionModifier<Item: Identifiable>: ViewModifier {
+    @Binding var item: Item?
+    var title: (Item) -> String
+    var lines: (Item) -> [String]
+    var action: (Item) -> String
+    var confirm: (Item) -> Void
+    var dismissed: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.horizontalSizeClass) private var widthClass
+
+    func body(content: Content) -> some View {
+        let asSheet = typeSize.isAccessibilitySize && widthClass == .regular
+        content
+            .confirmationDialog(item.map(title) ?? "", isPresented: Binding(get: { item != nil && !asSheet }, set: { if !$0 { dismissed() } }),
+                                titleVisibility: .visible, presenting: item) { asked in
+                Button(action(asked)) { confirm(asked) }
+                Button("Cancel", role: .cancel) {}
+            } message: { asked in
+                Text(lines(asked).joined(separator: "\n"))
+            }
+            .sheet(item: Binding(get: { asSheet ? item : nil }, set: { if $0 == nil { dismissed() } })) { asked in
+                ImpactQuestionSheet(title: title(asked), message: lines(asked).joined(separator: "\n"), action: action(asked)) { confirm(asked) }
+            }
+    }
+}
+
+/// The question on a sheet of its own: its title and lines scroll, Cancel is on the bar and the
+/// action is pinned across the foot, as Quick assign's Apply is, so it always shows.
+private struct ImpactQuestionSheet: View {
+    var title: String
+    var message: String
+    var action: String
+    var confirm: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text(message).foregroundStyle(Color.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            .background(Color.groupedBackground)
+            .inlineTitle()
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    confirm()
+                    dismiss()
+                } label: {
+                    Text(action).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding()
+                .background(.bar)
             }
         }
     }
@@ -411,7 +484,7 @@ struct AccountForm: View {
     @State private var protect: Bool
     /// A close, reopen or type change that touches more than the account, said before it's saved.
     @State private var impact: ImpactQuestion?
-    private struct ImpactQuestion { var title: String; var lines: [String]; var answer: Once }
+    private struct ImpactQuestion: Identifiable { let id = UUID(); var title: String; var lines: [String]; var answer: Once }
     /// Answers the question once, however the dialog goes away.
     @MainActor private final class Once {
         private var continuation: CheckedContinuation<Bool, Never>?
@@ -572,13 +645,9 @@ struct AccountForm: View {
         } help: {
             startTour()
         }
-        .confirmationDialog(impact?.title ?? "", isPresented: Binding(get: { impact != nil }, set: { if !$0, let asked = impact { impact = nil; asked.answer.resume(false) } }),
-                            titleVisibility: .visible, presenting: impact) { asked in
-            Button(String(localized: "Save")) { impact = nil; asked.answer.resume(true) }
-            Button("Cancel", role: .cancel) { impact = nil; asked.answer.resume(false) }
-        } message: { asked in
-            Text(asked.lines.joined(separator: "\n"))
-        }
+        .impactQuestion($impact, title: \.title, lines: \.lines, action: { _ in String(localized: "Save") },
+                        confirm: { asked in impact = nil; asked.answer.resume(true) },
+                        dismissed: { if let asked = impact { impact = nil; asked.answer.resume(false) } })
         // The tour is the form's, drawn over it and its bar inside the sheet.
         .environment(tour)
         .overlay { GuideFormTourLayer(tour: tour) }
