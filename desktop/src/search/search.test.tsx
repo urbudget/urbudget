@@ -8,6 +8,7 @@ import { childPath, type IndexedBudget } from "../categories";
 import { resetPrivacyForTests, setAmountsHidden } from "../privacy";
 import type { RegisterFilter } from "../Register";
 import { ToastProvider } from "../ui";
+import { relatedLabel } from "./answers";
 import { CONTRACT_VERSION, type SearchContext, type SearchPage } from "./contract";
 import { createDouble, type SearchDouble } from "./double";
 import type { Attention, AttentionGroup } from "../needsCategory";
@@ -172,6 +173,47 @@ describe("routes", () => {
     expect(opened[0]).toEqual(["all", { needsCategoryOn: "2026-12-17" }]);
     expect(opened[1]).toEqual(["checking", { needsCategoryOn: "2026-12-17" }]);
     expect(opened[2][1]?.transient?.chips).toEqual([{ kind: "needsCategory" }]);
+  });
+
+  it("opens Unapproved and Flagged through the day the engine counted them, entered only (window follow-up 4)", () => {
+    const opened: [string, RegisterFilter | undefined][] = [];
+    const nav = recordingNav({ register: (id, f) => void opened.push([id, f]) });
+    // The attention answer's links and Go to carry the shared read's day (`to`), as Needs a category's do.
+    route({ key: "transactions.unapproved", args: { to: "2026-12-17" } }, nav);
+    route({ key: "transactions.flagged", args: { to: "2026-12-17", accountId: "checking" } }, nav);
+    // Without a day, the register's own chip, as before.
+    route({ key: "transactions.flagged", args: {} }, nav);
+    const through = (kind: string) => ({ transient: { text: "", chips: [{ kind }, { kind: "dateRange", from: "", to: "2026-12-17" }], lines: [], entered: true } });
+    expect(opened[0]).toEqual(["all", through("unapproved")]);
+    expect(opened[1]).toEqual(["checking", through("flagged")]);
+    expect(opened[2][1]?.transient).toMatchObject({ chips: [{ kind: "flagged" }] });
+    expect(opened[2][1]?.transient?.entered).toBeUndefined();
+  });
+
+  it("opens snoozing and forecast treatment on the category's target editor, at their own fields (window follow-up 1)", () => {
+    const nav = recordingNav();
+    route({ key: "budget.snooze", args: { categoryId: "rent", month: "2026-12" } }, nav);
+    route({ key: "budget.forecastTreatment", args: { categoryId: "rent" } }, nav);
+    expect(nav.calls).toEqual([
+      ["budget", { month: "2026-12", anchor: "snooze", action: { kind: "target", categoryId: "rent" } }],
+      ["budget", { month: undefined, anchor: "forecastTreatment", action: { kind: "target", categoryId: "rent" } }],
+    ]);
+    // Bare, still nothing to land on here.
+    expect(route({ key: "budget.snooze", args: {} }, recordingNav()).kind).toBe("missing");
+    expect(route({ key: "budget.forecastTreatment", args: {} }, recordingNav()).kind).toBe("missing");
+    // The words for a category's links to them are the places' own.
+    expect(relatedLabel({ role: "snooze" })).toBe("Snooze a target");
+    expect(relatedLabel({ role: "forecastTreatment" })).toBe("Forecast treatment");
+  });
+
+  it("opens an account note's result on the account's notes (window follow-up 5)", () => {
+    const nav = recordingNav();
+    route({ key: "accounts.note", args: { accountId: "checking" } }, nav);
+    route({ key: "accounts.edit", args: { accountId: "checking" } }, nav);
+    expect(nav.calls).toEqual([
+      ["dialog", { kind: "account", accountId: "checking", note: true }],
+      ["dialog", { kind: "account", accountId: "checking" }],
+    ]);
   });
 
   it("asks for an account when an account's action names none, and opens Learn without practice", () => {
@@ -453,6 +495,11 @@ describe("dialog", () => {
     expect((field() as HTMLInputElement).value).toBe("spent on groceries");
     fireEvent.click(within(dialog).getByRole("button", { name: "Show amounts in this answer" }));
     expect(dialog.textContent).toMatch(/64\.20/);
+    // Showing the amounts doesn't open the answer (window check S14: it opened Reports).
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(double.calls.filter((c) => c.call === "resolve")).toEqual([]);
+    expect(dialog.textContent).toMatch(/64\.20/);
     act(() => void window.dispatchEvent(new Event("blur")));
     expect(dialog.textContent).not.toMatch(/64\.20/);
     // The window in the background: a neutral cover over search.
@@ -468,6 +515,25 @@ describe("dialog", () => {
     await waitFor(() => expect(screen.getByText("Matched memo")).toBeTruthy());
     expect(screen.getByRole("dialog").textContent).not.toContain("Saturday");
     expect(screen.getAllByText(/Memos can hold personal text/).length).toBeGreaterThan(0);
+  });
+
+  it("tells two holdings of one symbol apart by their accounts", async () => {
+    // Window check S10: VTI in Brokerage A and in Brokerage B read "VTI · Holding" twice.
+    const holding = (accountId: string, amount: number) =>
+      ({ key: `holding:${accountId}:VTI`, kind: "holding", reason: "exact", title: "VTI", fields: { accountId, amount, labels: { symbol: "VTI" } }, destination: { key: "investments.holding", args: { accountId, symbol: "VTI" } } }) as SearchPage["groups"][number]["hits"][number];
+    setSearchTransport({
+      ...double,
+      query: async (context, request) => {
+        const page = await double.query(context, request);
+        return request.text === "VTI" ? { ...page, best: undefined, groups: [{ kind: "holdings", hits: [holding("brokerA", 300000), holding("brokerB", 50000)], more: false, state: "complete" }] } : page;
+      },
+    });
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} names={{ category: () => undefined, account: (id) => ({ brokerA: "Brokerage A", brokerB: "Brokerage B" })[id] }} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "VTI" } });
+    await waitFor(() => expect(screen.getByText(/Brokerage A/)).toBeTruthy());
+    expect(screen.getByText(/Brokerage B/)).toBeTruthy();
   });
 
   it("offers destinations and a suggestion before anything is typed, and only setup and guidance without a budget", async () => {
@@ -492,6 +558,20 @@ describe("dialog", () => {
     shortcut();
     fireEvent.click(within(screen.getByRole("grid")).getByText("Needs a category"));
     await waitFor(() => expect(opened).toEqual([["all", { needsCategoryOn: "2026-12-17" }]]));
+  });
+
+  it("with no budget, says no matches and nothing about a budget it couldn't search", async () => {
+    // Window check S14, an empty library: "No matches so far. Some of your budget couldn't be
+    // searched." and "Try searching again", though there was no budget to search.
+    render(<Harness budget={null} branch="library" nav={recordingNav({ hasBudget: false })} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "maple market" } });
+    await waitFor(() => expect(screen.getByText("No matches for “maple market”.")).toBeTruthy());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/couldn't be searched|may be missing|Try searching again/);
+    fireEvent.change(field(), { target: { value: "budget" } });
+    await waitFor(() => expect(within(dialog).getAllByText("New budget").length).toBeGreaterThan(0));
+    expect(dialog.textContent).not.toMatch(/may be missing|Try searching again/);
   });
 
   it("doesn't open over an editor, a selection, a tour or a confirmation, and says why", async () => {
@@ -550,6 +630,34 @@ describe("dialog", () => {
     expect(after.calls).toEqual([]);
   });
 
+  it("keeps saying why it looked again once the page it asked for is in, until the person types", async () => {
+    const budget = await budgetOpen();
+    // A group gone by the time it's chosen (the window: "Forecast gaps" on a budget that has none).
+    const readAttention = vi.fn(async (): Promise<Attention> => ({
+      asOfDate: "2026-12-17",
+      month: "2026-12",
+      through: "2026-12-17",
+      complete: true,
+      allClear: true,
+      groups: [{ kind: "overspent", availability: "complete", count: 0, destination: "budget.overspent", members: [] }],
+    }));
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    const notice = "That result changed, so search looked again.";
+    expect(await screen.findByText(notice)).toBeTruthy();
+    // The query it asked again has answered: the notice still says why the rows are what they are.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(nav.calls).toEqual([]);
+    // Typing is a new search, and the notice goes with it.
+    fireEvent.change(field(), { target: { value: "overspent categories" } });
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
   it("asks which account when an action needs one, then opens its form", async () => {
     const budget = await budgetOpen();
     const nav = recordingNav();
@@ -562,6 +670,31 @@ describe("dialog", () => {
     fireEvent.keyDown(field(), { key: "ArrowDown" });
     fireEvent.keyDown(field(), { key: "Enter" });
     await waitFor(() => expect(nav.calls).toEqual([["dialog", { kind: "reconcile", accountId: "savings" }]]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("closes with one Escape even with Related open or a group expanded (window follow-up 7)", async () => {
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} />);
+    // Related open on an answer.
+    shortcut();
+    fireEvent.change(field(), { target: { value: "spent on groceries" } });
+    await waitFor(() => expect(screen.getByText(/spent across 3 transactions/)).toBeTruthy());
+    fireEvent.click(activeRow()!.querySelector(".search-related")!);
+    expect(screen.getByText("How it adds up")).toBeTruthy();
+    fireEvent.keyDown(field(), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A group expanded with its Show all.
+    shortcut();
+    fireEvent.change(field(), { target: { value: "budget" } });
+    const more = await waitFor(() => {
+      const row = screen.getAllByRole("row").find((r) => /Show all/.test(r.textContent ?? ""));
+      expect(row).toBeTruthy();
+      return row!;
+    });
+    fireEvent.click(more.querySelector("[role=gridcell]") ?? more);
+    await waitFor(() => expect(screen.queryAllByRole("row").some((r) => /Show all/.test(r.textContent ?? ""))).toBe(false));
+    fireEvent.keyDown(field(), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

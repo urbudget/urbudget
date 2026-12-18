@@ -193,8 +193,10 @@ pub static SPECS: &[Spec] = &[
     // `to`: the day the shared set counts through (`attention::needs_category`), so the list is
     // what was counted; the register's own chip finds later entries too.
     spec("transactions.needsCategory", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId, A::To], "Needs a category"),
-    spec("transactions.unapproved", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Unapproved"),
-    spec("transactions.flagged", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Flagged"),
+    // Unapproved and Flagged are counted through the as-of day too (`attention.rs`): `to` dates
+    // their lists the same way.
+    spec("transactions.unapproved", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId, A::To], "Unapproved"),
+    spec("transactions.flagged", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId, A::To], "Flagged"),
     spec("transactions.splits", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Split transactions"),
     spec("transactions.inflow", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Money in"),
     spec("transactions.outflow", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Money out"),
@@ -294,10 +296,11 @@ pub static SPECS: &[Spec] = &[
     spec("bankMessages.pending", GAttention, "attention", Record, ANDROID, &["bankMessages"], &[A::Handle], NONE, "Bank messages to review"),
 ];
 
-/// The registry, by id.
 /// Arguments a destination needs on one platform though the others open it without them. The
 /// desktop has movement history, snoozing and forecast treatment only on a category (check S11),
-/// so it is never offered them by name alone; an answer that names the category still links them.
+/// so it is never offered them by name alone. Search offers them with a category instead: a
+/// category row's links, an answer that names it, and a query that names both ("snooze rent",
+/// "rent forecast treatment"; [`Spec::on_a_category`]).
 pub const NEEDS_ON: &[(&str, Platform, &[Arg])] = &[
     ("budget.moves", Platform::Desktop, &[A::CategoryId]),
     ("budget.snooze", Platform::Desktop, &[A::CategoryId]),
@@ -335,6 +338,7 @@ pub const WITHOUT_BUDGET: &[(&str, &[Platform])] = &[
     ("account.delete", NOT_IOS),
 ];
 
+/// The registry, by id.
 pub fn by_id() -> &'static HashMap<&'static str, &'static Spec> {
     static MAP: OnceLock<HashMap<&'static str, &'static Spec>> = OnceLock::new();
     MAP.get_or_init(|| SPECS.iter().map(|s| (s.id, s)).collect())
@@ -359,6 +363,11 @@ impl Spec {
     /// What it needs on `platform` beyond its own required arguments ([`NEEDS_ON`]).
     pub fn needs_on(&self, platform: Platform) -> &'static [Arg] {
         NEEDS_ON.iter().find(|(id, p, _)| *id == self.id && *p == platform).map_or(&[], |(_, _, args)| args)
+    }
+    /// A place that is a category's on some platform ([`NEEDS_ON`]): offered with one when a
+    /// query names both.
+    pub fn on_a_category(&self) -> bool {
+        NEEDS_ON.iter().any(|(id, _, args)| *id == self.id && args.contains(&A::CategoryId))
     }
     /// Whether it needs an open budget on `platform` ([`WITHOUT_BUDGET`]).
     pub fn needs_budget(&self, platform: Platform) -> bool {

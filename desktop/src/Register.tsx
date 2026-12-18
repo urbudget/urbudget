@@ -102,7 +102,15 @@ export type RegisterFilter = {
    * Search's temporary view (registerHandoff.ts), never restored or saved. With `ids` (`[]`: an
    * empty view), those of them `text` and `chips` match; without, what `text` and `chips` match.
    */
-  transient?: { text: string; chips: HandoffChip[]; ids?: string[]; lines: string[]; revision?: string };
+  transient?: {
+    text: string;
+    chips: HandoffChip[];
+    ids?: string[];
+    lines: string[];
+    revision?: string;
+    /** Entered transactions only, no scheduled ones: a count's list (search's dated Unapproved and Flagged). */
+    entered?: boolean;
+  };
 };
 type Edit = (fn: (b: Budget) => void) => void;
 type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
@@ -381,6 +389,7 @@ const fromSearch = (view: NonNullable<RegisterFilter["transient"]>, b: Budget): 
     text: view.text,
     terms,
     range: from || to ? { preset: "custom", from: from ?? "", to: to ?? "" } : emptyFilters().range,
+    ...(view.entered ? { entered: true } : {}),
   };
 };
 /** Line keys (`{id}:{ordinal}`) by transaction. */

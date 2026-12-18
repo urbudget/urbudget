@@ -323,6 +323,7 @@ export function SearchHost(props: SearchHostProps) {
           close={closeDialog}
           refreshKey={refreshKey}
           focusKey={focusKey}
+          budgetOpen={!!props.budget}
         />
       )}
     </LauncherContext.Provider>

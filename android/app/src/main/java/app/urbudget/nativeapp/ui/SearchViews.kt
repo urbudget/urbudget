@@ -812,7 +812,8 @@ private fun hitIcon(kind: String): ImageVector = when (kind) {
     else -> Icons.Outlined.Settings
 }
 
-private val RelatedTitles = mapOf(
+/** A related link's words by its role: the places' own titles (SearchTitles) where it opens one. */
+internal val RelatedTitles = mapOf(
     "spendingThisMonth" to R.string.search_related_spending_this_month, "howItAddsUp" to R.string.search_related_how_it_adds_up,
     "activity" to R.string.search_related_activity, "target" to R.string.search_related_target, "definition" to R.string.search_related_definition,
     "lesson" to R.string.search_related_lesson, "payeeHistory" to R.string.search_related_payee_history, "payeeRules" to R.string.search_related_payee_rules,
@@ -820,6 +821,8 @@ private val RelatedTitles = mapOf(
     "setUpPlan" to R.string.search_related_set_up_plan, "schedule" to R.string.search_related_schedule, "register" to R.string.search_related_register,
     "reimbursedBy" to R.string.search_related_reimbursed_by, "reimburses" to R.string.search_related_reimburses, "explainCategory" to R.string.search_related_explain_category,
     "moves" to R.string.search_related_moves, "payCard" to R.string.search_related_pay_card,
+    // A category's snoozing and forecast treatment (window follow-up 1), as Go to titles them.
+    "snooze" to R.string.target_snooze, "forecastTreatment" to R.string.forecast_treatment,
 )
 
 /**

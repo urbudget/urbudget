@@ -187,7 +187,8 @@ export function TargetFields({
         </label>
       )}
       {month === currentMonth && !paymentCategory && (
-        <label className="checkbox-label">
+        // Search's Snooze a target lands here (search/routes.ts).
+        <label className="checkbox-label" data-search-anchor="snooze">
           <input
             aria-label={t("Snooze target this month")}
             type="checkbox"

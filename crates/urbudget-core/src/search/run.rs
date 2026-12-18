@@ -233,7 +233,10 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         (None, scope) => g.scope() == scope,
     };
     if wanted(GroupKind::GoTo) {
-        destinations(&mut r, ctx, &literal, recognized.as_ref().map(|r| r.0));
+        destinations(&mut r, ctx, &literal, budget, src.attention);
+        if let Some((ix, _)) = budget {
+            category_places(&mut r, ix, ctx, &literal);
+        }
     }
     if wanted(GroupKind::Learn) {
         learn(&mut r, src.learn, &literal, ctx, recognized.as_ref().map(|r| r.0));
@@ -584,49 +587,145 @@ fn sources(ctx: &SearchContext, src: &Sources, private: bool) -> Vec<SourceStatu
     ]
 }
 
+/// How `q` names `spec` on this client: its visible title or an alias, in the request's language
+/// or English. The title the row shows and the client's handler come with it. None when it doesn't
+/// match, or when the client sent handlers and none is this one's.
+fn spec_match<'c>(ctx: &'c SearchContext, catalogs: &[&intents::Catalog], spec: &registry::Spec, q: &[String]) -> Option<(MatchReason, String, Option<&'c HandlerInfo>)> {
+    let handler = ctx.handlers.iter().find(|h| h.key.as_str() == spec.id);
+    if !ctx.handlers.is_empty() && handler.is_none() {
+        return None;
+    }
+    // The client's own visible title; the registry's English one only for a client that didn't
+    // send its handlers (tests, an older client).
+    let title = handler.and_then(|h| h.title.clone()).unwrap_or_else(|| spec.title.to_owned());
+    let mut reason = name_match(&normalize::discovery(&title), q);
+    for c in catalogs {
+        for (key, alias) in &c.aliases {
+            if key != spec.id {
+                continue;
+            }
+            let found = name_match(alias, q).map(|m| if m == MatchReason::Exact { MatchReason::Alias } else { m });
+            if found.is_some_and(|f| reason.is_none_or(|old| tier(f) > tier(old))) {
+                reason = found;
+            }
+        }
+    }
+    reason.map(|reason| (reason, title, handler))
+}
+
 /// App destinations this client opens, by visible title and aliases in the request's language.
-fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Option<IntentKey>) {
+fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], budget: Option<(&BudgetIndex, &Caches)>, client: Option<&ClientAttentionState>) {
     if q.is_empty() {
         return;
     }
-    let lang = ctx.language();
-    let catalogs = intents::catalogs(lang);
+    let catalogs = intents::catalogs(ctx.language());
     // Never one this platform opens only with an argument (registry::NEEDS_ON), and with no budget
     // open, never one that needs a budget (registry::WITHOUT_BUDGET).
     let no_budget = ctx.access == Access::NoBudget;
+    // The budget's own attention groups by name only where the attention answer lists them: a
+    // group the read found complete and empty has nothing to open (contract section 4), as a
+    // client's group with nothing to review is never offered. Read once, and only when one matches.
+    let attention = std::cell::OnceCell::new();
+    let empty = |id: &str| {
+        let Some((ix, caches)) = budget else { return false };
+        let read = attention.get_or_init(|| caches.attention(&ix.budget, &ctx.calculation, client, ctx.budget.as_ref().map(|b| b.id.as_str())).ok());
+        read.as_ref()
+            .and_then(|a| a.groups.iter().find(|g| g.handle.is_none() && g.destination == id))
+            .is_some_and(|g| g.availability == Availability::Complete && g.count == Some(0))
+    };
     for spec in registry::SPECS.iter().filter(|s| {
         s.listed() && s.offered(ctx.platform, |c| ctx.has(c)) && s.needs_on(ctx.platform).is_empty() && !(no_budget && s.needs_budget(ctx.platform))
     }) {
-        let handler = ctx.handlers.iter().find(|h| h.key.as_str() == spec.id);
-        if !ctx.handlers.is_empty() && handler.is_none() {
+        let Some((reason, title, handler)) = spec_match(ctx, &catalogs, spec, q) else { continue };
+        if spec.group == GroupKind::Attention && spec.kind == registry::Kind::Filter && empty(spec.id) {
             continue;
         }
-        // The client's own visible title; the registry's English one only for a client that
-        // didn't send its handlers (tests, an older client).
-        let title = handler.and_then(|h| h.title.clone()).unwrap_or_else(|| spec.title.to_owned());
-        let mut reason = name_match(&normalize::discovery(&title), q);
-        for c in &catalogs {
-            for (key, alias) in &c.aliases {
-                if key != spec.id {
-                    continue;
-                }
-                let found = name_match(alias, q).map(|m| if m == MatchReason::Exact { MatchReason::Alias } else { m });
-                if found.is_some_and(|f| reason.is_none_or(|old| tier(f) > tier(old))) {
-                    reason = found;
-                }
-            }
-        }
-        let Some(reason) = reason else { continue };
         let mut h = hit(format!("destination:{}", spec.id), HitKind::Destination, reason, &title);
         if let Some(handler) = handler {
             h.fields.path = handler.breadcrumb.clone();
         }
-        // Needs a category is the shared set through the context's day: the list opens exactly that.
-        let args = if spec.id == crate::attention::destination::NEEDS_CATEGORY { DestinationArgs { to: Some(as_of_day(ctx)), ..Default::default() } } else { DestinationArgs::default() };
+        // Needs a category, Unapproved and Flagged are counted through the context's day (the
+        // shared read's): the list opens exactly that.
+        use crate::attention::destination::{FLAGGED, NEEDS_CATEGORY, UNAPPROVED};
+        let args = if [NEEDS_CATEGORY, UNAPPROVED, FLAGGED].contains(&spec.id) { DestinationArgs { to: Some(as_of_day(ctx)), ..Default::default() } } else { DestinationArgs::default() };
         h.destination = Some(SearchDestination { key: DestinationKey::new(spec.id), args });
-        let _ = intent;
         r.push(GroupKind::GoTo, h, title.chars().count(), "");
     }
+}
+
+/// A place that is a category's on some platform ([`registry::Spec::on_a_category`]: movement
+/// history, snoozing, forecast treatment), offered with the category a query names beside the
+/// place's own words, in either order: "snooze rent", "rent forecast treatment", "groceries
+/// movement history". Each is offered only for a category that has it ([`category_has`]), and
+/// opens with that `categoryId` ([`category_place`]). The row is the place's (its client title),
+/// placed under the category's path.
+fn category_places(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &[String]) {
+    if q.len() < 2 {
+        return;
+    }
+    let specs: Vec<&registry::Spec> = registry::SPECS.iter().filter(|s| s.on_a_category() && s.listed() && s.offered(ctx.platform, |c| ctx.has(c))).collect();
+    if specs.is_empty() {
+        return;
+    }
+    let lang = ctx.language();
+    let catalogs = intents::catalogs(lang);
+    let own = intents::catalog(lang);
+    let mut seen = std::collections::HashSet::new();
+    for c in &ix.categories {
+        let name = text::units(&c.folded);
+        if name.is_empty() || name.len() >= q.len() {
+            continue;
+        }
+        for at in 0..=q.len() - name.len() {
+            if q[at..at + name.len()] != name[..] {
+                continue;
+            }
+            let mut rest = intents::strip_fillers(&q[..at], own);
+            rest.extend(intents::strip_fillers(&q[at + name.len()..], own));
+            if rest.is_empty() {
+                continue;
+            }
+            for spec in &specs {
+                // By its name or the start of it, never by words scattered through it.
+                let Some((reason, title, _)) = spec_match(ctx, &catalogs, spec, &rest).filter(|(m, ..)| *m != MatchReason::Words) else { continue };
+                if !category_has(ix, ctx, spec.id, &c.id) || !seen.insert((spec.id, c.id.clone())) {
+                    continue;
+                }
+                let mut h = hit(format!("destination:{}:{}", spec.id, c.id), HitKind::Destination, reason, &title);
+                h.fields = answers::subject_fields(ix, &SubjectRef::Category { category_id: c.id.clone() });
+                h.fields.ordinal = None;
+                h.destination = Some(category_place(spec.id, &c.id, ctx));
+                r.push(GroupKind::GoTo, h, title.chars().count() + c.name.chars().count(), "");
+            }
+        }
+    }
+}
+
+/// Whether a category has this place: snoozing a target only where it has one this month (not a
+/// card's payment category, whose target editor has no snooze), forecast treatment only for a
+/// target the Forecast can recast or a choice saved on it (`forecast_treatment::shape`).
+fn category_has(ix: &BudgetIndex, ctx: &SearchContext, key: &str, category_id: &str) -> bool {
+    let Some(c) = ix.budget.categories.iter().find(|c| c.id == category_id) else { return false };
+    let month = &ctx.calculation.as_of_month;
+    match key {
+        "budget.snooze" => c.payment_account().is_none() && crate::targets::for_month(c, month).target > 0,
+        "budget.forecastTreatment" => crate::forecast_treatment::shape(&crate::targets::for_month(c, month)).is_some() || c.extra.contains_key(crate::forecast_treatment::KEY),
+        _ => true,
+    }
+}
+
+/// A category's place: movement history in the viewed month, snoozing in the current month (a
+/// snooze is this month's), forecast treatment on the category's target.
+fn category_place(key: &str, category_id: &str, ctx: &SearchContext) -> SearchDestination {
+    let category_id = Some(category_id.to_owned());
+    to(
+        key,
+        match key {
+            "budget.moves" => DestinationArgs { category_id, month: Some(ctx.calculation.view_month.clone()), ..Default::default() },
+            "budget.snooze" => DestinationArgs { category_id, month: Some(ctx.calculation.as_of_month.clone()), ..Default::default() },
+            _ => DestinationArgs { category_id, ..Default::default() },
+        },
+    )
 }
 
 fn learn(r: &mut Ranker, l: &LearnIndex, q: &[String], ctx: &SearchContext, intent: Option<IntentKey>) {
@@ -698,6 +797,13 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
                     h.related.push(rel("cardPayment", to("accounts.cardPayment", DestinationArgs { account_id: Some(card.clone()), ..Default::default() })));
                 } else {
                     h.related.push(rel("target", to("budget.target", DestinationArgs { category_id: Some(c.id.clone()), month: m, ..Default::default() })));
+                }
+                // Snoozing and forecast treatment, where the category has them: the desktop has
+                // them only on a category (registry::NEEDS_ON).
+                for (role, key) in [("snooze", "budget.snooze"), ("forecastTreatment", "budget.forecastTreatment")] {
+                    if category_has(ix, ctx, key, &c.id) {
+                        h.related.push(rel(role, category_place(key, &c.id, ctx)));
+                    }
                 }
                 r.push(GroupKind::Categories, h, c.name.chars().count(), "");
             }
@@ -793,15 +899,20 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
             let reason = name_match(&s.folded, q).or_else(|| category.and_then(|c| name_match(&c, q)).map(|_| MatchReason::Words));
             if let Some(reason) = reason {
                 let subject = SubjectRef::Schedule { schedule_id: s.id.clone() };
-                let mut h = hit(format!("schedule:{}", s.id), HitKind::Schedule, reason, &s.payee);
+                // One with no payee is named as the register and the Schedules page name it.
+                let name = answers::schedule_name(ix, s, ctx);
+                let mut h = hit(format!("schedule:{}", s.id), HitKind::Schedule, reason, &name);
                 h.fields = answers::subject_fields(ix, &subject);
                 h.fields.labels.insert("frequency".into(), s.frequency.clone());
                 h.destination = answers::subject_destination(&ask, &subject);
                 if let Some(next) = s.next_date.clone().filter(|_| !s.paused) {
                     h.related.push(rel("occurrence", to("schedules.occurrence", DestinationArgs { schedule_id: Some(s.id.clone()), due_date: Some(next), ..Default::default() })));
                 }
-                h.related.push(rel("payeeHistory", to("payees.history", DestinationArgs { payee: Some(s.payee.clone()), ..Default::default() })));
-                r.push(GroupKind::Bills, h, s.payee.chars().count(), "");
+                // A payee's history only for a schedule that names one.
+                if !s.payee.is_empty() {
+                    h.related.push(rel("payeeHistory", to("payees.history", DestinationArgs { payee: Some(s.payee.clone()), ..Default::default() })));
+                }
+                r.push(GroupKind::Bills, h, name.chars().count(), "");
             }
         }
     }
