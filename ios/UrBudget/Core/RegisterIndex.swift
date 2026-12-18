@@ -62,6 +62,19 @@ struct RegisterIndex: Sendable {
         var matched: RegisterMatched?
         /// See all's chips the fields above can't say (`RegisterTarget.chips`): only the matcher reads them.
         var terms: [RegisterTerm] = []
+        /// Search's focus (Request 57): the receipt it opened on and the lines it matched there (split
+        /// indexes), which its row shows as a match on them shows: "Reserve" in Savings, the 30 leg.
+        /// Inspection only: it narrows no list.
+        var focus: [String: [Int]] = [:]
+
+        /// `focus` for a receipt and its line keys (`{id}:{ordinal}`); empty without lines.
+        static func focusLines(_ id: String, _ keys: [String]) -> [String: [Int]] {
+            let ordinals = keys.compactMap { key -> Int? in
+                guard let colon = key.lastIndex(of: ":"), key[..<colon] == id else { return nil }
+                return Int(key[key.index(after: colon)...])
+            }
+            return id.isEmpty || ordinals.isEmpty ? [:] : [id: ordinals]
+        }
     }
 
     /// A line's category and subcategory as `Entry.pairs` keeps them.

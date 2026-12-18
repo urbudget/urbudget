@@ -202,6 +202,31 @@ enum SearchGroupKind: String, LenientEnum {
         case .learn, .unknown: return .learn
         }
     }
+
+    /// The group a row of `kind` is listed in (the engine's run.rs), for the rows the engine lists
+    /// in one group only; nil for the rest.
+    static func listing(_ kind: SearchHitKind) -> SearchGroupKind? {
+        switch kind {
+        case .transaction: .transactions
+        case .payee: .payees
+        case .savedView: .savedViews
+        case .category, .subcategory, .group: .categories
+        case .account: .accounts
+        case .loan: .loans
+        case .schedule: .bills
+        case .holding: .holdings
+        default: nil
+        }
+    }
+}
+
+extension SearchGroup {
+    /// How many rows "Show all" and "See all" open: the group's `total`, and the best match when
+    /// the engine took it from this group (its total then leaves it out, while the expanded group
+    /// and the register view both list it).
+    func opens(best: SearchHit?) -> Int? {
+        total.map { $0 + (best.flatMap { SearchGroupKind.listing($0.kind) } == kind ? 1 : 0) }
+    }
 }
 
 /// One filter chip (`FilterChip`, tagged by `kind`).
@@ -598,6 +623,13 @@ struct SearchPageWire: Codable, Hashable, Sendable {
 
     /// The state of one source, `.complete` when the page doesn't list it.
     func state(of source: SearchSourceKind) -> SearchSourceState { sources.first { $0.source == source }?.state ?? .complete }
+
+    /// The sources that should have answered in full and didn't. With no budget open the budget's
+    /// own sources (its rows, saved views, attention) have nothing to search: they aren't missing,
+    /// and there's nothing to try again.
+    func unanswered(budgetOpen: Bool) -> [SearchSourceStatus] {
+        sources.filter { $0.state != .complete && (budgetOpen || $0.source == .app || $0.source == .learn) }
+    }
 }
 
 // MARK: - JSON <-> Codable

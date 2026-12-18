@@ -281,10 +281,14 @@ struct ReportsView: View {
                             ReportPage(id: id, group: group, filters: filters, cache: cache,
                                        switchTo: wide && group == nil ? { path = [.report($0, group: nil)] } : nil) { path.append($0) }
                                 .id(nav)
+                                .searchResults()
                         case .drill(let request):
                             ReportDrillView(request: request, cache: cache)
+                                // A result found from a drill-down goes above it (Request 57, S12).
+                                .searchResults()
                         default:
                             ReportNavPage(nav: nav, cache: cache)
+                                .searchResults()
                         }
                     }
             }
@@ -381,6 +385,7 @@ private struct PushedReport: View {
             }
         }
         .navigationDestination(item: $next) { PushedReport(nav: $0, filters: filters, cache: cache) }
+        .searchResults()
     }
 }
 

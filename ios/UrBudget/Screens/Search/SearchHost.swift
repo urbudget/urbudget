@@ -28,8 +28,12 @@ final class SearchHost {
     var currentTab: AppTab = .budget
     /// A result that's a tab or a page of one: the tabs take it.
     var route: SearchRouteRequest?
-    /// A result pushed on the current tab's stack.
-    var push: SearchResultItem?
+    /// Results pushed on a tab's stack, each by the page it's pushed from (`SearchResultsOnStack`).
+    private(set) var pushed: [UUID: SearchResultItem] = [:]
+    /// The pages of each tab's stack that can push a result, in stack order. A result goes above
+    /// the last of the tab's, the page search was opened over, so what's under it (a drill-down, a
+    /// filtered register) stays as it was for Back.
+    @ObservationIgnored private var anchors: [AppTab: [UUID]] = [:]
     /// Budget's part of a route (a month, a category's sheet), taken by Budget once it shows.
     var budgetRequest: SearchRouteRequest?
     /// A report and its period, taken by Reports.
@@ -49,8 +53,24 @@ final class SearchHost {
     @ObservationIgnored private weak var controller: UIViewController?
     @ObservationIgnored private weak var formController: UIViewController?
 
+    /// Local midnight, or the clock or time zone changed (`dayChanged`).
+    @ObservationIgnored private var dayWatch: [NSObjectProtocol] = []
+
     init(service: SearchService) {
         session = SearchSession(service: service)
+        for name in [Notification.Name.NSCalendarDayChanged, UIApplication.significantTimeChangeNotification] {
+            dayWatch.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.dayChanged() }
+            })
+        }
+    }
+
+    /// A new day while search is open (plan section 4, "Refresh at local midnight"): today's
+    /// figures, what's due and relative dates move on, so the session refreshes on the new day
+    /// rather than keep answering for yesterday until something else changes.
+    func dayChanged() {
+        guard session.phase != .closed, let environment = environment() else { return }
+        session.update(environment)
     }
 
     /// The engine's search (`search_*` through the shared service), in every build. The stand-in
@@ -70,8 +90,9 @@ final class SearchHost {
     @discardableResult
     func begin(page: String, accountId: String? = nil, categoryId: String? = nil, text: String = "", scope: SearchScope = .all) -> Bool {
         guard !presented, var environment = environment() else { return false }
-        // Nothing opens over a tour or the setup walkthrough: they own the screen until done.
-        guard GuideTour.shared.request == nil else { return false }
+        // Nothing opens over a tour or the setup walkthrough, asked for or running (⌘K reaches
+        // past the tour's layer): they own the screen until done.
+        guard GuideTour.shared.request == nil, !GuideTour.shared.running else { return false }
         environment.page = SearchPageContext(page: page, accountId: accountId, categoryId: categoryId)
         let origin = SearchOrigin(tab: currentTab, page: page, accountId: accountId, categoryId: categoryId)
         session.start(origin: session.phase == .showingResult ? (session.origin ?? origin) : origin, environment: environment)
@@ -169,7 +190,7 @@ final class SearchHost {
                 expectedTab = SearchHost.tab(of: handler.target)
                 route = SearchRouteRequest(target: handler.target, args: destination.args)
             case .register, .page, .learn:
-                push = SearchResultItem(tab: currentTab, target: handler.target, args: destination.args)
+                pushResult(SearchResultItem(tab: currentTab, target: handler.target, args: destination.args))
             case .form(let form):
                 presentForm(AnyView(SearchFormView(form: form, args: destination.args)))
             case .help:
@@ -184,8 +205,33 @@ final class SearchHost {
         session.close()
         switch place {
         case .tab, .budget, .report: route = SearchRouteRequest(target: place, args: args)
-        default: push = SearchResultItem(tab: currentTab, target: place, args: args)
+        default: pushResult(SearchResultItem(tab: currentTab, target: place, args: args))
         }
+    }
+
+    /// A result goes on the tab's stack above the page in use.
+    private func pushResult(_ item: SearchResultItem) {
+        guard let anchor = anchors[item.tab]?.last else { return }
+        pushed[anchor] = item
+    }
+
+    /// A page that can push a result is on `tab`'s stack (from when it first shows).
+    func hold(_ anchor: UUID, on tab: AppTab) {
+        guard !anchors.values.contains(where: { $0.contains(anchor) }) else { return }
+        anchors[tab, default: []].append(anchor)
+    }
+
+    /// The page is off its stack, and anything it pushed with it.
+    func release(_ anchor: UUID) {
+        for tab in anchors.keys { anchors[tab]?.removeAll { $0 == anchor } }
+        pushed[anchor] = nil
+    }
+
+    /// Back from the result `anchor` pushed: the same search, as it was left.
+    func popped(_ anchor: UUID) {
+        guard pushed[anchor] != nil else { return }
+        pushed[anchor] = nil
+        returnFromResult()
     }
 
     /// Back from a result: the same search, as it was left.

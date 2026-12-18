@@ -99,11 +99,24 @@ final class SearchSession {
     /// How long a covered session is kept in the background (plan section 6, "App switching").
     static let backgroundLimit: TimeInterval = 60
 
+    /// Whether this session searches a budget: not on Welcome or with an empty library, where only
+    /// the app's own pages and Learn are searched (`SearchPageWire.unanswered`).
+    var budgetOpen: Bool { environment.map { $0.access != .noBudget } ?? false }
+
     @ObservationIgnored private let service: SearchService
     @ObservationIgnored private var environment: SearchEnvironment?
     @ObservationIgnored private var handlers: [SearchHandlerInfo]
     @ObservationIgnored private var inFlight = false
     @ObservationIgnored private var pending = false
+    /// The expanded group's next page, asked for by `more()`; sent with the next request only.
+    @ObservationIgnored private var cursor: String?
+    /// The request that carried a cursor: its page adds to the rows already shown.
+    @ObservationIgnored private var cursorRequest: UInt64?
+    /// The same words asked again shortly while a source is still being read (the budget's index
+    /// on a cold open or after a refresh): the engine answers `loading` and expects that.
+    @ObservationIgnored private var again: Task<Void, Never>?
+    /// How long a page that says a source is loading waits before asking again.
+    @ObservationIgnored var loadingRetry: Duration = .milliseconds(300)
     @ObservationIgnored private var backgroundSince: Date?
     @ObservationIgnored private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
     /// This app's own sources (saved views, its attention groups), read fresh at each open and
@@ -188,6 +201,8 @@ final class SearchSession {
         }
         phase = .closed
         status = .idle
+        again?.cancel()
+        again = nil
         opened = nil
         page = nil
         chips = []
@@ -220,6 +235,9 @@ final class SearchSession {
         wire.filters = chips
         wire.group = expanded
         if expanded != nil { wire.pageSize = 50 }
+        // The expanded group's next rows (`more()`): only with the group it was given for.
+        if let next = cursor, expanded != nil { wire.cursor = next; cursorRequest = request } else { cursorRequest = nil }
+        cursor = nil
         inFlight = true
         let service = service
         run { [weak self] in
@@ -249,9 +267,59 @@ final class SearchSession {
     @discardableResult
     func accept(_ page: SearchPageWire) -> Bool {
         guard bound(page) else { return false }
-        self.page = page
+        if page.request == cursorRequest, let shown = self.page, let kind = expanded {
+            // The expanded group's next rows, after the ones already shown.
+            self.page = Self.appending(page, to: shown, group: kind)
+        } else {
+            self.page = page
+        }
         status = .ready
+        askAgainWhileLoading(page)
         return true
+    }
+
+    /// A page that says a source is still loading is asked for again until it isn't, unless newer
+    /// words, a refresh or closing came first: otherwise words typed before the budget's index was
+    /// ready would show "Searching your budget…" until the next keystroke.
+    private func askAgainWhileLoading(_ page: SearchPageWire) {
+        again?.cancel()
+        again = nil
+        guard page.sources.contains(where: { $0.state == .loading }) else { return }
+        let asked = request, wait = loadingRetry
+        again = Task { [weak self] in
+            try? await Task.sleep(for: wait)
+            guard !Task.isCancelled, let self, self.request == asked, self.phase != .closed else { return }
+            self.ask()
+        }
+    }
+
+    /// The expanded group's next rows, when the page says there are more (`nextCursor`): they're
+    /// added under the ones shown, so "Show all" ends with every match, 50 at a time.
+    func more() {
+        guard expanded != nil, let next = page?.nextCursor else { return }
+        cursor = next
+        ask()
+    }
+
+    /// Whether the expanded group has rows still to come.
+    var hasMore: Bool { expanded != nil && page?.nextCursor != nil }
+
+    /// `next`, a cursor's page of `group`, after `shown`'s rows of it: the rest of `shown` as it was.
+    static func appending(_ next: SearchPageWire, to shown: SearchPageWire, group: SearchGroupKind) -> SearchPageWire {
+        var merged = next
+        merged.best = shown.best
+        merged.suggestions = shown.suggestions
+        merged.interpretation = shown.interpretation
+        var groups = shown.groups
+        if let index = groups.firstIndex(where: { $0.kind == group }), let added = next.groups.first(where: { $0.kind == group }) {
+            let seen = Set(groups[index].hits.map(\.key))
+            groups[index].hits += added.hits.filter { !seen.contains($0.key) }
+            groups[index].more = added.more
+            groups[index].total = added.total ?? groups[index].total
+            groups[index].state = added.state
+        }
+        merged.groups = groups
+        return merged
     }
 
     /// Whether a reply is the latest request's: session, request number, context key and language epoch.
@@ -267,6 +335,10 @@ final class SearchSession {
     func update(_ environment: SearchEnvironment) {
         guard phase != .closed, let current = self.environment else { return }
         guard environment.sameIdentity(as: current) else { close(); return }
+        // The page search was opened on stays its context: the scene's environment doesn't carry
+        // it, and without it rows on that account or category would drop in rank mid-search.
+        var environment = environment
+        environment.page = current.page
         guard environment != current else { return }
         // Hiding amounts changes what a page may carry (no memo excerpts): the old page goes now.
         if environment.hideAmounts && !current.hideAmounts { page = nil }

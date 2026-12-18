@@ -31,7 +31,9 @@ final class SearchLearnTests: XCTestCase {
     }
 
     /// On the engine, with no budget open: Learn answers alone, and everything it gives opens here.
-    func testLearnOnTheEngine() throws {
+    func testLearnOnTheEngine() async throws {
+        // The native services, as the app starts them: run alone, nothing else has.
+        _ = try await TestLibrary.repository()
         let service = EngineSearchService()
         let environment = SearchEnvironment(scene: "learn-tests", profile: "", budgetId: nil, token: "", access: .noBudget, language: "en",
                                             hideAmounts: false, viewMonth: "2026-12", today: "2026-12-17")

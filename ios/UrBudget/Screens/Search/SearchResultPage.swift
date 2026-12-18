@@ -12,8 +12,11 @@ struct SearchResultPage: View {
             TransactionsList(target: SearchResultPage.register(opening, args: item.args, budget: store.budget))
         case .page(let page, let anchor):
             Self.page(page).environment(\.searchAnchor, Self.anchor(page, anchor: anchor, args: item.args))
+                // The magnifier in the same slot as on More's pages: one tap brings the search back.
+                .toolbar { if let place = Self.place(page) { SearchBarButton(page: place) } }
         case .learn:
             GuideLearnView(opening: SearchResultPage.learnOpening(item.target, args: item.args))
+                .toolbar { SearchBarButton(page: "learn") }
         default:
             EmptyView()
         }
@@ -32,6 +35,23 @@ struct SearchResultPage: View {
         case .library: LibraryView()
         case .assistantSettings: AssistantSettingsView()
         case .accounts: AccountsView()
+        }
+    }
+
+    /// A page's name as its More page gives it to search (`MoreRoute.place`); nil for Accounts,
+    /// whose own bar has the magnifier.
+    static func place(_ page: SearchPage) -> String? {
+        switch page {
+        case .settings, .widgets: return "settings"
+        case .schedules, .schedule: return "scheduled"
+        case .loans, .loan: return "loans"
+        case .payees: return "payees"
+        case .banks: return "bankConnections"
+        case .brokers, .holding, .currencies, .pending: return "Investments"
+        case .sync, .syncConflicts: return "Account & sync"
+        case .library: return "Budget library"
+        case .assistantSettings: return "assistantSettings"
+        case .accounts: return nil
         }
     }
 
@@ -54,7 +74,10 @@ struct SearchResultPage: View {
             target.transient = true
             seeAll(text: args.text ?? "", chips: args.filters, into: &target)
         case .needsCategory:
+            // What the count counted: dated through the day (as Budget's notice opens it), so a
+            // later entry missing a category isn't listed under today's count.
             target.category = NeedsCategory
+            target.through = RegisterTarget.needsCategory(on: target.through).through
         case .categoryActivity:
             target.category = args.categoryId ?? ""
             target.subcategory = args.subcategoryId ?? ""
@@ -165,32 +188,52 @@ extension EnvironmentValues {
     }
 }
 
-/// Puts the results of the window's search on this tab's stack: a result opened here is pushed,
-/// and its Back brings the search back as it was left.
+/// Puts the results of the window's search on this tab's stack: a result opened while this page is
+/// the stack's top is pushed above it, and its Back brings the search back as it was left. A tab's
+/// root and the pages pushed on it each say so, so a result never takes the place of a drill-down
+/// or a filtered register under it (S12).
 struct SearchResultsOnStack: ViewModifier {
-    var tab: AppTab
+    /// The tab whose stack this is; nil for a page pushed on the tab in use.
+    var tab: AppTab?
     @Environment(\.searchHost) private var host
+    @State private var anchor = SearchStackAnchor()
 
     func body(content: Content) -> some View {
         if let host {
-            content.navigationDestination(item: Binding(
-                get: { host.push?.tab == tab ? host.push : nil },
-                set: { value in
-                    guard value == nil, host.push?.tab == tab else { return }
-                    host.push = nil
-                    host.returnFromResult()
-                })) { item in
-                SearchResultPage(item: item)
-            }
+            content
+                .onAppear { anchor.hold(host, on: tab ?? host.currentTab) }
+                .navigationDestination(item: Binding(
+                    get: { host.pushed[anchor.id] },
+                    set: { value in if value == nil { host.popped(anchor.id) } })) { item in
+                    SearchResultPage(item: item)
+                }
         } else {
             content
         }
     }
 }
 
+/// A page's place on its tab's stack, from when it first shows until it's popped: its state goes
+/// then, and the place with it.
+final class SearchStackAnchor {
+    let id = UUID()
+    private weak var host: SearchHost?
+
+    @MainActor func hold(_ host: SearchHost, on tab: AppTab) {
+        self.host = host
+        host.hold(id, on: tab)
+    }
+
+    deinit {
+        let id = id, host = host
+        Task { @MainActor in host?.release(id) }
+    }
+}
+
 extension View {
-    /// This tab's stack takes the results search pushes (`SearchResultsOnStack`).
-    func searchResults(_ tab: AppTab) -> some View { modifier(SearchResultsOnStack(tab: tab)) }
+    /// This page takes the results search pushes while it's its stack's top (`SearchResultsOnStack`):
+    /// a tab's root names its tab; a pushed page is on the tab in use.
+    func searchResults(_ tab: AppTab? = nil) -> some View { modifier(SearchResultsOnStack(tab: tab)) }
 }
 
 /// A form or action search found: shown for review, never run. Adding a transaction opens the
