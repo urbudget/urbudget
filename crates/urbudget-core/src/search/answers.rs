@@ -9,7 +9,7 @@ use super::contract::*;
 use super::index::BudgetIndex;
 use super::intents;
 use super::registry::{contributions, to};
-use super::text;
+use super::{normalize, text};
 use crate::calendar::CalculationContext;
 use crate::domain::Summary;
 use crate::payee_choice::Projection;
@@ -25,7 +25,6 @@ pub struct Caches {
     summaries: Mutex<HashMap<String, Arc<Summary>>>,
     projection: OnceLock<Arc<Projection>>,
     accounts: OnceLock<Result<Arc<crate::accounts::View>, String>>,
-    needs: Mutex<HashMap<String, Arc<crate::attention::NeedsCategory>>>,
     /// The shared bill, loan and attention reads, by context and window: seconds' worth of
     /// work on a large budget, the same for every keystroke of a question.
     reads: Mutex<HashMap<String, Arc<dyn std::any::Any + Send + Sync>>>,
@@ -72,16 +71,6 @@ impl Caches {
         let client_key = client.and_then(|c| serde_json::to_string(c).ok()).unwrap_or_default();
         self.cached(format!("attention|{}|{}|{client_key}", ctx.key(), budget_id.unwrap_or("")),
             || crate::attention::attention(b, ctx, &crate::attention::Options::default(), client, budget_id))
-    }
-    /// The shared Needs-a-category set through `as_of` (`attention::needs_category`): the same
-    /// transactions and lines as the check-in, widget, Budget and register.
-    pub fn needs_category(&self, b: &crate::domain::Budget, as_of: &str) -> Result<Arc<crate::attention::NeedsCategory>, String> {
-        if let Some(n) = self.needs.lock().unwrap_or_else(|e| e.into_inner()).get(as_of) {
-            return Ok(n.clone());
-        }
-        let n = Arc::new(crate::attention::needs_category(b, as_of)?);
-        self.needs.lock().unwrap_or_else(|e| e.into_inner()).insert(as_of.to_owned(), n.clone());
-        Ok(n)
     }
 }
 
@@ -219,8 +208,8 @@ pub fn resolve(ask: &Ask, intent: IntentKey, words: &[String]) -> Resolution {
         }
         IntentKey::Holding => {
             for h in &ix.holdings {
-                let symbol = text::fold(&h.symbol);
-                let c = if text::units(&symbol) == words { Some(2) } else { closeness(&text::fold(&h.name), words) };
+                let symbol = normalize::discovery(&h.symbol);
+                let c = if text::units(&symbol) == words { Some(2) } else { closeness(&normalize::discovery(&h.name), words) };
                 push(&mut found, c, SubjectRef::Holding { account_id: h.account_id.clone(), symbol: h.symbol.clone() });
             }
         }

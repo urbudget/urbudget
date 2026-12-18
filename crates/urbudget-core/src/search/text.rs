@@ -1,117 +1,10 @@
-//! Discovery folding for intent phrases, names and Learn text (plan section 4, localization
-//! bullet). Thin adapter: the matcher agent owns `search::normalize`, the canonical folding for
-//! transaction text and amounts; when it merges, [`fold`] delegates to it and the script cases
-//! below become its tests' concern. Identities are never merged by folding: a folded form only
-//! finds candidates, and exact spellings decide (Payee is, duplicate paths).
-//!
-//! What folds: case (with Turkish dotted and dotless i to i), Latin accents, German ß to ss,
-//! Arabic vowel marks, tatweel and alef variants, ة to ه and ى to ي, full-width forms, Arabic-Indic
-//! digits and separators, and Unicode minus. Words such as `ألوان` and `ألف` keep their letters:
-//! only marks and variant forms fold, and the definite article is removed only for fallback
-//! suggestions ([`without_article`]).
-
-/// Folds `text` for discovery: lowercase, accents and marks removed, variants unified, runs of
-/// spaces and punctuation collapsed to one space (digits keep `.` `,` `-` between them).
-pub fn fold(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        push_folded(c, &mut out);
-    }
-    tidy(&out)
-}
-
-fn push_folded(c: char, out: &mut String) {
-    let c = match c {
-        // Full-width ASCII and the ideographic space.
-        '\u{FF01}'..='\u{FF5E}' => char::from_u32(c as u32 - 0xFEE0).unwrap_or(c),
-        '\u{3000}' => ' ',
-        // Arabic-Indic and Eastern Arabic-Indic digits, the Arabic decimal and group separators.
-        '\u{0660}'..='\u{0669}' => char::from_u32('0' as u32 + (c as u32 - 0x0660)).unwrap_or(c),
-        '\u{06F0}'..='\u{06F9}' => char::from_u32('0' as u32 + (c as u32 - 0x06F0)).unwrap_or(c),
-        '\u{066B}' => '.',
-        '\u{066C}' => ',',
-        '\u{2212}' | '\u{2012}' | '\u{2013}' => '-',
-        _ => c,
-    };
-    match c {
-        // Arabic vowel marks, shadda, sukun, superscript alef, Quranic marks and tatweel.
-        '\u{064B}'..='\u{065F}' | '\u{0670}' | '\u{06D6}'..='\u{06ED}' | '\u{0640}' => {}
-        // Alef with hamza or madda, and alef wasla, read as alef.
-        'أ' | 'إ' | 'آ' | 'ٱ' => out.push('ا'),
-        'ة' => out.push('ه'),
-        'ى' => out.push('ي'),
-        // Turkish dotted capital I and dotless i, and the combining dot above.
-        'İ' | 'ı' | 'I' => out.push('i'),
-        '\u{0307}' => {}
-        'ß' | 'ẞ' => out.push_str("ss"),
-        // Combining diacritics of decomposed Latin text.
-        '\u{0300}'..='\u{036F}' => {}
-        _ => {
-            if let Some(base) = latin_base(c) {
-                out.push(base);
-            } else {
-                for lower in c.to_lowercase() {
-                    out.push(lower);
-                }
-            }
-        }
-    }
-}
-
-/// The base letter of a precomposed Latin letter with a diacritic, lowercase.
-fn latin_base(c: char) -> Option<char> {
-    const TABLE: &[(&str, char)] = &[
-        ("àáâãäåāăąǎȁȃȧạảấầẩẫậắằẳẵặÀÁÂÃÄÅĀĂĄǍ", 'a'),
-        ("çćĉċčÇĆĈĊČ", 'c'),
-        ("ďđĎĐ", 'd'),
-        ("èéêëēĕėęěȅȇẹẻẽếềểễệÈÉÊËĒĔĖĘĚ", 'e'),
-        ("ĝğġģǧĜĞĠĢ", 'g'),
-        ("ĥħĤĦ", 'h'),
-        ("ìíîïĩīĭįǐȉȋịỉÌÍÎÏĨĪĬĮ", 'i'),
-        ("ĵĴ", 'j'),
-        ("ķĶ", 'k'),
-        ("ĺļľŀłĹĻĽĿŁ", 'l'),
-        ("ñńņňŉÑŃŅŇ", 'n'),
-        ("òóôõöøōŏőǒȍȏọỏốồổỗộớờởỡợơÒÓÔÕÖØŌŎŐƠ", 'o'),
-        ("ŕŗřŔŖŘ", 'r'),
-        ("śŝşšșŚŜŞŠȘ", 's'),
-        ("ţťŧțŢŤŦȚ", 't'),
-        ("ùúûüũūŭůűųǔưụủứừửữựÙÚÛÜŨŪŬŮŰŲƯ", 'u'),
-        ("ŵŴ", 'w'),
-        ("ýÿŷỳỵỷỹÝŸŶ", 'y'),
-        ("źżžŹŻŽ", 'z'),
-    ];
-    if c.is_ascii() {
-        return None;
-    }
-    TABLE.iter().find(|(set, _)| set.contains(c)).map(|(_, base)| *base)
-}
-
-/// Collapses separators: letters and digits stay, `.` `,` `-` `/` stay between digits (amounts and
-/// dates), everything else becomes a single space.
-fn tidy(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut space = false;
-    for (i, &c) in chars.iter().enumerate() {
-        let keep = c.is_alphanumeric()
-            || (matches!(c, '.' | ',' | '/' | ':') && i > 0 && chars[i - 1].is_ascii_digit() && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()))
-            || (c == '-' && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()) && (i == 0 || !chars[i - 1].is_alphanumeric()))
-            || (c == '\'' && i > 0 && chars[i - 1].is_alphabetic() && chars.get(i + 1).is_some_and(|n| n.is_alphabetic()));
-        if keep {
-            if space && !out.is_empty() {
-                out.push(' ');
-            }
-            space = false;
-            if c != '\'' {
-                out.push(c);
-            }
-        } else {
-            space = true;
-        }
-    }
-    out
-}
+//! The words global search matches names, intent phrases and Learn text by (plan section 4):
+//! units (words, and each character of scripts written without spaces), word-prefix and
+//! any-order matches, and typo distance for suggestions. Text is folded first by the matcher's
+//! `normalize::discovery`, the one folding every search uses; identities are never merged by
+//! folding: a folded form only finds candidates, and exact spellings decide (Payee is, duplicate
+//! paths). The definite article is removed only for fallback suggestions ([`without_article`]).
+use super::normalize::discovery;
 
 /// Whether a character is written without spaces between words (Han, kana): each is its own unit.
 pub fn unspaced(c: char) -> bool {
@@ -198,7 +91,7 @@ pub fn without_article(text: &str) -> String {
             _ => w,
         })
         .collect();
-    fold(&words.join(" "))
+    discovery(&words.join(" "))
 }
 
 /// Optimal string alignment distance (Damerau–Levenshtein with adjacent transpositions), capped:
@@ -253,40 +146,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scripts_fold_for_discovery() {
-        // Arabic vowel marks and tatweel, alef variants, ة/ه and ى/ي.
-        assert_eq!(fold("بَقَّالَة"), fold("بقالة"));
-        assert_eq!(fold("بقالـــة"), fold("بقاله"));
-        assert_eq!(fold("أحمد"), fold("احمد"));
-        assert_eq!(fold("إيجار"), fold("ايجار"));
-        assert_eq!(fold("مستشفى"), fold("مستشفي"));
+    fn the_article_is_removed_only_from_a_plain_al() {
         // Words that only look like they start with the article keep their letters.
-        assert_eq!(fold("ألوان"), "الوان");
         assert_eq!(without_article("ألوان"), "الوان");
         assert_eq!(without_article("ألف"), "الف");
-        assert_eq!(without_article("البقالة"), fold("بقالة"));
-        // German ß, Turkish i, Latin accents, full width.
-        assert_eq!(fold("Straße"), "strasse");
-        assert_eq!(fold("İstanbul"), "istanbul");
-        assert_eq!(fold("ıspanak"), "ispanak");
-        assert_eq!(fold("Café"), "cafe");
-        assert_eq!(fold("Cafe\u{301}"), "cafe");
-        assert_eq!(fold("ＭＡＰＬＥ"), "maple");
-        // Digits and separators, with amounts kept whole.
-        assert_eq!(fold("٧٢٫٤٠"), "72.40");
-        assert_eq!(fold("７２．４０"), "72.40");
-        assert_eq!(fold("−72.40"), "-72.40");
-        assert_eq!(fold("Market: West"), "market west");
-        assert_eq!(fold("Bus, Rail"), "bus rail");
-        assert_eq!(fold("How much did I spend?"), "how much did i spend");
-        assert_eq!(fold("what's left"), "whats left");
+        assert_eq!(without_article("البقالة"), discovery("بقالة"));
     }
 
     #[test]
     fn unspaced_scripts_split_into_units() {
-        assert_eq!(units(&fold("先月の食料品")), vec!["先", "月", "の", "食", "料", "品"]);
-        assert_eq!(join(&units(&fold("先月の食料品"))), "先月の食料品");
-        assert_eq!(units(&fold("Maple 先月")), vec!["maple", "先", "月"]);
+        assert_eq!(units(&discovery("先月の食料品")), vec!["先", "月", "の", "食", "料", "品"]);
+        assert_eq!(join(&units(&discovery("先月の食料品"))), "先月の食料品");
+        assert_eq!(units(&discovery("Maple 先月")), vec!["maple", "先", "月"]);
         assert_eq!(join(&units("maple market")), "maple market");
     }
 

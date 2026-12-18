@@ -465,3 +465,217 @@ fn s14_holding_identifiers_are_never_searchable() {
     let found: Vec<String> = vti.best.iter().map(|b| b.key.clone()).chain(keys(&vti, GroupKind::Holdings)).collect();
     assert!(found.iter().any(|k| k.starts_with("holding:")), "{found:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// The Transactions group on the matcher (contract section 6): one membership with See all.
+
+fn transactions_page(env: &Env, text: &str, filters: Vec<FilterChip>) -> SearchPage {
+    env.request(&SearchRequest { session: "s1".into(), request: 4, text: text.into(), filters, scope: Scope::Transactions, group: Some(GroupKind::Transactions), page_size: Some(MAX_PAGE_SIZE), ..Default::default() })
+}
+
+/// Receipts and their lines, a whole receipt's as every line it has.
+type Listed = Vec<(String, Vec<String>)>;
+
+/// The Transactions group's rows, with a row that names no lines read as its whole receipt.
+fn group_rows(env: &Env, page: &SearchPage) -> Listed {
+    let mut rows: Listed = page.groups.iter().filter(|g| g.kind == GroupKind::Transactions).flat_map(|g| g.hits.iter()).map(|h| {
+        let id = h.key.strip_prefix("transaction:").unwrap().to_owned();
+        let lines = if h.fields.lines.is_empty() {
+            (0..env.index.transaction(&id).unwrap().splits.len()).map(|n| format!("{id}:{n}")).collect()
+        } else {
+            h.fields.lines.iter().map(|l| l.line_key.clone()).collect()
+        };
+        (id, lines)
+    }).collect();
+    rows.sort();
+    rows
+}
+
+/// A See all destination as the desktop register opens it (`desktop/src/registerHandoff.ts`,
+/// `handoffFilters`: the last date chip's days, chips as terms) on All accounts, read by a
+/// register index of its own: what the person sees after choosing See all.
+fn opened_by_register(env: &Env, d: &SearchDestination, today: &str) -> Listed {
+    use super::matcher::RegisterIndex;
+    use super::query::{AmountScope, Dates, Kind, Needed, Query, ResolvedQuery, SubcategorySelector, Term};
+    assert_eq!(d.key.as_str(), "transactions.query");
+    let a = &d.args;
+    let (mut from, mut to, mut terms) = (None, None, vec![]);
+    for chip in &a.filters {
+        terms.push(match chip {
+            FilterChip::DateRange { from: f, to: t } => {
+                (from, to) = (Some(f.clone()), Some(t.clone()));
+                continue;
+            }
+            FilterChip::Account { account_id } => Term::Account { value: "name".into(), id: Some(account_id.clone()) },
+            FilterChip::Category { category_id, subcategory_id, plain } => Term::Category { value: "name".into(), id: Some(category_id.clone()),
+                subcategory: if *plain { Some(SubcategorySelector::None) } else { subcategory_id.clone().map(|id| SubcategorySelector::Id { id }) }, detail: None },
+            FilterChip::PayeeIs { payee } => Term::Payee { value: payee.clone(), exact: true },
+            FilterChip::Inflow => Term::Kind { value: Kind::Inflow, scope: AmountScope::Receipt },
+            FilterChip::Outflow => Term::Kind { value: Kind::Outflow, scope: AmountScope::Receipt },
+            FilterChip::Split => Term::Kind { value: Kind::Split, scope: AmountScope::Receipt },
+            FilterChip::Transfer => Term::Kind { value: Kind::Transfer, scope: AmountScope::Receipt },
+            FilterChip::NeedsCategory => Term::Categorization { value: Needed::Needed },
+            FilterChip::Unapproved => Term::Approval { value: Needed::Needed },
+            FilterChip::Flagged => Term::Flag { value: "any".into() },
+        });
+    }
+    let dates = (from.is_some() || to.is_some()).then(|| Dates { preset: "custom".into(), from, to });
+    let query = Query { text: a.text.clone().unwrap_or_default(), terms, dates };
+    let register = RegisterIndex::prepare(&env.index.budget);
+    let q = ResolvedQuery::resolve(&query, "", today, register.format()).unwrap();
+    let mut rows: Listed = register.hits(&q, &register.query(&q)).into_iter().map(|h| (h.id, h.lines)).collect();
+    rows.sort();
+    rows
+}
+
+/// Every Transactions group equals what its See all opens in the register, receipt for receipt
+/// and line for line, and its total is the register's count (S01: "recheck against global Search
+/// and See all"; plan section 5, "Use one matcher").
+#[test]
+fn the_transactions_group_is_what_see_all_opens() {
+    let groceries = FilterChip::Category { category_id: "food".into(), subcategory_id: None, plain: false };
+    let november = FilterChip::DateRange { from: "2026-11-01".into(), to: "2026-11-30".into() };
+    let cases: Vec<(Budget, &str, Vec<FilterChip>)> = vec![
+        (sample(), "maple", vec![]),
+        (sample(), "Market Maple", vec![]),
+        (sample(), "apples", vec![]),
+        (sample(), "72.40", vec![]),
+        (sample(), "٧٢٫٤٠", vec![]),
+        (sample(), "54.20", vec![]),
+        (sample(), "cafe", vec![]),
+        (sample(), "بقالة", vec![]),
+        (sample(), "Checking", vec![]),
+        (sample(), "Elm counter", vec![]),
+        (sample(), "payee:\"Maple Market\"", vec![]),
+        (sample(), ">20", vec![]),
+        (sample(), "<=72.40", vec![]),
+        (sample(), "is:split", vec![]),
+        (sample(), "\"Maple Market Express\"", vec![]),
+        (sample(), "soap", vec![groceries.clone()]),
+        (sample(), "72.40", vec![groceries.clone()]),
+        (sample(), "", vec![groceries.clone()]),
+        (sample(), "", vec![FilterChip::Category { category_id: "food".into(), subcategory_id: None, plain: true }]),
+        (sample(), "", vec![FilterChip::PayeeIs { payee: "Maple Market".into() }]),
+        (sample(), "maple", vec![november.clone()]),
+        (sample(), "", vec![FilterChip::Inflow]),
+        (sample(), "", vec![FilterChip::Outflow, FilterChip::Split]),
+        (sample(), "", vec![FilterChip::Transfer]),
+        (sample(), "", vec![FilterChip::Unapproved]),
+        (sample(), "", vec![FilterChip::Account { account_id: "savings".into() }]),
+        (engine(), "fuel", vec![]),
+        (engine(), "maple", vec![]),
+        (engine(), "", vec![FilterChip::NeedsCategory]),
+        (engine(), "", vec![FilterChip::Flagged]),
+    ];
+    for (b, text, filters) in cases {
+        let env = Env::new(b, "2026-12", "2026-12-17");
+        let page = transactions_page(&env, text, filters.clone());
+        let group = page.groups.iter().find(|g| g.kind == GroupKind::Transactions);
+        let see_all = group.and_then(|g| g.see_all.clone())
+            .unwrap_or_else(|| super::registry::to("transactions.query", DestinationArgs { text: Some(text.into()), filters: filters.clone(), ..Default::default() }));
+        let opened = opened_by_register(&env, &see_all, "2026-12-17");
+        assert_eq!(group_rows(&env, &page), opened, "{text:?} {filters:?}");
+        assert_eq!(group.and_then(|g| g.total).unwrap_or(0) as usize, opened.len(), "{text:?} {filters:?}");
+    }
+}
+
+/// The adapter's cases, now the matcher's (plan section 4, "Receipts"): a line matches with its
+/// own fields and the receipt's shared ones; chips narrow to lines; every word must match.
+#[test]
+fn transactions_are_the_matchers_receipts_and_lines() {
+    let env = Env::new(sample(), "2026-12", "2026-12-17");
+    let find = |text: &str, filters: Vec<FilterChip>| -> Vec<(String, Vec<String>, Option<MatchedField>)> {
+        let page = transactions_page(&env, text, filters);
+        page.groups.iter().flat_map(|g| g.hits.iter()).map(|h| (h.key.clone(), h.fields.lines.iter().map(|l| l.line_key.clone()).collect(), h.fields.matched)).collect()
+    };
+    let one = |key: &str, lines: &[&str], field: MatchedField| vec![(key.to_owned(), lines.iter().map(|l| l.to_string()).collect::<Vec<_>>(), Some(field))];
+    // Split amount 54.20 finds the grocery line of the mixed receipt.
+    assert_eq!(find("54.20", vec![]), one("transaction:mixed", &["mixed:0"], MatchedField::Amount));
+    // Receipt amount 72.40 plus Groceries finds the purchase, on its grocery line.
+    let groceries = FilterChip::Category { category_id: "food".into(), subcategory_id: None, plain: false };
+    assert_eq!(find("72.40", vec![groceries.clone()]), one("transaction:mixed", &["mixed:0"], MatchedField::Amount));
+    // A split amount of 18.20 plus Groceries finds nothing, and Groceries plus soap nothing.
+    assert!(find("18.20", vec![groceries.clone()]).is_empty());
+    assert!(find("soap", vec![groceries]).is_empty());
+    // A memo with Arabic marks matches its bare spelling; the whole receipt, by its memo.
+    assert_eq!(find("بقالة", vec![]), one("transaction:small", &[], MatchedField::Memo));
+    // A split's own payee: the Household line.
+    assert_eq!(find("Elm counter", vec![]), one("transaction:mixed", &["mixed:1"], MatchedField::Payee));
+    // Every word must match, in any order.
+    assert_eq!(find("market maple", vec![]).len(), 3);
+    assert!(find("maple vault", vec![]).is_empty());
+    // All accounts read each receipt from its own account, as See all's register does: a
+    // receiving leg's memo is found in the account it reaches, not here (the Savings register
+    // finds the 30 leg: `search::index::tests::only_allowlisted_fields_are_indexed`).
+    assert!(find("reserve", vec![]).is_empty());
+    // A typed field prefix and a strict bound are the register's terms, not words.
+    let page = transactions_page(&env, ">72.40", vec![]);
+    assert!(page.groups.iter().all(|g| g.kind != GroupKind::Transactions), "nothing is over 72.40 in the sample");
+    assert_eq!(find("payee:\"Maple Market Express\"", vec![]).iter().map(|r| r.0.as_str()).collect::<Vec<_>>(), vec!["transaction:other"]);
+}
+
+/// The Needs-a-category chip lists the shared set through the context's day, never a later
+/// entry, and its See all ends on that day so the register opens the same receipts (the plain
+/// register chip finds later entries too: register contract section 2).
+#[test]
+fn needs_a_category_counts_through_the_day_in_search_and_see_all() {
+    let mut b = sample();
+    for (id, date) in [("small", "2026-12-17"), ("credit", "2026-12-18")] {
+        let t = b.transactions.iter_mut().find(|t| t.id == id).unwrap();
+        t.date = date.into();
+        t.splits[0].category_id = None;
+    }
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let page = transactions_page(&env, "", vec![FilterChip::NeedsCategory]);
+    let shared = crate::attention::needs_category(&env.index.budget, "2026-12-17").unwrap();
+    let mut expected: Listed = shared.transactions.iter().map(|t| (t.transaction_id.clone(), t.lines.iter().map(|l| l.line_key.clone()).collect())).collect();
+    expected.sort();
+    assert_eq!(expected.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), vec!["small"], "the 18th's entry is tomorrow's");
+    assert_eq!(group_rows(&env, &page), expected);
+    let see_all = page.groups[0].see_all.clone().unwrap();
+    assert!(see_all.args.filters.contains(&FilterChip::DateRange { from: "2026-11-28".into(), to: "2026-12-17".into() }), "{:?}", see_all.args.filters);
+    assert_eq!(opened_by_register(&env, &see_all, "2026-12-17"), expected);
+}
+
+/// A broad query builds only the rows a page shows, yet its total counts every match and its
+/// pages, by cursor, list every receipt once in rank order (newer first, then the id).
+#[test]
+fn a_broad_query_pages_through_every_match() {
+    let mut b = sample();
+    let template = b.transactions.iter().find(|t| t.id == "small").unwrap().clone();
+    for n in 0..450 {
+        let mut t = template.clone();
+        t.id = format!("bulk{n:03}");
+        t.date = format!("2026-{:02}-{:02}", 1 + n % 11, 1 + n % 28);
+        b.transactions.push(t);
+    }
+    crate::domain::validate(&b).unwrap();
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let mut seen: Vec<SearchHit> = vec![];
+    let mut cursor = None;
+    for request in 10.. {
+        let page = env.request(&SearchRequest { session: "s1".into(), request, text: "maple".into(), scope: Scope::Transactions, group: Some(GroupKind::Transactions),
+            page_size: Some(MAX_PAGE_SIZE), cursor: cursor.clone(), ..Default::default() });
+        let group = page.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap();
+        assert_eq!(group.total, Some(453), "the matches before paging");
+        seen.extend(group.hits.iter().cloned());
+        cursor = page.next_cursor.clone();
+        assert_eq!(cursor.is_some(), group.more);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(seen.len(), 453);
+    let mut keys: Vec<&str> = seen.iter().map(|h| h.key.as_str()).collect();
+    let order: Vec<(String, String)> = seen.iter().map(|h| (h.fields.date.clone().unwrap(), h.key.clone())).collect();
+    let mut sorted = order.clone();
+    sorted.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    assert_eq!(order, sorted);
+    keys.sort();
+    keys.dedup();
+    assert_eq!(keys.len(), 453, "each receipt once");
+    // In All, three rows and the same total.
+    let all = env.ask("maple");
+    let group = all.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap();
+    assert_eq!((group.hits.len(), group.total, group.more), (ALL_GROUP_ROWS, Some(453), true));
+}

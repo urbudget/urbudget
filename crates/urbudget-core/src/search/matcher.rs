@@ -34,7 +34,7 @@ use crate::{ledger, reimburse, subcategories, t};
 use base64::Engine;
 use serde::Serialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Unassigned, where a category id would go.
 pub const UNASSIGNED: &str = "__rta";
@@ -54,10 +54,12 @@ pub struct RegisterIndex {
     format: NumberFormat,
 }
 
+#[derive(Clone)]
 struct Name {
     folded: Box<str>,
 }
 
+#[derive(Clone)]
 struct Entry {
     date: Box<str>,
     approved: bool,
@@ -70,6 +72,7 @@ struct Entry {
     sides: Vec<Side>,
 }
 
+#[derive(Clone)]
 struct Side {
     account: u32,
     /// Split legs reaching this account: memo, flag and clearing are each leg's.
@@ -88,6 +91,7 @@ struct Side {
     lines: Vec<Line>,
 }
 
+#[derive(Clone)]
 struct Line {
     /// The split's position in the saved receipt (`spending::Line::line_key` uses the same).
     ordinal: u32,
@@ -230,6 +234,47 @@ impl RegisterIndex {
         index.entries = entries;
         index.schedule_ids = schedule_ids;
         index.schedules = schedules;
+        index
+    }
+
+    /// The index of `b`, a later revision of the budget this index was prepared from in which
+    /// only receipts changed: `changed` names those added or edited (deleted ones are simply no
+    /// longer in `b`). Every other receipt's entry is reused, so a small edit costs a copy of the
+    /// entries rather than reading every receipt again. Money back is read again for every receipt,
+    /// as a link on one marks another. Prepare a new index instead when accounts, categories,
+    /// subcategories, schedules, the number format or anything else in `extra` changed.
+    pub fn refreshed(&self, b: &Budget, changed: &HashSet<&str>) -> Self {
+        let at: HashMap<&str, usize> = self.ids.iter().enumerate().map(|(i, id)| (id.as_str(), i)).collect();
+        let mut index = RegisterIndex {
+            ids: b.transactions.iter().map(|t| t.id.clone()).collect(),
+            entries: vec![],
+            schedule_ids: self.schedule_ids.clone(),
+            schedules: self.schedules.clone(),
+            accounts: self.accounts.clone(),
+            account_at: self.account_at.clone(),
+            categories: self.categories.clone(),
+            category_at: self.category_at.clone(),
+            children: self.children.clone(),
+            child_at: self.child_at.clone(),
+            format: self.format,
+        };
+        let children = subcategories::Index::new(b);
+        let lines = subcategories::Lines::new(b);
+        let on_budget: HashMap<&str, bool> = b.accounts.iter().map(|a| (a.id.as_str(), a.on_budget())).collect();
+        let marks = reimburse::marks(b);
+        let reader = Reader { b, index: &index, children: &children, lines: &lines, on_budget: &on_budget, marks: &marks };
+        let mut entries = Vec::with_capacity(b.transactions.len());
+        for t in &b.transactions {
+            let kept = (!changed.contains(t.id.as_str())).then(|| at.get(t.id.as_str())).flatten();
+            let mut entry = match kept {
+                Some(&i) => self.entries[i].clone(),
+                None => reader.entry(t, &t.date, false),
+            };
+            entry.reimbursed = marks.reimbursed.contains(t.id.as_str());
+            entry.reimbursement = marks.reimbursement.contains(t.id.as_str());
+            entries.push(entry);
+        }
+        index.entries = entries;
         index
     }
 
@@ -913,6 +958,36 @@ mod tests {
         // English needs no second copy of its own words.
         let english = crate::i18n::with_language(crate::i18n::Language::English, Labels::now);
         assert_eq!((english.reimbursed, english.reimbursement), (vec!["reimbursed".to_owned()], vec!["reimbursement".to_owned()]));
+    }
+
+    /// An index refreshed after receipts changed answers every shared case as one prepared
+    /// afresh from the same budget, money back included: deleting the deposit that pays two
+    /// receipts back unmarks both, though neither changed.
+    #[test]
+    fn a_refreshed_index_answers_as_a_fresh_one() {
+        let doc = fixture();
+        let before = sample();
+        let mut after = sample();
+        after.transactions.retain(|t| t.id != "payback");
+        after.transactions.iter_mut().find(|t| t.id == "small").unwrap().memo = "Weekly shop".into();
+        let mut added = after.transactions.iter().find(|t| t.id == "mixed").unwrap().clone();
+        added.id = "added".into();
+        added.payee = "Cedar Grocer".into();
+        after.transactions.insert(1, added);
+        let changed: HashSet<&str> = ["small", "added"].into();
+        let refreshed = RegisterIndex::prepare(&before).refreshed(&after, &changed);
+        let fresh = RegisterIndex::prepare(&after);
+        assert_eq!(refreshed.ids(), fresh.ids());
+        let mut queries: Vec<(String, Value)> = doc["cases"].as_array().unwrap().iter()
+            .map(|c| (c["account"].as_str().unwrap().to_owned(), c["query"].clone())).collect();
+        queries.extend(["weekly", "cedar", "reimb", "maple"].map(|t| (String::new(), json!({"text": t}))));
+        for (account, query) in queries {
+            let query: Query = serde_json::from_value(query).unwrap();
+            let q = ResolvedQuery::resolve(&query, &account, "2026-12-17", fresh.format()).unwrap();
+            let (a, b) = (refreshed.query(&q), fresh.query(&q));
+            assert_eq!((&a, refreshed.hits(&q, &a), refreshed.schedule_hits(&q, &a)), (&b, fresh.hits(&q, &b), fresh.schedule_hits(&q, &b)), "{account:?} {query:?}");
+        }
+        assert!(run(&after, "", json!({"text": "reimbursed"})).1.is_empty());
     }
 
     #[test]

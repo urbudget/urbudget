@@ -9,7 +9,8 @@
 //! Arabic article stays, so `ألوان` and `ألف` keep their letters.
 //!
 //! Folding is for discovery only. Display keeps the stored text, and an exact payee
-//! (`payee is`) compares the stored spelling.
+//! (`payee is`) compares the stored spelling. Global search folds names, intent phrases and Learn
+//! text with [`discovery`]: this folding, with punctuation read as spaces.
 //!
 //! [`NumberFormat`] reads an amount in the budget's own format (`numberFormat` with the defaults
 //! the apps use) into integer hundredths, after [`digits`] has made Arabic-Indic and full-width
@@ -76,6 +77,40 @@ fn dropped(c: char) -> bool {
 /// The words of folded text: runs between white space.
 pub fn words(folded: &str) -> impl Iterator<Item = &str> {
     folded.split_whitespace()
+}
+
+/// [`fold`] for discovery: what global search compares names, intent phrases and Learn text with.
+/// The same folding as transactions, after [`digits`] (in the default format: `٫` as `.`, `٬` as
+/// `,`, the Unicode minus as `-`), with punctuation and runs of spaces as one space. Digits keep
+/// `.` `,` `/` `:` between them and a leading `-`, so amounts and dates stay whole; an apostrophe
+/// inside a word is dropped ("what's" is "whats").
+pub fn discovery(text: &str) -> String {
+    tidy(&fold(&digits(text, &NumberFormat::default())))
+}
+
+/// Separators as single spaces (see [`discovery`]).
+fn tidy(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut space = false;
+    for (i, &c) in chars.iter().enumerate() {
+        let keep = c.is_alphanumeric()
+            || (matches!(c, '.' | ',' | '/' | ':') && i > 0 && chars[i - 1].is_ascii_digit() && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()))
+            || (c == '-' && chars.get(i + 1).is_some_and(|n| n.is_ascii_digit()) && (i == 0 || !chars[i - 1].is_alphanumeric()))
+            || (c == '\'' && i > 0 && chars[i - 1].is_alphabetic() && chars.get(i + 1).is_some_and(|n| n.is_alphabetic()));
+        if keep {
+            if space && !out.is_empty() {
+                out.push(' ');
+            }
+            space = false;
+            if c != '\'' {
+                out.push(c);
+            }
+        } else {
+            space = true;
+        }
+    }
+    out
 }
 
 /// Digits and separators made plain for reading an amount: Arabic-Indic, Extended Arabic-Indic and
@@ -221,6 +256,42 @@ mod tests {
         assert_eq!(fold("한국"), "한국");
         assert_eq!(fold("超市"), "超市");
         assert_eq!(fold("नमस्ते"), "नमस्ते");
+    }
+
+    /// Global search's names, phrases and Learn text fold as transactions do, with punctuation
+    /// as spaces (these were the cases of the engine's earlier stand-in, `search::text::fold`).
+    #[test]
+    fn discovery_folds_as_transactions_do_with_separators_as_spaces() {
+        // Arabic vowel marks and tatweel, alef variants, ة/ه and ى/ي.
+        assert_eq!(discovery("بَقَّالَة"), discovery("بقالة"));
+        assert_eq!(discovery("بقالـــة"), discovery("بقاله"));
+        assert_eq!(discovery("أحمد"), discovery("احمد"));
+        assert_eq!(discovery("إيجار"), discovery("ايجار"));
+        assert_eq!(discovery("مستشفى"), discovery("مستشفي"));
+        // Words that only look like they start with the article keep their letters.
+        assert_eq!(discovery("ألوان"), "الوان");
+        assert_eq!(discovery("ألف"), "الف");
+        // German ß, Turkish i, Latin accents, full width.
+        assert_eq!(discovery("Straße"), "strasse");
+        assert_eq!(discovery("İstanbul"), "istanbul");
+        assert_eq!(discovery("ıspanak"), "ispanak");
+        assert_eq!(discovery("Café"), "cafe");
+        assert_eq!(discovery("Cafe\u{301}"), "cafe");
+        assert_eq!(discovery("ＭＡＰＬＥ"), "maple");
+        // Digits and separators, with amounts kept whole.
+        assert_eq!(discovery("٧٢٫٤٠"), "72.40");
+        assert_eq!(discovery("７２．４０"), "72.40");
+        assert_eq!(discovery("−72.40"), "-72.40");
+        assert_eq!(discovery("03/04"), "03/04");
+        assert_eq!(discovery("Market: West"), "market west");
+        assert_eq!(discovery("Bus, Rail"), "bus rail");
+        assert_eq!(discovery("How much did I spend?"), "how much did i spend");
+        assert_eq!(discovery("what's left"), "whats left");
+        assert_eq!(discovery("  Food &  Drinks "), "food drinks");
+        // The same letters as the register's folding: a name found in one is found in the other.
+        for name in ["Maple Market", "Café Crème", "بَقَّالَة", "İstanbul Şube", "Łódź", "Ёлка", "Ｆｕｌｌ Ｍａｒｔ", "が", "한국"] {
+            assert_eq!(discovery(name), fold(name).split_whitespace().collect::<Vec<_>>().join(" "), "{name}");
+        }
     }
 
     #[test]
