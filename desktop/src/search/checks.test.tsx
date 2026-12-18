@@ -4,6 +4,7 @@
 // Against the typed double (double.ts), never the network.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { setPref } from "../prefs";
 import { resetPrivacyForTests, setAmountsHidden } from "../privacy";
 import type { Budget } from "../types";
 import { ToastProvider } from "../ui";
@@ -59,7 +60,7 @@ function labelled(double: SearchDouble) {
     query: async (context: SearchContext, request: SearchRequest): Promise<SearchPage> => {
       contexts.push(context);
       const page = await double.query(context, request);
-      const label = ` @${context.calculation.asOfDate} ${context.budget?.id ?? "none"}`;
+      const label = ` @${context.calculation.asOfDate} ${context.budget?.id ?? "none"} ${context.language}`;
       return page.best ? { ...page, best: { ...page.best, title: page.best.title + label } } : page;
     },
   };
@@ -74,6 +75,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  setPref("language", "en");
   setSearchTransport(null);
   setAmountsHidden(false);
   resetPrivacyForTests();
@@ -145,6 +147,43 @@ it("S12: an edit during a slow query drops the earlier reply and asks again with
   const queries = double.calls.filter((c) => c.call === "query");
   expect(queries.length).toBeGreaterThanOrEqual(2);
   expect(screen.getAllByText(/@2026-12-17 b1/)).toHaveLength(1);
+});
+
+it("S13: two quick language switches during a slow query show only the last language's page; in Arabic the scope arrows run right to left", async () => {
+  setPref("language", "en");
+  double = createDouble({ delay: (call, r) => (call === "query" && r?.text === "maple" && r.request < 3 ? 60 : 0) });
+  const { transport, contexts } = labelled(double);
+  setSearchTransport(transport);
+  const budget = await demo();
+  const view = render(<Harness budget={budget} />);
+  shortcut();
+  fireEvent.change(field(), { target: { value: "maple" } });
+  await waitFor(() => expect(contexts.length).toBe(1));
+  // App renders again on each switch (useLanguage); here the test does.
+  act(() => setPref("language", "ar"));
+  view.rerender(<Harness budget={budget} />);
+  act(() => setPref("language", "en"));
+  view.rerender(<Harness budget={budget} />);
+  await waitFor(() => expect(screen.getByText(/@2026-12-17 b1 en/)).toBeTruthy());
+  await sleep(100);
+  expect(screen.getAllByText(/@2026-12-17 b1/)).toHaveLength(1);
+  expect(screen.queryByText(/ b1 ar/)).toBeNull();
+  // The session's language epoch moved on with each switch: the page before them is refused.
+  expect(contexts.at(-1)!.language).toBe("en");
+  // Arabic: the window right to left, and the scope tabs' arrows with it.
+  act(() => setPref("language", "ar"));
+  view.rerender(<Harness budget={budget} />);
+  await waitFor(() => expect(screen.getByText(/@2026-12-17 b1 ar/)).toBeTruthy());
+  expect(document.documentElement.dir).toBe("rtl");
+  const tabs = screen.getAllByRole("tab");
+  const selected = () => tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+  expect(selected()).toBe(0);
+  tabs[0].focus();
+  fireEvent.keyDown(tabs[0], { key: "ArrowLeft" });
+  expect(selected()).toBe(1);
+  expect(document.activeElement).toBe(tabs[1]);
+  fireEvent.keyDown(tabs[1], { key: "ArrowRight" });
+  expect(selected()).toBe(0);
 });
 
 it("S14: Hide amounts switched on mid-search masks the figures and withholds memo text; the typed bounds stay readable", async () => {
