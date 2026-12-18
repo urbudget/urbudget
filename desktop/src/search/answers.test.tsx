@@ -79,6 +79,8 @@ describe("related links say where they go", () => {
       "Loans to review",
     ]);
     expect(["available", "moves", "payCard", "shortBills"].map((role) => relatedLabel({ role }))).toEqual(["Available", "Movement history", "Pay a card", "Bills to fund"]);
+    // A bill's link to its next date (the release seed's Student Loan payment read "Open").
+    expect(relatedLabel({ role: "occurrence" })).toBe("Scheduled date");
     expect(relatedLabel({ role: "somethingNew" })).toBe("Open");
   });
 });

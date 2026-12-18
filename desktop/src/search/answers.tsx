@@ -53,6 +53,7 @@ const RELATED_LABELS: Record<string, string> = {
   recordPayment: msg("Record a loan payment"),
   setUpPlan: msg("Set up a payoff plan"),
   schedule: msg("Scheduled transaction"),
+  occurrence: msg("Scheduled date"),
   register: msg("Open the register"),
   reimbursedBy: msg("Reimbursed by"),
   reimburses: msg("Reimburses"),
