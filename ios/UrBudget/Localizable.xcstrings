@@ -269638,7 +269638,6 @@
     "Change from a later month…": {},
     "Change from a later month": {},
     "Changes ahead": {},
-    "A change sets the target from its month on, and earlier months keep the target they had. An older UrBudget shows the earlier target in these months.": {},
     "Remove this change": {},
     "Remove the target for %@?": {},
     "Choose a month after %@.": {},
@@ -269686,7 +269685,9 @@
           }
         }
       }
-    }
+    },
+    "A change can only start after this month.": {},
+    "A change can only start after the month its target starts.": {}
   },
   "version": "1.0"
 }

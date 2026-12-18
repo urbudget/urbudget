@@ -18,7 +18,11 @@ enum TargetChanges {
     }
 
     /// The kinds a change can be: an ordinary target's (a linked loan goal never changes this way).
+    /// A goal without a kind reads as a monthly savings builder, as a category's own does.
     static let kinds: Set<String> = ["NEED", "TB", "TBD", "MF", "DEBT"]
+
+    /// The largest amount the engine keeps (domain.rs `MAX_AMOUNT`).
+    static let maxAmount: Int64 = 1_000_000_000_000
 
     /// The category has an ordinary target, which can change from a later month: an amount or a
     /// goal, not a linked loan goal and not a card payment category's. Otherwise its changes are
@@ -33,19 +37,21 @@ enum TargetChanges {
         Version(from: nil, target: category.long("target"), goal: category["goal"])
     }
 
-    /// The category's changes, by month. A malformed one (a month that isn't one, an amount that
-    /// isn't a whole number of cents or is negative, a goal of a kind no target has) is left out by
-    /// itself; of two for one month, the first stored is the one read, as the engine reads them. All
-    /// are left out when the category's target isn't ordinary.
+    /// The category's changes, by month, as the engine reads them (target_changes.rs `changes`).
+    /// A malformed one (a month that isn't one, an amount out of range, a goal of a kind no
+    /// ordinary target has, `LOAN` among them) is left out as if it weren't there; then of two for
+    /// one month, the first stored is the one read. All are left out when the category's target
+    /// isn't ordinary.
     static func list(_ category: JSON) -> [Version] {
         guard ordinary(category) else { return [] }
         var seen = Set<String>()
         var found: [Version] = []
         for entry in category["targetChanges"].array {
-            guard case .string(let from) = entry["from"], seen.insert(from).inserted else { continue }
             let goal = entry["goal"]
-            guard case .int(let target) = entry["target"], target >= 0, Dates.isMonth(from),
-                  goal.isNull || goal.isObject && kinds.contains(goal.text("goal_type")) else { continue }
+            guard case .string(let from) = entry["from"], Dates.isMonth(from),
+                  case .int(let target) = entry["target"], (0...maxAmount).contains(target),
+                  goal.isNull || goal.isObject && (goal["goal_type"].isNull || kinds.contains(goal.text("goal_type"))),
+                  seen.insert(from).inserted else { continue }
             found.append(Version(from: from, target: target, goal: goal))
         }
         return found.sorted { ($0.from ?? "") < ($1.from ?? "") }
@@ -96,11 +102,17 @@ enum TargetChanges {
         return from
     }
 
-    /// Why a new change can't start in `from`, in plain words; nil when it can.
+    /// Why a new change can't start in `from`, in plain words; nil when it can. The engine refuses
+    /// the first two itself, in these words: a month not after this one, or not after the month the
+    /// target starts. The app also keeps a new change after the month it's opened on, and off a
+    /// month that has one already (saving there would replace that change).
     static func refusal(_ from: String, category: JSON, month: String, current: String) -> String? {
         let last = notBefore(category, month: month, current: current)
         guard Dates.isMonth(from), from > last else {
-            return String(localized: "Choose a month after \(Dates.monthLabel(last)).")
+            // Said as what holds it back: this month, the target's start, or the month shown.
+            if last == current { return String(localized: "A change can only start after this month.") }
+            if last != month { return String(localized: "A change can only start after the month its target starts.") }
+            return String(localized: "Choose a month after \(Dates.monthLabel(month)).")
         }
         if list(category).contains(where: { $0.from == from }) {
             return String(localized: "The target already changes from \(Dates.monthLabel(from)). Open that change under Changes ahead to edit it.")
@@ -117,7 +129,7 @@ enum TargetChanges {
             category.remove("targetChanges")
             return
         }
-        if !(category["goal"].isObject || category.long("target") > 0) { category.remove("targetChanges") }
+        if category["goal"].isNull && category.long("target") == 0 { category.remove("targetChanges") }
         category["goal"] = goal
         category["target"] = .int(amount)
     }

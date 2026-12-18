@@ -345,12 +345,15 @@ enum Guide {
     /// The target form's stops, as it lays them out: the amount at the top, then the four kinds;
     /// how often it repeats for Set aside and Refill up to; and a due date where one shows (a
     /// repeat that isn't every month, a weekly target's day, Reach a balance by a date's date).
-    static func targetStops(behaviour: String, cadence: Int, interval: Int) -> [String] {
+    static func targetStops(behaviour: String, cadence: Int, interval: Int, changes: Bool = false) -> [String] {
         let need = behaviour == "set" || behaviour == "refill"
         var stops = ["amount", "behavior"]
         if need { stops.append("repeat") }
         // Every repeating target has a due day or date (a monthly one, its day of the month).
         if need || behaviour == "TBD" { stops.append("due") }
+        // A target that can change from a later month: its "Change from a later month…", under
+        // the fields (Request 59).
+        if changes { stops.append("changes") }
         return stops
     }
 

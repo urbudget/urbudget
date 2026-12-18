@@ -27,16 +27,19 @@ final class TargetChangesTests: XCTestCase {
             ["from": "2027-03", "target": 100, "goal": ["goal_type": "LOAN"]],
             ["from": "2027-04", "target": "lots", "goal": goal],
             ["from": "2027-06", "target": 100, "goal": "monthly"],
+            ["from": "2027-08", "target": 1_000_000_000_001, "goal": goal],
             // A plain amount each month has no goal.
             ["from": "2027-05", "target": 160_000],
             Self.change("2027-01", 165_000), Self.change("2027-07", 999),
-            // The month's first entry is the one read, even when it's the malformed one.
+            // A malformed entry is as if it weren't there: February's valid one is read.
             Self.change("2027-02", 155_000),
+            // A goal without a kind reads as a monthly savings builder, as a category's own does.
+            ["from": "2027-09", "target": 20_000, "goal": ["goal_creation_month": "2027-09-01"]],
         ]
-        XCTAssertEqual(TargetChanges.list(category).map(\.from), ["2027-01", "2027-05", "2027-07"])
-        XCTAssertEqual(TargetChanges.list(category).map(\.target), [165_000, 160_000, 170_000], "a month listed twice keeps its first")
-        XCTAssertTrue(TargetChanges.list(category)[1].goal.isNull)
-        XCTAssertEqual(TargetChanges.list(category)[1].fields, ["target": 160_000])
+        XCTAssertEqual(TargetChanges.list(category).map(\.from), ["2027-01", "2027-02", "2027-05", "2027-07", "2027-09"])
+        XCTAssertEqual(TargetChanges.list(category).map(\.target), [165_000, 155_000, 160_000, 170_000, 20_000], "a month listed twice keeps its first")
+        XCTAssertTrue(TargetChanges.list(category)[2].goal.isNull)
+        XCTAssertEqual(TargetChanges.list(category)[2].fields, ["target": 160_000])
         XCTAssertTrue(TargetChanges.list(["id": "x", "target": 100]).isEmpty, "none listed")
     }
 
@@ -147,14 +150,19 @@ final class TargetChangesTests: XCTestCase {
         later["goal"]["goal_creation_month"] = "2027-03-01"
         XCTAssertEqual(TargetChanges.defaultFrom(later, month: "2026-12", current: "2026-12"), "2027-04", "after the target's start")
 
-        let december = String(localized: "Choose a month after \(Dates.monthLabel("2026-12")).")
-        XCTAssertEqual(TargetChanges.refusal("2026-12", category: one, month: "2026-12", current: "2026-12"), december)
-        XCTAssertEqual(TargetChanges.refusal("2026-11", category: one, month: "2026-10", current: "2026-12"), december)
-        XCTAssertEqual(TargetChanges.refusal("", category: one, month: "2026-12", current: "2026-12"), december)
+        // In the engine's words where the engine refuses it too: this month, or the target's start.
+        let thisMonth = String(localized: "A change can only start after this month.")
+        XCTAssertEqual(TargetChanges.refusal("2026-12", category: one, month: "2026-12", current: "2026-12"), thisMonth)
+        XCTAssertEqual(TargetChanges.refusal("2026-11", category: one, month: "2026-10", current: "2026-12"), thisMonth)
+        XCTAssertEqual(TargetChanges.refusal("", category: one, month: "2026-12", current: "2026-12"), thisMonth)
         XCTAssertNil(TargetChanges.refusal("2027-01", category: one, month: "2026-12", current: "2026-12"))
+        let starts = String(localized: "A change can only start after the month its target starts.")
+        XCTAssertEqual(TargetChanges.refusal("2027-03", category: later, month: "2026-12", current: "2026-12"), starts)
+        XCTAssertEqual(TargetChanges.refusal("2026-12", category: later, month: "2027-01", current: "2026-12"), starts)
+        // Opened on a month ahead, a new change starts after it.
         XCTAssertEqual(TargetChanges.refusal("2027-03", category: one, month: "2027-03", current: "2026-12"),
                        String(localized: "Choose a month after \(Dates.monthLabel("2027-03"))."))
-        XCTAssertEqual(TargetChanges.refusal("2027-03", category: later, month: "2026-12", current: "2026-12"),
+        XCTAssertEqual(TargetChanges.refusal("2026-12", category: one, month: "2027-03", current: "2026-12"),
                        String(localized: "Choose a month after \(Dates.monthLabel("2027-03"))."))
         XCTAssertEqual(TargetChanges.refusal("2027-07", category: one, month: "2026-12", current: "2026-12"),
                        String(localized: "The target already changes from \(Dates.monthLabel("2027-07")). Open that change under Changes ahead to edit it."))
@@ -271,14 +279,16 @@ final class TargetChangesEngineTests: XCTestCase {
     func testTheSharedFixtureThroughTheAppsModel() throws {
         let fixture = Self.fixture
         let cases = fixture["cases"].array
-        XCTAssertFalse(cases.isEmpty, "shared/fixtures/target-changes.json")
+        XCTAssertEqual(cases.count, 9, "shared/fixtures/target-changes.json")
         for item in cases {
             let name = item.text("name"), id = item.text("categoryId")
-            let budget = item["budget"]
+            // As of 18 December 2026, as the engine's own replay reads it.
+            var budget = item["budget"]
+            budget["calculationAsOfMonth"] = fixture["asOfMonth"]
+            budget["calculationAsOfDate"] = fixture["today"]
             let category = try XCTUnwrap(budget.row("categories", id: id), name)
             for (month, expected) in item["expected"].object.sorted(by: { $0.key < $1.key }) {
-                let summary = try NativeCore.engine("calculate", budget: budget, params: [
-                    "month": .string(month), "asOfMonth": .string(fixture.text("asOfMonth")), "asOfDate": .string(fixture.text("today"))])
+                let summary = try NativeCore.engine("calculate", budget: budget, params: ["month": .string(month)])
                 let row = try XCTUnwrap(summary.rows("categories").first { $0.text("id") == id }, "\(name) \(month)")
                 let at = "\(name) \(month)"
                 let version = TargetChanges.inEffect(category, row: row)

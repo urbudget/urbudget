@@ -800,7 +800,9 @@ private struct TargetEditor: View {
 
     /// Starts the form's tour; by itself, once the sheet or page is up and settled.
     private func startTour(auto: Bool = false) {
-        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval) }
+        // "Change from a later month…" shows under the fields of a target that can change (Request 59).
+        let changes = shown && category.map(TargetChanges.ordinary) == true
+        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval, changes: changes) }
     }
 
     /// The keypad steps aside while the tour runs, and comes back after it.
@@ -984,7 +986,7 @@ private struct TargetEditor: View {
     }
 
     /// The changes after the month shown, each opening on its own page and removed with a swipe or
-    /// a long press, then a new one from a later month; and, under them, what a change does.
+    /// a long press, then a new one from a later month. The form's tour says what a change does.
     @ViewBuilder private func changesSection(_ category: JSON) -> some View {
         let currency = store.currency
         let ahead = TargetChanges.ahead(category, after: store.month)
@@ -1010,10 +1012,10 @@ private struct TargetEditor: View {
             NavigationLink(value: CategoryRoute.newTargetChange) {
                 Label("Change from a later month…", systemImage: "calendar.badge.plus")
             }
+            // What a change does is the tour's last stop (the engine's words, guide/content.rs).
+            .guideField("changes")
         } header: {
             if !ahead.isEmpty { Text("Changes ahead") }
-        } footer: {
-            Text("A change sets the target from its month on, and earlier months keep the target they had. An older UrBudget shows the earlier target in these months.")
         }
     }
 

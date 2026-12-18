@@ -527,6 +527,9 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(Guide.targetStops(behaviour: "TB", cadence: 1, interval: 1), ["amount", "behavior"])
         XCTAssertEqual(Guide.targetStops(behaviour: "TBD", cadence: 1, interval: 1), ["amount", "behavior", "due"])
         XCTAssertEqual(Guide.targetStops(behaviour: "MF", cadence: 1, interval: 1), ["amount", "behavior"])
+        // A target that can change from a later month ends at "Change from a later month…" (Request 59).
+        XCTAssertEqual(Guide.targetStops(behaviour: "set", cadence: 1, interval: 1, changes: true), ["amount", "behavior", "repeat", "due", "changes"])
+        XCTAssertEqual(Guide.targetStops(behaviour: "TB", cadence: 1, interval: 1, changes: true), ["amount", "behavior", "changes"])
     }
 
     /// A field of several rows (the direction and the amount, a picker's first and last choice) is
@@ -663,7 +666,7 @@ final class GuideTests: XCTestCase {
         XCTAssertEqual(Set(learn.forms.keys), ["transaction", "account", "target"])
         let fullest = ["transaction": Guide.transactionStops(splitting: false, needsCategory: true, clearable: true),
                        "account": Guide.accountStops(tracking: true),
-                       "target": Guide.targetStops(behaviour: "set", cadence: 13, interval: 1)]
+                       "target": Guide.targetStops(behaviour: "set", cadence: 13, interval: 1, changes: true)]
         for (form, order) in fullest {
             let stops = learn.formStops(form, order: order)
             XCTAssertEqual(stops.map(\.id), order, form)
