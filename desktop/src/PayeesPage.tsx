@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { useEditorCheckpoint } from "./editorCheckpoint";
 import { api } from "./bridge";
@@ -647,6 +647,12 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
   const save = (rule: Rule) => transform((b) => api.action(b, { type: "savePayeeRule", rule }));
   const columns = useColumns("rules", { match: 240, payee: 240, category: 220 });
   const colWidths = [48, columns.widths.match, columns.widths.payee, columns.widths.category, null, 96];
+  // A rule edited in the table: in a narrow table its fields go under these columns (pages.css).
+  const editorColumns = {
+    "--rule-number": `${colWidths[0]}px`,
+    "--rule-match": `${columns.widths.match}px`,
+    "--rule-payee": `${columns.widths.payee}px`,
+  } as CSSProperties;
   const categoryName = (rule: Rule) => pairLabel(budget, rule.categoryId, rule.subcategoryId) ?? "—";
   return (
     <div className="rule-list">
@@ -690,7 +696,7 @@ function RuleList({ budgetId = "", budget, transform, undo }: Props) {
               {rules.map((r, i) =>
                 editing === r.id ? (
                   <tr key={r.id}>
-                    <td colSpan={6}>
+                    <td colSpan={6} className="rule-editing" style={editorColumns}>
                       <RuleEditor
                         budgetId={budgetId}
                         budget={budget}
