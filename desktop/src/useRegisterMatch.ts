@@ -1,15 +1,20 @@
 /**
  * Which of the register's receipts and lines a query matches, from the shared matcher
  * (registerReads.ts; Search UrBudget, Request 57). The index is prepared once per budget revision;
- * each change of the query asks it again. The register keeps its own rows, order and account
- * scope and shows only what this says matches.
+ * each change of the query asks it again, once, as soon as the field changes. The register keeps
+ * its own rows, order and account scope and shows only what this says matches.
  *
  * States, each shown differently: `off` (nothing to match: every row), `loading` (the first index
  * isn't ready: no row is shown as a match), `ready`, and `stale` (an edit changed the budget since
  * these matches were read: the rows stay where they are, but amounts that depend on the set, bulk
  * actions and export wait for the refreshed matches).
+ *
+ * While a newer query's matches are on their way, the last ones read stay (`current` false), as
+ * the window's own deferred filter kept its last rows: the list changes once per answer, in a
+ * transition typing can interrupt, and an answer to an older query is never shown after a newer
+ * one was asked.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./bridge";
 import { registerReads, type RegisterMatches, type RegisterPrepared, type RegisterQuery } from "./registerReads";
 import type { Budget } from "./types";
@@ -27,6 +32,10 @@ export type Members = {
 };
 export type RegisterMatch = {
   state: "off" | "loading" | "ready" | "stale";
+  /** The query these matches answer ("" for none): another means another list of rows. */
+  key: string;
+  /** Whether they answer the query asked now; false while a newer one's are on their way. */
+  current: boolean;
   /** Each receipt id's place, the same object for as long as one prepare answers. */
   places: Map<string, number> | null;
   receipts: Members;
@@ -35,7 +44,10 @@ export type RegisterMatch = {
   receivingRows: number;
 };
 const NONE: Members = { get: () => undefined, has: () => false, at: () => undefined };
-const OFF: RegisterMatch = { state: "off", places: null, receipts: NONE, schedules: NONE, count: 0, receivingRows: 0 };
+const OFF: RegisterMatch = { state: "off", key: "", current: true, places: null, receipts: NONE, schedules: NONE, count: 0, receivingRows: 0 };
+/** Every row, while the first matches since the field was empty are on their way. */
+const ASKED: RegisterMatch = { ...OFF, current: false };
+const LOADING: RegisterMatch = { ...OFF, state: "loading", current: false };
 
 type Index = { budget: Budget; prepared: RegisterPrepared };
 type Answer = { index: Index; key: string; matches: RegisterMatches };
@@ -72,6 +84,9 @@ export function useRegisterMatch(budget: Budget, account: string, query: Registe
   const reads = registerReads(api);
   const key = query ? JSON.stringify([account, today, query]) : "";
   const [index, setIndex] = useState<Index | null>(null);
+  // The last matches read: shown until the next arrive, and set in a transition, so the register's
+  // list is worked out once per answer in a render typing can interrupt. Null: none since the
+  // field was last empty.
   const [answer, setAnswer] = useState<Answer | null>(null);
   const handles = useRef<string[]>([]);
   // Prepares this revision once something is being matched; the last index answers meanwhile.
@@ -89,13 +104,21 @@ export function useRegisterMatch(budget: Budget, account: string, query: Registe
     );
     return () => abort.abort();
   }, [budget, !!query, index]);
+  // One engine call per change of the query (or of the index), sent once the field has it; only
+  // the reply to the query still asked is taken.
   useEffect(() => {
-    if (!query || now || !index) return;
+    if (now) return;
+    if (!query) {
+      // Nothing to match: every row again, in a transition as an answer is.
+      if (answer) startTransition(() => setAnswer(null));
+      return;
+    }
+    if (!index) return;
     let live = true;
     reads.query(index.prepared.handle, query, account === "all" ? "" : account, today).then(
       (matches) => {
         if (!live) return;
-        setAnswer({ index, key, matches });
+        startTransition(() => setAnswer({ index, key, matches }));
         // Older revisions' indexes go once this one has answered.
         for (const h of handles.current.filter((h) => h !== index.prepared.handle)) reads.release(h);
         handles.current = [index.prepared.handle];
@@ -108,13 +131,20 @@ export function useRegisterMatch(budget: Budget, account: string, query: Registe
     return () => void (live = false);
   }, [index, key]);
   useEffect(() => () => handles.current.forEach((h) => reads.release(h)), []);
+  // The matches themselves change only with an answer, so the register's list isn't worked out
+  // again while the next is on its way.
+  const shown = useMemo(() => (answer ? read(answer.index, answer.matches) : null), [answer]);
+  const fresh = !answer || answer.index.budget === budget;
+  const asked = !!query && !!answer && answer.key === key;
+  const prepared = !!index;
   return useMemo((): RegisterMatch => {
-    if (!query) return OFF;
     if (now) {
+      if (!query) return OFF;
       const prepared = now.prepare(budget);
-      return { state: "ready", ...read({ budget, prepared }, now.query(prepared.handle, query, account === "all" ? "" : account, today)) };
+      return { state: "ready", key, current: true, ...read({ budget, prepared }, now.query(prepared.handle, query, account === "all" ? "" : account, today)) };
     }
-    if (!answer) return { ...OFF, state: "loading" };
-    return { state: answer.index.budget === budget ? "ready" : "stale", ...read(answer.index, answer.matches) };
-  }, [key, answer, budget, now]);
+    if (answer && shown) return { state: fresh ? "ready" : "stale", key: answer.key, current: asked, ...shown };
+    if (!query) return OFF;
+    return prepared ? ASKED : LOADING;
+  }, [now ? key : "", now ? budget : null, now, shown, fresh, asked, !query, prepared]);
 }
