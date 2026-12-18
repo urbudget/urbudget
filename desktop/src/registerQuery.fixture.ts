@@ -402,10 +402,29 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
       default: return false;
     }
   };
+  // On All accounts, the group naming accounts (an account chip or `account:`): a receipt that
+  // doesn't match on its own side is also read on theirs (matcher.rs `Compiled::named`).
+  const named: Cond[] | undefined = account ? undefined : all.find((g) => g.some((c) => c.kind === "account" || c.kind === "accountName"));
+  /** Whether the query names this account (All accounts only; `Compiled::names`). */
+  const names = (id: string) =>
+    !!named?.some((c) => (c.kind === "account" ? c.id === id : c.kind === "accountName" && (ix.accountName.get(id) ?? "").includes(c.text!)));
   const match = (e: Entry): { side: Side; lines: number[] | null } | null => {
     if ((from && e.date < from) || (to && e.date > to)) return null;
     const s = account ? e.sides.find((x) => x.account === account) : e.sides[0];
     if (!s) return null;
+    const found = onSide(e, s);
+    if (found || !named) return found;
+    // All accounts with an account named: the receipt on that account's side, with that side's
+    // lines as its matched ones (a whole match there is its lines, not every line of the receipt).
+    for (const other of e.sides.slice(1)) {
+      if (!names(other.account)) continue;
+      const there = onSide(e, other);
+      if (there) return { side: there.side, lines: there.lines ?? (other.lines.length !== s.lines.length ? other.lines.map((l) => l.ordinal) : null) };
+    }
+    return null;
+  };
+  /** The match on one side of `e` (matcher.rs `on_side`): its matched lines, null for all of them. */
+  const onSide = (e: Entry, s: Side): { side: Side; lines: number[] | null } | null => {
     const open: Cond[][] = [];
     for (const g of all) {
       if (g.some((c) => receipt(c, e, s))) continue;
@@ -432,7 +451,8 @@ export function matchRegister(b: Budget, query: RegisterQuery, account: string, 
   const receipts = run(ix.entries, ix.ids);
   return {
     count: receipts.length,
-    receivingRows: receipts.filter((h) => h.perLeg).reduce((n, h) => n + h.count, 0),
+    // The register's own rows for legs: an account's register only.
+    receivingRows: account ? receipts.filter((h) => h.perLeg).reduce((n, h) => n + h.count, 0) : 0,
     hits: receipts,
     schedules: run(ix.schedules, ix.scheduleIds),
   };

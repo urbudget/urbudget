@@ -1,0 +1,952 @@
+{
+  "_about": "Request 59, target changes from a later month (docs/plans/2026-12-17-implementation/target-changes.md). Each case is a budget with one category carrying `targetChanges`, and per month its row as of 18 December 2026 (calculationAsOfMonth 2026-12, calculationAsOfDate 2026-12-18): `target` is the amount in effect, `from` the change it comes from (the row's `targetChange.from`, null for the base), `needed` and `funded` the row's `needed` and `targetFundingFunded`, `indicator` its `availableIndicator`. Amounts are USD cents. The engine (crates/urbudget-core/src/target_changes/tests.rs) replays every case; the apps' tests read it too.",
+  "asOfMonth": "2026-12",
+  "today": "2026-12-18",
+  "cases": [
+    {
+      "name": "rentRises",
+      "about": "Monthly rent of 1,500.00 rises to 1,650.00 from January. November and December keep 1,500.00 and stay met; January asks for the 150.00 more; later months ask for all of 1,650.00.",
+      "categoryId": "rent",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Rent rises",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "rent",
+            "name": "Rent",
+            "group": "Bills",
+            "target": 150000,
+            "goal": {
+              "goal_type": "NEED",
+              "goal_cadence": 1,
+              "goal_cadence_frequency": 1,
+              "goal_needs_whole_amount": true,
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 165000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [
+          {
+            "id": "rent-nov",
+            "date": "2026-11-01",
+            "accountId": "checking",
+            "payee": "Landlord",
+            "memo": "",
+            "amount": -150000,
+            "status": "cleared",
+            "splits": [
+              {
+                "categoryId": "rent",
+                "amount": -150000
+              }
+            ]
+          },
+          {
+            "id": "rent-dec",
+            "date": "2026-12-01",
+            "accountId": "checking",
+            "payee": "Landlord",
+            "memo": "",
+            "amount": -150000,
+            "status": "cleared",
+            "splits": [
+              {
+                "categoryId": "rent",
+                "amount": -150000
+              }
+            ]
+          }
+        ],
+        "assignments": [
+          {
+            "month": "2026-11",
+            "categoryId": "rent",
+            "amount": 150000
+          },
+          {
+            "month": "2026-12",
+            "categoryId": "rent",
+            "amount": 150000
+          },
+          {
+            "month": "2027-01",
+            "categoryId": "rent",
+            "amount": 150000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 150000,
+          "from": null,
+          "needed": 0,
+          "funded": 150000,
+          "indicator": "met"
+        },
+        "2026-12": {
+          "target": 150000,
+          "from": null,
+          "needed": 0,
+          "funded": 150000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 165000,
+          "from": "2027-01",
+          "needed": 15000,
+          "funded": 150000,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 165000,
+          "from": "2027-01",
+          "needed": 165000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 165000,
+          "from": "2027-01",
+          "needed": 165000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "twoChanges",
+      "about": "A monthly savings builder of 200.00 changes to 250.00 from January and to 300.00 from July. June still asks for 250.00.",
+      "categoryId": "holiday",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Two changes",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "holiday",
+            "name": "Holiday fund",
+            "group": "Savings",
+            "target": 20000,
+            "goal": {
+              "goal_type": "MF",
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 25000,
+                "goal": {
+                  "goal_type": "MF",
+                  "goal_creation_month": "2027-01-01"
+                }
+              },
+              {
+                "from": "2027-07",
+                "target": 30000,
+                "goal": {
+                  "goal_type": "MF",
+                  "goal_creation_month": "2027-07-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-12",
+            "categoryId": "holiday",
+            "amount": 20000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 20000,
+          "from": null,
+          "needed": 20000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2026-12": {
+          "target": 20000,
+          "from": null,
+          "needed": 0,
+          "funded": 20000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-06": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-07": {
+          "target": 30000,
+          "from": "2027-07",
+          "needed": 30000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "byDateToMonthly",
+      "about": "1,200.00 by June 2027, created in October, becomes 100.00 each month from January. November's share is 150.00 (8 months; 200.00 assigned covers it); December's is 142.86 of the 1,000.00 left over 7 months. From January it is a monthly need of 100.00, and what the dated target had saved stays in Available.",
+      "categoryId": "vacation",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "By date to monthly",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "vacation",
+            "name": "Vacation",
+            "group": "Savings",
+            "target": 120000,
+            "goal": {
+              "goal_type": "TBD",
+              "goal_target_month": "2027-06-01",
+              "goal_creation_month": "2026-10-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 10000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-11",
+            "categoryId": "vacation",
+            "amount": 20000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 120000,
+          "from": null,
+          "needed": 0,
+          "funded": 15000,
+          "indicator": "progress"
+        },
+        "2026-12": {
+          "target": 120000,
+          "from": null,
+          "needed": 14286,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-01": {
+          "target": 10000,
+          "from": "2027-01",
+          "needed": 10000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 10000,
+          "from": "2027-01",
+          "needed": 10000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 10000,
+          "from": "2027-01",
+          "needed": 10000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "weeklyAmount",
+      "about": "50.00 every Saturday becomes 60.00 every Saturday from January: four Saturdays in November and December (200.00), five in January (300.00), four in February and March (240.00).",
+      "categoryId": "coffee",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Weekly amount",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "coffee",
+            "name": "Coffee",
+            "group": "Everyday",
+            "target": 5000,
+            "goal": {
+              "goal_type": "NEED",
+              "goal_cadence": 2,
+              "goal_cadence_frequency": 1,
+              "goal_day": 6,
+              "goal_needs_whole_amount": true,
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 6000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 2,
+                  "goal_cadence_frequency": 1,
+                  "goal_day": 6,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-11",
+            "categoryId": "coffee",
+            "amount": 20000
+          },
+          {
+            "month": "2026-12",
+            "categoryId": "coffee",
+            "amount": 20000
+          },
+          {
+            "month": "2027-01",
+            "categoryId": "coffee",
+            "amount": 25000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 5000,
+          "from": null,
+          "needed": 0,
+          "funded": 20000,
+          "indicator": "met"
+        },
+        "2026-12": {
+          "target": 5000,
+          "from": null,
+          "needed": 0,
+          "funded": 20000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 6000,
+          "from": "2027-01",
+          "needed": 5000,
+          "funded": 25000,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 6000,
+          "from": "2027-01",
+          "needed": 24000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 6000,
+          "from": "2027-01",
+          "needed": 24000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "snoozedChange",
+      "about": "400.00 a month becomes 450.00 from January, and the change is snoozed in January: January asks for nothing and shows snoozed; February asks for 450.00.",
+      "categoryId": "internet",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Snoozed change",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "internet",
+            "name": "Internet",
+            "group": "Bills",
+            "target": 40000,
+            "goal": {
+              "goal_type": "NEED",
+              "goal_cadence": 1,
+              "goal_cadence_frequency": 1,
+              "goal_needs_whole_amount": true,
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 45000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01",
+                  "goal_snoozed_at": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-11",
+            "categoryId": "internet",
+            "amount": 40000
+          },
+          {
+            "month": "2026-12",
+            "categoryId": "internet",
+            "amount": 40000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 40000,
+          "from": null,
+          "needed": 0,
+          "funded": 40000,
+          "indicator": "met"
+        },
+        "2026-12": {
+          "target": 40000,
+          "from": null,
+          "needed": 0,
+          "funded": 40000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 45000,
+          "from": "2027-01",
+          "needed": 0,
+          "funded": 0,
+          "indicator": "snoozed"
+        },
+        "2027-02": {
+          "target": 45000,
+          "from": "2027-01",
+          "needed": 45000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 45000,
+          "from": "2027-01",
+          "needed": 45000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "removedBase",
+      "about": "An older app removed the target (amount 0, no goal) and kept the list: the changes are ignored as a whole, so no month has a target. They are leftovers: a new app that saves a fresh target here deletes `targetChanges` in the same save, so they don't come back with it.",
+      "categoryId": "gym",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Removed base",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "gym",
+            "name": "Gym",
+            "group": "Everyday",
+            "target": 0,
+            "goal": null,
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 5000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": []
+      },
+      "expected": {
+        "2026-11": {
+          "target": 0,
+          "from": null,
+          "needed": 0,
+          "funded": 0,
+          "indicator": "none"
+        },
+        "2026-12": {
+          "target": 0,
+          "from": null,
+          "needed": 0,
+          "funded": 0,
+          "indicator": "none"
+        },
+        "2027-01": {
+          "target": 0,
+          "from": null,
+          "needed": 0,
+          "funded": 0,
+          "indicator": "none"
+        },
+        "2027-02": {
+          "target": 0,
+          "from": null,
+          "needed": 0,
+          "funded": 0,
+          "indicator": "none"
+        },
+        "2027-03": {
+          "target": 0,
+          "from": null,
+          "needed": 0,
+          "funded": 0,
+          "indicator": "none"
+        }
+      }
+    },
+    {
+      "name": "malformed",
+      "about": "300.00 a month, with a list holding a bad month (2027-13), a negative amount for February, a goal of an unknown kind (March) and a second entry for January. Each malformed entry is ignored on its own, as if it weren't there; of two valid entries for one month the first stored applies. So January's first entry, 320.00, applies in January, and February's valid entry, 340.00 (stored after the negative one), from February on.",
+      "categoryId": "phone",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Malformed entries",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "phone",
+            "name": "Phone",
+            "group": "Bills",
+            "target": 30000,
+            "goal": {
+              "goal_type": "NEED",
+              "goal_cadence": 1,
+              "goal_cadence_frequency": 1,
+              "goal_needs_whole_amount": true,
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-13",
+                "target": 31000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-13-01"
+                }
+              },
+              {
+                "from": "2027-01",
+                "target": 32000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              },
+              {
+                "from": "2027-02",
+                "target": -100,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-02-01"
+                }
+              },
+              {
+                "from": "2027-03",
+                "target": 33000,
+                "goal": {
+                  "goal_type": "WEIRD",
+                  "goal_creation_month": "2027-03-01"
+                }
+              },
+              {
+                "from": "2027-01",
+                "target": 99000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-01-01"
+                }
+              },
+              {
+                "from": "2027-02",
+                "target": 34000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-02-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-12",
+            "categoryId": "phone",
+            "amount": 30000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 30000,
+          "from": null,
+          "needed": 30000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2026-12": {
+          "target": 30000,
+          "from": null,
+          "needed": 0,
+          "funded": 30000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 32000,
+          "from": "2027-01",
+          "needed": 32000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 34000,
+          "from": "2027-02",
+          "needed": 34000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 34000,
+          "from": "2027-02",
+          "needed": 34000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "untypedGoal",
+      "about": "A monthly savings builder of 200.00 changes to 250.00 from January with a goal that has no goal_type. It is read as a Monthly savings builder (MF), as a category's own goal without a kind is, so January on ask for 250.00.",
+      "categoryId": "holiday",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Untyped goal",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "holiday",
+            "name": "Holiday fund",
+            "group": "Savings",
+            "target": 20000,
+            "goal": {
+              "goal_type": "MF",
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 25000,
+                "goal": {
+                  "goal_creation_month": "2027-01-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-12",
+            "categoryId": "holiday",
+            "amount": 20000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 20000,
+          "from": null,
+          "needed": 20000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2026-12": {
+          "target": 20000,
+          "from": null,
+          "needed": 0,
+          "funded": 20000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 25000,
+          "from": "2027-01",
+          "needed": 25000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    },
+    {
+      "name": "loanGoalChange",
+      "about": "300.00 a month, with a January change whose goal is a linked loan goal (LOAN) and a February change to 350.00. A change is never a loan goal: January's entry is malformed and ignored, so January keeps the base's 300.00, and February's change applies from February on.",
+      "categoryId": "phone",
+      "budget": {
+        "schemaVersion": 2,
+        "name": "Loan goal change",
+        "currency": "USD",
+        "accounts": [
+          {
+            "id": "checking",
+            "name": "Checking",
+            "kind": "cash",
+            "openingBalance": 1000000,
+            "archived": false
+          }
+        ],
+        "categories": [
+          {
+            "id": "phone",
+            "name": "Phone",
+            "group": "Bills",
+            "target": 30000,
+            "goal": {
+              "goal_type": "NEED",
+              "goal_cadence": 1,
+              "goal_cadence_frequency": 1,
+              "goal_needs_whole_amount": true,
+              "goal_creation_month": "2026-01-01"
+            },
+            "targetChanges": [
+              {
+                "from": "2027-01",
+                "target": 0,
+                "goal": {
+                  "goal_type": "LOAN",
+                  "loanAccountIds": [
+                    "car"
+                  ],
+                  "goal_creation_month": "2027-01-01"
+                }
+              },
+              {
+                "from": "2027-02",
+                "target": 35000,
+                "goal": {
+                  "goal_type": "NEED",
+                  "goal_cadence": 1,
+                  "goal_cadence_frequency": 1,
+                  "goal_needs_whole_amount": true,
+                  "goal_creation_month": "2027-02-01"
+                }
+              }
+            ]
+          }
+        ],
+        "transactions": [],
+        "assignments": [
+          {
+            "month": "2026-12",
+            "categoryId": "phone",
+            "amount": 30000
+          }
+        ]
+      },
+      "expected": {
+        "2026-11": {
+          "target": 30000,
+          "from": null,
+          "needed": 30000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2026-12": {
+          "target": 30000,
+          "from": null,
+          "needed": 0,
+          "funded": 30000,
+          "indicator": "met"
+        },
+        "2027-01": {
+          "target": 30000,
+          "from": null,
+          "needed": 30000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-02": {
+          "target": 35000,
+          "from": "2027-02",
+          "needed": 35000,
+          "funded": 0,
+          "indicator": "progress"
+        },
+        "2027-03": {
+          "target": 35000,
+          "from": "2027-02",
+          "needed": 35000,
+          "funded": 0,
+          "indicator": "progress"
+        }
+      }
+    }
+  ]
+}

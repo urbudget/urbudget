@@ -103,7 +103,9 @@ pub fn tasks(budget: &Budget, month: &str) -> Result<Vec<TaskState>, String> {
     let transfer = |pair: &dyn Fn(&str, &str) -> bool| {
         added.iter().any(|t| t.transfer_account_id.as_deref().is_some_and(|other| pair(&t.account_id, other) || pair(other, &t.account_id)))
     };
-    let yearly = budget.categories.iter().filter(|c| c.payment_account().is_none()).any(|c| {
+    // Any version of a target counts: the base or a change from a later month (target_changes.rs).
+    let versions: Vec<_> = budget.categories.iter().map(|c| (c, crate::target_changes::Versions::of(c))).collect();
+    let yearly = versions.iter().filter(|(c, _)| c.payment_account().is_none()).flat_map(|(c, v)| v.all(c)).any(|c| {
         c.extra.get("goal").is_some_and(|g| {
             let cadence = g["goal_cadence"].as_i64().unwrap_or(1);
             let every = g["goal_cadence_frequency"].as_i64().unwrap_or(1);

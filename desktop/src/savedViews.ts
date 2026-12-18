@@ -23,7 +23,8 @@ import type { Budget } from "./types";
  * schema 1 view is read as a query in memory, its bounds still inclusive, and written back byte
  * for byte until it's changed; a changed or new view is written as schema 2, with its keys sorted
  * and every field this version doesn't know kept. A schema from a newer UrBudget is listed and
- * kept, and never opened or repaired here.
+ * kept, and never opened or repaired here; so is a schema 2 view whose query has fields this
+ * version doesn't know (`savedByNewer`), which the shared matcher would refuse.
  */
 
 /** The list's own format; a list written by a newer version is left alone. */
@@ -261,7 +262,39 @@ export function forgetRemovedBudgets(library: { activeId: string | null; entries
 
 /** Why a view can't open as saved. */
 export type ViewProblem = "account" | "category" | "subcategory" | "unreadable" | "newer";
-const FIELDS = new Set(["text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization", "kind"]);
+/** Each chip's fields, as the shared query has them (search::query::Term): a view has no others. */
+const TERM_KEYS: Record<string, string[]> = {
+  text: ["value"],
+  payee: ["value", "exact"],
+  memo: ["value"],
+  category: ["value", "id", "subcategory", "detail"],
+  account: ["value", "id"],
+  amount: ["op", "value", "scope"],
+  flag: ["value"],
+  status: ["value"],
+  approval: ["value"],
+  categorization: ["value"],
+  kind: ["value", "scope"],
+};
+const FIELDS = new Set(Object.keys(TERM_KEYS));
+const QUERY_KEYS = ["text", "terms", "dates"];
+const DATES_KEYS = ["preset", "from", "to"];
+const unknownIn = (o: unknown, known: string[]) => isObject(o) && Object.keys(o).some((k) => !known.includes(k));
+/**
+ * Whether a view's query, its dates or one of its chips has a field this version doesn't know: a
+ * later build wrote it. The shared matcher refuses such a query (REGISTER_BAD_QUERY), and reading
+ * it without them could list more than the view does, so it's a newer UrBudget's view, never asked
+ * here and never rewritten. So is a chip of a kind this version doesn't know (a later build's new
+ * filter): removing it to open the view would rewrite the newer device's view without it, and
+ * repair is only for what this version understands (register-contract.md section 4).
+ */
+function newerQuery(query: unknown) {
+  if (!isObject(query)) return false;
+  if (unknownIn(query, QUERY_KEYS) || unknownIn(query.dates, DATES_KEYS)) return true;
+  return Array.isArray(query.terms) && query.terms.some((term) => isObject(term) && typeof term.field === "string" && (!FIELDS.has(term.field) || unknownIn(term, ["field", ...TERM_KEYS[term.field]])));
+}
+/** Whether a newer UrBudget saved the view: a newer schema, or a query with fields this version doesn't know. */
+export const savedByNewer = (view: SavedView) => view.schema > VIEW_SCHEMA || newerQuery(view.query);
 const KINDS = new Set(["split", "transfer", "inflow", "outflow"]);
 const scoped = (scope: unknown) => scope === undefined || scope === "receipt" || scope === "split";
 const STATUSES = new Set(["uncleared", "cleared", "reconciled", "unreconciled"]);
@@ -305,7 +338,7 @@ function readable(term: ViewTerm) {
  */
 export function problemsOf(view: SavedView, b: Budget): ViewProblem[] {
   const problems = new Set<ViewProblem>();
-  if (view.schema !== 1 && view.schema !== VIEW_SCHEMA) return ["newer"];
+  if ((view.schema !== 1 && view.schema !== VIEW_SCHEMA) || newerQuery(view.query)) return ["newer"];
   const { query } = view;
   if (!isObject(query) || typeof query.text !== "string" || !Array.isArray(query.terms) || (query.dates !== undefined && !readableDates(query.dates))
     // An order this version doesn't sort by opens newest first; one that isn't an order at all can't be read.

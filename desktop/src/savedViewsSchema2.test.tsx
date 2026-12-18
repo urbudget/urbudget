@@ -5,12 +5,14 @@
  * (savedViewsBase.fixture.ts).
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import fixture from "../../shared/fixtures/saved-views-v2.json";
 import { demoBudget } from "./demo";
 import { Register } from "./Register";
 import { ToastProvider } from "./ui";
 import { termLabel } from "./search";
+import { standInRegisterReads, type RegisterQuery } from "./registerReads";
+import { registerStandIn } from "./registerQuery.fixture";
 import {
   VIEW_SCHEMA,
   decode,
@@ -23,6 +25,7 @@ import {
   storeViews,
   viewBytes,
   viewOf,
+  type SavedView,
   type ViewScope,
   type ViewState,
 } from "./savedViews";
@@ -103,6 +106,62 @@ it("lists a newer UrBudget's view, says so, offers no repair, and keeps it as fo
   // Writing the list (another view saved) keeps it byte for byte.
   storeViews(scope, [...loadViews(scope), decode(JSON.parse(fixture.views[0].bytes))!]);
   expect(JSON.stringify(storedViews()[0])).toBe(found);
+});
+
+it("lists a schema 2 view whose query has fields this version doesn't know as a newer UrBudget's, never asks with it, and keeps it as found", async () => {
+  // The fixture's v4: written by a later build, with a query `mode` and a chip's `weight`. The engine
+  // refuses such a query (REGISTER_BAD_QUERY, search::checks::s03); reading it without them would
+  // widen the view. Here the matcher's stand-in refuses it too, and records what it's asked.
+  const later = fixture.views.find((c) => c.view.id === "v4")!;
+  localStorage.setItem(storageKey(scope), JSON.stringify({ version: 1, views: [JSON.parse(later.bytes)] }));
+  const found = stored();
+  const b = demoBudget();
+  const [view] = loadViews(scope);
+  expect(view.schema).toBe(VIEW_SCHEMA);
+  expect(problemsOf(view, b)).toEqual(["newer"]);
+  // Either field alone is enough, as is one in its dates; the view's own extra fields (`color`,
+  // `zeta`, the order's `tie`) are kept but change nothing it matches, so they don't count.
+  const withQuery = (query: unknown) => ({ ...view, query }) as SavedView;
+  expect(problemsOf(withQuery({ text: "rent", terms: [], mode: "all" }), b)).toEqual(["newer"]);
+  expect(problemsOf(withQuery({ text: "rent", terms: [{ field: "memo", value: "rent", weight: 2 }] }), b)).toEqual(["newer"]);
+  expect(problemsOf(withQuery({ text: "", terms: [], dates: { preset: "custom", from: "2026-12-01", zone: "UTC" } }), b)).toEqual(["newer"]);
+  expect(problemsOf(withQuery({ text: "rent", terms: [{ field: "memo", value: "rent" }] }), b)).toEqual([]);
+  // Every field the shared query has is this version's own.
+  for (const id of ["v1", "v3"]) expect(problemsOf(decode(JSON.parse(fixture.views.find((c) => c.view.id === id)!.bytes))!, b), id).toEqual([]);
+
+  const asked: RegisterQuery[] = [];
+  const inner = registerStandIn({ later: true });
+  const refused = (q: RegisterQuery) => /"(mode|weight)"/.test(JSON.stringify(q));
+  standInRegisterReads({
+    ...inner,
+    query: async (handle, query, account, today) => {
+      asked.push(query);
+      if (refused(query)) throw new Error("REGISTER_BAD_QUERY: unknown field `weight`");
+      return inner.query(handle, query, account, today);
+    },
+  });
+  render(
+    <ToastProvider>
+      <Register budget={b} accountId="all" edit={vi.fn()} transform={vi.fn()} onEdit={vi.fn()} views={scope} />
+    </ToastProvider>,
+  );
+  const rows = () => screen.getAllByRole("row").filter((r) => r.hasAttribute("aria-selected"));
+  const all = rows().length;
+  fireEvent.click(screen.getByRole("button", { name: "Views" }));
+  fireEvent.click(within(screen.getByRole("menu", { name: "Saved views" })).getByRole("menuitem", { name: "From a later build (saved by a newer UrBudget)" }));
+  const dialog = screen.getByRole("dialog", { name: "Repair “From a later build”" });
+  expect(within(dialog).getByText("A newer version of UrBudget saved it. Update UrBudget to open it.")).toBeTruthy();
+  expect(within(dialog).queryByRole("button", { name: "Remove them and open" })).toBeNull();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  // The register stays as it was and keeps answering.
+  expect(rows()).toHaveLength(all);
+  expect(screen.getByRole("button", { name: "Views" })).toBeTruthy();
+  fireEvent.change(screen.getByRole("combobox", { name: "Search transactions" }), { target: { value: "market" } });
+  await waitFor(() => expect(rows()).toHaveLength(2));
+  expect(asked.length).toBeGreaterThan(0);
+  expect(asked.filter(refused)).toEqual([]);
+  // Untouched, so a newer device still opens it.
+  expect(stored()).toBe(found);
 });
 
 it("downgrade round trip: an earlier UrBudget lists schema 2 without rewriting it, and this one reads it back the same", () => {

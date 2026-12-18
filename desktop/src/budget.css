@@ -1676,6 +1676,63 @@ button.available:hover {
   flex-basis: 100%;
   text-align: start;
 }
+/* Request 59: the change being edited ("From January 2027"), and the changes ahead under the
+   fields, listed as the Subcategories section lists its names. */
+.target-from {
+  margin: -4px 0 0;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+.target-changes {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.target-changes h4 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.target-changes ul {
+  align-self: stretch;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.target-changes li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding-block: 2px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.target-changes li:last-child {
+  border-bottom: none;
+}
+/* A change's line wraps whole rather than being cut: the inspector doesn't widen (A6-F35). */
+.target-changes .target-change {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  padding-block: 4px;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.target-changes > .link-button {
+  height: auto;
+  padding: 0;
+  font-size: 12.5px;
+}
 .category-notes textarea {
   resize: vertical;
 }

@@ -20,6 +20,34 @@ describe("the register matcher's stand-in gives Rust's answers", () => {
       }).toEqual(c.expect);
     });
 
+  // S02, as search::checks::s02_an_account_named_on_all_accounts_reads_the_legs_where_they_arrive
+  // has it (engine 850ccf0a): on All accounts, a query naming an account reads a receipt on that
+  // account's side too. Not in the shared fixture yet: the phones' stand-ins haven't followed.
+  it("S02: an account named on All accounts reads the legs where they arrive", () => {
+    const listed = (account: string, query: RegisterQuery) => {
+      const m = matchRegister(budget, query, account, fixture.today);
+      return { hits: m.hits.map((h) => ({ id: h.id, lines: h.lines })), receivingRows: m.receivingRows };
+    };
+    const text = (t: string) => listed("", { text: t, terms: [] });
+    const leg = (n: number) => ({ hits: [{ id: "legs", lines: [`legs:${n}`] }], receivingRows: 0 });
+    const none = { hits: [], receivingRows: 0 };
+    expect(text("account:Savings Reserve")).toEqual(leg(1));
+    expect(text("account:Savings Vault")).toEqual(leg(0));
+    expect(text("acct:sav reserve"), "a part of the name, any case").toEqual(leg(1));
+    const chip = (t: string) => listed("", { text: t, terms: [{ field: "account", value: "Savings", id: "savings" }] });
+    expect(chip("Reserve")).toEqual(leg(1));
+    expect(chip("Vault")).toEqual(leg(0));
+    // A leg's flag and clearing are its own there too: red is the uncleared 30, blue the cleared 20.
+    expect(text("account:Savings is:red")).toEqual(leg(1));
+    expect(text("account:Savings is:blue is:uncleared")).toEqual(none);
+    // Unchanged: the account alone (the receipt, on its own side), a word alone, another account.
+    expect(text("account:Savings")).toEqual({ hits: [{ id: "legs", lines: ["legs:0", "legs:1"] }], receivingRows: 0 });
+    expect(text("Reserve")).toEqual(none);
+    expect(text("account:Checking Reserve")).toEqual(none);
+    // The Savings register itself, as before.
+    expect(listed("savings", { text: "Reserve", terms: [] })).toEqual({ hits: [{ id: "legs", lines: ["legs:1"] }], receivingRows: 1 });
+  });
+
   it("folds as search::normalize does", () => {
     expect(fold("Café Crème")).toBe("cafe creme");
     expect(fold("بَقَّالَة")).toBe(fold("بقالة"));

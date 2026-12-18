@@ -16,8 +16,11 @@ struct CategoryStatus: Equatable, Sendable {
     /// A target in words: an amount that leads the sentence (if any) and the rest.
     struct Words: Equatable { var amount: Int64?; var words: String }
 
+    /// `summary`: the category's row of the month's figures. A target that changes from a later
+    /// month is read as that month has it (Request 59).
     init(category: JSON, summary: JSON?, month: String) {
         let s = summary ?? [:]
+        let category = TargetChanges.forMonth(category, row: summary)
         let goal = category["goal"]
         let balanceTarget = goal.text("goal_type") == "TB"
         let available = s.long("available")
@@ -63,6 +66,7 @@ struct CategoryStatus: Equatable, Sendable {
     /// "2,000.00 more needed eventually", or "Funded" / "Fully spent" once the month's target is met.
     func targetWords(category: JSON, summary: JSON?, monthFirst: Bool) -> Words? {
         let s = summary ?? [:]
+        let category = TargetChanges.forMonth(category, row: summary)
         let available = s.long("available")
         if status == "underfunded" {
             let due = indicator == "scheduled" ? JSON.null : s["targetDue"]
@@ -105,6 +109,8 @@ struct CategoryStatus: Equatable, Sendable {
 /// desktop/src/effectiveTarget.ts). A linked loan goal stores no amount (`target` is 0): its plan
 /// says what the month costs, and it is edited in the planner. Use these instead of the stored
 /// amount to decide whether there's a target, whether it's snoozed and whether it's overfunded.
+/// With a month's row as `summary`, a target that changes from a later month is that month's
+/// version (`TargetChanges.forMonth`, Request 59).
 enum EffectiveTarget {
     /// The engine's effective target for this month, if it has one (only linked loan goals do).
     static func of(_ summary: JSON?) -> JSON? {
@@ -117,24 +123,26 @@ enum EffectiveTarget {
     }
 
     static func has(category: JSON, summary: JSON? = nil) -> Bool {
-        category.long("target") > 0 || linked(category: category, summary: summary)
+        TargetChanges.forMonth(category, row: summary).long("target") > 0 || linked(category: category, summary: summary)
     }
 
     /// What it asks for this month: the installments for a linked goal, else the stored amount.
     static func amount(category: JSON, summary: JSON?) -> Int64 {
-        of(summary)?.long("amount") ?? category.long("target")
+        of(summary)?.long("amount") ?? TargetChanges.forMonth(category, row: summary).long("target")
     }
 
     /// A linked goal's snooze drops only its voluntary extra: an uncovered minimum stays visible.
     static func snoozed(category: JSON, summary: JSON?, month: String) -> Bool {
         if let e = of(summary) { return e.flag("snoozed") && e.long("unmetRequired") == 0 }
+        let category = TargetChanges.forMonth(category, row: summary)
         return category.long("target") > 0 && category["goal"].text("goal_snoozed_at").hasPrefix(month)
     }
 
     /// Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the target.
     static func overfunded(category: JSON, summary: JSON) -> Bool {
         if let e = of(summary) { return e.long("removableSurplus") > 0 }
-        return category.long("target") > 0 && summary.long("available") > category.long("target")
+        let target = TargetChanges.forMonth(category, row: summary).long("target")
+        return target > 0 && summary.long("available") > target
     }
 
     /// A6-F74: what this month's plan is made of, in order (paid, minimums, scheduled extra,

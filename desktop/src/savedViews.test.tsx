@@ -259,7 +259,8 @@ it("finds missing categories, children and filters it can't read, and an unknown
   for (const odd of [{ mode: "all" }, { mode: "id" }, { mode: "id", id: " " }, { mode: "none", id: "x" }, { mode: "id", id: "x", extra: 1 }, null, "sc-x"])
     expect(problemsOf(withTerms([{ field: "category", id: "groceries", value: "Groceries", subcategory: odd }]), b), JSON.stringify(odd)).toEqual(["unreadable"]);
   expect(problemsOf(withTerms([{ field: "category", value: "Groceries", subcategory: { mode: "none" } }]), b)).toEqual(["unreadable"]);
-  expect(problemsOf(withTerms([{ field: "mood", value: "happy" }]), b)).toEqual(["unreadable"]);
+  // A chip of a kind this version doesn't know is a later build's filter: never repaired away.
+  expect(problemsOf(withTerms([{ field: "mood", value: "happy" }]), b)).toEqual(["newer"]);
   expect(problemsOf(withTerms([{ field: "amount", op: "~", value: 1 }]), b)).toEqual(["unreadable"]);
   // Schema 1 and 2 are read; a newer one is only listed (register-contract.md section 4).
   expect(problemsOf({ ...base, schema: 1 }, b)).toEqual([]);

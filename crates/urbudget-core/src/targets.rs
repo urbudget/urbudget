@@ -3,6 +3,10 @@ use crate::t;
 use crate::domain::*;
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use std::collections::{BTreeMap, HashMap};
+/// A category's target in a month: the base or a change from a later month (Request 59,
+/// `target_changes.rs`). Every read of a target for a month goes through `for_month`; the
+/// functions here that take a month resolve it themselves.
+pub use crate::target_changes::{for_month, TargetChange};
 
 /// Per-category cumulative assignments. One index serves every historical month and target.
 pub struct AssignmentIndex<'a>(HashMap<&'a str, Vec<(&'a str, i64)>>);
@@ -106,6 +110,8 @@ fn weekly_dates(goal: &serde_json::Value, date: NaiveDate, created: NaiveDate) -
 pub fn weekly_funding_checkpoints(
     c: &Category, month: &str, assigned: i64, carry: i64, as_of: &str,
 ) -> Option<Vec<(String, i64)>> {
+    let version = for_month(c, month);
+    let c = &*version;
     let g = c.extra.get("goal")?;
     if g["goal_type"] != "NEED" || g["goal_cadence"].as_i64() != Some(2) { return None; }
     let date = month_date(month)?;
@@ -203,6 +209,8 @@ pub(crate) fn funding_with_available(
     c: &Category, month: &str, assigned: i64, available: i64, carry: i64,
     previous_available: impl Fn(&str) -> i64, assignments: &AssignmentIndex, as_of: &str,
 ) -> Funding {
+    let version = for_month(c, month);
+    let c = &*version;
     // Moving carried money out is not a funding obligation when there is no target.
     // The engine separately accounts for overspending, schedules, and card debt.
     if c.target <= 0 { return Funding::default(); }
@@ -293,6 +301,8 @@ pub(crate) fn funding_with_available(
 
 /// The applicable due date in the selected month/cycle, for quick-assign priority.
 pub fn due_date(c: &Category, month: &str) -> String {
+    let version = for_month(c, month);
+    let c = &*version;
     let Some(date) = month_date(month) else { return "9999-12-31".into() };
     let last = date.checked_add_months(Months::new(1)).and_then(|d| d.pred_opt()).unwrap_or(date);
     let format_due = |d: NaiveDate| if (0..=9999).contains(&d.year()) { d.to_string() } else { "9999-12-31".into() };
@@ -331,6 +341,8 @@ pub fn due_date(c: &Category, month: &str) -> String {
 /// this month: a savings builder or balance has none, a weekly target has several, and a
 /// dated target due later asks only for this month's share ("needed this month").
 pub fn target_due(c: &Category, month: &str) -> Option<TargetDue> {
+    let version = for_month(c, month);
+    let c = &*version;
     if c.target <= 0 { return None; }
     let monthly = match c.extra.get("goal").filter(|g| !g.is_null()) {
         None => true,

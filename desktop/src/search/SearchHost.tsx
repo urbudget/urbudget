@@ -350,7 +350,7 @@ export function zeroRows(p: SearchHostProps, scope: Scope, helpPage?: SearchRequ
   }
   if (scope === "learn" || helpPage) {
     if (helpPage) out.push({ key: `help:${helpPage}`, title: t("Help with this page"), section: "suggested", destination: { key: "help.contextual", args: { anchor: helpPage } } });
-    out.push(row("learn.home", "learn"), row("learn.startHere", "learn"), row("learn.milestones", "learn"), row("learn.checkin", "learn"));
+    out.push(row("learn.home", "learn"), row("learn.startHere", "learn"), row("learn.checkin", "learn"));
     return out.filter((r): r is ZeroRow => !!r);
   }
   // The suggestion: from the page search was opened on.
