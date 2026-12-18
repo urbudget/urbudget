@@ -403,16 +403,13 @@ struct BankReviewItem: View {
         let label = chosen?.label ?? decision
         let attention = decision == "review"
         return Menu {
-            Picker("What to do", selection: Binding(get: { decision }, set: { choose($0) })) {
-                ForEach(row.options) { option in
-                    // A second text is the menu item's subtitle.
-                    Label {
-                        Text(option.label)
-                        if let detail = option.detail { Text(detail) }
-                    } icon: {
-                        Image(systemName: Self.symbol(option.id))
-                    }
-                    .tag(option.id)
+            // Each choice a toggle, ticked while it's the one chosen, as a picker's items are: a
+            // picker's item shows no subtitle, and a toggle's text after its label is one, so the
+            // scheduled choice names its occurrence ("Rent · due 5 Jan 2027") in the menu (A6-F26).
+            ForEach(row.options) { option in
+                Toggle(isOn: Binding(get: { decision == option.id }, set: { if $0 { choose(option.id) } })) {
+                    Label(option.label, systemImage: Self.symbol(option.id))
+                    if let detail = option.detail { Text(detail) }
                 }
             }
         } label: {

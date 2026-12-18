@@ -1004,4 +1004,46 @@ final class VisualReviewFixesTests: XCTestCase {
         }
         return lines
     }
+
+    /// A6-F26: the bank review's menu shows the scheduled choice with its occurrence as the item's
+    /// subtitle ("Rent · due 5 Jan 2027"), and ticks the choice made. A picker's items had no
+    /// subtitle, so the name and date never showed in the menu.
+    @MainActor
+    func testTheScheduledChoiceNamesItsOccurrenceInTheMenu() throws {
+        guard #available(iOS 17.4, *) else { throw XCTSkip("Opening a menu from code needs iOS 17.4") }
+        let preview = try JSON.parse(#"""
+        {"items":[{"id":"a","date":"2027-01-06","payee":"ACME","memo":"","amount":-9000,"duplicate":false,"candidateSet":0,
+                   "suggestedAction":"new","matchReason":"noCandidates",
+                   "scheduleLink":{"scheduleId":"rent","scheduledDate":"2027-01-05","payee":"Rent"}}],
+         "candidateSets":[{"candidates":[],"previouslyMatchedCandidates":[],"candidateDetails":[],"transferCandidates":[],"transferSure":false}]}
+        """#)
+        let row = try XCTUnwrap(BankReview.prepare(rows: preview.rows("items"), budget: ["currency": "USD"], allowIdlessDuplicate: false,
+                                                   candidateSets: preview["candidateSets"].array).first)
+        let option = try XCTUnwrap(row.options.first { $0.id == "schedule" })
+        var chosen: [String] = []
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        let host = UIHostingController(rootView: BankReviewItem(row: row, decision: "new", enabled: true) { chosen.append($0) })
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        host.view.layoutIfNeeded()
+        func views(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(views) }
+        let button = try XCTUnwrap(views(host.view).compactMap { $0 as? UIButton }.first { $0.menu != nil }, "The choice is a menu")
+        button.performPrimaryAction()
+        defer { button.contextMenuInteraction?.dismissMenu() }
+        func actions(_ element: UIMenuElement) -> [UIAction] {
+            (element as? UIAction).map { [$0] } ?? (element as? UIMenu)?.children.flatMap(actions) ?? []
+        }
+        // The menu's items are made as it opens.
+        let until = Date().addingTimeInterval(5)
+        while actions(button.menu!).isEmpty && Date() < until { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        let items = actions(button.menu!)
+        let schedule = try XCTUnwrap(items.first { $0.title == option.label }, "\(items.map(\.title))")
+        XCTAssertEqual(schedule.subtitle, "Rent · due \(Money.date("2027-01-05"))")
+        XCTAssertEqual(schedule.state, .off)
+        XCTAssertEqual(items.filter { $0.state == .on }.map(\.title), [row.options.first { $0.id == "new" }?.label])
+        XCTAssertEqual(items.map(\.title), row.options.map(\.label), "Every choice, in order")
+        button.sendAction(schedule)
+        XCTAssertEqual(chosen, ["schedule"])
+    }
 }
