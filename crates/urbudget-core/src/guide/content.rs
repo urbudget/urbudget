@@ -974,6 +974,7 @@ fn app(platform: Platform) -> Vec<Lesson> {
             None,
         )
         .tour("reports"),
+        search_lesson(platform),
         lesson_of(
             "accounts",
             tr("Your accounts"),
@@ -1030,6 +1031,45 @@ fn app(platform: Platform) -> Vec<Lesson> {
         None,
     ));
     lessons
+}
+
+/// Search UrBudget (Request 57): where each app opens it, what it finds, questions, what stays on
+/// the device, and coming back. The iPhone's words name no other app.
+fn search_lesson(platform: Platform) -> Lesson {
+    let open = match platform {
+        Platform::Desktop => tr("Click Search UrBudget at the top of the sidebar, or press Ctrl+K (⌘K on a Mac), on any page. The field is ready to type in."),
+        Platform::Iphone => tr("Tap the magnifier at the top of any page, and type. On iPad with a keyboard, ⌘K opens it too."),
+        Platform::Android => tr("Tap the magnifier at the top of any page, and type. With a keyboard, Ctrl+K opens it too."),
+    };
+    let (stays, stays_text) = if platform.desktop() {
+        (
+            tr("It stays on this computer"),
+            tr("Search reads only the budget open on this computer. What you type isn't sent anywhere, not even to the assistant, and no history of it is kept. With Hide amounts on, amounts in the results stay hidden until you show one."),
+        )
+    } else {
+        (
+            tr("It stays on this device"),
+            tr("Search reads only the budget open on this device. What you type isn't sent anywhere, not even to the assistant, and no history of it is kept. With Hide amounts on, amounts in the results stay hidden until you show one."),
+        )
+    };
+    let back = if platform.desktop() {
+        tr("Open a result, then go back with Alt+Left (⌘[ on a Mac): search is as you left it, words and all. Escape closes it and returns you to the page you started on.")
+    } else {
+        tr("Open a result, then go back: search is as you left it, words and all. Closing it returns you to the page you started on.")
+    };
+    lesson_of(
+        "search",
+        tr("Search UrBudget"),
+        tr("Find anything, or ask about your budget."),
+        vec![
+            words("open", tr("One step from any page"), open),
+            words("finds", tr("What it finds"), tr("Purchases by payee, memo or amount; payees, categories, accounts, bills, loans and saved views; pages, settings and forms; and Learn's lessons and words. A form opens for you to check: searching never changes your budget.")),
+            words("ask", tr("Ask a question"), tr("Type a question, such as how much you spent on eating out last month or what's due this week. The answer comes first, with its dates and a link to the transactions behind it. If a name fits two things, it asks which one you mean.")),
+            words("private", stays, stays_text),
+            words("back", tr("Back to where you were"), back),
+        ],
+        None,
+    )
 }
 
 fn glossary() -> Vec<Term> {
