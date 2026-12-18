@@ -56,7 +56,7 @@ final class LoanPayoffTests: XCTestCase {
     func testEveryPayoffCaseGivesItsExactCentsOnThePhone() throws {
         let f = try fixture()
         let cases = f["cases"].array
-        XCTAssertEqual(cases.count, 14)
+        XCTAssertEqual(cases.count, 15)
         for c in cases {
             let name = c.text("name")
             var b = budget(f, c)

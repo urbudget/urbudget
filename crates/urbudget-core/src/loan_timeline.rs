@@ -712,8 +712,9 @@ impl Timeline {
         self.balance.saturating_add(self.estimated_charges)
     }
 
-    /// Where the projection starts: (due date, credited, charged).
-    fn start(&self) -> Option<(String, i64, bool)> {
+    /// Where the projection starts: (due date, credited, charged). `loanCompare` starts a planned
+    /// debt here too, so its months are the plan's.
+    pub fn start(&self) -> Option<(String, i64, bool)> {
         match self.first_open() {
             Some(i) => Some((i.due_date.clone(), i.credited(), i.charge_posted > 0 || i.charge_estimated > 0)),
             None => Some((self.next_due()?, 0, false)),

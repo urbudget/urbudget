@@ -1676,7 +1676,7 @@ export function HoldingsHeader({
                 const group = h.group;
                 const r = h.rate;
                 return (
-                  <tr key={positionKey(h)}>
+                  <tr key={positionKey(h)} data-search-anchor={`holding:${h.symbol}`}>
                     <td>
                       <div className="holdings-holding">
                         <Badge group={group} symbol={h.symbol} colour={kindColour(group)} />

@@ -200,7 +200,7 @@ export function LearnPage({ budget, focus, toBudget }: { budget?: Budget; focus?
   const done = learn.tasks.filter((task) => tasksDone.includes(task.id)).length;
   return (
     <div className="page learn-page">
-      <section className="learn-section" aria-labelledby="learn-start">
+      <section className="learn-section" aria-labelledby="learn-start" data-search-anchor="learn.startHere" tabIndex={-1}>
         <h2 id="learn-start">{t("Start here")}</h2>
         <ul className="guide-lessons">
           <LearnRow title={t("How budgeting works")} detail={t("The method in five ideas, in about a minute.")} done={lessonsDone.includes("minute")} open={() => openLesson("done")} />

@@ -449,6 +449,10 @@
     "ios:Localizable:The accounts' balances changed by %@, a difference of %@.": {
       "meaning": "Footnote under the iPhone's Investment change rows: how much the tracked accounts' balances changed, and how far that is from the investment change shown.",
       "constraints": "Both %@ are signed amounts. Desktop and Android word it \"In the statement their balances changed by …\" (see the decisions)."
+    },
+    "desktop:Welcome to UrBudget": {
+      "meaning": "Development only: the heading of the capture harness's first-run view (desktop/src/search/capture.tsx, loaded by search-capture.html, which no build includes), standing in for the first-run page. No shipped screen shows it. Translate it plainly as a welcome heading; the harness should stop wrapping it in t() (reported as a defect).",
+      "constraints": "Not shown in any release build."
     }
   },
   "verdicts": {
@@ -629,7 +633,81 @@
     "b:subcategory-rows-desktop.md:25": "Not a catalog: the assistant's guide (crates/urbudget-services/src/assistant/guide.md) is English the assistant reads, kept in step with each app's own labels by the test every_quoted_label_is_in_that_apps_own_text. Review the English in §6 if you like; nothing to translate.",
     "name:category_delete_ready_to_assign": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The row uses category_unassigned.",
     "name:payoff_loan_details_payoff": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The item uses loan_planner.",
-    "name:target_open_planner_for": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate."
+    "name:target_open_planner_for": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:engine.md:19": "Not catalog strings: plain errors after a machine prefix (SEARCH_STALE_REQUEST: and the others), handled silently by every client and never shown. The row says No translation. No action.",
+    "b:help.md:27": "English only by design: the assistant's guide has no catalog (the row says No translation). No action.",
+    "b:ios.md:12": "Reused: the key existed before Search's range (amount privacy) and is unchanged; the row lists it as new. Its translations are older. No action.",
+    "b:ios.md:29": "Reused: the key existed before Search's range (the widgets' Due within) and is unchanged. No action.",
+    "b:ios.md:30": "Reused: the key existed before Search's range (the loan planner) and is unchanged. No action.",
+    "b:ios.md:39": "Reused: the key existed before Search's range (the target's forecast treatment) and is unchanged. No action.",
+    "b:ios.md:42": "Reused: the setting's existing name, unchanged. No action.",
+    "b:ios.md:111": "Reused: the key existed before Search's range and is unchanged; search uses it for what it understood. Its comment and translations are for the same idea (a list of what's shown). No action.",
+    "b:ios.md:118": "Reused: the existing key, unchanged (December's subcategories). No action.",
+    "b:ios.md:119": "Reused: the existing key, unchanged (December's subcategories). No action.",
+    "b:ios.md:142": "Reused: December's key, unchanged; it's in December's inventory and still waiting for December's pass. No action here.",
+    "d:ios:Localizable:Category: %@": "Replaced by the register's new search bar (its Category chip). The catalog entry stays until Xcode drops stale keys; nothing to translate.",
+    "d:ios:Localizable:Filters and actions": "The register's old filter menu is gone (the sliders button opens the search bar now). Nothing to translate.",
+    "d:help:Ten minutes a week is enough. Sync, import or enter what you spent, check that each transaction has the right category, assign any money that came in, and cover anything that went red. At the start of a month, assign the new month's money.": "Not removed: the same paragraph gained a last sentence about Search UrBudget (help.md). The page is English only.",
+    "e:desktop:Search results": "Fits: both are Search UrBudget's results, the dialog's list (its accessible name) and the register limited to them (the pill). A plural noun phrase works for both.",
+    "e:desktop:Split transactions": "Fits if translated as a noun phrase (transactions that are split), never the verb: one is a destination's title, the other the is:split chip.",
+    "e:android:Clear search": "Same meaning (clear the field's words). One wording for both.",
+    "e:android:Budget": "Same word; search_scope_budget is a scope tab that narrows search to the budget. Fits as the page name.",
+    "e:android:Transactions": "Same word; scope tab, group heading and related link all name transactions. Fits.",
+    "e:android:Accounts": "Same word: the tab, and search's group heading. Fits.",
+    "e:android:Categories": "Same word, a plural noun; search_group_categories is a group heading. Fits.",
+    "e:android:Scheduled transaction": "Same meaning: a scheduled transaction (search's related link opens one). Fits.",
+    "e:android:Learn": "Same word: the Learn page's name, as a scope tab and a group heading. Fits; keep the page's own name.",
+    "e:android:How it adds up": "Same meaning: the category explanation. Fits.",
+    "e:android:Show fewer": "Same meaning: collapse a longer list. Fits.",
+    "e:android:All": "Same word; search_scope_all is the scope tab for everything. Fits in most languages; where “all” must agree with a noun, the scope tab means all results.",
+    "e:android:Moves this month": "Same meaning: a category's money moves this month. Fits.",
+    "e:android:Activity": "Same meaning: a category's activity. Fits.",
+    "e:android:Target": "Same word: a category's target. Fits.",
+    "e:android:Loans": "Same word: loans, as a section and a group heading. Fits.",
+    "e:android:Payees": "Same word: payees. Fits.",
+    "e:android:Needs attention": "Different subjects, one phrase: bank_needs_attention is a bank connection that needs a look, search_group_attention the group of things in the budget that need attention. Fits as a predicate in most languages; if a language must name the subject, translate each for its own.",
+    "e:android:Holdings": "Same word: investment holdings. Fits.",
+    "e:android:Spending this month": "Same meaning: spending in the current month. Fits.",
+    "e:android:Saved views": "Same meaning: the register's saved views. Fits.",
+    "e:android:Go to": "Same meaning: the scope tab and the group of pages, settings and actions. One wording for both.",
+    "f:⟨⟩ overspent": "Not a mismatch: different meanings. Desktop's {amount} is money (“40.00 overspent”); iOS's %lld counts categories (“2 overspent”, plural). Translate each for its own.",
+    "f:did you mean": "Not a mismatch: desktop shows “Did you mean” before choices; Android puts the suggestion in the sentence (“Did you mean “maple”?”). Different strings.",
+    "f:overdue bills": "Not a mismatch: desktop's group title has no count (the count is beside it); Android and iOS put the count in the sentence, plural. Translate each for its own.",
+    "f:forecast gaps": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "f:imports to review": "As overdue bills: desktop's and iOS's title have no count; Android counts, plural.",
+    "f:saved views to repair": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "f:some bills couldn't be checked": "Not a mismatch: iOS names the period inside (“Some bills in the next 7 days couldn't be checked”); desktop's sentence has none.",
+    "f:underfunded categories": "As overdue bills: desktop's and iOS's title have no count; Android counts, plural.",
+    "f:bills to fund": "As overdue bills: desktop's title has no count; the phones count, plural.",
+    "r:ios:Search": "Needs a look: the translations are the search button's, a verb in some languages (de “Suchen”); TransactionsList.swift:1062 names search's temporary list in the register (“Search · 12 transactions”), a noun (de “Suche”). A separate key, or a translation that fits both.",
+    "r:ios:account": "Not shown: a saved view's field name in code (SavedViews.swift, RegisterQuery.swift), found by the scan. Nothing to translate.",
+    "r:ios:activity": "Not shown: a figure's role in the engine's answer (amount(\"activity\")), found by the scan.",
+    "r:ios:approval": "Not shown: a register status value in code, found by the scan.",
+    "r:ios:assigned": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:available": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:balance": "Not shown: a figure's role in the engine's answer, found by the scan.",
+    "r:ios:category": "Not shown: a field or role name in code, found by the scan.",
+    "r:ios:period": "Not shown: a wire value (an interpretation's kind) in code, found by the scan.",
+    "r:android:language_code": "Fits: each language's own code, sent to the engine with the context.",
+    "b:engine-2.md:11": "No new or changed text in this inventory; nothing to translate.",
+    "b:engine.md:13": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:15": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:16": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:17": "Not a string catalog: Search's per-language phrase files (`crates/urbudget-core/src/search/catalog/<lang>.json`), the words people type. Localize them as Search's handoff says (docs/plans/2026-12-17-search-review/gemini-handoff.md §4.5); `search::intents::tests::every_locale_has_phrases_for_every_intent` checks them.",
+    "b:engine.md:18": "English-only fallback titles in the engine's registry (tests, shared fixture). Every client sends its own translated title for each destination, and Search shows that; nothing to translate here.",
+    "e:desktop:Hide amounts in the app": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Only use available money": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Forecast treatment": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:desktop:Saved views": "Same meaning: the Views menu's accessible name and Search's heading over saved views both name the person's saved register views.",
+    "e:desktop:Show subcategories of {name}": "Same button: the earlier subcategory list became the rows under the category (D-subcategory-rows); both rows describe its accessible name while the rows are closed. Translate the {name} and {category} keys alike.",
+    "e:desktop:Hide subcategories of {name}": "Same button, while its rows are open. Translate the {name} and {category} keys alike.",
+    "e:desktop:Show subcategories of {category}": "Same button as \"Show subcategories of {name}\" (the reports' copy of it); translate both alike.",
+    "e:desktop:Hide subcategories of {category}": "Same button as \"Hide subcategories of {name}\" (the reports' copy of it); translate both alike.",
+    "e:ios:Localizable:Hide amounts in the app": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Forecast treatment": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Due within": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
+    "e:ios:Localizable:Subcategory": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb. As a row kind it names what the row is, as the picker's label does.",
+    "e:ios:Localizable:Amount hidden": "Same meaning: what a screen reader says for ••• anywhere, an answer included."
   },
   "extraE": [
     {
@@ -752,6 +830,18 @@
       "source": "visual-fixes-desktop.md, area6-visual.md A6-F11",
       "site": "desktop/src/SyncConflicts.tsx:130",
       "text": "\"Unassigned\" is the app's word for money not yet given a job (A6-F11 changed Delete category's table to it). \"Ready to Assign\" remains, from before this range, in the sync conflict views (desktop SyncConflicts.tsx:130 and :184; Android conflict_ready_to_assign and conflict_ready_change; iPhone AccountSyncView.swift:950 and :974; the engine's sync_merge.rs and import_sync.rs labels) and in the YNAB import's comparison with YNAB's own screens (YnabScreenAudit.tsx, YnabImportView.swift:28), where it names YNAB's figure. Decide whether the conflict views follow A6-F11."
+    },
+    {
+      "text": "Simplified Chinese disagrees on money back: desktop writes “Reimbursed” and “{amount} reimbursed” with 已报销, iPhone and Android with 已归还. The engine's register search can match only one word, so the platforms must agree first (an owner or Gemini choice, the tracker's Decisions); the engine's Reimbursed, {amount} reimbursed and Reimbursement then copy that one, character for character (reimbursed.md).",
+      "site": "crates/urbudget-core/src/search/matcher.rs (Labels::now)"
+    },
+    {
+      "text": "Search's phrase catalogs: 13 languages are status pending and empty, so requests in those languages fall back to English phrases. Gemini writes each language's own phrases (not word-for-word translations), keeps the fixture's names in English in examples, and sets status complete when every intent has patterns and both kinds of example.",
+      "site": "crates/urbudget-core/src/search/catalog/<lang>.json"
+    },
+    {
+      "text": "iPhone “Search” is reused for search's temporary list in the register (“Search · 12 transactions”), where a noun is meant; its translations are the button's verb in some languages. A separate key, or a translation that fits both.",
+      "site": "ios/UrBudget/Screens/Transactions/TransactionsList.swift:1062"
     }
   ]
 }

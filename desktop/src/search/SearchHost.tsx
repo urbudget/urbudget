@@ -65,7 +65,7 @@ export type SearchHostProps = {
   page: string;
   accountId?: string;
   categoryId?: string;
-  /** The month the window shows, and today's. */
+  /** The month the window shows, and today's (kept current: App's day moves on at midnight). */
   month: string;
   today: string;
   capabilities: string[];
@@ -164,7 +164,8 @@ export function SearchHost(props: SearchHostProps) {
   useEffect(() => () => void client.close(), [client]);
 
   // Asked again whenever the budget object or the context changes while search is open.
-  const contextKey = `${generationOf(budget)}|${getLanguage()}|${hidden}|${props.page}|${props.accountId ?? ""}|${props.categoryId ?? ""}|${props.month}|${props.capabilities.join(",")}`;
+  // The day too: past midnight, relative dates, due windows and this month's figures move on.
+  const contextKey = `${generationOf(budget)}|${getLanguage()}|${hidden}|${props.page}|${props.accountId ?? ""}|${props.categoryId ?? ""}|${props.month}|${props.today}|${props.capabilities.join(",")}`;
   const [refreshKey, setRefreshKey] = useState(0);
   useEffect(() => setRefreshKey((n) => n + 1), [contextKey]);
 
@@ -390,6 +391,9 @@ export function SearchLauncher({ variant }: { variant: "field" | "icon" | "top" 
     <button
       className={`search-launcher${variant === "top" ? " search-launcher-top" : ""}`}
       aria-keyshortcuts={os === "macos" ? "Meta+K" : "Control+K"}
+      // The shortcut in the tooltip and the accessible description at every width: the field's own
+      // ⌘K is hidden from screen readers and cut off when the sidebar is narrow.
+      title={`${label} (${shortcut})`}
       onClick={(e) => open(e.currentTarget)}
     >
       <Search size={15} aria-hidden />

@@ -1008,7 +1008,7 @@ struct LoanCompareView: View {
             }
             if let error { FormErrorView(message: error) }
             Section {} footer: {
-                Text("Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.")
+                Text("Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Until the 1st of next month, each debt gets only what's due, overdue payments included; the monthly amount starts then.")
             }
         }
         .navigationTitle("Compare debts")
@@ -1040,7 +1040,7 @@ struct LoanCompareView: View {
 
     private func summary(_ c: JSON, _ currency: String) -> String {
         if Self.atMinimums(limitText) && c.text("unavailable").isEmpty && c.long("extra") == 0 {
-            return String(localized: "Compared at the minimums together, \(money(c.long("required"), currency)) a month. Enter more to see what paying extra does.")
+            return String(localized: "Compared at the minimums together, \(money(c.long("required"), currency)) a month. When a debt is paid off, its payment moves to the next; enter more to see what paying extra does.")
         }
         switch c.text("unavailable") {
         case "short": return String(localized: "The minimums together are \(money(c.long("required"), currency)) a month. Enter at least that.")

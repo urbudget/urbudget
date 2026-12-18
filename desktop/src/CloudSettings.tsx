@@ -71,7 +71,7 @@ function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
   const [error, setError] = useState("");
   const email = state.status?.email ?? "";
   return <>
-    <button className="secondary danger-text" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
+    <button className="secondary danger-text" data-search-anchor="settings.deleteAccount" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
     {open && <Modal title={t("Delete your UrBudget account?")} close={() => { if (!busy) setOpen(false); }}>
       <p>{t("This deletes your account and cloud budgets and stops subscription renewals. Budgets saved on your devices stay there. Purchase records may be retained as described in the privacy policy.")}</p>
       <label>{t("Type {email} to confirm", { email })}<input type="email" value={confirm} onChange={e => setConfirm(e.target.value)} autoComplete="off" disabled={busy} /></label>
@@ -557,7 +557,7 @@ function MoveToNewSync({ cloud: state }: { cloud: Cloud }) {
   const [error, setError] = useState("");
   const needsPassphrase = state.status?.sync.upgradeNeedsPassphrase === true;
   return (
-    <div className="plan-offer sync-move">
+    <div className="plan-offer sync-move" data-search-anchor="settings.moveSync">
       <div>
         <strong>{t("A new sync is ready for this account")}</strong>
         <small>
@@ -697,7 +697,7 @@ export function SyncSettings({
 
   if (!status)
     return (
-      <section className="panel">
+      <section className="panel" data-search-anchor="settings.account">
         <h2>{t("Account")}</h2>
         <SlowSpinner label={t("Account")} />
       </section>
@@ -932,7 +932,7 @@ export function SyncSettings({
 
   return (
     <>
-      <section className="panel">
+      <section className="panel" data-search-anchor="settings.account">
         <h2>{t("Account")}</h2>
         {status.email ? (
           <div className="setting-row">
@@ -972,7 +972,7 @@ export function SyncSettings({
 
       {/* The plan takes room only when there's something to do or to know about it. */}
       {phase === "plan" ? (
-        <section className="panel">
+        <section className="panel" data-search-anchor="settings.billing">
           <h2>{tc("subscription", "Plan")}</h2>
           <div className="plan-offer">
             <div>
@@ -998,7 +998,7 @@ export function SyncSettings({
         <Reveal open={(phase === "locked" || on) && !!(plan?.endsAt || plan?.status === "past_due")}>
           {(phase === "locked" || on) &&
           (plan?.endsAt || plan?.status === "past_due") && (
-            <section className="panel">
+            <section className="panel" data-search-anchor="settings.billing">
               <h2>{tc("subscription", "Plan")}</h2>
               <div className="sync-line">
                 <span>
@@ -1017,7 +1017,7 @@ export function SyncSettings({
         </Reveal>
       )}
 
-      <section className="panel sync-panel">
+      <section className="panel sync-panel" data-search-anchor="settings.sync">
         {status.email && older && status.sync.upgradeAvailable && <MoveToNewSync cloud={state} />}
         <div className="panel-title">
           <h2>
@@ -1053,7 +1053,7 @@ export function SyncSettings({
       </section>
 
       {on && (
-        <section className="panel">
+        <section className="panel" data-search-anchor="settings.devices">
           <h2>{t("Devices")}</h2>
           {/* Read as the page opens: the list opens when it's in, rather than the panel jumping taller. */}
           <Reveal open={!!devices?.length}>
@@ -1081,8 +1081,9 @@ export function SyncSettings({
         </section>
       )}
 
+      {/* A budget's sync conflicts are reviewed from its row here. */}
       {(needing.length > 0 || quiet.length > 0) && (
-        <section className="panel">
+        <section className="panel" data-search-anchor="settings.syncConflicts">
           <h2>{t("Budgets")}</h2>
           {needing.length > 0 && <div className="setting-list">{needing.map(budgetRow)}</div>}
           {quiet.length > 0 &&
@@ -1116,7 +1117,7 @@ export function SyncSettings({
                 <p className="sync-footer">
                   {/* Protocol 1 keeps no recovery copy: the account moves to the new sync first. */}
                   {!older && (
-                    <button className="link-button" onClick={askNewCode}>
+                    <button className="link-button" data-search-anchor="settings.recovery" onClick={askNewCode}>
                       {t("New recovery code…")}
                     </button>
                   )}

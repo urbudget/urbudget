@@ -7,6 +7,7 @@
 // position. Actions open the reviewable form, picker or control they name and never run it: Undo
 // shows the Undo button, Quick assign opens on Budget beside its choices, a loan payment opens its
 // form. Learn opens without saving progress or starting practice.
+import { HIDDEN_GROUP } from "../categories";
 import type { BudgetAction } from "../Guide";
 import { openCheckin, openExplain, openLearn, openPageHelp, startTour, type PageTour } from "../guideState";
 import { msg, t } from "../i18n";
@@ -18,7 +19,7 @@ import type { Page } from "../Sidebar";
 import type { DestinationArgs, HandlerInfo, SearchDestination } from "./contract";
 
 /** What Reports opens on: a report and view, and a period (inclusive days or months). */
-export type ReportOpen = { place: string; view?: string; from?: string; to?: string; month?: string };
+export type ReportOpen = { place: string; view?: string; from?: string; to?: string; month?: string; categoryId?: string; subcategoryId?: string };
 /** Which accounts an action without an account offers to choose from. */
 export type AccountNeed = "any" | "budget" | "loan" | "card" | "investment";
 /** App's own dialogs search may open, each a reviewable form. */
@@ -150,7 +151,15 @@ const ATTENTION = msg("What needs attention");
 const report =
   (place: string, view?: string): Open =>
   (a, nav) =>
-    nav.report({ place, view, from: a.from, to: a.to, month: a.month });
+    nav.report({
+      place,
+      view,
+      from: a.from,
+      to: a.to,
+      month: a.month,
+      // Spending by category opens on the answer's category, so it shows the same figure.
+      ...(a.categoryId && place === "spending" && view === "categories" ? { categoryId: a.categoryId, ...(a.subcategoryId ? { subcategoryId: a.subcategoryId } : {}) } : {}),
+    });
 const settings =
   (tab: SettingsTab, anchor?: string): Open =>
   (_a, nav) =>
@@ -171,6 +180,21 @@ export const ANCHORS: Record<string, string> = {
   undo: '[data-search-anchor="undo"]',
   redo: '[data-search-anchor="redo"]',
   schedules: ".schedules-button",
+  // Budget: the first group's Add category, the hidden categories' group, the category search
+  // selected and its notes and subcategories in the inspector, and the views of the list.
+  newCategory: ".budget-group .group-add",
+  hiddenGroup: `[data-group="${HIDDEN_GROUP}"]`,
+  category: ".budget-row.selected",
+  categoryNote: ".category-notes",
+  subcategories: ".subcategory-manager",
+  attention: ".budget-toolbar [role=tablist]",
+  // Payees & rules: the Import rules tab; a payee's bank names.
+  rules: '.payees-page [data-tab="rules"]',
+  bankNames: ".payee-detail .bank-names",
+  // An investment account: what it holds by currency.
+  currencies: '.holdings-holds [data-tab="currency"]',
+  // The desktop's YNAB export writes the plan and the register together.
+  "settings.ynabPlan": '[data-search-anchor="settings.ynab"]',
 };
 
 export const HANDLERS: Record<string, Handler> = {
