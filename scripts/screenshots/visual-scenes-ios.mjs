@@ -83,7 +83,10 @@ const release = [
   { name: 'loan-category-section', launch: ['-open', 'category'], stable: false, ipad: true },
   { name: 'linked-target', launch: ['-open', 'category'], steps: [{ swipe: 'up', after: 1.2 }], stable: false },
   { name: 'shared-loan-category', steps: [{ tap: 'Student & Personal Loans', kind: 'text', after: 1.5 }, { swipe: 'up', after: 1.2 }], stable: false },
-  { name: 'target-forecast-treatment', steps: [...budgetRow('Guilt-Free Fun'), sheetUp, { scrollTo: 'Target, Set aside', contains: true, optional: true }, { tap: 'Target, Set aside', contains: true, after: 1.5 }, { tap: 'Edit target', optional: true, after: 1.5 }, { scrollTo: 'Forecast treatment', contains: true, optional: true }], ipad: true },
+  { name: 'target-forecast-treatment', steps: [...budgetRow('Guilt-Free Fun'), sheetUp, { scrollTo: 'Target, Set aside', contains: true, optional: true }, { tap: 'Target, Set aside', contains: true, after: 1.5 }, { tap: 'Edit target', optional: true, after: 1.5 }, { scrollTo: 'Forecast treatment', contains: true, optional: true }], ipad: true,
+    // On the iPhone the Target row sits at the half-height sheet's bottom edge, where a tap at its middle
+    // closes the sheet: tap its top part, inside the sheet.
+    phoneSteps: [...budgetRow('Guilt-Free Fun'), { scrollTo: 'Target, Set aside', contains: true, optional: true }, { tap: 'Target, Set aside', contains: true, dx: 0.5, dy: 0.2, after: 1.5 }, { tap: 'Edit target', optional: true, after: 1.5 }, { scrollTo: 'Forecast treatment', contains: true, optional: true }] },
   { name: 'quick-assign-limit', launch: ['-open', 'assign'] },
   { name: 'quick-assign-limit-unassigned', launch: ['-open', 'unassigned'], steps: [{ scrollTo: 'Underfunded', contains: true }, { tap: 'Underfunded', contains: true, after: 2 }, { scrollTo: 'Only use available money', optional: true }] },
   { name: 'category-delete-replacement', steps: [...budgetRow('Snacks'), { tap: 'Category actions', contains: true }, { tap: 'Delete category', contains: true, after: 1.5 }], ipad: true },
@@ -98,7 +101,14 @@ const release = [
   { name: 'editor-split-children', launch: ['-tab', 'transactions'], steps: [{ scrollTo: 'Potluck share', contains: true, optional: true }, { tap: 'Potluck share', contains: true, after: 1.5 }], ipad: true },
   { name: 'bulk-categorize-children', launch: ['-tab', 'transactions', '-open', 'select'], steps: [{ tap: 'Category', kind: 'button', after: 1.2 }, { scrollTo: 'Groceries' }, { tap: 'Show subcategories of Groceries', contains: true, after: 1.2, optional: true }] },
   { name: 'reimburse-by-child', launch: ['-tab', 'transactions'], steps: [{ wait: 4 }, { scrollTo: 'Greenleaf Grocers, -$96.00', contains: true, max: 16 }, { tap: 'Greenleaf Grocers, -$96.00', contains: true, after: 1.5 }, { scrollTo: 'Reimburse' }, { tap: 'Reimburse', after: 1.5 }], conditions: ['light', 'dark', 'large'], ipad: true },
-  { name: 'saved-views-menu', launch: ['-tab', 'transactions'], steps: [{ tap: 'Filters and actions', after: 1 }, { tap: 'Views', after: 1 }] },
+  { name: 'saved-views-menu', launch: ['-tab', 'transactions'], steps: [{ tap: 'Filters and actions', after: 1 }, { tap: 'Views', after: 1 }],
+    // On iPad the list's toolbar folds Filters and actions into its "•••" overflow (as in the reference),
+    // where the item's label is "filter"; in Arabic the button stays in the toolbar.
+    ipadSteps: [{ tapAt: [400, 118], after: 1 }, { tap: 'filter', optional: true, timeout: 2, after: 1 },
+      { tap: 'Filters and actions', optional: true, timeout: 2, after: 1 }, { tap: 'Views', after: 1 }] },
+  // The iPad list's "•••" overflow itself, to show what its items read.
+  { name: 'list-overflow-menu', launch: ['-tab', 'transactions'], conditions: ['light'], ipadOnly: true,
+    steps: [{ tapAt: [400, 118], after: 1 }] },
   { name: 'saved-views-save', launch: ['-tab', 'transactions'], steps: [{ tap: 'Filters and actions', after: 1 }, { tap: 'Views', after: 1 }, { tap: 'Save view', contains: true, after: 1.2 }, { tap: 'Continue', optional: true, after: 0.8 }], conditions: ['light', 'ar'] },
   { name: 'bank-review-suggestion', launch: ['-openFile', 'statement-release-{lang}.csv'], settle: 6, ipad: true },
   { name: 'bank-review-schedule-option', launch: ['-openFile', 'statement-release-{lang}.csv'], settle: 6, steps: [up, up, { tap: 'Add as a new transaction', contains: true, after: 1.2 }], conditions: ['light', 'ar'] },
@@ -110,7 +120,11 @@ const release = [
   { name: 'payee-rule-child', launch: ['-open', 'payees'], steps: [{ tap: 'Import rules', contains: true, after: 1.2 }, { tap: 'Contains “corner coffee”', tapAr: 'مقهى الصباح', contains: true, after: 1.5 }] },
 
   // Reports
-  { name: 'report-subcategory-rows', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { tap: 'Category', index: 1, optional: true, after: 1 }, { scrollTo: 'Groceries', direction: 'down', optional: true, max: 4 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'Subcategories', optional: true }], ipad: true },
+  // At large text the segment is the only "Category" (index 1 is missing), so the button is tapped as well;
+  // tapping the selected segment again changes nothing.
+  { name: 'report-subcategory-rows', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { tap: 'Category', index: 1, optional: true, after: 1 }, { tap: 'Category', kind: 'button', optional: true, timeout: 2, after: 1 }, { scrollTo: 'Groceries', direction: 'down', optional: true, max: 4 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'Subcategories', optional: true }], ipad: true },
+  // The ring's legend at large text (as Android's A6-F10): Spending by group, scrolled to the legend.
+  { name: 'report-spending-legend', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { swipe: 'up', on: 'Spending by group', after: 1 }, { swipe: 'up', on: 'Group', optional: true, after: 1.5 }], conditions: ['large'] },
   { name: 'pinned-month-categories', launch: ['-tab', 'reports', '-open', 'report:trends'], steps: [{ scrollTo: '2026-10', optional: true, max: 4 }, { tap: '2026-10', after: 1.5 }, { scrollTo: 'Spending by category', contains: true, optional: true }], conditions: ['light', 'dark', 'ar', 'large'] },
   { name: 'forecast-planned-loan-row', launch: ['-tab', 'reports', '-open', 'report:forecast'], steps: [{ scrollTo: 'Coming up', contains: true, optional: true, max: 10 }, { swipe: 'up', optional: true, after: 1 }], stable: false, ipad: true },
   { name: 'forecast-due-now', launch: ['-tab', 'reports', '-open', 'report:forecast'], steps: [{ scrollTo: 'Due now' }, up], stable: false },

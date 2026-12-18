@@ -264,7 +264,8 @@ for (const condition of conditions) {
       const seedName = `${s.seed ?? 'release'}-${c.lang}${s.budget ? `#${s.budget}` : ''}`;
       const id = await budgetFor(seedName, { fresh: !!s.fresh });
       await prepare(c, id);
-      for (const step of s.steps ?? []) {
+      // `narrowSteps`: what the narrow window needs instead (its inspector shows only for a selection).
+      for (const step of (c.narrow && s.narrowSteps) || s.steps || []) {
         const csv = (f) => JSON.stringify(fs.existsSync(path.join(seeds, f)) ? fs.readFileSync(path.join(seeds, f), 'utf8') : '');
         const js = (typeof step === 'string' ? step : step.js)
           .replaceAll('__CSV_RELEASE__', csv(`statement-release-${c.lang}.csv`))

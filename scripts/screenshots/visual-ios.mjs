@@ -11,7 +11,8 @@
  *       [--scenes visual-scenes-ios.mjs] [--only a,b] [--conditions light,dark,ar,large,hidden]
  *       [--set reference|release] [--ipad] [--xctestrun <path>] [--every-condition]
  *   --every-condition takes each listed condition for every chosen scene, past the scene's own list
- *   (a whole set with amounts hidden). On iPad a scene's `ipadSteps` replace its `steps`.
+ *   (a whole set with amounts hidden). On iPad a scene's `ipadSteps` replace its `steps`, on the
+ *   iPhone its `phoneSteps`.
  *
  * Needs the app installed on the device (app.urbudget.native, Debug) and the driver built:
  *   xcodegen generate --spec scripts/screenshots/ios-driver/project.yml --project build/ios-driver
@@ -122,7 +123,7 @@ for (const condition of conditions) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({
       name: `${s.name}${c.suffix}`, launch, settle: s.settle ?? (c.lang === 'ar' ? 8 : 4),
-      steps: ((ipad && s.ipadSteps) || s.steps || []).map((step) => masked(localize(step, c.lang, seed), c)),
+      steps: ((ipad && s.ipadSteps) || (!ipad && s.phoneSteps) || s.steps || []).map((step) => masked(localize(step, c.lang, seed), c)),
       shot: path.join(out, `${s.file ?? s.name}${c.suffix}.png`),
       dumpOnFail: path.join(out, `.fail-${s.name}${c.suffix}.txt`),
     });
