@@ -2,25 +2,21 @@
 // S11 on the desktop (Search UrBudget, Request 57): every place a destination's handler brings
 // into view is somewhere on a page. An anchor is a selector in ANCHORS or a `data-search-anchor`
 // some page sets; without one, focusAnchor gives up and the person lands on the page with nothing
-// focused or marked. The gaps listed below have no desktop control to point at yet: each is an
-// open S11 failure in reports/checks-desktop.md, and this test fails when one is closed (take it
-// off the list) or a new one appears.
+// focused or marked. A gap listed below would have no desktop control to point at yet: each one is
+// an open S11 failure, and this test fails when one is closed (take it off the list) or a new one
+// appears. None today: the four the desktop had no control for are the phones' only, and movement
+// history, snoozing and forecast treatment come only with a category here (requiredOn.desktop;
+// reports/checks-engine.md, S11).
 import { expect, it } from "vitest";
 import fixture from "../../../shared/fixtures/search-destinations.json";
 import { ANCHORS, HANDLERS, route, type SearchNav } from "./routes";
 
-const KNOWN_GAPS: Record<string, string> = {
-  "accounts.reconciledConfirm -> settings.reconciledConfirm": "the desktop has no setting for it",
-  "settings.flagNames -> flagNames": "Flag names opens only from a row's flag menu",
-  "investments.pending -> pending": "the desktop shows no pending investment activity",
-  "learn.milestones -> learn.milestones": "Learn has no First month section on the desktop",
-  "budget.moves -> moves": "without a category there is nothing to show",
-  "budget.snooze -> target": "without a category there is nothing to show",
-  "budget.forecastTreatment -> target": "without a category there is nothing to show",
-};
+const KNOWN_GAPS: Record<string, string> = {};
 
-const destinations = (fixture as { destinations: { id: string; platforms: string[]; required: string[] }[] }).destinations.filter((d) => d.platforms.includes("desktop"));
-const required = new Map(destinations.map((d) => [d.id, d.required]));
+type Spec = { id: string; platforms: string[]; required: string[]; requiredOn?: { desktop?: string[] } };
+const destinations = (fixture as { destinations: Spec[] }).destinations.filter((d) => d.platforms.includes("desktop"));
+// What the engine sends the desktop with: the registry's required arguments and the desktop's own.
+const required = new Map(destinations.map((d) => [d.id, [...d.required, ...(d.requiredOn?.desktop ?? [])]]));
 
 const sources = Object.entries(import.meta.glob("../**/*.tsx", { query: "?raw", import: "default", eager: true }) as Record<string, string>)
   .filter(([file]) => !/\.test\.|\/search\/routes/.test(file))

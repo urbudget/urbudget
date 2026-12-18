@@ -294,9 +294,11 @@ export function createDouble(options: DoubleOptions = {}): SearchDouble {
         }
       }
       // Go to: every destination this client handles, by its visible title or the registry's aliases.
+      // Never one this platform opens only with an argument (requiredOn): Go to offers keys bare.
       const listed = REGISTRY.destinations.filter(
         (d) =>
           d.platforms.includes(context.platform) &&
+          !d.requiredOn?.[context.platform]?.length &&
           !["record", "learn"].includes(d.kind) &&
           d.capabilities.every((c) => context.capabilities.includes(c)) &&
           titles.has(d.id) &&
@@ -357,6 +359,9 @@ export function createDouble(options: DoubleOptions = {}): SearchDouble {
     await wait("resolve");
     const ids = [destination.args.transactionId, ...(destination.args.transactionIds ?? []), destination.args.categoryId, destination.args.accountId].filter(Boolean) as string[];
     if (ids.some((id) => options.missing?.has(id))) return { valid: false, destination, reason: "missing" };
+    // What this platform needs beyond `required` (requiredOn), as the engine's resolve refuses it bare.
+    const needs = REGISTRY.destinations.find((d) => d.id === destination.key)?.requiredOn?.[context.platform] ?? [];
+    if (needs.some((name) => destination.args[name as keyof SearchDestination["args"]] === undefined)) return { valid: false, destination, reason: "capability" };
     if (!(context.access === "open" || context.access === "practice") && registry.destinations.find((d) => d.id === destination.key)?.kind === "record")
       return { valid: false, destination, reason: "access" };
     return { valid: true, destination };

@@ -11,6 +11,7 @@ import {
   problemsOf,
   renameView,
   saveView,
+  savedByNewer,
   showsView,
   stateOf,
   storeViews,
@@ -20,7 +21,6 @@ import {
   type ViewProblem,
   type ViewScope,
   type ViewState,
-  VIEW_SCHEMA,
 } from "./savedViews";
 import { msg, t } from "./i18n";
 
@@ -122,8 +122,9 @@ export function SavedViewsButton({
   const here = state.account === "all" ? "" : state.account;
   const items: MenuItem[] = [
     ...views.map((view) => ({
-      // A newer UrBudget's view is listed, and says so; it opens only in that version.
-      label: view.schema > VIEW_SCHEMA ? t("{name} (saved by a newer UrBudget)", { name: view.name }) : view.name,
+      // A newer UrBudget's view (a newer schema, or query fields this version doesn't know) is
+      // listed, and says so; it opens only in that version.
+      label: savedByNewer(view) ? t("{name} (saved by a newer UrBudget)", { name: view.name }) : view.name,
       icon: view.id === current ? <Check size={14} /> : undefined,
       disabled: !elsewhere && view.account !== here,
       onSelect: () => choose(view),
