@@ -15,6 +15,7 @@ import {
 import { AppliedChangeError, useBudget, type SyncState } from "./useBudget";
 import { api, desktop } from "./bridge";
 import { forgetRemovedBudgets, loadViews, problemsOf, profileKey, stateOf } from "./savedViews";
+import { useToday } from "./SavedViewsButton";
 import { SearchHost, SearchLauncher, type SearchBranch } from "./search/SearchHost";
 import { desktopCapabilities, HANDLERS, type ReportOpen, type SearchNav } from "./search/routes";
 import { holdingAccounts } from "./reports/portfolio";
@@ -362,6 +363,9 @@ export default function App() {
   // A trip from search to a result (Request 57): what was open stays as it was, to go back to.
   const [searchTrip, setSearchTrip] = useState<{ reports: boolean } | null>(null);
   const [reportOpen, setReportOpen] = useState<(ReportOpen & { key: number }) | undefined>();
+  // Search's day, kept current (a timer, and coming back to the window): past midnight, an open
+  // search asks again as of the new day (plan section 4, "Refresh at local midnight and on resume").
+  const searchDay = useToday();
   useEffect(() => {
     if (fromReport && !childOfReport && !searchTrip) setFromReport(null);
   }, [fromReport, childOfReport, searchTrip]);
@@ -747,7 +751,7 @@ export default function App() {
   const searchProps = (branch: SearchBranch, nav: SearchNav, origin: () => unknown, restore: (o: unknown) => void, location: string) => ({
     branch, nav, budget, budgetId, token: metadata?.token ?? "", practice: !!practiceId && budgetId === practiceId,
     profile: viewsProfile ?? "local", views: budgetId && viewsProfile ? { profile: viewsProfile, budget: budgetId } : null,
-    page, accountId, categoryId: page === "budget" ? (selectedCategory ?? undefined) : undefined, month, today: today(),
+    page, accountId, categoryId: page === "budget" ? (selectedCategory ?? undefined) : undefined, month, today: searchDay,
     capabilities: searchCapabilities, guard: searchGuard, location, origin, restore,
     onTrip: (active: boolean) => setSearchTrip(active ? { reports: page === "reports" } : null), names: searchNames,
   });
