@@ -148,10 +148,13 @@ fn align(losing: &mut Budget, base: Option<&Budget>, chosen: &Budget, categories
         let Some(c) = losing.categories.iter_mut().find(|c| &c.id == id) else { continue };
         match reference.categories.iter().find(|r| &r.id == id) {
             Some(r) => {
-                match r.extra.get("goal") {
-                    Some(goal) => c.extra.insert("goal".into(), goal.clone()),
-                    None => c.extra.remove("goal"),
-                };
+                // The target is one unit with its changes from later months (target_changes.rs).
+                for key in ["goal", crate::target_changes::KEY] {
+                    match r.extra.get(key) {
+                        Some(value) => c.extra.insert(key.into(), value.clone()),
+                        None => c.extra.remove(key),
+                    };
+                }
                 c.target = r.target;
             }
             // Only the losing side has this category: it keeps no funding goal.

@@ -573,8 +573,10 @@ fn apply_funding(before: &Budget, b: &mut Budget, confirmed: &[Funding]) -> Resu
             goal.insert("goal_type".into(), json!(keys::GOAL_TYPE_LOAN));
             goal.insert(keys::LOAN_ACCOUNT_IDS.into(), json!(want.iter().collect::<Vec<_>>()));
             category.extra.insert("goal".into(), Value::Object(goal));
-            // A loan goal is the whole target: the confirmed change replaces a monthly amount.
+            // A loan goal is the whole target: the confirmed change replaces a monthly amount, and
+            // that amount's changes from later months (target_changes.rs).
             category.target = 0;
+            category.extra.remove(crate::target_changes::KEY);
         }
     }
     Ok(())

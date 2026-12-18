@@ -104,7 +104,8 @@ fn account(a: &Account, r: &mut Requirement) {
     }
 }
 fn category(c: &Category, r: &mut Requirement) {
-    // `forecastTreatment` (F11) is read the same way by every app and never raises the schema.
+    // `forecastTreatment` (F11) and `targetChanges` (Request 59) are advisory: every app keeps them
+    // and they never raise the schema.
     if c.extra.get("goal").and_then(|g| g.get("goal_type")).and_then(Value::as_str) == Some("LOAN") {
         r.add(Reason::LoanPlans);
     }

@@ -536,6 +536,8 @@ pub fn tip(budget: &Budget, month: &str, today: &str, seen: &[String]) -> Result
         let most = |id: &str| budget.assignments.iter().filter(|a| a.category_id == id).map(|a| a.amount).max().unwrap_or(0);
         let big = rows().find(|(c, row)| {
             let usual = most(&c.id);
+            // No target this month: neither the base nor a change from a later month (target_changes.rs).
+            let c = crate::targets::for_month(c, month);
             c.payment_account().is_none() && c.target == 0 && c.extra.get("goal").is_none_or(serde_json::Value::is_null) && usual > 0 && -row.available >= usual * 3
         });
         if let Some((category, _)) = big {

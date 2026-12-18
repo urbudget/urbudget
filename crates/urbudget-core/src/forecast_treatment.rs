@@ -241,7 +241,9 @@ pub fn set(b: &mut Budget, action: &Value) -> Result<(), String> {
         b.categories[index].extra.remove(KEY);
         return Ok(());
     };
-    let c = &b.categories[index];
+    // The target the Forecast counts now: this month's, the base or a change (target_changes.rs).
+    let version = crate::targets::for_month(&b.categories[index], &crate::engine::calculation_month(b));
+    let c = &*version;
     if saved(c) != Some(choice) {
         if shape(c).is_none() {
             return Err(t!("This target can't change how the Forecast counts it."));
@@ -340,20 +342,25 @@ pub struct Read {
 /// The read the target editors make (`forecastTreatment`): the category's choice on `today`,
 /// over the Forecast's default three months, for the saved target or a `draft` of it.
 pub fn read(b: &Budget, category_id: &str, today: &str, draft: Option<&Draft>) -> Result<Read, String> {
-    let saved_category = b.categories.iter().find(|c| c.id == category_id).ok_or_else(|| t!("Category not found."))?;
+    let stored_category = b.categories.iter().find(|c| c.id == category_id).ok_or_else(|| t!("Category not found."))?;
     let start = NaiveDate::parse_from_str(today, "%Y-%m-%d").map_err(|_| t!("Choose valid dates."))?;
+    // Today's target: the base, or a change from a later month in effect (target_changes.rs).
+    let version = crate::targets::for_month(stored_category, today);
+    let saved_category = &*version;
     let through = start.checked_add_months(Months::new(3)).ok_or_else(|| t!("Choose valid dates."))?.to_string();
     let now = crate::reports::forecast(b, today, &through)?.ahead;
     // The draft in place of the saved target, when it's another target.
     let drafted = draft.map(|d| {
+        // The draft stands for today's target from now on, so it carries no later changes.
         let mut c = saved_category.clone();
+        c.extra.remove(crate::target_changes::KEY);
         c.target = d.target;
         match d.goal.as_ref().filter(|g| g.is_object()) {
             Some(goal) => { c.extra.insert("goal".into(), goal.clone()); }
             None => { c.extra.remove("goal"); }
         }
         c
-    }).filter(|c| c != saved_category);
+    }).filter(|c| c.target != saved_category.target || c.extra.get("goal") != saved_category.extra.get("goal"));
     let draft_ahead = match &drafted {
         Some(c) => {
             let mut other = b.clone();
