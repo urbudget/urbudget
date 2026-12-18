@@ -1232,6 +1232,37 @@ private struct DeleteFigureRow: View {
     }
 }
 
+/// Delete category's "Move its history into" row. Its label and the destination keep their words
+/// whole: side by side while each fits on its line, else the destination under its label (always
+/// at accessibility sizes, as the figures below stack), the chevron at the row's end (A6-F5).
+private struct DeleteDestinationRow: View {
+    var destination: String
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
+                    HStack {
+                        label
+                        Spacer(minLength: 8)
+                        value
+                    }
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    label
+                    value
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
+        }
+    }
+
+    private var label: some View { Text("Move its history into").foregroundStyle(Color.primary) }
+    private var value: some View { Text(destination).foregroundStyle(Color.secondary) }
+}
+
 /// Deleting a category moves its history into another one, or Unassigned, and can keep it as a
 /// subcategory of the one it moves to (brief 03b). The engine's `categoryReplacementPreview` says
 /// what uses it, what moves and the month's figures before and after; the delete carries that
@@ -1270,14 +1301,7 @@ private struct DeleteCategoryView: View {
             if let shown {
                 if used {
                     Text("It has \(usageText(shown["usage"])).").foregroundStyle(Color.secondary)
-                    Button { picking = true } label: {
-                        HStack {
-                            Text("Move its history into").foregroundStyle(Color.primary)
-                            Spacer()
-                            Text(destination).foregroundStyle(Color.secondary)
-                            Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary)
-                        }
-                    }
+                    Button { picking = true } label: { DeleteDestinationRow(destination: destination) }
                     if replacement != Unassigned && shown.flag("keepOffered") { keepSection(shown, name: name, destination: destination) }
                     if replacement != Unassigned && !shown["fundedLoans"].array.isEmpty { loanSection(shown, destination: destination) }
                     if let month = replacementSummary(shown), !shown.has("error") { figures(month, destination: destination) }
