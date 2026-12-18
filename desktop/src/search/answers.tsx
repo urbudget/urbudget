@@ -159,7 +159,8 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
         return tn(count, "{count} refund in {period}", "{count} refunds in {period}", { period: answer.period ? periodText(answer.period) : "" });
       }
       case "billsDue": {
-        const count = fig("count")?.count ?? 0;
+        // The engine counts the bills on its `total` figure (contract.md section 3).
+        const count = fig("total")?.count ?? fig("count")?.count ?? 0;
         return tn(count, "{count} bill due, {total} in all", "{count} bills due, {total} in all", { total: amount(fig("total")) });
       }
       case "shortBills": {
@@ -169,10 +170,15 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "noShortBills":
         // Only from a complete source (the engine's rule); a partial one never reads as all clear.
         return answer.partial ? t("Some bills couldn't be checked.") : t("No short bills in this period.");
-      case "linkedEntry":
-        return t("{date}: linked entry", { date: fig("date")?.date ? formatDate(fig("date")!.date!) : "" });
-      case "noLinkedEntry":
-        return t("No linked entry found for {date}", { date: fig("date")?.date ? formatDate(fig("date")!.date!) : "" });
+      // The due date is on the engine's `due` figure.
+      case "linkedEntry": {
+        const due = (fig("due") ?? fig("date"))?.date;
+        return t("{date}: linked entry", { date: due ? formatDate(due) : "" });
+      }
+      case "noLinkedEntry": {
+        const due = (fig("due") ?? fig("date"))?.date;
+        return t("No linked entry found for {date}", { date: due ? formatDate(due) : "" });
+      }
       case "loanPayoff": {
         const f = answer.figures.find((x) => x.date);
         const count = answer.figures.find((x) => x.count !== undefined)?.count ?? 0;
@@ -183,10 +189,11 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "planlessLoan":
         return t("No payoff plan: the monthly requirement isn't known.");
       case "loanOwed":
+        // The totals over every loan come first; `required` and the rest are each loan's own.
         return t("{required} due this month, {arrears} overdue, {extra} optional extra", {
-          required: amount(fig("required")),
-          arrears: amount(fig("arrears")),
-          extra: amount(fig("extra")),
+          required: amount(fig("totalRequired") ?? fig("required")),
+          arrears: amount(fig("totalArrears") ?? fig("arrears")),
+          extra: amount(fig("totalExtra") ?? fig("extra")),
         });
       case "holdingValue": {
         const value = fig("value");
