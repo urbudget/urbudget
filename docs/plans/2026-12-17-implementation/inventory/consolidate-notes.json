@@ -707,7 +707,24 @@
     "e:ios:Localizable:Forecast treatment": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
     "e:ios:Localizable:Due within": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb.",
     "e:ios:Localizable:Subcategory": "Same meaning: Search shows this destination under the name of the setting or control it opens, so one translation serves both. Keep it short enough for a result row and its breadcrumb. As a row kind it names what the row is, as the picker's label does.",
-    "e:ios:Localizable:Amount hidden": "Same meaning: what a screen reader says for ••• anywhere, an answer included."
+    "e:ios:Localizable:Amount hidden": "Same meaning: what a screen reader says for ••• anywhere, an answer included.",
+    "b:06.md:84": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:06.md:193": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:ios-catalog.md:391": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:visual-fixes-ios.md:16": "Superseded: the Compare debts fix reworded this; its English is in loan-compare-fix.md.",
+    "b:engine-checks.md:11": "No text; nothing to do.",
+    "b:ios-checks.md:10": "Unchanged key; only its count changed. Nothing new to translate.",
+    "b:ios-checks.md:13": "Unchanged keys; only where they show changed. Nothing new to translate.",
+    "b:visual-fixes-android.md:30": "As listed: category_delete_ready_to_assign is no longer used; the row reuses category_unassigned (bucket d).",
+    "b:engine.md:14": "Search's phrase catalogs (intent patterns), not UI strings: written per locale with the other search phrases, as engine.md describes.",
+    "b:help.md:124": "No text; nothing to do.",
+    "b:help.md:125": "The assistant's own guide, read by the assistant in English; not a translated catalog. Gemini's English review may read it.",
+    "e:android:From": "Different meanings, separate keys on purpose: target_change_from_label is the first month a target change applies (\"starting in\"); date_from is a date range's start; reimburse_from is where money comes from.",
+    "e:android:From %1$s": "Different meanings, separate keys on purpose: target_change_from is \"starting in {month}\" for a target change; date_range_from, sms_from and widget_from_account are a range's start, a message's sender and a transfer's account.",
+    "f:every weeks": "Intended: desktop's Changes ahead line puts the amount in the phrase (\"{amount} every {count} weeks\"); Android and iOS show the amount in its own column and the cadence alone.",
+    "f:each week": "Intended: as \"every weeks\": desktop's phrase carries the amount, Android's cadence label doesn't.",
+    "f:every years": "Intended: as \"every weeks\".",
+    "f:each year": "Intended: as \"every weeks\"."
   },
   "extraE": [
     {
