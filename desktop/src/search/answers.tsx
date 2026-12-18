@@ -57,6 +57,11 @@ const RELATED_LABELS: Record<string, string> = {
   reimbursedBy: msg("Reimbursed by"),
   reimburses: msg("Reimburses"),
   explainCategory: msg("How it adds up"),
+  // The same words as the places they open (routes.ts), so nothing new to translate.
+  available: msg("Available"),
+  moves: msg("Movement history"),
+  payCard: msg("Pay a card"),
+  shortBills: msg("Bills to fund"),
 };
 const ATTENTION_LABELS: Record<AttentionKind, string> = {
   overspent: msg("Overspent"),
@@ -90,7 +95,9 @@ const KIND_LABELS: Partial<Record<SearchHit["kind"], string>> = {
   task: msg("Practice task"),
 };
 
-export const relatedLabel = (r: Related) => r.title ?? t(RELATED_LABELS[r.role] ?? msg("Open"));
+// An attention answer's links are its groups, named as its sentence names them.
+export const relatedLabel = (r: Related) =>
+  r.title ?? t(RELATED_LABELS[r.role] ?? ATTENTION_LABELS[r.role as AttentionKind] ?? msg("Open"));
 export const kindLabel = (hit: SearchHit) => (KIND_LABELS[hit.kind] ? t(KIND_LABELS[hit.kind]!) : "");
 
 /** A period's two endpoints, as the person reads them: "1 Dec 2026 to 31 Dec 2026". */

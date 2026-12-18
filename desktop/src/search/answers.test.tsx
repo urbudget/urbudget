@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
-import { AnswerSentence, type Names } from "./answers";
+import { AnswerSentence, relatedLabel, type Names } from "./answers";
 import type { Answer, SearchHit } from "./contract";
 
 const names: Names = { category: () => undefined, account: (id) => ({ "acc-personal": "Personal Loan" })[id] };
@@ -62,5 +62,23 @@ describe("answer sentences read the engine's figures", () => {
       }),
     );
     expect(text).toMatch(/655\.00.* due this month, .*150\.00.* overdue, .*65\.00.* optional extra/);
+  });
+});
+
+describe("related links say where they go", () => {
+  it("names each attention group and every role the engine sends", () => {
+    // "What needs attention?" on the release seed: seven links, each read "Open".
+    const groups = ["overspent", "underfunded", "overdueBills", "fundingReview", "needsCategory", "unapproved", "loanRepairs"];
+    expect(groups.map((role) => relatedLabel({ role, destination: { key: "attention.overview", args: {} } }))).toEqual([
+      "Overspent",
+      "Underfunded",
+      "Overdue bills",
+      "Funding to review",
+      "Needs a category",
+      "Unapproved",
+      "Loans to review",
+    ]);
+    expect(["available", "moves", "payCard", "shortBills"].map((role) => relatedLabel({ role }))).toEqual(["Available", "Movement history", "Pay a card", "Bills to fund"]);
+    expect(relatedLabel({ role: "somethingNew" })).toBe("Open");
   });
 });
