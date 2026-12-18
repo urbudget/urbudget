@@ -29,3 +29,5 @@ pub mod run;
 pub mod text;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod checks;
