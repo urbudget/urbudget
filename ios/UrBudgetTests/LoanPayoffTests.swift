@@ -170,6 +170,19 @@ final class LoanPayoffTests: XCTestCase {
         XCTAssertEqual(LoanQuote.reservationsThrough("2026-12-17"), "2027-02-28")
     }
 
+    /// A reservation line is in the warning colour only when it says it's short (A6-F44, as on
+    /// desktop and Android): a later transfer that pays a late installment carries its `overdue`,
+    /// but two lines that both say "not known yet" look the same.
+    func testOnlyAShortReservationWarns() {
+        let later: JSON = ["key": ["kind": "schedule", "scheduleId": "car-transfer", "dueDate": "2027-01-05"], "dueDate": "2027-01-05",
+                           "remaining": 32_000, "reserved": 0, "status": "unknown", "overdue": false]
+        let payingLate = later.with("dueDate", "2027-02-05").with("overdue", true)
+        XCTAssertFalse(LoanQuote.reservationWarns(later))
+        XCTAssertFalse(LoanQuote.reservationWarns(payingLate))
+        XCTAssertTrue(LoanQuote.reservationWarns(later.with("status", "short").with("shortfall", 2_000)))
+        XCTAssertFalse(LoanQuote.reservationWarns(later.with("status", "funded")))
+    }
+
     /// The plan form's save, as LoanPlanForm sends it: the setup's suggested date, the draft, and
     /// the exact funding set the setup read showed. Without that set the engine refuses it.
     func testAPlanIsSavedWithTheFundingSetItsSetupShowed() throws {

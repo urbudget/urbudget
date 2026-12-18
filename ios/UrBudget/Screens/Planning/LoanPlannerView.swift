@@ -691,7 +691,7 @@ struct LoanEditor: View {
             }
             ForEach(reservations.map { ("\($0["key"].text("kind")):\($0.text("dueDate"))", $0) }, id: \.0) { _, r in
                 Text(amounts: LoanQuote.reservation(r, currency)).font(.footnote)
-                    .foregroundStyle(r.text("status") == "short" || r.flag("overdue") ? Color.urWarning : Color.secondary)
+                    .foregroundStyle(LoanQuote.reservationWarns(r) ? Color.urWarning : Color.secondary)
             }
             NavigationLink(value: LoanRoute.plan(accountId, LoanPlanSeed())) {
                 Label(savedPlan == nil ? String(localized: "Set up payoff plan") : String(localized: "Edit plan"), systemImage: CategorySheet.planSymbol)
