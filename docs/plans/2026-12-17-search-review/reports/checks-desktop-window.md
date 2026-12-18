@@ -21,14 +21,14 @@ The checks the desktop column couldn't run while the Mac's screen was locked (`r
 | --- | --- | --- |
 | S02 Transfers | **Passed** | Global search and the Savings register both find only the 30 leg for `account:Savings Reserve` and only the 20 leg for `account:Savings Vault`. Plain "Reserve" on All accounts finds nothing. "Did you mean" keeps `account:` intact. Clearing, matching and reconciling one leg leave the other alone. |
 | S04 Attention | **Passed** for December, January and November; **fixed** a labelling defect | The Budget page's Underfunded tab and search's attention read list the same categories with the same counts in all three months. Needs a category: the sidebar's mark (Rewards Card, 2) is search's 2. Fixed: the attention answer's seven links all read "Open". |
-| S05 Register performance | **Failed**: about 2× slower | Rounds 2 and 3, like for like: baseline p50 85 ms, p95 146 ms; candidate p50 162 ms, p95 285 ms (1.9× and 2.0×) at a 1-minute load of 37–83. Half of the candidate's time is its `register_query` call. |
+| S05 Register performance | **Failed** in dev builds: about 2× slower. **Passed** with an optimized engine and the register fix ("S05 and S15 with an optimized engine": p50 17 against 22 ms, p95 40 against 48 ms) | Rounds 2 and 3, like for like: baseline p50 85 ms, p95 146 ms; candidate p50 162 ms, p95 285 ms (1.9× and 2.0×) at a 1-minute load of 37–83. Half of the candidate's time is its `register_query` call. |
 | S08 Subcategories | **Passed** | Food & Drinks Oct $55.00 (Groceries 40, Coffee 5, No subcategory 10); available $445 in the parent; card payment 45 owed, 45 set aside. Duplicate, archived and dangling references follow the resolver. |
 | S09 Bills and loans | **Failed, fixed, passed** | The engine's figures were right. The desktop's sentences said "0 bills due" for 3, left the due date out of "Did I pay…?" and gave one loan's payment as everything owed. All fixed. |
 | S10 Ambiguity and evidence | **Passed** after three desktop fixes; one engine observation | Plan, shared names, two Fuel, two cards and two loans resolve or ask. Fixed: two VTI holdings looked identical, a payee's receipts were said twice, a split credit counted twice. |
 | S11 Destinations | **Passed** for what the seed holds, after two desktop fixes; 2 keys unreachable (engine); 6 unexecuted (no data in the seed) | All 128 desktop keys asked in the window on the release seed. 112 were offered by their name, an alias or a record's name, and 7 more by other words; each opened where it says. Phone-only destinations and First month are never offered, and neither are movement history, snoozing or forecast treatment by name alone. Movement history comes from "How it adds up" on a category. Snoozing and forecast treatment have no way in on the desktop. Fixed: the "looked again" notice vanished at once, and a bill's date link read "Open". |
 | S13 Language and access | **Passed** for Arabic and English in the window; 12 locales unexecuted | RTL, large type, mixed scripts and digits, two quick language switches, arrows then typing, Tab both ways, composition, focus back after Escape. |
 | S14 Privacy | **Passed** after two desktop fixes | No search wrote the budget. Offline throughout. Practice and update-required files left untouched. Fixed: "Show amounts in this answer" opened the answer; an empty library said part of a budget couldn't be searched. |
-| S15 Search performance | **Failed** for cold start and warm p95; Go to and Learn passed | Cold first result 0.6–10.2 s depending on when search first opens after launch (target under 1 s). Warm p95 233 and 258 ms (target under 200). Go to and Learn p95 60–66 ms (under 100). Refresh after an edit sends an 11 KB patch. 511–530 MB with register and search open, against the baseline's 316–319 MB with the register. |
+| S15 Search performance | **Failed** in dev builds for cold start and warm p95; Go to and Learn passed. **Passed** with an optimized engine (cold 452–508 ms, warm p95 54–55 ms, Go to and Learn p95 45–47 ms) | Cold first result 0.6–10.2 s depending on when search first opens after launch (target under 1 s). Warm p95 233 and 258 ms (target under 200). Go to and Learn p95 60–66 ms (under 100). Refresh after an edit sends an 11 KB patch. 511–530 MB with register and search open, against the baseline's 316–319 MB with the register. |
 | Platform follow-ups | **Passed**, all six; one related Budget case found, not fixed | Back from a result returns to a report drill-down and to a register filtered from one. A saved view opens with its filters. ⌘K waits for the add row, Edit category, the target editor, a selection and a tour. Due within isn't on the desktop. Typing after Back adds to the end. Escape steps out of the account picker and otherwise closes search, as the plan says. Found: the Budget page's tab and selection aren't put back. |
 
 ## Fixes, each with its test
@@ -323,6 +323,190 @@ Commands for these follow-ups (from `crates/`, `desktop/` and `android/`):
 - `cargo test -p urbudget-core search`: all pass but `every_locale_has_phrases_for_every_intent` (expected until translation). `cargo test -p urbudget-services search`: 12 pass (`a_newer_request_supersedes_a_running_one` failed once while the Android build ran, and passed alone and in the next full run).
 - `npx vitest run src/search src/BudgetPage src/routes src/accounts.test.tsx src/registerHandoff.test.ts`: 11 files, 143 tests pass (S12's Back test failed once in a full run under load and passed alone and in the next full run). `src/Register.test.tsx`, the target editor's tests: pass. `npx tsc --noEmit -p tsconfig.json`: clean.
 - `gradlew :app:testDebugUnitTest --tests '*Search*'` (JVM): 47 tests, 0 failures.
+
+## S05 and S15 with an optimized engine
+
+S05 and S15 above ran dev builds. Here they run again on release builds of both, and the register's extra render is removed.
+
+**Set up:**
+- **Builds:** `cargo build --release --manifest-path desktop/src-tauri/Cargo.toml` of `ce4c9093` (baseline) and `482b9288` (candidate, lead/merge then), each with its own `CARGO_TARGET_DIR` in the scratchpad.
+  - No custom-protocol feature: each loads its frontend from its own QA Vite server (1436 and 1437), set at build time with `TAURI_CONFIG` `devUrl`.
+  - Both with `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true`, as `npm run qa -- --release` builds (`desktop/scripts/qa/desktop.mjs`). Without it, a release build ignores `LOCAL_BUDGET_DATA_DIR` and `URBUDGET_API` and would open the Mac's own budget and reach urbudget.app. Optimization is level 3 and overflow checks are off.
+  - The native benchmark shows the assertions cost nothing measurable in the matcher: p50 5.3 ms and p95 6.2 ms either way.
+- **Frontends:** the baseline's own, and two candidates on the same candidate binary, served one at a time on 1437:
+  - "candidate": `482b9288` as it was.
+  - "fixed": `ebc108a1`, the change below.
+- **Data and driver:**
+  - The same workload: 50,611 transactions, 52 keystrokes, sha256 `6b267b9c…0537e`. Each build had its own data folder, with `URBUDGET_API=http://127.0.0.1:9`.
+  - The window check's S05 driver: calibration, two timed passes, and an edit pass.
+  - Typing and keys were simulated in the page as before (value setter plus `input` event; ⌘K dispatched). No real key was pressed.
+  - Rounds were interleaved, with the order rotated each round.
+- **The earlier dev builds weren't running an unoptimized matcher.** `[profile.dev.package."*"] opt-level = 3` in `desktop/src-tauri/Cargo.toml` applies to path dependencies too; a throwaway workspace confirmed it. So urbudget-core and urbudget-services were already at level 3. Only the desktop crate ran at level 0: its command glue, and the serialization and IPC code it instantiates. That glue is where the dev build's `register_query` lost its time: p50 82 ms from the page there, 7 ms here.
+
+### The engine alone
+
+- **Register matcher, native** (`register_bench`, the 52 keystrokes, resolving, querying and writing the reply's JSON):
+  - Per keystroke: p50 5.3 ms, p95 6.2 ms, max 7.0 ms.
+  - Prepare: 77–93 ms. Largest reply: 21.8 KB.
+  - Load 24. At load 210: p50 6.2 ms, p95 7.2 ms.
+- **`register_query` from the page,** the window check's way: the app's own `api.registerQuery` wrapped, one call per keystroke (104 per round).
+  - Light load: p50 7 ms, p95 8–9 ms, max 22 ms.
+  - Under synthetic load: p50 8–9 ms, p95 13–15 ms.
+- **Search, native** (`search_bench`, load 13):
+  - `search_open`: 6–8 ms.
+  - Index ready 89–98 ms after the open; first budget result at 170–181 ms.
+  - Warm typing: p50 6.7 ms, p95 9.5 ms.
+
+### What changed (`ebc108a1`)
+
+Each keystroke used to cost four steps (`Register.tsx`, `useRegisterMatch.ts`):
+1. The field's render.
+2. A deferred render of its text.
+3. `register_query`, sent from that render's effect.
+4. A render of the answer.
+
+Both renders after the field's worked out the list. Now:
+- **One engine call per keystroke:** the field's text is asked as it changes.
+- **One list render per keystroke:** the last matches stay, marked not current, with the count busy, until the next arrive. The answer is set in a transition typing can interrupt.
+- **No stale answer:** a reply to an older query is never shown after a newer one was asked.
+- **Reset follows the answer:** the scroll and selection reset when another query's matches arrive (`match.key`), not on each keystroke.
+- **Tests:** `useRegisterMatch.test.tsx` covers:
+  - one call per change of the field, and only the reply to the query still asked is shown;
+  - one register render per answer;
+  - clearing asks nothing.
+
+  All three fail on `482b9288`, which takes three register renders while typing and isn't busy while a reply is out.
+
+### S05 rounds
+
+Light load. Load is the 1-minute average before and after the timed passes, with the 15-minute average in brackets.
+
+| Round | Build | Load | Timed p50 | Timed p95 | `register_query` p50 / p95 / max | Edit: click to the next keystroke settled, p50 / max (7) | Edit pass, other keystrokes p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | candidate | 4.0 → 3.8 (40) | 22, 21 | 45, 48 | 7 / 9 / 12 | 507 / 532 | 21 / 40 |
+| 1 | baseline | 3.2 → 3.0 (35) | 22, 20 | 52, 54 | | 646 / 692 | 26 / 59 |
+| 1 | fixed | 3.3 → 3.3 (31) | 17, 18 | 43, 39 | 7 / 9 / 9 | 492 / 522 | 17 / 47 |
+| 2 | baseline | 2.9 → 3.1 (28) | 23, 21 | 46, 48 | | 561 / 620 | 23 / 50 |
+| 2 | fixed | 2.9 → 3.0 (25) | 17, 17 | 42, 42 | 7 / 8 / 11 | 495 / 535 | 17 / 41 |
+| 2 | candidate | 2.9 → 2.8 (22) | 22, 21 | 45, 46 | 7 / 8 / 13 | 488 / 521 | 21 / 43 |
+| 3 | fixed | 2.8 → 2.7 (20) | 17, 18 | 44, 38 | 7 / 8 / 11 | 506 / 519 | 17 / 39 |
+| 3 | candidate | 2.7 → 2.9 (17) | 21, 21 | 50, 48 | 7 / 8 / 22 | 498 / 524 | 20 / 43 |
+| 3 | baseline | 2.7 → 2.8 (16) | 22, 23 | 50, 46 | | 572 / 635 | 24 / 49 |
+
+All three rounds, 312 timed keystrokes each, no timeouts:
+
+| Build | p50 | p95 |
+| --- | --- | --- |
+| Baseline | 22 ms | 48 ms |
+| Candidate | 22 ms | 47 ms |
+| Fixed | 17 ms | 40 ms |
+
+**Under a synthetic load.** 28 busy processes ran on the 14 cores, alongside the other sessions' work. Timed passes only, two rounds, interleaved:
+
+| Round | Build | Load | Timed p50 | Timed p95 | `register_query` p50 / p95 / max |
+| --- | --- | --- | --- | --- | --- |
+| L1 | baseline | 35 → 39 | 24, 23 | 52, 49 | |
+| L1 | fixed | 66 → 68 | 20, 20 | 43, 42 | 8 / 13 / 16 |
+| L1 | candidate | 72 → 71 | 26, 26 | 49, 53 | 9 / 14 / 15 |
+| L2 | candidate | 62 → 66 | 24, 21 | 52, 48 | 8 / 13 / 16 |
+| L2 | fixed | 48 → 47 | 21, 23 | 48, 42 | 8 / 15 / 16 |
+| L2 | baseline | 43 → 43 | 24, 23 | 52, 53 | |
+
+Pooled over 208 keystrokes each:
+
+| Build | p50 | p95 |
+| --- | --- | --- |
+| Baseline | 24 ms | 51 ms |
+| Candidate | 25 ms | 50 ms |
+| Fixed | 21 ms | 43 ms |
+
+macOS keeps the window's threads ahead of plain busy processes, so this load slows the app far less than the other sessions' simulators did.
+
+**At load 230,** in a trial before the fix (one round, not counted):
+
+| Build | Timed p50 | Timed p95 | `register_query` p50 / p95 |
+| --- | --- | --- | --- |
+| Baseline | 87, 93 ms | 159, 172 ms | |
+| Candidate | 121, 108 ms | 222, 185 ms | 57 / 116 and 46 / 122 ms |
+
+The unfixed candidate fell behind under heavy contention. The machine had quietened before the fixed frontend was ready, so it wasn't run at that load.
+
+**Edits.** From the click to the next keystroke settled, at p50:
+
+| Build | p50 |
+| --- | --- |
+| Baseline | 561–646 ms |
+| Candidate | 488–507 ms |
+| Fixed | 492–506 ms |
+
+Where the fixed build's time goes, from the bridge and React commits:
+1. The edit's render: 210–270 ms. The register works out its 50,000 rows again, as the baseline's does, where it takes 358–384 ms.
+2. `register_prepare` for the new revision: about 160 ms, queued behind the edit's draft patch.
+3. The query: 7 ms.
+4. The answer's render: about 15 ms.
+
+A later prepare could take the edit's patch instead of reading the whole revision again. That would be an engine change and is not made here.
+
+**Rounds not counted:**
+- The first set of three rounds. The baseline's data folder held a recovery draft left by a trial run that was stopped mid-save, so the baseline refused every edit-pass edit. Its typing matched the rounds above (p50 22–23 ms, p95 46–52 ms). The draft was removed, the driver now waits for a save before quitting, and all three builds ran again.
+- The trial runs.
+
+**Verdict: S05 passes with the fix.** Against the baseline on the same workload, at the same load:
+- p50: 17 ms against 22 ms.
+- p95: 40 ms against 48 ms.
+- Under the synthetic load: 21 ms against 24 ms, and 43 ms against 51 ms.
+- Every round's p95 is at or below the baseline's in the same round.
+
+Without the fix the candidate equals the baseline at light load (p50 22 against 22 ms, p95 47 against 48 ms). It was 1.2–1.4× slower at load 230.
+
+### S15 rounds
+
+The fixed frontend: its search code is the candidate's. All transactions was open, and each round ran in a freshly started app.
+- **"Launch":** ⌘K as soon as All transactions shows, about 3.6 s after the app starts.
+- **"Settled":** ⌘K once React has been quiet for 3 s and then 20 s more.
+- **First result:** the commit that shows the first page whose budget source is complete. The trials are when the dialog asked: a "loading" answer, then the complete one and how long it took.
+- **Warm:** the 52 keystrokes twice, with the dialog's 40 ms debounce included. Go to and Learn are 20 words each.
+
+| Round | Mode | Load | Dialog | `search_open` | First result (trials) | Warm p50 / p95 / max | Go to p50 / p95 | Learn p50 / p95 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | launch | 3.4 | 5 ms | 48 ms | 497 ms (loading at 95; complete at 398, in 96) | 52 / 55 / 122 | 43 / 45 | 44 / 47 |
+| 1 | settled | 3.3 | 6 ms | 6 ms | 452 ms (54; 357, in 93) | 52 / 54 / 57 | 43 / 45 | 44 / 46 |
+| 2 | launch | 4.7 | 7 ms | 52 ms | 508 ms (101; 404, in 100) | 52 / 55 / 64 | 43 / 45 | 44 / 47 |
+| 2 | settled | 3.5 | 7 ms | 7 ms | 452 ms (55; 357, in 92) | 52 / 54 / 56 | 43 / 45 | 44 / 47 |
+| 3 | launch | 4.7 | 4 ms | 49 ms | 502 ms (96; 398, in 101) | 53 / 55 / 109 | 44 / 45 | 44 / 47 |
+| 3 | settled | 4.4 | 7 ms | 7 ms | 456 ms (55; 358, in 94) | 52 / 55 / 56 | 43 / 45 | 44 / 46 |
+
+**What the cold result waits for.** Nothing waits on a lock or on work it doesn't need. In order:
+1. `search_open` returns with the budget "loading": 48–52 ms right after launch, behind the launch's own reads in the bridge queue; 6–7 ms once settled.
+2. The index builds on its own thread in about 90 ms (native).
+3. The dialog asks again only 300 ms after its first try (`SearchDialog.tsx`). About 200 ms of the cold result is that wait, after the index is already built.
+4. The first complete query then takes 92–101 ms, against 9 ms warm, while it fills the session's answer caches (about 80 ms natively).
+
+At load 113–187, in trials before the fix with the same engine, the first result came in 0.78 s and 3.96 s. In the 3.96 s trial:
+- `search_open` took 1.3 s.
+- Three tries came back "loading".
+- The first complete query took 1.6 s.
+
+That is CPU starvation, not a lock.
+
+Nothing was changed here. Asking again after about 100 ms instead of 300 would bring the cold result to about 0.3 s, but the dialog is outside this change's scope. The caches belong to the answers.
+
+**Verdict: S15 passes.**
+
+| Measure | Result | Target |
+| --- | --- | --- |
+| Cold first result | 452–508 ms | under 1 s |
+| Warm budget p95 | 54–55 ms | under 200 ms |
+| Go to p95 | 45 ms | under 100 ms |
+| Learn p95 | 46–47 ms | under 100 ms |
+
+The window check's misses came from the dev build and the load.
+
+**Commands** (from `crates/` and `desktop/`, after merging lead/merge at `29e0801c`):
+- `CARGO_INCREMENTAL=0 cargo test -p urbudget-core register`: 14 pass.
+- `CARGO_INCREMENTAL=0 cargo test -p urbudget-core search`: 81 pass, and `every_locale_has_phrases_for_every_intent` fails, as expected until translation (no Rust changed here).
+- `npx vitest run src/useRegisterMatch src/register src/search src/Register src/subcategoryRegister src/savedViewsSchema2 src/privacySweep.register --testTimeout=60000`: 15 files, 239 tests pass, the typing bench skipped. This includes `Register.test.tsx`'s dated Unapproved test for the `entered` flag.
+- `npx tsc --noEmit -p tsconfig.json`: clean.
 
 ## Defects for the lead
 
