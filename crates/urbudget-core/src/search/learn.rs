@@ -4,7 +4,7 @@
 //! budget, and without switching the process language (`i18n::with_language` scopes it to the
 //! building thread).
 use super::contract::Platform;
-use super::text;
+use super::normalize;
 use crate::guide::content;
 use crate::i18n::{self, Language};
 use std::collections::HashMap;
@@ -64,8 +64,8 @@ fn build(platform: Platform, language: Language) -> LearnIndex {
         kind,
         id,
         title,
-        folded_title: text::fold(title),
-        folded_text: text::fold(&text),
+        folded_title: normalize::discovery(title),
+        folded_text: normalize::discovery(&text),
         lesson,
         excerpt,
     };
@@ -143,7 +143,7 @@ mod tests {
         let lesson = content::learn(content::Platform::Iphone).tracks.into_iter().flat_map(|t| t.lessons).find(|l| l.question.is_some()).unwrap();
         let q = lesson.question.unwrap();
         let entry = english.get(LearnKind::Lesson, lesson.id).unwrap();
-        let why = text::fold(q.why);
+        let why = normalize::discovery(q.why);
         assert!(!entry.folded_text.contains(&why));
     }
 }

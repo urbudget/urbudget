@@ -8,15 +8,21 @@
 //! favours Learn, "open" destinations, an amount transactions; for a payee prefix the payee
 //! comes before its purchases. Remaining ties: the current page's account or category, then the
 //! newer transaction, then the stable key. Exact results of other groups stay visible.
-use super::adapter::{self, Terms};
+//!
+//! **Transactions** are the matcher's (`search::matcher`, plan section 5 "Use one matcher"): the
+//! text and chips become one [`ResolvedQuery`] on all accounts, as the register and **See all**
+//! read them, so the group lists exactly the receipts and lines See all opens.
 use super::answers::{self, Ask, Caches, Resolution};
 use super::contract::*;
 use super::index::BudgetIndex;
 use super::intents;
 use super::learn::{LearnIndex, LearnKind};
+use super::normalize::{self, NumberFormat};
+use super::query::{AmountScope, Dates, Kind, Literal, Needed, Query, ResolvedQuery, SubcategorySelector, Term};
 use super::registry::{self, to};
 use super::text;
-use std::collections::BTreeMap;
+use crate::domain::Transaction;
+use std::collections::{BTreeMap, HashMap};
 
 /// The open budget as this request sees it.
 pub enum BudgetSource<'a> {
@@ -93,6 +99,8 @@ struct Ranker<'a> {
     open_cue: bool,
     amount_cue: bool,
     out: Vec<Ranked>,
+    /// Matches of a group ranked below every row it pushed: counted in its total, never built.
+    unbuilt: HashMap<GroupKind, usize>,
 }
 
 impl Ranker<'_> {
@@ -126,7 +134,7 @@ fn learn_destination(kind: LearnKind, id: &str) -> SearchDestination {
 /// superseded request stops early and comes back marked `superseded`.
 pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: &Binding, cancelled: &dyn Fn() -> bool) -> Result<SearchPage, String> {
     let lang = ctx.language();
-    let folded = text::fold(&req.text);
+    let folded = normalize::discovery(&req.text);
     let units = text::units(&folded);
     let private = ctx.access.private_rows();
     let budget = match (&src.budget, private) {
@@ -159,7 +167,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
     };
     let literal: Vec<String> = match &recognized {
         Some((_, Some(words), _, _)) => words.clone(),
-        Some((_, None, _, Some(subject))) => budget.map(|(ix, _)| text::units(&text::fold(&answers::title(ix, subject)))).unwrap_or_default(),
+        Some((_, None, _, Some(subject))) => budget.map(|(ix, _)| text::units(&normalize::discovery(&answers::title(ix, subject)))).unwrap_or_default(),
         Some(_) => vec![],
         None => units.clone(),
     };
@@ -170,10 +178,16 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         open_cue: intents::starts_with_cue(&units, |c| &c.open_cues, lang),
         amount_cue: false,
         out: vec![],
+        unbuilt: HashMap::new(),
     };
-    let decimal = ctx.formatting.decimal.clone().or_else(|| budget.map(|(ix, _)| ix.decimal.clone())).unwrap_or_else(|| ".".into());
-    let terms = Terms::new(&literal, &decimal);
-    r.amount_cue = terms.has_amount();
+    // The Transactions group's query: what was typed, as the register reads it, or the words of
+    // a recognized question's subject.
+    let tx_text = if recognized.is_none() { req.text.clone() } else { text::join(&literal) };
+    let tx_query = match budget {
+        Some((ix, _)) => Some(transaction_query(ctx, &number_format(ctx, ix), &tx_text, &req.filters)?),
+        None => None,
+    };
+    r.amount_cue = tx_query.as_ref().is_some_and(|q| q.literals.iter().any(|l| l.amount.is_some()) || q.terms.iter().any(|t| matches!(t, Term::Amount { .. })));
 
     // 2. The answer, or the choice it needs.
     let mut best: Option<SearchHit> = None;
@@ -228,7 +242,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         records(&mut r, ix, caches, ctx, &literal, &wanted);
         if wanted(GroupKind::SavedViews) {
             for v in src.saved_views.unwrap_or_default() {
-                if let Some(reason) = name_match(&text::fold(&v.name), &literal) {
+                if let Some(reason) = name_match(&normalize::discovery(&v.name), &literal) {
                     let mut h = hit(format!("savedView:{}", v.id), HitKind::SavedView, reason, &v.name);
                     h.fields.inactive = v.broken;
                     h.destination = Some(if v.broken {
@@ -241,64 +255,10 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
                 }
             }
         }
-        if wanted(GroupKind::Transactions) && (!terms.words.is_empty() || !req.filters.is_empty()) {
-            let imported = ctx.platform != Platform::Android;
-            // The chip's set is the shared read's, through the local day (the month's last
-            // day for a month-only context).
-            let needs = req.filters.contains(&FilterChip::NeedsCategory).then(|| {
-                let as_of = if ctx.calculation.has_day() { Some(ctx.calculation.as_of_date.clone()) } else { last_day(&ctx.calculation.as_of_month) };
-                as_of.and_then(|d| caches.needs_category(&ix.budget, &d).ok())
-            }).flatten();
-            let lines = needs.as_deref().map(adapter::needs_lines);
-            let Some(found) = adapter::matching(ix, &terms, &req.filters, lines.as_ref(), imported, cancelled) else {
+        if let Some(q) = tx_query.as_ref().filter(|q| wanted(GroupKind::Transactions) && !q.is_unrestricted()) {
+            if !transactions(&mut r, ix, ctx, q, offset, cancelled) {
                 page.superseded = true;
                 return Ok(page);
-            };
-            for m in found {
-                let e = &ix.transactions[m.pos as usize];
-                let t = ix.tx(e);
-                let reason = if terms.words.is_empty() { MatchReason::Filter } else { MatchReason::Words };
-                let mut h = hit(format!("transaction:{}", t.id), HitKind::Transaction, reason, &t.payee);
-                h.fields.date = Some(t.date.clone());
-                h.fields.account_id = Some(t.account_id.clone());
-                h.fields.amount = Some(t.amount);
-                if let [only] = t.splits.as_slice() {
-                    h.fields.category_id = only.category_id.clone();
-                    h.fields.subcategory_id = crate::subcategories::child_of(only).map(str::to_owned);
-                }
-                h.fields.matched = Some(m.field);
-                h.fields.lines = m
-                    .lines
-                    .iter()
-                    .map(|&l| {
-                        let s = &t.splits[l as usize];
-                        LineRef { line_key: format!("{}:{l}", t.id), category_id: s.category_id.clone(), subcategory_id: crate::subcategories::child_of(s).map(str::to_owned), amount: s.amount }
-                    })
-                    .collect();
-                if m.field == MatchedField::Memo && !ctx.privacy.hide_amounts {
-                    let memo = m.lines.first().and_then(|&l| t.splits[l as usize].extra.get("memo").and_then(|v| v.as_str()).map(str::to_owned)).unwrap_or_else(|| t.memo.clone());
-                    h.fields.excerpt = Some(memo.chars().take(80).collect());
-                }
-                let status = serde_json::to_value(t.status).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-                h.fields.labels.insert("status".into(), status);
-                if let Some(flag) = t.extra.get("flag").and_then(|v| v.as_str()).filter(|f| !f.is_empty()) {
-                    h.fields.labels.insert("flag".into(), flag.into());
-                }
-                if t.extra.get("approved").and_then(|v| v.as_bool()) == Some(false) {
-                    h.fields.labels.insert("approved".into(), "false".into());
-                }
-                h.destination = Some(to(
-                    "transactions.focus",
-                    DestinationArgs {
-                        transaction_id: Some(t.id.clone()),
-                        account_id: Some(t.account_id.clone()),
-                        line_keys: h.fields.lines.iter().map(|l| l.line_key.clone()).collect(),
-                        revision: Some(ix.identity.token.clone()),
-                        ..Default::default()
-                    },
-                ));
-                let date = t.date.clone();
-                r.push(GroupKind::Transactions, h, 0, &date);
             }
         }
     }
@@ -352,7 +312,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
     let rows = if single { req.page_size.map_or(PAGE_SIZE, |n| (n.min(MAX_PAGE_SIZE)) as usize).max(1) } else if req.scope == Scope::All { ALL_GROUP_ROWS } else { PAGE_SIZE };
     for kind in order {
         let list = groups.remove(&kind).unwrap_or_default();
-        let total = list.len();
+        let total = list.len() + r.unbuilt.get(&kind).copied().unwrap_or(0);
         let start = if single { offset.min(total) } else { 0 };
         let shown: Vec<SearchHit> = list.into_iter().skip(start).take(rows).collect();
         let more = start + shown.len() < total;
@@ -361,11 +321,226 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         }
         let state = if kind.private() { page.sources.iter().find(|s| s.source == SourceKind::Budget).map_or(SourceState::Complete, |s| s.state) } else { SourceState::Complete };
         let see_all = (kind == GroupKind::Transactions).then(|| {
-            to("transactions.query", DestinationArgs { text: Some(req.text.clone()), filters: req.filters.clone(), revision: budget.map(|b| b.0.identity.token.clone()), ..Default::default() })
+            let filters = budget.map_or_else(|| req.filters.clone(), |(ix, _)| see_all_filters(ix, &req.filters, &as_of_day(ctx)));
+            to("transactions.query", DestinationArgs { text: Some(tx_text.clone()), filters, revision: budget.map(|b| b.0.identity.token.clone()), ..Default::default() })
         });
         page.groups.push(Group { kind, hits: shown, total: Some(total as u32), more, state, see_all });
     }
     Ok(page)
+}
+
+/// The day the context counts through: its as-of day, or its as-of month's last day.
+fn as_of_day(ctx: &SearchContext) -> String {
+    if ctx.calculation.has_day() {
+        ctx.calculation.as_of_date.clone()
+    } else {
+        last_day(&ctx.calculation.as_of_month).unwrap_or_else(|| ctx.calculation.as_of_date.clone())
+    }
+}
+
+/// The budget's number format, with the context's decimal separator when it names another.
+fn number_format(ctx: &SearchContext, ix: &BudgetIndex) -> NumberFormat {
+    let mut format = *ix.register.format();
+    match ctx.formatting.decimal.as_deref() {
+        Some(",") if format.decimal != ',' => (format.decimal, format.group) = (',', Some('.')),
+        Some(".") if format.decimal != '.' => (format.decimal, format.group) = ('.', Some(',')),
+        _ => {}
+    }
+    format
+}
+
+/// The text and chips as the register reads them on all accounts (register contract section 2;
+/// desktop `handoffFilters`): date chips intersect, a category chip's `plain` is No subcategory,
+/// and Needs a category counts through the context's day, as the shared set does
+/// (`attention::needs_category`).
+fn transaction_query(ctx: &SearchContext, format: &NumberFormat, text: &str, filters: &[FilterChip]) -> Result<ResolvedQuery, String> {
+    let today = as_of_day(ctx);
+    let mut terms = vec![];
+    let (mut from, mut to): (Option<String>, Option<String>) = (None, None);
+    let through = |day: &str, to: &mut Option<String>| {
+        if to.as_deref().is_none_or(|t| day < t) {
+            *to = Some(day.to_owned());
+        }
+    };
+    for chip in filters {
+        match chip {
+            FilterChip::DateRange { from: f, to: t } => {
+                if from.as_deref().is_none_or(|old| f.as_str() > old) {
+                    from = Some(f.clone());
+                }
+                through(t, &mut to);
+            }
+            FilterChip::Account { account_id } => terms.push(Term::Account { value: String::new(), id: Some(account_id.clone()) }),
+            FilterChip::Category { category_id, subcategory_id, plain } => terms.push(Term::Category {
+                value: String::new(),
+                id: Some(category_id.clone()),
+                subcategory: if *plain { Some(SubcategorySelector::None) } else { subcategory_id.clone().map(|id| SubcategorySelector::Id { id }) },
+                detail: None,
+            }),
+            FilterChip::PayeeIs { payee } => terms.push(Term::Payee { value: payee.clone(), exact: true }),
+            FilterChip::Inflow => terms.push(Term::Kind { value: Kind::Inflow, scope: AmountScope::Receipt }),
+            FilterChip::Outflow => terms.push(Term::Kind { value: Kind::Outflow, scope: AmountScope::Receipt }),
+            FilterChip::Split => terms.push(Term::Kind { value: Kind::Split, scope: AmountScope::Receipt }),
+            FilterChip::Transfer => terms.push(Term::Kind { value: Kind::Transfer, scope: AmountScope::Receipt }),
+            FilterChip::NeedsCategory => {
+                terms.push(Term::Categorization { value: Needed::Needed });
+                through(&today, &mut to);
+            }
+            FilterChip::Unapproved => terms.push(Term::Approval { value: Needed::Needed }),
+            FilterChip::Flagged => terms.push(Term::Flag { value: "any".into() }),
+        }
+    }
+    let dates = (from.is_some() || to.is_some()).then(|| Dates { preset: "custom".into(), from, to });
+    ResolvedQuery::resolve(&Query { text: text.to_owned(), terms, dates }, "", &today, format)
+}
+
+/// See all's chips: the request's, with its dates as one range that also ends on the context's
+/// day when Needs a category is among them, so the register opens exactly the group's receipts
+/// (the register's own chip finds later entries too). Unchanged otherwise.
+fn see_all_filters(ix: &BudgetIndex, filters: &[FilterChip], today: &str) -> Vec<FilterChip> {
+    let ranges = filters.iter().filter(|f| matches!(f, FilterChip::DateRange { .. })).count();
+    let needs = filters.contains(&FilterChip::NeedsCategory);
+    if ranges < 2 && !needs {
+        return filters.to_vec();
+    }
+    let mut from: Option<&str> = None;
+    let mut to: Option<&str> = needs.then_some(today);
+    for f in filters {
+        if let FilterChip::DateRange { from: a, to: b } = f {
+            from = Some(from.map_or(a.as_str(), |x| x.max(a.as_str())));
+            to = Some(to.map_or(b.as_str(), |x| x.min(b.as_str())));
+        }
+    }
+    let earliest = ix.budget.transactions.iter().map(|t| t.date.as_str()).min().unwrap_or(today);
+    let range = FilterChip::DateRange { from: from.unwrap_or(earliest.min(today)).to_owned(), to: to.unwrap_or(today).to_owned() };
+    let mut out: Vec<FilterChip> = filters.iter().filter(|f| !matches!(f, FilterChip::DateRange { .. })).cloned().collect();
+    out.push(range);
+    out
+}
+
+/// The Transactions group: the matcher's receipts and lines for `q`, ordered as the page ranks
+/// them (the current page's account or category first, then newer, then the id). Only the rows a
+/// page can show are built; the rest are counted. False when a newer request superseded this one.
+fn transactions(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &ResolvedQuery, offset: usize, cancelled: &dyn Fn() -> bool) -> bool {
+    if cancelled() {
+        return false;
+    }
+    let found = ix.register.query(q);
+    if cancelled() {
+        return false;
+    }
+    let on_page = |t: &Transaction| {
+        ctx.page.account_id.as_deref() == Some(t.account_id.as_str())
+            || ctx.page.category_id.is_some() && matches!(t.splits.as_slice(), [only] if only.category_id == ctx.page.category_id)
+    };
+    let mut order: Vec<(bool, &Transaction, usize)> = found.indices().map(|i| (on_page(ix.tx_at(i)), ix.tx_at(i), i)).collect();
+    // The best match, then a cursor's offset and the largest page after it.
+    let keep = (offset + MAX_PAGE_SIZE as usize + 1).min(order.len());
+    let rank = |a: &(bool, &Transaction, usize), b: &(bool, &Transaction, usize)| b.0.cmp(&a.0).then_with(|| b.1.date.cmp(&a.1.date)).then_with(|| a.1.id.cmp(&b.1.id));
+    if keep < order.len() {
+        order.select_nth_unstable_by(keep, rank);
+        order.truncate(keep);
+    }
+    order.sort_by(rank);
+    r.unbuilt.insert(GroupKind::Transactions, found.count - order.len());
+    let reason = if q.literals.is_empty() { MatchReason::Filter } else { MatchReason::Words };
+    let lines_of = crate::subcategories::Lines::new(&ix.budget);
+    let child = |t: &Transaction, s: &crate::domain::Split| ix.definitions.line_child(&lines_of, t, s).map(|d| d.id.clone());
+    for (_, t, i) in order {
+        // Lines: those the matcher names when only some matched; none when the whole receipt did.
+        let lines: Vec<u32> = found.partial.binary_search_by_key(&(i as u32), |(n, _)| *n).map(|n| found.partial[n].1.clone()).unwrap_or_default();
+        let mut h = hit(format!("transaction:{}", t.id), HitKind::Transaction, reason, &t.payee);
+        h.fields.date = Some(t.date.clone());
+        h.fields.account_id = Some(t.account_id.clone());
+        h.fields.amount = Some(t.amount);
+        if let [only] = t.splits.as_slice() {
+            h.fields.category_id = only.category_id.clone();
+            h.fields.subcategory_id = child(t, only);
+        }
+        let (field, memo) = matched_field(ix, t, &lines, &q.literals, &child);
+        h.fields.matched = Some(field);
+        h.fields.lines = lines
+            .iter()
+            .map(|&l| {
+                let s = &t.splits[l as usize];
+                LineRef { line_key: format!("{}:{l}", t.id), category_id: s.category_id.clone(), subcategory_id: child(t, s), amount: s.amount }
+            })
+            .collect();
+        if let Some(memo) = memo.filter(|_| !ctx.privacy.hide_amounts) {
+            h.fields.excerpt = Some(memo.chars().take(80).collect());
+        }
+        let status = serde_json::to_value(t.status).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
+        h.fields.labels.insert("status".into(), status);
+        if let Some(flag) = t.extra.get("flag").and_then(|v| v.as_str()).filter(|f| !f.is_empty()) {
+            h.fields.labels.insert("flag".into(), flag.into());
+        }
+        if t.extra.get("approved").and_then(|v| v.as_bool()) == Some(false) {
+            h.fields.labels.insert("approved".into(), "false".into());
+        }
+        h.destination = Some(to(
+            "transactions.focus",
+            DestinationArgs {
+                transaction_id: Some(t.id.clone()),
+                account_id: Some(t.account_id.clone()),
+                line_keys: h.fields.lines.iter().map(|l| l.line_key.clone()).collect(),
+                revision: Some(ix.identity.token.clone()),
+                ..Default::default()
+            },
+        ));
+        r.push(GroupKind::Transactions, h, 0, &t.date);
+    }
+    true
+}
+
+/// Which field a shown row matched by, for its label, and the memo it matched in: the first word
+/// found, by the matcher's rules (folded text containing the word, or its amount), in a matched
+/// line's own fields, then the receipt's. Membership is the matcher's; this only explains a row.
+fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], literals: &[Literal], child_of: &dyn Fn(&Transaction, &crate::domain::Split) -> Option<String>) -> (MatchedField, Option<&'t str>) {
+    let format = ix.register.format();
+    let has = |text: &str, l: &Literal| !text.is_empty() && normalize::fold(text).contains(l.text.as_str());
+    let amount = |cents: i64, l: &Literal| l.amount == Some(cents.abs()) || format.plain(cents).contains(l.text.as_str());
+    let account = |id: &str, l: &Literal| ix.account(id).is_some_and(|a| has(&a.name, l));
+    let all: Vec<u32> = (0..t.splits.len() as u32).collect();
+    let lines = if lines.is_empty() { &all[..] } else { lines };
+    for l in literals {
+        for &n in lines {
+            let s = &t.splits[n as usize];
+            let own = |key: &str| s.extra.get(key).and_then(|v| v.as_str()).unwrap_or("");
+            if has(own("payee"), l) {
+                return (MatchedField::Payee, None);
+            }
+            if has(own("memo"), l) {
+                return (MatchedField::Memo, Some(own("memo")));
+            }
+            let category = s.category_id.as_deref().and_then(|c| ix.category(c)).is_some_and(|c| has(&c.name, l));
+            let child = child_of(t, s).and_then(|d| ix.definitions.get(&d).map(|c| has(&c.name, l))).unwrap_or(false);
+            if category || child {
+                return (MatchedField::Category, None);
+            }
+            if crate::ledger::transfer(s).is_some_and(|a| account(a, l)) {
+                return (MatchedField::Account, None);
+            }
+            if amount(s.amount, l) {
+                return (MatchedField::Amount, None);
+            }
+        }
+        if has(&t.payee, l) {
+            return (MatchedField::Payee, None);
+        }
+        if has(&t.memo, l) {
+            return (MatchedField::Memo, Some(&t.memo));
+        }
+        if account(&t.account_id, l) || t.transfer_account_id.as_deref().is_some_and(|a| account(a, l)) {
+            return (MatchedField::Account, None);
+        }
+        if amount(t.amount, l) {
+            return (MatchedField::Amount, None);
+        }
+        if t.date.contains(l.text.as_str()) {
+            return (MatchedField::Date, None);
+        }
+    }
+    (MatchedField::Text, None)
 }
 
 fn sources(ctx: &SearchContext, src: &Sources, private: bool) -> Vec<SourceStatus> {
@@ -404,7 +579,7 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Optio
         // The client's own visible title; the registry's English one only for a client that
         // didn't send its handlers (tests, an older client).
         let title = handler.and_then(|h| h.title.clone()).unwrap_or_else(|| spec.title.to_owned());
-        let mut reason = name_match(&text::fold(&title), q);
+        let mut reason = name_match(&normalize::discovery(&title), q);
         for c in &catalogs {
             for (key, alias) in &c.aliases {
                 if key != spec.id {
@@ -651,7 +826,7 @@ fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, un
             let mut best: Option<(usize, &str)> = None;
             for name in &names {
                 for word in name.split_whitespace() {
-                    let w = text::fold(word);
+                    let w = normalize::discovery(word);
                     if w.chars().count() < 5 {
                         continue;
                     }

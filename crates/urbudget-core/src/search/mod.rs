@@ -4,16 +4,16 @@
 //! - `contract`: the wire types (context, request, page, hit, destination).
 //! - `registry`: every destination key, its platforms, capabilities and arguments.
 //! - `intents` and `catalog/*.json`: the offline phrase catalog and question recognition.
-//! - `text`: discovery folding, an adapter until the matcher's `normalize` merges.
 //! - `query`, `normalize`, `matcher`: the transaction query (text, chips, dates), folding and
 //!   amount reading, the one register matcher with its prepared index, and `register`, its reads
 //!   behind handles
-//!   (docs/plans/2026-12-17-search-review/register-contract.md).
+//!   (docs/plans/2026-12-17-search-review/register-contract.md). Global search's Transactions
+//!   group and See all are this matcher's (`run`), and every name, phrase and Learn text is
+//!   folded by `normalize::discovery`.
+//! - `text`: the words names are matched by (units, prefixes, typo distance).
 //!
 //! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
-//! saved views); the shared-reads agent owns the Needs-a-category and attention reads. This
-//! module calls them through the thin adapters named in each file.
-pub mod adapter;
+//! saved views); the shared-reads agent owns the Needs-a-category and attention reads.
 pub mod answers;
 pub mod contract;
 pub mod index;

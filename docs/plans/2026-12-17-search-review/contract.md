@@ -117,14 +117,19 @@ Resolved { valid: bool, destination: SearchDestination, reason?: "access" | "bud
 - No network, assistant call, system indexing, disk history, analytics, sync or write. Raw queries and command arguments are never logged or put in errors.
 - Hide amounts: memo excerpts are withheld (`matched: "memo"` only). Answers carry figures, never formatted prose, so the client masks them before first paint.
 
-## 6. Adapters until the other search agents merge
+## 6. The other search agents' modules, called directly
 
-| Adapter | Stands in for | Where |
+The engine's stand-ins are gone since `36a028ca` (contract 2, no wire change):
+
+| Read | Module | Where the engine uses it |
 | --- | --- | --- |
-| `search::text::fold` | the matcher's `search::normalize` | discovery folding for names, phrases and Learn |
-| `search::adapter::matching_transactions` | the matcher's `ResolvedQuery` membership and matched lines | the Transactions group and See all |
+| Transaction membership and matched lines | the matcher's `query::ResolvedQuery` and `matcher::RegisterIndex` | The Transactions group and See all. The text (a recognized question's subject words) and the chips become one query on All accounts, each receipt read from its own account, as the register reads it (desktop `registerHandoff.ts`'s mapping: a category chip's `plain` is No subcategory; `payeeIs` an exact payee; dates intersect). The session's index holds the matcher's index, refreshed per changed transaction. |
+| Folding | the matcher's `normalize` (`normalize::discovery`: `fold` after `digits`, with punctuation as spaces) | Names, intent phrases, Learn text, corrections |
+| Needs a category | `attention::needs_category` | The attention answer, and the `needsCategory` chip's membership: the matcher's `categorization: needed` term through the context's day, the same set (`search::tests::s04_attention_and_needs_a_category_come_from_the_shared_reads`, `…needs_a_category_counts_through_the_day_in_search_and_see_all`) |
+| Attention | `attention::{Availability, ClientAttentionState, ClientGroup, Kind}` re-exported as `contract::{Availability, ClientAttentionState, ClientAttentionGroup, AttentionKind}`; the answer is `attention::attention` | since `d57e08bf` |
+| Subcategories | `subcategories::Index::line_child` | Spending answers' and Transactions rows' `subcategoryId` (since `45f2afbd`) |
 
-At merge each becomes a call into the owner's module; the wire shapes above stay. Merged and used directly since `d57e08bf`: `contract::{Availability, ClientAttentionState, ClientAttentionGroup, AttentionKind}` re-export `attention::{Availability, ClientAttentionState, ClientGroup, Kind}`; the attention answer is `attention::attention`; the `needsCategory` chip is `attention::needs_category` (one set with the check-in, widget, Budget and register).
+**What See all sends.** `transactions.query {text, filters, revision}` opens exactly the group's receipts and lines in the register (`search::tests::the_transactions_group_is_what_see_all_opens`; on the 50,000-transaction workload, `examples/search_see_all`). `text` is what was typed, or a recognized question's subject words. `filters` are the request's chips, except that with `needsCategory` (or more than one `dateRange`) they carry one `dateRange` ending on the context's day, from the earliest entry: the register's own Needs-a-category chip finds later entries too.
 
 ## 7. Changes
 
@@ -136,3 +141,4 @@ The wire shapes above are stable. A change to one bumps `CONTRACT_VERSION`, adds
 | 2 | `e4066515` | (a) Attention aligned with the shared-reads attention read: `ClientAttentionState` is its type (`profileId`, typed `kind`, required `handle`, client groups only); `attention.group` and the `attentionKind` argument are replaced by one key per group (`budget.overspent`, `budget.underfunded`, `schedules.missed`, `loans.repairs`, `bills.funding`, `reports.forecast`, `sync.review`, `imports.review`, `savedViews.repair`, `bankMessages.pending`). (b) `DestinationArgs.transactionIds` is optional and serializes `[]` (the matcher's register contract `a992b6b9`, section 1): present ids are authoritative, `[]` an empty view; answers' contribution views carry exact ids and no filters (`search::registry::tests::an_answer_with_no_contributions_opens_an_empty_view`). |
 | 2 (no wire change) | `d57e08bf` | The attention types are the attention read's (`pub use crate::attention::{…}`); same JSON. Services refuse a summary failing `validate()`. The attention answer is the read's groups; a missing client summary no longer withholds an all clear the read gives, a summary of another budget makes the answer partial. |
 | 2 (no wire change) | `f9fe9cfa` | Section 1 says `contract: 2` and the optional `budget` (a practice budget that lives in the client); without it a practice budget is the open one. The services now answer `search_sources` with `{contextKey}`, take desktop's `search_refresh` `patch`, `baseToken` and `draftPatch` as written, and accept `search_registry`'s `platform`, as this section always said. Section 3 lists every sentence id and related role the engine emits. |
+| 2 (no wire change) | `36a028ca`, `45f2afbd` | Section 6: global search on the matcher's modules. Same JSON; values change: the Transactions group lists the register's matches on All accounts (a receiving leg's memo and an imported payee no longer match there, as in the register); typed register syntax (`payee:`, quotes, `>20`, `is:split`) works in global search; `total` counts every match while only a page's rows are built; See all's `text` is a question's subject words, and with `needsCategory` its filters carry a `dateRange` ending on the context's day. `subcategoryId` on rows, lines and answers is the child the shared resolver gives (none for a reference that doesn't hold); children that can't be picked (shared ID, deleted parent) aren't offered; two same-named children both carry `ordinal`. |

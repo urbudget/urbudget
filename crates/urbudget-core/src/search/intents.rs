@@ -8,7 +8,7 @@
 //! written by engineering; the other 13 languages come from Gemini's localization pass and are
 //! empty until then (status "pending"): those languages fall back to the English phrases.
 use super::contract::{IntentKey, Period};
-use super::text;
+use super::{normalize, text};
 use crate::calendar::{self, CalculationContext};
 use crate::i18n::Language;
 use chrono::{Datelike, Duration, NaiveDate};
@@ -127,7 +127,7 @@ pub struct Catalog {
 }
 
 fn units_of(phrase: &str) -> Vec<String> {
-    text::units(&text::fold(phrase))
+    text::units(&normalize::discovery(phrase))
 }
 
 fn compile(raw: Raw) -> Catalog {
@@ -169,14 +169,14 @@ fn compile(raw: Raw) -> Catalog {
         language,
         complete: raw.status == "complete",
         destinations: raw.destinations.clone(),
-        aliases: raw.destinations.iter().flat_map(|(k, list)| list.iter().map(move |a| (k.clone(), text::fold(a)))).collect(),
+        aliases: raw.destinations.iter().flat_map(|(k, list)| list.iter().map(move |a| (k.clone(), normalize::discovery(a)))).collect(),
         patterns,
         periods: raw.periods.iter().flat_map(|(rule, list)| list.iter().map(move |p| (rule.clone(), units_of(p)))).collect(),
         prefixes: many(&raw.period_prefixes),
         months: many(&raw.months),
         months_short: many(&raw.months_short),
         month_templates,
-        fillers: raw.fillers.iter().map(|f| text::fold(f)).collect(),
+        fillers: raw.fillers.iter().map(|f| normalize::discovery(f)).collect(),
         slots: raw.slots.iter().map(|(k, v)| (k.clone(), many(v))).collect(),
         learn_cues: many(&raw.cues.learn),
         open_cues: many(&raw.cues.open),
@@ -489,7 +489,7 @@ mod tests {
         CalculationContext::new("2026-12", "2026-12-17").unwrap()
     }
     fn q(text: &str) -> Vec<String> {
-        text::units(&text::fold(text))
+        text::units(&normalize::discovery(text))
     }
 
     #[test]

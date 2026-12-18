@@ -4,9 +4,10 @@
 //! keystroke. It keeps the copy (answers read it, at the same revision as the rows) and, beside
 //! it, only folded text of **allowlisted display fields** with references to their records:
 //!
-//! - transactions: payee (receipt and split), memo (receipt, split and transfer leg), the
-//!   account's name, and `importedPayee` for clients that show bank names; amounts, dates,
-//!   status, flag and approval are read from the record itself;
+//! - transactions: the matcher's prepared index ([`RegisterIndex`]: payee, memo, accounts,
+//!   categories, amounts, dates, clearing, flag and approval on each side and line), the same one
+//!   every register and **See all** query, so global search's Transactions group and the register
+//!   it opens agree on every receipt and line;
 //! - categories with group and subcategory names (hidden and archived ones too, marked inactive);
 //! - accounts with their notes, category notes, saved payee names, custom flag names;
 //! - schedule templates (paused ones too), and holdings' visible name and symbol.
@@ -14,14 +15,15 @@
 //! Nothing else in `extra` is read: never `source`, `sourceExport`, `bankImportIds`, raw bank or
 //! SMS data, assistant data, holdings' `conid`, `isin`, `figi` or `exchange`.
 //!
-//! Repeated names (a payee on thousands of receipts, a category on every line) share one folded
-//! string. Calculations are not here: `engine::Caches` keeps them by calculation context.
+//! Repeated names (a payee on many records, a category's group) share one folded string.
+//! Calculations are not here: `engine::Caches` keeps them by calculation context.
 use super::contract::BudgetIdentity;
-use super::text::fold;
+use super::matcher::RegisterIndex;
+use super::normalize::discovery as fold;
 use crate::domain::{AccountKind, Budget, Transaction};
 use crate::patch::Patch;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Folded strings shared across records.
@@ -75,6 +77,8 @@ pub struct ChildEntry {
     pub name: String,
     pub folded: Arc<str>,
     pub archived: bool,
+    /// Its place among the parent's children with the same name, in ID order; 0 when the name
+    /// is its own.
     pub ordinal: u32,
 }
 
@@ -111,39 +115,12 @@ pub struct HoldingEntry {
     pub as_of: String,
 }
 
-/// One split's folded text.
-#[derive(Clone, Debug)]
-pub struct LineText {
-    /// The split's position in the saved record (`spending::Line::ordinal`).
-    pub ordinal: u32,
-    /// "group category child", folded.
-    pub category: Option<Arc<str>>,
-    pub payee: Option<Arc<str>>,
-    pub memo: Option<Box<str>>,
-    /// A transfer leg: the receiving side's memo and the peer account's name.
-    pub leg_memo: Option<Box<str>>,
-    pub peer: Option<Arc<str>>,
-}
-
-/// One saved transaction's folded text, by its position in the copy.
-#[derive(Clone, Debug)]
-pub struct TxEntry {
-    pub pos: u32,
-    pub payee: Arc<str>,
-    pub memo: Box<str>,
-    pub account: Arc<str>,
-    pub imported: Option<Arc<str>>,
-    pub lines: Box<[LineText]>,
-}
-
 /// What a build kept, for the memory check (S15).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub transactions: usize,
     pub lines: usize,
     pub shared_strings: usize,
-    /// Approximate bytes of folded text and entries (not the budget copy).
-    pub text_bytes: usize,
 }
 
 /// The prepared index of one budget revision.
@@ -153,9 +130,16 @@ pub struct BudgetIndex {
     pub accounts: Vec<AccountEntry>,
     pub categories: Vec<CategoryEntry>,
     pub groups: Vec<GroupEntry>,
+    /// The children a person can pick (`subcategories`, as the Budget page offers them): not an
+    /// ID two definitions share, nor a child of a category that no longer exists.
     pub children: Vec<ChildEntry>,
+    /// The subcategory definitions, to resolve the child a line counts under
+    /// (`subcategories::Index::line_child`).
+    pub definitions: crate::subcategories::Index,
     pub payees: Vec<PayeeEntry>,
-    pub transactions: Vec<TxEntry>,
+    /// Transaction membership and matched lines: the matcher's index of this revision, in the
+    /// copy's order (its receipt `i` is `budget.transactions[i]`).
+    pub register: RegisterIndex,
     pub schedules: Vec<ScheduleEntry>,
     /// The schedules couldn't be read: the Bills group is partial.
     pub schedules_incomplete: bool,
@@ -163,9 +147,8 @@ pub struct BudgetIndex {
     pub flag_names: Vec<(String, String)>,
     pub moves: Vec<super::moves::MoneyMove>,
     pub by_id: HashMap<String, u32>,
-    /// The budget's `dateFormat` and decimal separator.
+    /// The budget's `dateFormat`.
     pub date_format: String,
-    pub decimal: String,
     pub stats: Stats,
 }
 
@@ -219,13 +202,18 @@ impl BudgetIndex {
         let children: Vec<ChildEntry> = definitions
             .list()
             .iter()
+            .filter(|d| definitions.get(&d.id).is_some() && b.categories.iter().any(|c| c.id == d.category_id))
             .map(|d| ChildEntry {
                 id: d.id.clone(),
                 category_id: d.category_id.clone(),
                 name: d.name.clone(),
                 folded: shared.get(&d.name),
                 archived: d.archived,
-                ordinal: definitions.ordinal(d) as u32,
+                ordinal: {
+                    let key = crate::subcategories::name_key(&d.name);
+                    let shared = definitions.children(&d.category_id).any(|o| o.id != d.id && crate::subcategories::name_key(&o.name) == key);
+                    if shared { definitions.ordinal(d) as u32 } else { 0 }
+                },
             })
             .collect();
         let (schedules, schedules_incomplete) = match crate::schedules::read(b) {
@@ -269,7 +257,6 @@ impl BudgetIndex {
             .map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
             .unwrap_or_default();
         let date_format = b.extra.get("dateFormat").and_then(Value::as_str).unwrap_or("iso").to_owned();
-        let decimal = b.extra.get("numberFormat").and_then(|n| n.get("decimal")).and_then(Value::as_str).unwrap_or(".").to_owned();
         let mut index = BudgetIndex {
             identity,
             moves: super::moves::read(b),
@@ -277,92 +264,30 @@ impl BudgetIndex {
             categories,
             groups,
             children,
+            definitions,
             payees: vec![],
-            transactions: Vec::with_capacity(b.transactions.len()),
+            register: RegisterIndex::prepare(b),
             schedules,
             schedules_incomplete,
             holdings,
             flag_names,
-            by_id: HashMap::with_capacity(b.transactions.len()),
+            by_id: positions(b),
             date_format,
-            decimal,
             stats: Stats::default(),
             budget: budget.clone(),
         };
-        let names = index.line_names(&mut shared);
-        for (pos, t) in budget.transactions.iter().enumerate() {
-            let entry = index.entry(pos as u32, t, &names, &mut shared);
-            index.by_id.insert(t.id.clone(), pos as u32);
-            index.transactions.push(entry);
-        }
         index.payees = payees(&budget, &mut shared);
         index.stats = index.measure(shared.0.len());
         index
     }
 
-    /// Folded "group category child" for every category and child, and account names.
-    fn line_names(&self, shared: &mut Shared) -> LineNames {
-        let mut categories = HashMap::new();
-        for c in &self.categories {
-            categories.insert((c.id.clone(), None), shared.get(&format!("{} {}", c.group, c.name)));
-        }
-        for d in &self.children {
-            if let Some(c) = self.categories.iter().find(|c| c.id == d.category_id) {
-                categories.insert((c.id.clone(), Some(d.id.clone())), shared.get(&format!("{} {} {}", c.group, c.name, d.name)));
-            }
-        }
-        let accounts = self.accounts.iter().map(|a| (a.id.clone(), a.folded.clone())).collect();
-        LineNames { categories, accounts }
-    }
-
-    fn entry(&self, pos: u32, t: &Transaction, names: &LineNames, shared: &mut Shared) -> TxEntry {
-        let lines = t
-            .splits
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let text = |k: &str| s.extra.get(k).and_then(Value::as_str).filter(|v| !v.is_empty());
-                let child = crate::subcategories::child_of(s).map(str::to_owned);
-                let category = s.category_id.as_ref().and_then(|c| names.categories.get(&(c.clone(), child)).or_else(|| names.categories.get(&(c.clone(), None)))).cloned();
-                let peer = crate::ledger::transfer(s).and_then(|p| names.accounts.get(p)).cloned();
-                let leg_memo = s.extra.get("transferSource").and_then(|v| v.get("memo")).and_then(Value::as_str).filter(|m| !m.is_empty()).map(|m| fold(m).into());
-                LineText {
-                    ordinal: i as u32,
-                    category,
-                    payee: text("payee").map(|p| shared.get(p)),
-                    memo: text("memo").map(|m| fold(m).into()),
-                    leg_memo,
-                    peer,
-                }
-            })
-            .collect();
-        TxEntry {
-            pos,
-            payee: shared.get(&t.payee),
-            memo: fold(&t.memo).into(),
-            account: names.accounts.get(&t.account_id).cloned().unwrap_or_else(|| "".into()),
-            imported: t.extra.get("importedPayee").and_then(Value::as_str).filter(|p| !p.trim().is_empty()).map(|p| shared.get(p)),
-            lines,
-        }
-    }
-
     fn measure(&self, shared_strings: usize) -> Stats {
-        let lines: usize = self.transactions.iter().map(|t| t.lines.len()).sum();
-        let text: usize = self
-            .transactions
-            .iter()
-            .map(|t| {
-                std::mem::size_of::<TxEntry>()
-                    + t.memo.len()
-                    + t.lines.iter().map(|l| std::mem::size_of::<LineText>() + l.memo.as_ref().map_or(0, |m| m.len()) + l.leg_memo.as_ref().map_or(0, |m| m.len())).sum::<usize>()
-            })
-            .sum();
-        Stats { transactions: self.transactions.len(), lines, shared_strings, text_bytes: text + self.by_id.len() * 48 }
+        Stats { transactions: self.budget.transactions.len(), lines: self.budget.transactions.iter().map(|t| t.splits.len()).sum(), shared_strings }
     }
 
-    /// The saved transaction at an index position.
-    pub fn tx(&self, entry: &TxEntry) -> &Transaction {
-        &self.budget.transactions[entry.pos as usize]
+    /// The saved transaction at a position of the copy (and of [`Self::register`]).
+    pub fn tx_at(&self, pos: usize) -> &Transaction {
+        &self.budget.transactions[pos]
     }
 
     pub fn transaction(&self, id: &str) -> Option<&Transaction> {
@@ -388,22 +313,21 @@ impl BudgetIndex {
     }
 
     /// The index of the budget with `patch` applied, reusing every unchanged transaction's
-    /// entry. A change to accounts, categories, subcategories or anything else names depend on
-    /// rebuilds the whole index from the patched copy (still without reading the store).
+    /// matcher entry. A change to accounts, categories, subcategories, the currency, schedules or
+    /// anything else names and amounts depend on rebuilds the whole index from the patched copy
+    /// (still without reading the store).
     pub fn refreshed(&self, patch: Patch, identity: BudgetIdentity) -> Self {
-        let names_changed = patch.accounts.is_some() || patch.categories.is_some()
+        let names_changed = patch.accounts.is_some() || patch.categories.is_some() || patch.currency.is_some()
             || patch.extras.as_ref().is_some_and(|e| e.set.keys().chain(e.delete.iter()).any(|k| k != "moneyMoves" && k != "payees"));
         let changed: Vec<String> = patch.transactions.as_ref().map(|c| c.upsert.iter().map(|t| t.id.clone()).collect()).unwrap_or_default();
         let mut budget = (*self.budget).clone();
         patch.apply(&mut budget);
         let budget = Arc::new(budget);
-        if names_changed {
+        if names_changed || patch_touched_schedules(&self.budget, &budget) {
             return Self::build(budget, identity);
         }
         let mut shared = Shared::default();
-        for t in &self.transactions {
-            shared.0.entry(self.tx(t).payee.clone()).or_insert_with(|| t.payee.clone());
-        }
+        let changed: HashSet<&str> = changed.iter().map(String::as_str).collect();
         let mut index = BudgetIndex {
             identity,
             budget: budget.clone(),
@@ -411,48 +335,31 @@ impl BudgetIndex {
             categories: self.categories.clone(),
             groups: self.groups.clone(),
             children: self.children.clone(),
+            definitions: self.definitions.clone(),
             payees: vec![],
-            transactions: Vec::with_capacity(budget.transactions.len()),
+            register: self.register.refreshed(&budget, &changed),
             schedules: self.schedules.clone(),
             schedules_incomplete: self.schedules_incomplete,
             holdings: self.holdings.clone(),
             flag_names: self.flag_names.clone(),
             moves: super::moves::read(&budget),
-            by_id: HashMap::with_capacity(budget.transactions.len()),
+            by_id: positions(&budget),
             date_format: self.date_format.clone(),
-            decimal: self.decimal.clone(),
             stats: Stats::default(),
         };
-        // Schedules live in extras: reread them only when the patch touched extras.
-        if patch_touched_schedules(&self.budget, &budget) {
-            let rebuilt = Self::build(budget.clone(), index.identity.clone());
-            index.schedules = rebuilt.schedules;
-            index.schedules_incomplete = rebuilt.schedules_incomplete;
-        }
-        let names = index.line_names(&mut shared);
-        for (pos, t) in budget.transactions.iter().enumerate() {
-            let reused = (!changed.contains(&t.id)).then(|| self.by_id.get(&t.id)).flatten().map(|&old| {
-                let mut e = self.transactions[old as usize].clone();
-                e.pos = pos as u32;
-                e
-            });
-            let entry = reused.unwrap_or_else(|| index.entry(pos as u32, t, &names, &mut shared));
-            index.by_id.insert(t.id.clone(), pos as u32);
-            index.transactions.push(entry);
-        }
         index.payees = payees(&budget, &mut shared);
         index.stats = index.measure(shared.0.len());
         index
     }
 }
 
-fn patch_touched_schedules(before: &Budget, after: &Budget) -> bool {
-    before.extra.get("schedules") != after.extra.get("schedules")
+/// Each transaction's position in the copy, by id.
+fn positions(b: &Budget) -> HashMap<String, u32> {
+    b.transactions.iter().enumerate().map(|(i, t)| (t.id.clone(), i as u32)).collect()
 }
 
-struct LineNames {
-    categories: HashMap<(String, Option<String>), Arc<str>>,
-    accounts: HashMap<String, Arc<str>>,
+fn patch_touched_schedules(before: &Budget, after: &Budget) -> bool {
+    before.extra.get("schedules") != after.extra.get("schedules")
 }
 
 /// Every payee spelling on receipts, splits and the saved payee list, with how many saved
@@ -495,7 +402,14 @@ fn payees(b: &Budget, shared: &mut Shared) -> Vec<PayeeEntry> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::query::{Query, ResolvedQuery};
     use crate::search::tests::sample;
+
+    /// The receipts the index's matcher finds for `text` on `account`'s register ("" for all).
+    fn ids(index: &BudgetIndex, account: &str, text: &str) -> Vec<String> {
+        let q = ResolvedQuery::resolve(&Query { text: text.into(), ..Default::default() }, account, "2026-12-17", index.register.format()).unwrap();
+        index.register.hits(&q, &index.register.query(&q)).into_iter().map(|h| h.id).collect()
+    }
 
     #[test]
     fn only_allowlisted_fields_are_indexed() {
@@ -503,25 +417,15 @@ mod tests {
         // Private and raw fields beside the visible ones.
         b.transactions[0].extra.insert("source".into(), serde_json::json!({"memo": "secret-source"}));
         b.transactions[0].extra.insert("bankImportIds".into(), serde_json::json!(["secret-import"]));
+        b.transactions[0].extra.insert("importedPayee".into(), serde_json::json!("secret-bank"));
         b.extra.insert("sourceExport".into(), serde_json::json!("secret-export"));
         let index = BudgetIndex::build(Arc::new(b), BudgetIdentity::default());
-        let all: String = index
-            .transactions
-            .iter()
-            .flat_map(|t| {
-                let mut v = vec![t.payee.to_string(), t.memo.to_string(), t.account.to_string()];
-                v.extend(t.lines.iter().flat_map(|l| [l.memo.as_deref().unwrap_or(""), l.leg_memo.as_deref().unwrap_or("")].map(str::to_owned)));
-                v
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        assert!(!all.contains("secret"), "{all}");
-        assert!(all.contains("reserve") && all.contains("vault"), "transfer leg memos are searchable");
-        assert_eq!(index.stats.transactions, 5);
-        // "Maple Market" on two receipts shares one folded string.
-        let maple: Vec<&TxEntry> = index.transactions.iter().filter(|t| &*t.payee == "maple market").collect();
-        assert_eq!(maple.len(), 2);
-        assert!(Arc::ptr_eq(&maple[0].payee, &maple[1].payee));
+        for account in ["", "checking", "savings"] {
+            assert!(ids(&index, account, "secret").is_empty(), "{account}");
+        }
+        // Each receiving leg's memo, on the account it reaches.
+        assert_eq!((ids(&index, "savings", "reserve"), ids(&index, "savings", "vault")), (vec!["legs".to_owned()], vec!["legs".to_owned()]));
+        assert_eq!((index.stats.transactions, index.register.len()), (5, 5));
         // Payees: exact spellings with counts, the split's own payee included.
         let names: Vec<(&str, u32)> = index.payees.iter().map(|p| (p.name.as_str(), p.count)).collect();
         assert!(names.contains(&("Maple Market", 2)) && names.contains(&("Maple Market Express", 1)) && names.contains(&("Elm counter", 1)), "{names:?}");
@@ -536,14 +440,16 @@ mod tests {
         after.transactions.retain(|t| t.id != "other");
         let patch = Patch::diff(&b, &after);
         let next = index.refreshed(patch, BudgetIdentity { id: "x".into(), token: "t2".into(), draft_generation: 0 });
-        assert_eq!(next.transactions.len(), 4);
+        assert_eq!(next.register.len(), 4);
         assert!(next.transaction("other").is_none());
-        let small = &next.transactions[next.by_id["small"] as usize];
-        assert_eq!(&*small.memo, "weekly shop");
+        assert_eq!(ids(&next, "", "weekly"), vec!["small".to_owned()]);
+        assert!(ids(&next, "", "express").is_empty());
         assert_eq!(next.identity.token, "t2");
-        // Unchanged entries are carried over, positions renumbered.
-        for t in &next.transactions {
-            assert_eq!(next.tx(t).id, after.transactions[t.pos as usize].id);
+        // The matcher's receipts are the copy's, in its order.
+        let order: Vec<&str> = after.transactions.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(next.register.ids().iter().map(String::as_str).collect::<Vec<_>>(), order);
+        for (pos, id) in order.iter().enumerate() {
+            assert_eq!((next.tx_at(pos).id.as_str(), next.by_id[*id] as usize), (*id, pos));
         }
         assert!(!next.payees.iter().any(|p| p.name == "Maple Market Express"));
     }
