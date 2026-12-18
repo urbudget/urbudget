@@ -134,7 +134,6 @@ const TRANSACTIONS = msg("Transactions");
 const REPORTS = msg("Reports");
 const SETTINGS = msg("Settings & data");
 const GENERAL = msg("General");
-const DISPLAY = msg("Budget & transactions");
 const IMPORT = msg("Import");
 const BACKUP = msg("Backup & export");
 const SYNC = msg("Account & sync");
@@ -169,6 +168,14 @@ const budgetAnchor =
   (a, nav) =>
     nav.budget({ month: monthOf(a), anchor, action: action?.(a) });
 const select = (a: DestinationArgs): BudgetAction | undefined => (a.categoryId ? { kind: "select", categoryId: a.categoryId } : undefined);
+/**
+ * A category's own control, for a key the desktop has only on a category (the registry's
+ * `requiredOn.desktop`): search never offers it bare here, and one that comes bare anyway is missing.
+ */
+const onCategory =
+  (anchor: string, kind: "moves" | "target"): Open =>
+  (a, nav) =>
+    a.categoryId ? nav.budget({ month: monthOf(a), anchor, action: { kind, categoryId: a.categoryId } }) : { kind: "missing" };
 
 /**
  * The selectors an anchor name stands for, where the page's own markup already says what it is
@@ -219,7 +226,8 @@ export const HANDLERS: Record<string, Handler> = {
   // Budget.
   "budget.month": { title: msg("Budget"), open: (a, nav) => nav.budget({ month: monthOf(a) }) },
   "budget.unassigned": { title: msg("Unassigned"), breadcrumb: [BUDGET], open: budgetAnchor("unassigned") },
-  "budget.moves": { title: msg("Movement history"), breadcrumb: [BUDGET], open: budgetAnchor("moves", (a) => (a.categoryId ? { kind: "moves", categoryId: a.categoryId } : undefined)) },
+  // Movement history, snoozing and forecast treatment: a category's (requiredOn.desktop).
+  "budget.moves": { title: msg("Movement history"), breadcrumb: [BUDGET], open: onCategory("moves", "moves") },
   "budget.moveMoney": {
     title: msg("Move money"),
     breadcrumb: [BUDGET],
@@ -231,11 +239,11 @@ export const HANDLERS: Record<string, Handler> = {
   "budget.quickAssign": { title: msg("Quick assign"), breadcrumb: [BUDGET], open: budgetAnchor("quickAssign") },
   "budget.reduceOverfunding": { title: msg("Reduce overfunding"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign") },
   "budget.onlyAvailable": { title: msg("Only use available money"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign", select) },
-  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: budgetAnchor("target", (a) => (a.categoryId ? { kind: "target", categoryId: a.categoryId } : undefined)) },
+  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("target", "target") },
   "budget.newGroup": { title: msg("New group"), breadcrumb: [BUDGET], open: budgetAnchor("newGroup") },
   "budget.newCategory": { title: msg("New category"), breadcrumb: [BUDGET], open: budgetAnchor("newCategory") },
   "budget.subcategories": { title: msg("Manage subcategories"), breadcrumb: [BUDGET], open: budgetAnchor("subcategories", select) },
-  "budget.forecastTreatment": { title: msg("Forecast treatment"), breadcrumb: [BUDGET], open: budgetAnchor("target", (a) => (a.categoryId ? { kind: "target", categoryId: a.categoryId } : undefined)) },
+  "budget.forecastTreatment": { title: msg("Forecast treatment"), breadcrumb: [BUDGET], open: onCategory("target", "target") },
   "budget.hiddenGroup": { title: msg("Hidden categories"), breadcrumb: [BUDGET], open: budgetAnchor("hiddenGroup") },
   "budget.category": { title: msg("Category"), breadcrumb: [BUDGET], open: budgetAnchor("category", select) },
   "budget.group": { title: msg("Group"), breadcrumb: [BUDGET], open: (a, nav) => nav.budget({ month: monthOf(a), anchor: `group:${a.group ?? ""}` }) },
@@ -259,7 +267,6 @@ export const HANDLERS: Record<string, Handler> = {
   "accounts.add": { title: msg("Add account"), open: (_a, nav) => nav.dialog({ kind: "account" }) },
   "accounts.closeReopen": { title: msg("Close or reopen an account"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
   "accounts.edit": { title: msg("Edit account"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
-  "accounts.reconciledConfirm": { title: msg("Confirm changes to reconciled entries"), breadcrumb: [SETTINGS, DISPLAY], open: settings("display", "reconciledConfirm") },
   "accounts.register": { title: msg("Account"), open: (a, nav) => nav.register(a.accountId ?? "all") },
   "accounts.note": { title: msg("Account note"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
   "accounts.cardPayment": { title: msg("Card payment"), open: withAccount("card", (id, _a, nav) => nav.register(id)) },
@@ -337,12 +344,10 @@ export const HANDLERS: Record<string, Handler> = {
   // Payees.
   "payees.rules": { title: msg("Payees & rules"), open: (_a, nav) => nav.page("payees", "rules") },
   "payees.bankNames": { title: msg("Bank names"), breadcrumb: [PAYEES], open: (_a, nav) => nav.page("payees", "bankNames") },
-  "settings.flagNames": { title: msg("Flag names"), breadcrumb: [TRANSACTIONS], open: (_a, nav) => nav.register("all", undefined, "flagNames") },
 
   // Investments: the account's Holdings view, at the holding.
   "investments.holding": { title: msg("Holding"), open: withAccount("investment", (id, a, nav) => nav.register(id, undefined, `holding:${a.symbol ?? ""}`)) },
   "investments.currencies": { title: msg("Currency balances"), open: withAccount("investment", (id, _a, nav) => nav.register(id, undefined, "currencies")) },
-  "investments.pending": { title: msg("Pending investment activity"), open: withAccount("investment", (id, _a, nav) => nav.register(id, undefined, "pending")) },
 
   // Imports.
   "imports.bankFile": { title: msg("Import bank file"), open: (a, nav) => nav.importFile(a.accountId) },
@@ -406,7 +411,6 @@ export const HANDLERS: Record<string, Handler> = {
       else nav.learnPage(`${a.learnKind ?? "term"}:${id}`);
     },
   },
-  "learn.milestones": { title: msg("First month"), breadcrumb: [LEARN], open: (_a, nav) => nav.learnPage("milestones") },
   "learn.checkin": { title: msg("Weekly check-in"), breadcrumb: [LEARN], open: () => void openCheckin() },
   "help.contextual": {
     title: msg("Help"),

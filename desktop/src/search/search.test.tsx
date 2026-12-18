@@ -11,14 +11,15 @@ import { ToastProvider } from "../ui";
 import { CONTRACT_VERSION, type SearchContext, type SearchPage } from "./contract";
 import { createDouble, type SearchDouble } from "./double";
 import type { Attention, AttentionGroup } from "../needsCategory";
-import { ENGINE_ATTENTION, EXCLUSIONS, HANDLERS, route, type SearchNav } from "./routes";
+import { ENGINE_ATTENTION, EXCLUSIONS, HANDLERS, handlerList, route, type SearchNav } from "./routes";
 import { SearchClient } from "./session";
 import { isSearchShortcut, SearchHost, SearchLauncher, type SearchHostProps } from "./SearchHost";
 import { setSearchTransport } from "./transport";
 
-const desktopKeys = (fixture as { destinations: { id: string; platforms: string[]; capabilities: string[]; required: string[] }[] }).destinations.filter((d) =>
-  d.platforms.includes("desktop"),
-);
+type Spec = { id: string; platforms: string[]; capabilities: string[]; required: string[]; requiredOn?: { desktop?: string[] } };
+const desktopKeys = (fixture as { destinations: Spec[] }).destinations.filter((d) => d.platforms.includes("desktop"));
+/** What the desktop is sent a key with: its required arguments and the desktop's own (requiredOn). */
+const requiredHere = (d: Spec) => [...d.required, ...(d.requiredOn?.desktop ?? [])];
 
 const context = (over: Partial<SearchContext> = {}): SearchContext => ({
   scene: "main",
@@ -103,12 +104,42 @@ describe("routes", () => {
     const known = new Set(desktopKeys.map((d) => d.id));
     expect(Object.keys(HANDLERS).filter((k) => !known.has(k))).toEqual([]);
     for (const d of desktopKeys) expect(HANDLERS[d.id].capability ?? null, d.id).toBe(d.capabilities[0] ?? null);
+    // What only the desktop needs (requiredOn) is required here: the matrix below can give it, and
+    // a handler sent one bare anyway lands nowhere rather than on a page with nothing to show.
+    const onlyHere = desktopKeys.filter((d) => d.requiredOn?.desktop?.length);
+    expect(onlyHere.map((d) => d.id).sort()).toEqual(["budget.forecastTreatment", "budget.moves", "budget.snooze"]);
+    for (const d of desktopKeys) for (const name of requiredHere(d)) expect(SAMPLE_ARGS, `${d.id}: ${name}`).toHaveProperty(name);
+    for (const d of onlyHere) {
+      const nav = recordingNav();
+      expect(route({ key: d.id, args: {} }, nav).kind, d.id).toBe("missing");
+      expect(nav.calls, d.id).toEqual([]);
+    }
+  });
+
+  it("is never offered by name alone a destination the desktop opens only with a category, as the engine does (S11)", async () => {
+    const double = createDouble();
+    const ask = async (platform: "desktop" | "ios", text: string) => {
+      // The phones' handlers, titled as the registry titles them; the desktop's own list otherwise.
+      const handlers = platform === "desktop" ? handlerList(true, []) : (fixture.destinations as Spec[]).filter((d) => d.platforms.includes(platform)).map((d) => ({ key: d.id, title: (d as { title?: string }).title }));
+      const ctx = context({ platform, handlers });
+      const { session } = await double.open({ contract: CONTRACT_VERSION, context: ctx }, null);
+      const page = await double.query(ctx, { session, request: 1, text, scope: "goTo" });
+      return { ctx, session, keys: page.groups.flatMap((g) => g.hits).concat(page.best ? [page.best] : []).map((h) => h.destination?.key) };
+    };
+    for (const [key, text] of [["budget.moves", "Movement history"], ["budget.snooze", "Snooze a target"], ["budget.forecastTreatment", "Forecast treatment"]]) {
+      const desktop = await ask("desktop", text);
+      expect(desktop.keys, text).not.toContain(key);
+      expect((await ask("ios", text)).keys, text).toContain(key);
+      // Sent bare anyway, resolving refuses it here; with its category it opens.
+      expect(await double.resolve(desktop.session, desktop.ctx, { key, args: {} })).toMatchObject({ valid: false, reason: "capability" });
+      expect(await double.resolve(desktop.session, desktop.ctx, { key, args: { categoryId: "food" } })).toMatchObject({ valid: true });
+    }
   });
 
   it("opens every desktop destination with its required arguments, never changing the budget", () => {
     for (const d of desktopKeys) {
       const nav = recordingNav();
-      const args = Object.fromEntries(d.required.map((r) => [r, SAMPLE_ARGS[r]]));
+      const args = Object.fromEntries(requiredHere(d).map((r) => [r, SAMPLE_ARGS[r]]));
       const result = route({ key: d.id, args }, nav);
       expect(result.kind, d.id).not.toBe("missing");
       if (result.kind === "pickAccount") expect(result.then("checking").kind, d.id).toBe("opened");
