@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.RegisterQueries
 import app.urbudget.nativeapp.search.RegisterHandoff
+import app.urbudget.nativeapp.search.RegisterReads
 import app.urbudget.nativeapp.search.RegisterReadsHolder
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.EditorCheckpoint
@@ -140,30 +141,48 @@ private const val RegisterPage = "register"
 /** How many registers' lines are kept: each is a whole register's formatted lines. */
 private const val RegisterScopes = 2
 
+/** Which receipts a register lists, with the lines to expand, before they're drawn ([registerPick]). */
+internal class RegisterPick(val entries: List<RegisterIndex.Entry>, val lines: Map<String, List<Int>> = emptyMap(), val missing: Boolean = false, val matcher: Boolean = false)
+
+/**
+ * Which receipts a register lists (Request 57). Whenever anything is chosen ([RegisterAsk.query]),
+ * membership and matched lines are the shared matcher's ([matches] asks it), search's focused
+ * receipt included: once a search or filter is chosen on it, the register lists what the matcher
+ * finds, as any other register does. The register's own index scopes the whole register to its
+ * account and orders it; its own filter answers only where the matcher can't be asked ([matches]
+ * gives null: an engine without register reads).
+ */
+internal suspend fun registerPick(index: RegisterIndex, filter: RegisterIndex.Filter, ask: RegisterAsk,
+                                  matches: suspend (String) -> RegisterReads.Matches?): RegisterPick {
+    if (ask.empty) return RegisterPick(emptyList(), matcher = true)
+    // A focused receipt gone (or not on this account's side): the missing state, never another row.
+    val focused = ask.focus?.let { focus ->
+        index.entry(focus)?.takeIf { filter.account.isEmpty() || filter.account in it.accountAmounts } ?: return RegisterPick(emptyList(), missing = true)
+    }
+    // With nothing chosen since, the whole register, scrolled to it, its matched lines expanded.
+    if (focused != null && ask.query == null) return RegisterPick(index.matching(filter), mapOf(focused.id to ask.lineKeys.mapNotNull { it.substringAfterLast(':').toIntOrNull() }))
+    // Membership and matched lines from the shared matcher; the account's side, the order and the drawing stay here.
+    val found = ask.query?.let { matches(it) }
+    val entries = when {
+        found != null -> index.select(ask.ids?.let { found.members intersect it } ?: found.members, filter.account, filter.order)
+        ask.ids != null && ask.query == null -> index.select(ask.ids, filter.account, filter.order)
+        ask.ids != null -> index.matching(filter).filter { it.id in ask.ids }
+        else -> index.matching(filter)
+    }
+    return RegisterPick(entries, found?.lines.orEmpty(), matcher = found != null)
+}
+
 /** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
 private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String, ask: RegisterAsk = RegisterAsk()): RegisterContent {
     val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget)) } }
     val awaiting = index.awaitingApproval(filter.account)
     if (ask.empty) return RegisterContent(emptyList(), awaiting, matcher = true)
-    // A focused receipt: the whole register, scrolled to it; gone (or not on this account's side), the missing state, never another row.
-    if (ask.focus != null) {
-        val entry = index.entry(ask.focus)?.takeIf { filter.account.isEmpty() || filter.account in it.accountAmounts }
-            ?: return RegisterContent(emptyList(), awaiting, missing = true)
-        val lines = mapOf(entry.id to ask.lineKeys.mapNotNull { it.substringAfterLast(':').toIntOrNull() })
-        return RegisterContent(registerLines(index.matching(filter), filter.order, filter.account, budget, today, lines, ask.focus), awaiting)
-    }
-    // Membership and matched lines from the shared matcher; the account's side, the order and the drawing stay here.
-    val matches = ask.query?.let { query ->
+    val pick = registerPick(index, filter, ask) { query ->
         RegisterReadsHolder.of(ask.budgetKey)?.let { reads -> withContext(Dispatchers.IO) { reads.matches(ask.revision, JSONObject(query), filter.account, today) } }
     }
-    val entries = when {
-        matches != null -> index.select(ask.ids?.let { matches.members intersect it } ?: matches.members, filter.account, filter.order)
-        ask.ids != null && ask.query == null -> index.select(ask.ids, filter.account, filter.order)
-        ask.ids != null -> index.matching(filter).filter { it.id in ask.ids }
-        else -> index.matching(filter)
-    }
-    val lines = traced("ui.registerLines") { registerLines(entries, filter.order, filter.account, budget, today, matches?.lines.orEmpty()) }
-    return RegisterContent(lines, awaiting, matcher = matches != null)
+    if (pick.missing) return RegisterContent(emptyList(), awaiting, missing = true)
+    val lines = traced("ui.registerLines") { registerLines(pick.entries, filter.order, filter.account, budget, today, pick.lines, ask.focus) }
+    return RegisterContent(lines, awaiting, matcher = pick.matcher)
 }
 
 /** What Export asks the engine for, of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves ([ids]). */
@@ -379,12 +398,14 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val savedViews = rememberSavedViews(SavedViews.profileOf(syncStatus)?.let { SavedViews.Scope(it, budgetKey) })
     val opening = remember { SavedViews.take(budgetKey, accountFilter) }
+    // A view search chose that can't open as saved: the views list opens on what it says of it.
+    val asking = remember { SavedViews.takeAsking(budgetKey) }
     // Search's handoff (Request 57): its text and chips as this register's filters, in memory only. A
     // temporary view is never restored or saved; one with ids lists only them.
     val handed = remember(handoff) { handoff?.takeIf { it.temporary }?.let { RegisterQueries.fromChips(it.chips, it.text, accountFilter) } }
     val opened = handed ?: opening?.second
     var currentView by rememberSaveable { mutableStateOf(opening?.first) }
-    var viewsOpen by remember { mutableStateOf(false) }
+    var viewsOpen by remember { mutableStateOf(asking != null) }
     var searching by rememberSaveable { mutableStateOf(initialSearch.isNotEmpty() || opened != null && !(handed != null && handed.search.isEmpty() && handed.terms.isEmpty() && handoff?.ids != null)) }
     // A schema 2 view's or search's chips the register has no filter of its own for, and an order it
     // doesn't sort by: sent with every query, written back as they were. Never saved state.
@@ -431,6 +452,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val haptics = LocalHapticFeedback.current
     DisposableEffect(selecting) { setDockHidden(selecting); onDispose { setDockHidden(false) } }
     BackHandler(selecting) { selected = emptySet() }
+    // A selection owns the register until it's ended: Ctrl+K waits too, as the magnifier is gone from its bar.
+    GuardSearch(selecting)
     BackHandler(searching && !selecting) { searching = false; search = "" }
     // Typing settles for a moment before the list recomputes.
     var query by remember { mutableStateOf(search) }
@@ -856,7 +879,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // A list of ids from search isn't a rule to keep: Save view says why rather than saving it.
     val refusal = if (handoff?.ids != null) stringResource(R.string.search_register_not_savable) else null
     if (viewsOpen) SavedViewsSheet(savedViews, budget, viewState(), currentView, { currentView = it }, savable = refusal == null && (minimum.isBlank() || minimumAmount != null) && (maximum.isBlank() || maximumAmount != null),
-        apply = ::applyView, refusal = refusal, names = categories) { viewsOpen = false }
+        apply = ::applyView, refusal = refusal, names = categories, asking = asking) { viewsOpen = false }
     bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
         reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }

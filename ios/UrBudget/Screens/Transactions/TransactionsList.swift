@@ -27,6 +27,9 @@ struct TransactionLine: Identifiable, Equatable, Sendable {
     /// A split's lines as this register shows each, for a match on some of them (Request 57).
     /// Empty for a single line.
     var parts: [Part] = []
+    /// The legs this row stands for when a match narrowed it to some of a movement's legs (their
+    /// split indexes): its cleared mark is theirs alone (Request 57, check S02). Empty otherwise.
+    var legs: [Int] = []
 
     struct Part: Sendable, Equatable {
         var chip: Chip
@@ -53,6 +56,7 @@ struct TransactionLine: Identifiable, Equatable, Sendable {
             line.memo = matched.first { !$0.memo.isEmpty }?.memo ?? memo
             line.flag = matched[0].flag
             line.cleared = matched[0].cleared
+            line.legs = picked
             line.chips = picked.prefix(2).map { parts[$0].chip }
         } else {
             // The lines that matched, then how many others the receipt has.
@@ -166,8 +170,8 @@ struct RegisterBase: Sendable {
         let matched = filter.matched
         let picked = index.matching(filter).compactMap { entry -> TransactionLine? in
             guard let line = lines[entry.id] else { return nil }
-            // Matched on some of its lines: the row shows those (Request 57).
-            guard let ordinals = matched?.lines[entry.id] else { return line }
+            // Matched on some of its lines, or search's focus on them: the row shows those (Request 57).
+            guard let ordinals = matched?.lines[entry.id] ?? filter.focus[entry.id] else { return line }
             return line.narrowed(to: ordinals, currency: currency)
         }
         // The schedules the matcher found (their next payment), or all of them with no filter.
@@ -452,8 +456,13 @@ struct TransactionsList: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.searchHost) private var searchHost
 
-    init(target: RegisterTarget) {
+    /// The stack's tab when this register is a tab's root (the Transactions tab); nil when it's
+    /// pushed on the tab in use. Search's results push above it either way (Request 57, S12).
+    var searchTab: AppTab?
+
+    init(target: RegisterTarget, searchTab: AppTab? = nil) {
         self.target = target
+        self.searchTab = searchTab
         _category = State(initialValue: target.category)
         _subcategoryFor = State(initialValue: RegisterIndex.pair(target.view?.state.category ?? target.category, target.view?.state.subcategory ?? target.subcategory))
         _from = State(initialValue: target.from)
@@ -529,6 +538,7 @@ struct TransactionsList: View {
                                           invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
                                           search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
         if !target.chips.isEmpty { filter.terms = target.chips.compactMap(\.registerTerm) }
+        filter.focus = RegisterIndex.Filter.focusLines(target.focus, target.focusLines)
         filter.matched = match.matched(RegisterMatchQuery.make(filter))
         return filter
     }
@@ -709,6 +719,7 @@ struct TransactionsList: View {
         decorated
             .cover(item: $editing) { TransactionEditor(request: $0) }
             .navigationDestination(item: $jump) { TransactionsList(target: $0) }
+            .searchResults(searchTab)
             .sheet(item: Binding(get: { paying.map { IdentifiedText(value: $0) } }, set: { paying = $0?.value })) { CardPaymentSheet(accountId: $0.value) }
             .sheet(item: Binding(get: { reimbursing.map { IdentifiedText(value: $0) } }, set: { reimbursing = $0?.value })) { ReimburseSheet(expenseId: $0.value) }
             .sheet(item: Binding(get: { loanFor.map { IdentifiedText(value: $0) } }, set: { loanFor = $0?.value })) { loan in LoanEditor(opening: loan.value, budget: store.budget) }
@@ -1190,13 +1201,40 @@ struct TransactionsList: View {
 
     private func toggleCleared(_ line: TransactionLine) { Self.toggleCleared(line, account: target.account, in: store) }
 
-    /// From the transaction as it is now, not as its row last showed it.
+    /// From the transaction as it is now, not as its row last showed it. A row narrowed to some of
+    /// a movement's legs clears those legs alone: "Reserve" in Savings never clears the 20 leg.
     fileprivate static func toggleCleared(_ line: TransactionLine, account: String, in store: BudgetStore) {
+        if !line.legs.isEmpty, let t = store.budget?.row("transactions", id: line.id) {
+            // Its lines alone, merged into the stored receipt (nothing else of it is written).
+            if let edited = clearing(t, legs: line.legs, account: account) {
+                store.upsert("transactions", ["id": .string(line.id), "splits": edited["splits"]], original: t)
+            }
+            return
+        }
         let now = store.budget?.row("transactions", id: line.id).map { t -> String in
             let statuses = account.isEmpty ? [t.text("status")] : registerStatuses(t, account: account)
             return statuses.first ?? t.text("status")
         } ?? line.cleared
         bulk([line.id], "status", now == "cleared" ? "uncleared" : "cleared", account: account, in: store)
+    }
+
+    /// `t` with its legs `legs` into `account` marked cleared, or uncleared when the first of them
+    /// is cleared already: every other line as it was, a reconciled leg left alone. Nil when
+    /// nothing would change.
+    nonisolated static func clearing(_ t: JSON, legs: [Int], account: String) -> JSON? {
+        var splits = t.rows("splits")
+        let mine = legs.filter { splits.indices.contains($0) && !account.isEmpty && splits[$0].text("transferAccountId") == account }
+        guard let first = mine.first else { return nil }
+        let next = splits[first].text("transferStatus", "uncleared") == "cleared" ? "uncleared" : "cleared"
+        var changed = false
+        for i in mine where splits[i].text("transferStatus", "uncleared") != "reconciled" && splits[i].text("transferStatus", "uncleared") != next {
+            splits[i]["transferStatus"] = .string(next)
+            changed = true
+        }
+        guard changed else { return nil }
+        var edited = t
+        edited["splits"] = .array(splits)
+        return edited
     }
 
     /// Recording a payment to a loan with saved details, from its register's loan card.
@@ -2232,7 +2270,7 @@ struct RegisterTab: View {
         // By the window's width, or by a fold: the register ends where it runs and the form takes the far side.
         let split = WideLayout.split(.register, span: span, fold: fold)
         ListDetail(split: split) {
-            NavigationStack { TransactionsList(target: target).searchResults(.transactions) }
+            NavigationStack { TransactionsList(target: target, searchTab: .transactions) }
                 .environment(\.editorPane, split == nil ? nil : pane)
         } detail: {
             FarSide(pane: pane) {

@@ -77,6 +77,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -89,8 +94,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -181,6 +188,28 @@ internal val LocalCompactBar = compositionLocalOf { false }
 /** Ctrl+K from a hardware keyboard (MainActivity), counted, so each press opens search once. */
 internal object SearchKeys { val requests = MutableStateFlow(0) }
 
+/**
+ * What owns the screen just now: an editor or form, a selection, a tour. Ctrl+K waits until it has ended,
+ * as the magnifier does by not being there (plan §3: finish or cancel the mode first, then one action), so
+ * a result can never open over a draft and take its place. A press while one holds does nothing.
+ */
+internal object SearchGuards {
+    private val held = HashSet<Any>()
+    val holding: Boolean get() = held.isNotEmpty()
+    fun hold(owner: Any) { held += owner }
+    fun release(owner: Any) { held -= owner }
+}
+
+/** Holds search's shortcut while [active]: an editor open, a selection made, a tour showing. */
+@Composable
+internal fun GuardSearch(active: Boolean) {
+    val owner = remember { Any() }
+    DisposableEffect(active) {
+        if (active) SearchGuards.hold(owner)
+        onDispose { SearchGuards.release(owner) }
+    }
+}
+
 /** Whether search is up: MainActivity keeps it out of the recent apps' picture while it is. */
 internal object SearchPresence {
     var open by mutableStateOf(false)
@@ -205,7 +234,8 @@ internal val NativeSearch = NativeSearchService { method, params -> NativeServic
  */
 @Stable
 internal class SearchController(private val scope: CoroutineScope, private val service: () -> SearchService? = ::searchService,
-                                clock: () -> Long = SystemClock::elapsedRealtime, private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO) {
+                                clock: () -> Long = SystemClock::elapsedRealtime, private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+                                private val today: () -> LocalDate = LocalDate::now) {
     private companion object { const val BUILD_WAITS = 120; const val BUILD_WAIT_MS = 250L }
     var shown by mutableStateOf(false); private set
     var text by mutableStateOf("")
@@ -311,6 +341,9 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     /** Amounts were hidden or shown: the context changes, and every reveal ends. */
     fun privacyChanged() { revealed.clear(); if (session != null && shown) refresh() }
 
+    /** Local midnight passed with search open: the new day's context, and a reply asked for the day before is refused. */
+    fun dayChanged() { if (session != null && shown && session?.context?.asOfDate != today().toString()) refresh() }
+
     /** The engine's id for the open budget, from the phone's own identity (App.kt: its library id); asked once per budget, as a session opens. */
     var engineId: () -> String? = { place.budgetId }
     private var engineIdFor: Pair<String, String?>? = null
@@ -323,7 +356,7 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     fun context(): SearchContext = SearchContext(
         scene = "main", profile = profile, budget = engineBudget()?.let { BudgetIdentity(it, place.revision.orEmpty()) }, access = place.access,
         capabilities = SearchWire.CAPABILITIES, handlers = SearchRoutes.HANDLERS.map { HandlerInfo(it, titles[it]) }, language = language,
-        hideAmounts = AmountPrivacy.hidden, viewMonth = place.month, asOfDate = LocalDate.now().toString(), page = place.page,
+        hideAmounts = AmountPrivacy.hidden, viewMonth = place.month, asOfDate = today().toString(), page = place.page,
         pageAccount = place.account, pageCategory = place.category, dateFormat = place.dateFormat,
     )
 
@@ -365,6 +398,8 @@ internal class SearchController(private val scope: CoroutineScope, private val s
                 val result = withContext(io) {
                     runCatching {
                         val open = ensureSession() ?: return@runCatching null
+                        // A new local day since the session's context (the phone slept past midnight): the new day first.
+                        if (open.context?.asOfDate != today().toString()) open.refresh(context())
                         val (number, request) = open.next(ask, within, follow) ?: return@runCatching null
                         open.query(number, request)
                     }
@@ -530,10 +565,18 @@ internal fun SearchHost(search: SearchController, budgetId: String?, profile: St
     }
     LaunchedEffect(search) {
         var seen = SearchKeys.requests.value
-        SearchKeys.requests.collect { count -> if (count != seen) { seen = count; if (!search.shown) search.show() } }
+        SearchKeys.requests.collect { count -> if (count != seen) { seen = count; if (!search.shown && !SearchGuards.holding) search.show() } }
     }
     val hidden = AmountPrivacy.hidden
     LaunchedEffect(hidden) { search.privacyChanged() }
+    // Open across local midnight: the new day's figures (due this week, today's spending), not the day it opened on.
+    LaunchedEffect(search.shown) {
+        while (search.shown) {
+            val now = java.time.LocalDateTime.now()
+            delay(java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMillis() + 1_000)
+            search.dayChanged()
+        }
+    }
     if (search.shown) SearchWindow(search)
     search.confirm?.let { action ->
         AlertDialog(onDismissRequest = { search.confirm = null },
@@ -573,21 +616,27 @@ private fun SearchWindow(search: SearchController) {
         val ime = androidx.compose.foundation.layout.WindowInsets.ime
         val imeShown = ime.getBottom(density) > 0
         BackHandler { search.back(imeShown) }
-        FollowLanguage {
-            CompositionLocalProviderSearch {
-                if (!wide || area != null) {
-                    Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets)) { SearchScreen(search, keyboard) }
-                } else {
-                    // A panel over the page, on the start side of a hinge, a readable width.
-                    val width = (hinge?.start ?: windowWidth()) - 32.dp
-                    Box(Modifier.fillMaxSize().background(ur.text.copy(alpha = .18f)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { search.close() }) {
-                        Box(Modifier.statusBarsPadding().padding(top = 12.dp, start = 16.dp).widthIn(max = minOf(width, 640.dp)).fillMaxWidth().fillMaxHeight(.86f)
-                            .clip(RoundedCornerShape(22.dp)).background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
-                            SearchScreen(search, keyboard)
+        // Escape from a keyboard is Back without the on-screen keyboard's step. A dialog stops taking it as
+        // Back once the app answers Back through OnBackInvokedCallback (the manifest turns that on).
+        Box(Modifier.onPreviewKeyEvent { event ->
+            if (event.key != Key.Escape) false else { if (event.type == KeyEventType.KeyUp) search.back(false); true }
+        }) {
+            FollowLanguage {
+                CompositionLocalProviderSearch {
+                    if (!wide || area != null) {
+                        Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets)) { SearchScreen(search, keyboard) }
+                    } else {
+                        // A panel over the page, on the start side of a hinge, a readable width.
+                        val width = (hinge?.start ?: windowWidth()) - 32.dp
+                        Box(Modifier.fillMaxSize().background(ur.text.copy(alpha = .18f)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { search.close() }) {
+                            Box(Modifier.statusBarsPadding().padding(top = 12.dp, start = 16.dp).widthIn(max = minOf(width, 640.dp)).fillMaxWidth().fillMaxHeight(.86f)
+                                .clip(RoundedCornerShape(22.dp)).background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+                                SearchScreen(search, keyboard)
+                            }
                         }
                     }
+                    if (search.covered) Box(Modifier.fillMaxSize().background(ur.bg).clearAndSetSemantics { })
                 }
-                if (search.covered) Box(Modifier.fillMaxSize().background(ur.bg).clearAndSetSemantics { })
             }
         }
     }
@@ -625,7 +674,11 @@ private fun SearchScreen(search: SearchController, keyboard: androidx.compose.ui
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
                     if (search.text.isEmpty()) Text(stringResource(R.string.search_open), color = ur.muted, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                    BasicTextField(search.text, search::type, Modifier.fillMaxWidth().focusRequester(focus),
+                    // The field keeps its own cursor. A query it didn't type (search coming back from a result,
+                    // opened on one, or cleared) puts the cursor at the end, so typing adds to the query.
+                    var typed by remember { mutableStateOf(TextFieldValue(search.text, TextRange(search.text.length))) }
+                    val field = if (typed.text == search.text) typed else TextFieldValue(search.text, TextRange(search.text.length))
+                    BasicTextField(field, { next -> typed = next; if (next.text != search.text) search.type(next.text) }, Modifier.fillMaxWidth().focusRequester(focus),
                         singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = ur.text), cursorBrush = SolidColor(ur.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
                 }

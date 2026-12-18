@@ -99,8 +99,22 @@ object SavedViews {
 
     enum class Problem { ACCOUNT, CATEGORY, SUBCATEGORY, UNREADABLE, NEWER }
 
-    /** Whether a newer UrBudget wrote [view]: a schema this version doesn't know, listed with no repair. */
-    fun newer(view: View) = view.json.optInt("schema", 1) !in SCHEMAS
+    /**
+     * Whether a newer UrBudget wrote [view], listed as such with no repair and written back as found:
+     * a schema this version doesn't know, or a query with keys it doesn't know at any level (a later
+     * build's query fields: the shared matcher refuses them, so such a view is never sent to it).
+     */
+    fun newer(view: View): Boolean {
+        val json = view.json
+        if (json.optInt("schema", 1) !in SCHEMAS) return true
+        val query = when {
+            json.optInt("schema") == SCHEMA -> json.optJSONObject("query")
+            // The desktop's schema 1: its chips are sent as kept; its text and dates are read into a query of this version's own.
+            chips1(json) -> JSONObject().put("terms", json.getJSONObject("predicates").getJSONArray("terms"))
+            else -> null
+        } ?: return false
+        return !RegisterQueries.known(query)
+    }
 
     /** FNV-1a, 64 bits, as hex: the same as the desktop's and the iPhone's, and no email in a key. */
     fun fnv1a64(text: String): String {
@@ -393,12 +407,13 @@ object SavedViews {
             val fits = problems.none { it == Problem.SUBCATEGORY } && (view.json.optJSONObject("category")?.let { !it.has("subcategory") || choiceOf(it) != null } ?: true)
             state.category.takeIf { it == NEEDS_CATEGORY || it == UNASSIGNED || it in categories && fits }.orEmpty()
         }
-        // Carried chips naming an account or category that's gone go too.
+        // Carried chips naming an account or category that's gone go too, and a chip this version can't
+        // read: the matcher would refuse the query that carried it.
         val carried = state.carried()
         val kept = JSONArray()
         for (i in 0 until carried.length()) {
             val term = carried.optJSONObject(i) ?: continue
-            val gone = when (term.optString("field")) {
+            val gone = !RegisterQueries.readableTerm(term) || when (term.optString("field")) {
                 "account" -> term.has("id") && term.optString("id") !in accounts
                 "category" -> term.has("id") && term.optString("id").let { it != UNASSIGNED && it !in categories } ||
                     term.has("subcategory") && choiceOf(term).let { c -> c == null || c != SubcategoryChoice.PLAIN && SubcategoryIndex.of(budget).children(term.optString("id")).none { it.id == c } }
@@ -451,4 +466,15 @@ object SavedViews {
     fun hand(budget: String, account: String, id: String, state: State) { pending = Triple(budget, account, id to state) }
     fun take(budget: String, account: String): Pair<String, State>? =
         pending?.takeIf { it.first == budget && it.second == account }?.third.also { pending = null }
+
+    /**
+     * A view search chose that can't open as saved (a newer UrBudget's, or one with a problem): the
+     * register opens on its views with what the views list says of it, as choosing it there does.
+     */
+    private var asking: Pair<String, String>? = null
+    fun handAsking(budget: String, id: String) { asking = budget to id }
+    fun takeAsking(budget: String): String? = asking?.takeIf { it.first == budget }?.second.also { asking = null }
+
+    /** What search opens a chosen view as: its filters, or (newer, or with a problem) the views list's word on it. */
+    fun opensAsSaved(view: View, budget: JSONObject) = !newer(view) && problems(view, budget).isEmpty()
 }

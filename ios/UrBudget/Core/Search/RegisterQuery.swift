@@ -47,6 +47,14 @@ struct RegisterQuery: Hashable, Sendable {
         }
         for (key, value) in json.object where !["text", "terms", "dates"].contains(key) { unknown[key] = JSONText(value) }
     }
+
+    /// Whether a later build wrote it: the query, its dates, a term or a term's subcategory has a
+    /// field this build doesn't know (`search::query` refuses those rather than read the query
+    /// without them, which would list more). A saved view holding one is a newer version's: listed,
+    /// kept as it is, and never sent to the matcher.
+    var fromNewerBuild: Bool {
+        !unknown.isEmpty || !(dates?.unknown.isEmpty ?? true) || terms.contains(where: \.fromNewerBuild)
+    }
 }
 
 /// A JSON value kept as its text so it can be compared and hashed (the app's `JSON` is neither).
@@ -109,6 +117,26 @@ enum RegisterTerm: Hashable, Sendable {
     enum Subcategory: Hashable, Sendable {
         case none
         case child(String)
+    }
+
+    /// Each field's keys in this build's wire form (`search::query::Term`), besides `field`.
+    private static let keys: [String: Set<String>] = [
+        "text": ["value"], "payee": ["value", "exact"], "memo": ["value"], "category": ["value", "id", "subcategory", "detail"],
+        "account": ["value", "id"], "amount": ["op", "value", "scope"], "flag": ["value"], "status": ["value"],
+        "approval": ["value"], "categorization": ["value"], "kind": ["value", "scope"],
+    ]
+
+    /// A term a later build wrote: a field this build doesn't have, or a key its field doesn't
+    /// (a category's subcategory included). A term that only holds a value this build can't use
+    /// isn't one: that view says it has a filter this version can't use.
+    var fromNewerBuild: Bool {
+        guard case .other(let raw) = self else { return false }
+        let json = raw.json
+        guard json.isObject, case .string(let field) = json["field"] else { return false }
+        guard let known = Self.keys[field] else { return true }
+        if !Set(json.object.keys).subtracting(known.union(["field"])).isEmpty { return true }
+        let sub = json["subcategory"]
+        return field == "category" && sub.isObject && !Set(sub.object.keys).subtracting(["mode", "id"]).isEmpty
     }
 
     init(json: JSON) {

@@ -94,6 +94,14 @@ class SearchRoutesTest {
         assertEquals("2026-11-01" to "2026-11-30", route.from to route.to)
     }
 
+    // S11: Due within (how far ahead a short bill warns) is on the Widgets page, with the bill nudge it
+    // belongs to; Settings has no such row.
+    @Test fun dueWithinOpensTheWidgetsPageAtItsNudges() {
+        // The anchor is the one the Widgets page answers.
+        assertEquals(SearchRoute.Page(SearchRoutes.WIDGETS, app.urbudget.nativeapp.ui.WIDGET_NUDGES),
+            SearchRoutes.route(SearchDestination("settings.dueWithin", JSONObject())))
+    }
+
     @Test fun attentionGroupsOpenByTheirKeys() {
         assertEquals(SearchRoute.Page(SearchRoutes.MESSAGES), SearchRoutes.route(SearchDestination("bankMessages.pending", JSONObject().put("handle", "bankMessages"))))
         val needs = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject())) as SearchRoute.Register).handoff

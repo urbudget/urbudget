@@ -126,6 +126,13 @@ struct WelcomeView: View {
                     }
                 }
             }
+            .toolbar {
+                // Search UrBudget with no budget open (Request 57, plan section 3): setup, the app's
+                // own pages and Learn, from the bar's outermost trailing item as on every other page.
+                if leaving == nil, openLibrary != nil {
+                    SearchBarButton(page: "welcome")
+                }
+            }
         }
     }
 

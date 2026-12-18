@@ -21,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
 
 /**
  * One window's search (Request 57): stale replies never shown, Back's order, the cover and its
@@ -39,12 +40,15 @@ class SearchControllerTest {
         /** The context key replies carry: a test sets another to make them stale. */
         var replyKey: String? = null
         var lastRequest: JSONObject? = null
+        /** The context the last query was asked in. */
+        var lastContext: JSONObject? = null
         override fun call(method: String, params: JSONObject): Any? {
             calls += method
             return when (method) {
                 "search_open", "search_refresh" -> JSONObject().put("session", "s1").put("contextKey", "k${++key}").put("languageEpoch", 1).put("budget", "complete")
                 "search_query" -> {
                     val request = params.getJSONObject("request").also { lastRequest = it }
+                    lastContext = params.getJSONObject("context")
                     JSONObject().put("contract", SearchWire.CONTRACT).put("session", "s1").put("request", request.getLong("request")).put("contextKey", replyKey ?: "k$key")
                         .put("languageEpoch", 1).put("interpretation", JSONObject().put("catalogVersion", 1))
                         .put("best", JSONObject().put("key", "category:food").put("kind", "category").put("reason", "words").put("title", "Groceries")
@@ -227,5 +231,38 @@ class SearchControllerTest {
         test.advanceUntilIdle()
         assertEquals("undo", search.confirm)
         assertNull("nothing runs from the result", search.route)
+    }
+
+    // S12: crossing local midnight. Open, a query is asked on the 17th; at midnight the session takes the
+    // 18th, and the reply to the request made on the 17th is refused. Asleep past midnight, the next
+    // query refreshes first.
+    @Test fun midnightRefreshesTheDayAndRefusesTheDayBeforesReply() {
+        val engine = Engine()
+        var day = LocalDate.of(2026, 12, 17)
+        val search = SearchController(test, { engine }, { now }, dispatcher) { day }.apply {
+            placeChanged(SearchPlace(budgetId = "budget-a", revision = "t1", month = "2026-12", page = "budget", access = "open"), "local")
+        }
+        search.show("gro")
+        test.advanceUntilIdle()
+        assertEquals("2026-12-17", engine.lastContext!!.getJSONObject("calculation").getString("asOfDate"))
+        val first = search.page!!
+
+        day = day.plusDays(1)
+        search.dayChanged()
+        test.advanceUntilIdle()
+        assertEquals("a refresh at midnight", 1, engine.calls.count { it == "search_refresh" })
+        assertEquals("2026-12-18", engine.lastContext!!.getJSONObject("calculation").getString("asOfDate"))
+        assertTrue("the page shown was asked on the 18th", search.page!!.request > first.request && search.page!!.contextKey != first.contextKey)
+        search.dayChanged()
+        test.advanceUntilIdle()
+        assertEquals("the same day twice refreshes once", 1, engine.calls.count { it == "search_refresh" })
+
+        // Asleep past the next midnight (no tick): typing refreshes before it asks.
+        day = day.plusDays(1)
+        search.type("groc")
+        test.advanceUntilIdle()
+        assertEquals(2, engine.calls.count { it == "search_refresh" })
+        assertTrue(engine.calls.lastIndexOf("search_refresh") < engine.calls.lastIndexOf("search_query"))
+        assertEquals("2026-12-19", engine.lastContext!!.getJSONObject("calculation").getString("asOfDate"))
     }
 }

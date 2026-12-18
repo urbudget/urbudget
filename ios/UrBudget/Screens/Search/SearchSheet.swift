@@ -235,18 +235,21 @@ struct SearchSheet: View {
 
     /// Loading, partial and unavailable sources, each said apart.
     @ViewBuilder private func sourceNotices(_ page: SearchPageWire) -> some View {
-        let budget = page.state(of: .budget)
+        // With no budget open there's no budget to search: nothing is missing or to try again.
+        let missing = page.unanswered(budgetOpen: session.budgetOpen)
+        let budget = missing.first { $0.source == .budget }?.state ?? .complete
+        let attention = missing.first { $0.source == .attention }?.state ?? .complete
         if budget == .loading {
             Section { Notice(text: String(localized: "Searching your budget…"), tone: "info", icon: "hourglass") }.plainRow()
         } else if budget == .unavailable {
             Section { SearchBudgetUnavailable { session.ask() } }.plainRow()
-        } else if budget == .partial || page.state(of: .attention) == .partial {
+        } else if budget == .partial || attention == .partial {
             Section { Notice(text: String(localized: "Some results may be missing."), tone: "info", icon: "info.circle.fill") }.plainRow()
         }
     }
 
     @ViewBuilder private func noMatches(_ page: SearchPageWire) -> some View {
-        let partial = page.sources.contains { $0.state != .complete }
+        let partial = !page.unanswered(budgetOpen: session.budgetOpen).isEmpty
         Section {
             if partial {
                 // Never an all-clear from a source that didn't answer in full.
@@ -280,7 +283,15 @@ struct SearchSheet: View {
             }
             if group.more && session.expanded != group.kind {
                 Button { session.expand(group.kind) } label: {
-                    Text(group.total.map { String(localized: "Show all \($0)") } ?? String(localized: "Show more"))
+                    Text(group.opens(best: session.page?.best).map { String(localized: "Show all \($0)") } ?? String(localized: "Show more"))
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urAccent)
+                        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+            } else if session.expanded == group.kind && session.hasMore {
+                // "Show all" comes 50 rows at a time: the next ones under these.
+                Button { session.more() } label: {
+                    Text("Show more")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urAccent)
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }
@@ -288,7 +299,7 @@ struct SearchSheet: View {
             }
             if group.kind == .transactions, let all = group.seeAll {
                 Button { host.open(all) } label: {
-                    Text(group.total.map { String(localized: "See all \($0) matching transactions") } ?? String(localized: "See all matching transactions"))
+                    Text(group.opens(best: session.page?.best).map { String(localized: "See all \($0) matching transactions") } ?? String(localized: "See all matching transactions"))
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urAccent)
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }
