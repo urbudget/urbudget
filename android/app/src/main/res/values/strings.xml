@@ -4134,8 +4134,8 @@
     <string name="payoff_compare_too_long">Paying these off takes more than 100 years at this amount.</string>
     <string name="payoff_compare_no_debts">No debts with loan details to compare.</string>
     <string name="payoff_compare_extra">%1$s a month above the minimums goes to one debt at a time; when one is paid off, its payment moves to the next.</string>
-    <!-- With no amount entered, the debts are compared at their minimums together, %1$s a month. -->
-    <string name="payoff_compare_minimums">Compared at the minimums together, %1$s a month. Enter more to see what paying extra does.</string>
+    <!-- With no amount entered, the debts are compared at their minimums together, %1$s a month; a paid-off debt's payment moves to the next one. -->
+    <string name="payoff_compare_minimums">Compared at the minimums together, %1$s a month. When a debt is paid off, its payment moves to the next; enter more to see what paying extra does.</string>
     <!-- A debt in the comparison: %1$s owed, %2$s its rate, %3$s its minimum payment. -->
     <string name="payoff_compare_debt">Owed %1$s · %2$s · minimum %3$s</string>
     <string name="payoff_compare_interest">%1$s interest</string>
@@ -4146,7 +4146,8 @@
     <string name="payoff_excluded_no_terms">No loan details yet</string>
     <string name="payoff_excluded_needs_repair">Its details need repair</string>
     <string name="payoff_excluded_newer_version">Set up in a newer version</string>
-    <string name="payoff_compare_note">Only a comparison: it changes no plan. Open a debt\'s plan to pay it that way. Every debt is counted monthly from the 1st of next month.</string>
+    <!-- Under Compare debts. Until next month each debt is paid only what is due (an overdue payment is paid now, as its plan has it); the monthly amount entered above starts on the 1st of next month. -->
+    <string name="payoff_compare_note">Only a comparison: it changes no plan. Open a debt\'s plan to pay it that way. Until the 1st of next month, each debt gets only what\'s due, overdue payments included; the monthly amount starts then.</string>
     <!-- Recording a payment to a loan with a plan. -->
     <string name="payoff_counts_toward">Counts toward</string>
     <string name="payoff_next_installment">The next installment due</string>

@@ -137,9 +137,9 @@
       "params": {"asOfDate": "2026-12-17", "limit": 60000, "strategy": "highestRate"},
       "expect": {
         "/start": "2027-01-01", "/required": 50000, "/extra": 10000, "/order": ["car", "bike"],
-        "/debts/0/accountId": "car", "/debts/0/rank": 0, "/debts/0/rate": 6000, "/debts/0/payments": 27, "/debts/0/interest": 89449, "/debts/0/payoffDate": "2029-03-01",
+        "/debts/0/accountId": "car", "/debts/0/rank": 0, "/debts/0/rate": 6000, "/debts/0/payments": 27, "/debts/0/interest": 89449, "/debts/0/payoffDate": "2029-03-20",
         "/debts/1/accountId": "bike", "/debts/1/rank": 1, "/debts/1/payments": 21, "/debts/1/interest": 13895, "/debts/1/payoffDate": "2028-09-01",
-        "/total/months": 27, "/total/interest": 103344, "/total/payoffDate": "2029-03-01",
+        "/total/months": 27, "/total/interest": 103344, "/total/payoffDate": "2029-03-20",
         "/minimumsOnly/months": 38, "/minimumsOnly/interest": 133570, "/leftover": 16656,
         "/excluded": [{"accountId": "family", "name": "Family loan", "owed": 50000, "reason": "noTerms"}], "/unavailable": null
       }
@@ -153,6 +153,12 @@
         "/debts/0/interest": 96117, "/debts/1/interest": 8414, "/debts/1/payments": 13, "/debts/1/payoffDate": "2028-01-01",
         "/total/months": 27, "/total/interest": 104531, "/leftover": 15469, "/excluded": []
       }
+    },
+    {
+      "name": "Compare: the missed installment counts as the plan counts it",
+      "method": "loanCompare",
+      "params": {"asOfDate": "2027-02-05", "limit": 35000, "strategy": "highestRate", "accountIds": ["car"]},
+      "expect": {"/start": "2027-03-01", "/debts/0/payments": 38, "/debts/0/payoffDate": "2030-02-20", "/total/months": 38, "/total/payoffDate": "2030-02-20"}
     },
     {
       "name": "Two debts, too little for the minimums",
