@@ -27,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -51,9 +52,9 @@ import org.junit.runner.RunWith
 /**
  * Search UrBudget on screen (Request 57): the magnifier last on a bar (first in Arabic) as a 48 dp
  * button, the window opening and Close ending it, amounts masked from the first frame with a reveal
- * of one figure, Back (and Escape) collapsing Related before it closes, and Ctrl+K waiting for an
- * editor or a selection to end. The engine is a typed stand-in in the contract's shapes; no budget or
- * engine is opened.
+ * of one figure, Back (and Escape) collapsing Related before it closes, typing adding to a query
+ * search came back with, and Ctrl+K waiting for an editor or a selection to end. The engine is a
+ * typed stand-in in the contract's shapes; no budget or engine is opened.
  */
 @RunWith(AndroidJUnit4::class)
 class SearchUiTest {
@@ -209,6 +210,21 @@ class SearchUiTest {
         field.performKeyInput { pressKey(Key.Escape) }
         compose.waitUntil(5_000) { !search().shown }
         compose.waitUntil(5_000) { engine.count("search_close") == 1 }
+    }
+
+    /** S12/S13: search that comes back with its query puts the cursor at the end, so typing adds to the query. */
+    @Test fun typingAfterTheQueryComesBackAddsToIt() {
+        val search = show(Engine())
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        // The window closes and opens again on the same query, as Back from a result brings it back.
+        compose.runOnIdle { search().close() }
+        compose.waitUntil(5_000) { !search().shown }
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        compose.onNode(hasSetTextAction()).performTextInput(" market")
+        compose.waitUntil(5_000) { search().text != "maple" }
+        assertEquals("maple market", search().text)
     }
 
     @Test fun theRelatedControlSaysWhetherItsOpenAndIsNotTheRowsOwnTap() {

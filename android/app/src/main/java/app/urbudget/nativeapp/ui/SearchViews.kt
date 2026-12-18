@@ -94,8 +94,10 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -672,7 +674,11 @@ private fun SearchScreen(search: SearchController, keyboard: androidx.compose.ui
                 Spacer(Modifier.width(8.dp))
                 Box(Modifier.weight(1f)) {
                     if (search.text.isEmpty()) Text(stringResource(R.string.search_open), color = ur.muted, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                    BasicTextField(search.text, search::type, Modifier.fillMaxWidth().focusRequester(focus),
+                    // The field keeps its own cursor. A query it didn't type (search coming back from a result,
+                    // opened on one, or cleared) puts the cursor at the end, so typing adds to the query.
+                    var typed by remember { mutableStateOf(TextFieldValue(search.text, TextRange(search.text.length))) }
+                    val field = if (typed.text == search.text) typed else TextFieldValue(search.text, TextRange(search.text.length))
+                    BasicTextField(field, { next -> typed = next; if (next.text != search.text) search.type(next.text) }, Modifier.fillMaxWidth().focusRequester(focus),
                         singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = ur.text), cursorBrush = SolidColor(ur.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }))
                 }
