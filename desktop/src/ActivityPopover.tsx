@@ -15,6 +15,26 @@ export type { ActivityLine };
 export const onBudget = (a?: Account) => !!a && inBudget(a);
 
 /**
+ * A line's part of its category's Activity, counted the way the budget engine counts it: categorized
+ * money in a budget account, or a transfer between a budget and a tracking account (signed from the
+ * budget side). Null for a line Activity leaves out.
+ */
+function activityPart(
+  accounts: Map<string, Account>,
+  tx: Transaction,
+  s: Transaction["splits"][number],
+): { amount: number; transfer: { from: boolean; other: string } | null } | null {
+  const other = s.transferAccountId ?? tx.transferAccountId;
+  if (other) {
+    // Only transfers that cross into or out of the budget carry a category.
+    const fromBudget = onBudget(accounts.get(tx.accountId));
+    if (fromBudget === onBudget(accounts.get(other))) return null;
+    return { amount: fromBudget ? s.amount : -s.amount, transfer: { from: fromBudget, other } };
+  }
+  return onBudget(accounts.get(tx.accountId)) ? { amount: s.amount, transfer: null } : null;
+}
+
+/**
  * The transactions behind a category's Activity for a month, counted the way the budget
  * engine counts them: categorized money in budget accounts, plus transfers between a budget
  * and a tracking account (signed from the budget side). Not for credit card payment
@@ -26,22 +46,18 @@ export function categoryActivity(b: Budget, categoryId: string, month: string): 
   const lines: { line: ActivityLine; t: Transaction }[] = [];
   for (const tx of b.transactions) {
     if (!tx.date.startsWith(month)) continue;
-    const source = accounts.get(tx.accountId);
     tx.splits.forEach((s, i) => {
       if (s.categoryId !== categoryId) return;
-      const other = s.transferAccountId ?? tx.transferAccountId;
-      let amount = s.amount,
-        payee = s.payee || tx.payee || t("No payee"),
+      const part = activityPart(accounts, tx, s);
+      if (!part) return;
+      let payee = s.payee || tx.payee || t("No payee"),
         account = name(tx.accountId);
-      if (other) {
-        // Only transfers that cross into or out of the budget carry a category.
-        const fromBudget = onBudget(source);
-        if (fromBudget === onBudget(accounts.get(other))) return;
-        amount = fromBudget ? s.amount : -s.amount;
-        payee = t("Transfer: {account}", { account: name(fromBudget ? other : tx.accountId) });
-        account = name(fromBudget ? tx.accountId : other);
-      } else if (!onBudget(source)) return;
-      lines.push({ t: tx, line: { key: `${tx.id}:${i}`, date: tx.date, payee, account, memo: s.memo || tx.memo, amount } });
+      if (part.transfer) {
+        const { from, other } = part.transfer;
+        payee = t("Transfer: {account}", { account: name(from ? other : tx.accountId) });
+        account = name(from ? tx.accountId : other);
+      }
+      lines.push({ t: tx, line: { key: `${tx.id}:${i}`, date: tx.date, payee, account, memo: s.memo || tx.memo, amount: part.amount } });
     });
   }
   // Newest first, like the register.
@@ -49,14 +65,55 @@ export function categoryActivity(b: Budget, categoryId: string, month: string): 
 }
 
 /**
+ * What the budget's subcategory rows need from a month's lines, in one pass (Request 35): each
+ * category's Activity as `categoryActivity` adds it up, and the archived children a line of the
+ * month resolves to (archived ones show only with spending). Null when the budget has no
+ * subcategories, so a budget without them pays nothing.
+ */
+export type MonthDetail = { activity: Map<string, number>; archivedSpent: Map<string, Set<string>> };
+export function monthDetail(b: Budget, month: string): MonthDetail | null {
+  const index = subcategoryIndex(b);
+  if (!index.list.length) return null;
+  const accounts = new Map(b.accounts.map((a) => [a.id, a]));
+  const activity = new Map<string, number>();
+  const archivedSpent = new Map<string, Set<string>>();
+  const archived = index.list.some((s) => s.archived);
+  for (const tx of b.transactions) {
+    if (!tx.date.startsWith(month)) continue;
+    for (const s of tx.splits) {
+      if (!s.categoryId) continue;
+      const part = activityPart(accounts, tx, s);
+      if (part) activity.set(s.categoryId, (activity.get(s.categoryId) ?? 0) + part.amount);
+      if (!archived || typeof s.subcategoryId !== "string" || !s.amount) continue;
+      const found = index.resolve(tx, s);
+      if (found.kind !== "valid" || !found.subcategory.archived) continue;
+      const set = archivedSpent.get(s.categoryId) ?? new Set<string>();
+      set.add(found.subcategory.id);
+      archivedSpent.set(s.categoryId, set);
+    }
+  }
+  return { activity, archivedSpent };
+}
+
+/** The read behind a category's Activity by subcategory for a budget month (plan section 4.2):
+ * the engine's `subcategoryBreakdown` for that month, every eligible account and no report's
+ * exclusions. The Activity popover and the budget's subcategory rows share it, one read per
+ * category, month and revision (`BREAKDOWN_PAGE`, `breakdownDeps`). */
+export const monthBreakdownRequest = (categoryId: string, month: string): SubcategoryRequest =>
+  ({ from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: categoryId });
+export const BREAKDOWN_PAGE = "activity-subcategories";
+/** What a breakdown is worked out from: not assignments, so typing an amount reads nothing again. */
+export const breakdownDeps = (b: Budget): readonly unknown[] => [b.transactions, b.accounts, b.categories, b.subcategories, b.investments];
+
+/**
  * What an ordinary category's Activity reads by subcategory for a budget month (Request 35, plan
- * section 4.2): the engine's `subcategoryBreakdown` for that month, every eligible account and no
- * report's exclusions. Null for a card payment category, or one with no subcategory detail.
+ * section 4.2): `monthBreakdownRequest`. Null for a card payment category, or one with no
+ * subcategory detail.
  */
 export function activityRequest(b: Budget, categoryId: string, month: string): SubcategoryRequest | null {
   const category = b.categories.find((c) => c.id === categoryId);
   if (!category || category.paymentAccountId || !subcategoryIndex(b).canHaveChildren(categoryId) || !hasDetail(b, categoryId)) return null;
-  return { from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: categoryId };
+  return monthBreakdownRequest(categoryId, month);
 }
 
 /**
@@ -89,10 +146,10 @@ export function ActivityPopover({
   const total = lines.reduce((n, l) => n + l.amount, 0);
   const request = useMemo(() => activityRequest(budget, categoryId, month), [budget, categoryId, month]);
   const spending = usePageData<SubcategoryBreakdown>(
-    "activity-subcategories",
+    BREAKDOWN_PAGE,
     JSON.stringify(request),
     request ? (signal) => read<SubcategoryBreakdown>(budget, "subcategory_breakdown", { request }, signal) : null,
-    [budget],
+    breakdownDeps(budget),
   );
   const [selected, setSelected] = useState<SubcategorySelector | undefined>(undefined);
   const data = request ? spending.data : undefined;

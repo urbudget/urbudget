@@ -2,7 +2,7 @@
 // engine's createSubcategory, renameSubcategory and setSubcategoryArchived actions). They're
 // labels on its spending: money, targets and Available stay the category's, so there's no
 // delete and no moving one to another category; archiving keeps history's labels.
-import { useRef, useState, type FormEvent } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { Archive, ArchiveRestore, GraduationCap, Pencil, Plus } from "lucide-react";
 import { api } from "./bridge";
 import { openLearn } from "./guideState";
@@ -17,6 +17,41 @@ type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
 /** A new subcategory's id: `sc-` and an opaque rest, allocated once per name so a retry can't
  * add it twice. */
 const newId = () => `sc-${id()}`;
+
+/**
+ * The Subcategories section's Add, for every place that adds one (this section, and the budget's
+ * "Add subcategory" field and menu, Request 35): the engine's createSubcategory as one Undo step,
+ * with its name checks. The first subcategory needs the newer budget format, so `transform` asks
+ * with its review first (EditReview.tsx); declined, it throws ReviewDeclined and nothing is saved.
+ * The same name again for the same category (after a failure) keeps its id, so the engine sees one
+ * subcategory. Resolves once added; a failure throws.
+ */
+export function useAddSubcategory(transform: Transform, onSaved: (message: string) => void) {
+  const pending = useRef({ key: "", id: newId() });
+  return useCallback(
+    async (category: Pick<Category, "id" | "name">, name: string) => {
+      const trimmed = name.trim();
+      const key = `${category.id}\n${trimmed}`;
+      if (pending.current.key !== key) pending.current = { key, id: newId() };
+      const { id: allocated } = pending.current;
+      await transform((b) => api.action(b, { type: "createSubcategory", id: allocated, categoryId: category.id, name: trimmed }));
+      pending.current = { key: "", id: newId() };
+      onSaved(t("Added {name} to {category}.", { name: trimmed, category: category.name }));
+    },
+    [transform, onSaved],
+  );
+}
+
+/** The Subcategories section's Rename and Archive or Restore, as actions with their messages: the
+ * budget's subcategory rows offer the same in their menu. */
+export const renameSubcategory = (s: Subcategory, name: string) => ({
+  action: { type: "renameSubcategory", id: s.id, name },
+  message: t("Renamed to {name}.", { name }),
+});
+export const archiveSubcategory = (s: Subcategory, archived: boolean) => ({
+  action: { type: "setSubcategoryArchived", id: s.id, archived },
+  message: archived ? t("Archived {name}.", { name: s.name }) : t("Restored {name}.", { name: s.name }),
+});
 
 export function SubcategoryManager({
   budget,
@@ -34,7 +69,7 @@ export function SubcategoryManager({
   const active = all.filter((s) => !s.archived);
   const archived = all.filter((s) => s.archived);
   const [name, setName] = useState("");
-  const pending = useRef({ name: "", id: newId() });
+  const addSubcategory = useAddSubcategory(transform, onSaved);
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -65,18 +100,17 @@ export function SubcategoryManager({
   };
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed || busy) return;
-    // The same name again (after a failure) keeps its id, so the engine sees one subcategory.
-    if (pending.current.name !== trimmed) pending.current = { name: trimmed, id: newId() };
-    const added = await run(
-      { type: "createSubcategory", id: pending.current.id, categoryId: category.id, name: trimmed },
-      t("Added {name} to {category}.", { name: trimmed, category: category.name }),
-    );
-    if (added) {
-      pending.current = { name: "", id: newId() };
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await addSubcategory(category, name);
       setName("");
       addField.current?.focus();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
     }
   };
   const rename = async (e: FormEvent) => {
@@ -84,15 +118,14 @@ export function SubcategoryManager({
     if (!renaming || busy) return;
     const trimmed = renaming.name.trim();
     const before = index.get(renaming.id);
-    if (!trimmed || trimmed === before?.name) return setRenaming(null);
-    if (await run({ type: "renameSubcategory", id: renaming.id, name: trimmed }, t("Renamed to {name}.", { name: trimmed })))
-      setRenaming(null);
+    if (!trimmed || !before || trimmed === before.name) return setRenaming(null);
+    const change = renameSubcategory(before, trimmed);
+    if (await run(change.action, change.message)) setRenaming(null);
   };
-  const archive = (s: Subcategory, archived: boolean) =>
-    void run(
-      { type: "setSubcategoryArchived", id: s.id, archived },
-      archived ? t("Archived {name}.", { name: s.name }) : t("Restored {name}.", { name: s.name }),
-    );
+  const archive = (s: Subcategory, archived: boolean) => {
+    const change = archiveSubcategory(s, archived);
+    void run(change.action, change.message);
+  };
   const row = (s: Subcategory) => {
     const shown = subcategoryName(index, s);
     if (renaming?.id === s.id)

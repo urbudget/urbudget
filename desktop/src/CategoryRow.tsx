@@ -4,7 +4,7 @@ import { deadline, editableAmount, evaluateAmount, money, ordinal } from "./form
 import { today, type Category, type Summary } from "./types";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
-import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
+import { formatCount, getLanguage, msg, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
 import { hasTarget, snoozedIn, targetAmount } from "./effectiveTarget";
@@ -318,6 +318,9 @@ export const CategoryRow = memo(function CategoryRow({
   movedMoney,
   onMoves,
   onStep,
+  subcategories,
+  subcategoryCount = 0,
+  onToggleSubcategories,
 }: {
   category: Category;
   showTargetBars?: boolean;
@@ -343,6 +346,11 @@ export const CategoryRow = memo(function CategoryRow({
   movedMoney: boolean;
   onMoves: (c: Category, anchor: HTMLElement) => void;
   onStep: (id: string, delta: -1 | 1) => void;
+  /** Its subcategory rows under it (Request 35): "open" or "closed" when it has any to show, none
+   * otherwise. Closed, the name says how many (`subcategoryCount`). */
+  subcategories?: "open" | "closed";
+  subcategoryCount?: number;
+  onToggleSubcategories?: (id: string) => void;
 }) {
   // Memoized: follow a change of language too, and of Hide amounts.
   useLanguage();
@@ -444,6 +452,25 @@ export const CategoryRow = memo(function CategoryRow({
         onDragStart={canDrag ? dragStart : undefined}
         onDragEnd={dnd?.end}
       >
+        {/* Before the name, drawn like a group's: shows or hides the subcategory rows. */}
+        {subcategories && (
+          <button
+            type="button"
+            className="subcategory-toggle"
+            aria-expanded={subcategories === "open"}
+            aria-label={
+              subcategories === "open"
+                ? t("Hide subcategories of {name}", { name: category.name })
+                : t("Show subcategories of {name}", { name: category.name })
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSubcategories?.(category.id);
+            }}
+          >
+            {subcategories === "open" ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+          </button>
+        )}
         {renaming ? (
           <NameInput value={category.name} label={t("Rename {name}", { name: category.name })} onDone={(name) => onRename(category.id, name)} />
         ) : (
@@ -471,7 +498,11 @@ export const CategoryRow = memo(function CategoryRow({
             }}
             title={category.note ? `${category.name}\n${category.note}` : category.name}
           >
-            <span className="name">{category.name}</span>
+            <span className="name">
+              {category.name}
+              {/* "Dining Out · 2": a closed category's subcategory rows, counted. */}
+              {subcategories === "closed" && <span className="subcategory-count"> · {formatCount(subcategoryCount)}</span>}
+            </span>
             {/* Meters line up across targets; without a meter the name can use its space. */}
             {showTargetBars && state.progress !== null ? (
               <span
