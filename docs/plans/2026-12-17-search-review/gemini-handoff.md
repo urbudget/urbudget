@@ -1,5 +1,7 @@
 # Gemini handoff · Search UrBudget (Request 57)
 
+> **Superseded on 18 Dec 2026.** Everything releases together, so Search's localization goes in the one December handoff, [`../2026-12-17-implementation/gemini-handoff.md`](../2026-12-17-implementation/gemini-handoff.md), which folds in the material below (§2.3, §4.4, §4.7, §4.8, §6.10, §7.8, §7.9 there). Gemini works from that document; this one is kept for the record.
+
 **Lead:** at handoff, replace each `CANDIDATE` below with the candidate commit. If it is later than `afd91b2d`, regenerate the inventory first (§5.1).
 
 [Plan](../2026-12-17-app-wide-search.md) · [Tracker](tracker.md) · [Consolidated inventory](inventory/consolidated.md) · [December's brief](../2026-12-17-implementation/gemini-localization.md) · [Language guide](../../LOCALIZATION.md) · [Glossary](../../LOCALIZATION-GLOSSARY.md)
