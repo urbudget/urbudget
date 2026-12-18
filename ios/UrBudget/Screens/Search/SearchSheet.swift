@@ -33,10 +33,9 @@ struct SearchSheet: View {
         .overlay { if session.covered { SearchCover() } }
         .whenSlow(waiting, $slow)
         .onAppear { fieldFocused = true }
-        // ⌘K again focuses the field; Escape closes.
+        // ⌘K again focuses the field. Escape is Back, from the sheet's controller (`SearchSheetController`).
         .background {
             Button("") { fieldFocused = true }.keyboardShortcut("k", modifiers: .command).hidden()
-            Button("") { host.close() }.keyboardShortcut(.escape, modifiers: []).hidden()
         }
         .environment(\.layoutDirection, AppLanguage.isRightToLeft ? .rightToLeft : .leftToRight)
     }
@@ -68,7 +67,7 @@ struct SearchSheet: View {
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
             }
-            SearchScopeChips(selected: session.scope) { session.scope = $0 }
+            SearchScopeChips(scopes: Self.scopes(budgetOpen: session.budgetOpen), selected: session.scope) { session.scope = $0 }
             if !session.chips.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -93,6 +92,12 @@ struct SearchSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, 10)
+    }
+
+    /// The scope chips offered: with no budget open (Welcome, an empty library) there are no
+    /// transactions or budget to narrow to, so only All, Go to and Learn.
+    static func scopes(budgetOpen: Bool) -> [SearchScope] {
+        budgetOpen ? SearchScope.allCases : SearchScope.allCases.filter { $0 != .transactions && $0 != .budget }
     }
 
     static func title(_ scope: SearchScope) -> String {
@@ -320,6 +325,7 @@ struct SearchSheet: View {
 /// A scope or filter choice.
 /// The scope chips, the selected one scrolled into view when the sheet opens and when it changes.
 private struct SearchScopeChips: View {
+    var scopes: [SearchScope]
     var selected: SearchScope
     var choose: (SearchScope) -> Void
 
@@ -327,7 +333,7 @@ private struct SearchScopeChips: View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
-                    ForEach(SearchScope.allCases, id: \.self) { scope in
+                    ForEach(scopes, id: \.self) { scope in
                         SearchChipButton(title: SearchSheet.title(scope), selected: selected == scope) { choose(scope) }.id(scope)
                     }
                 }
