@@ -252,7 +252,7 @@ export const errorText = (e: unknown) =>
     ? ""
     : String(e instanceof Error ? e.message : e)
         .replace(/^(Error: )+/, "")
-        .replace(/^(CONFLICT|UPDATE_REQUIRED|CONFIRM_UPGRADE|CONFIRM_RECONCILED|STALE_PREVIEW|CONFIRM_REDUCED_DETAIL): /, "");
+        .replace(/^(CONFLICT|UPDATE_REQUIRED|CONFIRM_RECONCILED|STALE_PREVIEW|CONFIRM_REDUCED_DETAIL): /, "");
 
 /**
  * Minor units as someone would type them into a field being edited: "-1234.50", or "-1234,50"

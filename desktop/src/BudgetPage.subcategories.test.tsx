@@ -2,7 +2,7 @@
 // rows under their category in the budget. The rows: their order, archived ones with spending, No
 // subcategory, adding up to Activity, following the category through the tabs, which categories
 // can have them, masks, the open or closed state kept on this device, and adding one from the
-// inline field and from the category's menu (the first one through the newer format's review).
+// inline field and from the category's menu (the first one saved at once, with no review).
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { produce } from "immer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,6 @@ import { api, read } from "./bridge";
 import { categoryActivity, monthDetail } from "./ActivityPopover";
 import { budgetSubcategoryRows } from "./SubcategoryRows";
 import { subcategoryIndex } from "./categories";
-import { ReviewDeclined } from "./EditReview";
 import { demoBudget } from "./demo";
 import { money } from "./format";
 import { ToastProvider, forgetPages } from "./ui";
@@ -433,17 +432,16 @@ describe("adding a subcategory from the budget", () => {
     expect(second).toBe(first);
   });
 
-  it("gives a category its first subcategory from its menu, through the newer format's review, and then shows it open", async () => {
+  it("gives a category its first subcategory from its menu, saved at once, and then shows it open", async () => {
     // The month's rent has no subcategory: it's Rent's own.
     breakdowns.rent = [row(null, 500000)];
     let asked = 0;
     const harness = setup(budget(), {
-      // The window's transform (useBudget): the action runs, then saving it asks with the newer
-      // format's review. The first time it was declined (Later): nothing was saved.
+      // The window's transform (useBudget): the action runs, then it's saved. The first
+      // subcategory moves the budget to the newer format with no question (19 Dec 2026).
       transform: async (work) => {
-        const next = await work(harness.budget());
-        if (++asked === 1) throw new ReviewDeclined("later");
-        harness.setBudget(next);
+        asked++;
+        harness.setBudget(await work(harness.budget()));
       },
     });
     await settle();
@@ -454,18 +452,13 @@ describe("adding a subcategory from the budget", () => {
     expect(document.activeElement).toBe(field);
     fireEvent.change(field, { target: { value: "Deposit" } });
     await act(async () => void fireEvent.keyDown(field, { key: "Enter" }));
-    // Declined: no error to show (the window says it wasn't saved), the name stays to try again,
-    // and nothing was added.
-    expect(within(category("rent")).queryByRole("alert")).toBeNull();
-    expect((field as HTMLInputElement).value).toBe("Deposit");
-    expect(harness.budget().subcategories?.some((s) => s.categoryId === "rent")).toBe(false);
-    expect(screen.queryByText("Added Deposit to Rent.")).toBeNull();
-    // Approved: the same subcategory (one id for both tries), and Rent shows its chevron, open.
-    await act(async () => void fireEvent.keyDown(field, { key: "Enter" }));
     await settle();
-    const [first, second] = vi.mocked(api.action).mock.calls.map(([, action]) => action as { type: string; id: string });
-    expect(first).toMatchObject({ type: "createSubcategory", categoryId: "rent", name: "Deposit" });
-    expect(second.id).toBe(first.id);
+    // Saved the first time, and Rent shows its chevron, open.
+    expect(asked).toBe(1);
+    expect(within(category("rent")).queryByRole("alert")).toBeNull();
+    const sent = vi.mocked(api.action).mock.calls.map(([, action]) => action as { type: string; id: string });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ type: "createSubcategory", categoryId: "rent", name: "Deposit" });
     expect(await screen.findByText("Added Deposit to Rent.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Hide subcategories of Rent" }).getAttribute("aria-expanded")).toBe("true");
     expect(rowsOf("rent")).toEqual([`Deposit | ${money(0)}`, `No subcategory | ${money(-500000)}`]);
