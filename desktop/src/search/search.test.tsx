@@ -12,7 +12,7 @@ import { createDouble, type SearchDouble } from "./double";
 import type { Attention, AttentionGroup } from "../needsCategory";
 import { ENGINE_ATTENTION, EXCLUSIONS, HANDLERS, route, type SearchNav } from "./routes";
 import { SearchClient } from "./session";
-import { SearchHost, SearchLauncher, type SearchHostProps } from "./SearchHost";
+import { isSearchShortcut, SearchHost, SearchLauncher, type SearchHostProps } from "./SearchHost";
 import { setSearchTransport } from "./transport";
 
 const desktopKeys = (fixture as { destinations: { id: string; platforms: string[]; capabilities: string[]; required: string[] }[] }).destinations.filter((d) =>
@@ -307,6 +307,23 @@ describe("dialog", () => {
     scopes[0].focus();
     shortcut();
     await waitFor(() => expect(document.activeElement).toBe(field()));
+  });
+
+  it("takes ⌘K on macOS and Ctrl+K on Windows and Linux, and nothing else", () => {
+    const press = (mods: { metaKey?: boolean; ctrlKey?: boolean; shiftKey?: boolean; altKey?: boolean }, key = "k") =>
+      ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...mods });
+    expect(isSearchShortcut(press({ metaKey: true }), "macos")).toBe(true);
+    expect(isSearchShortcut(press({ metaKey: true }, "K"), "macos")).toBe(true);
+    // A Mac's Ctrl+K is the text field's own (delete to the end of the line).
+    expect(isSearchShortcut(press({ ctrlKey: true }), "macos")).toBe(false);
+    expect(isSearchShortcut(press({ metaKey: true, ctrlKey: true }), "macos")).toBe(false);
+    for (const system of ["windows", "linux", "other"] as const) {
+      expect(isSearchShortcut(press({ ctrlKey: true }), system)).toBe(true);
+      expect(isSearchShortcut(press({ metaKey: true }), system)).toBe(false);
+      expect(isSearchShortcut(press({ ctrlKey: true, shiftKey: true }), system)).toBe(false);
+      expect(isSearchShortcut(press({ ctrlKey: true, altKey: true }), system)).toBe(false);
+      expect(isSearchShortcut(press({ ctrlKey: true }, "j"), system)).toBe(false);
+    }
   });
 
   it("moves the active row with the arrows while the keyboard stays in the field, and typing goes on at once", async () => {
