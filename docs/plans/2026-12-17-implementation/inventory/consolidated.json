@@ -4,8 +4,8 @@
     "sha": "6353eee2e5a1ec6d769b496c23375a335410e1e9"
   },
   "head": {
-    "rev": "HEAD",
-    "sha": "4efd55bc1705bbbe2b7895bcc4abfcbb207f1e72"
+    "rev": "79a1dda9",
+    "sha": "79a1dda93690dbc6c8b9854ccea96961a39391a1"
   },
   "inventories": [
     "docs/plans/2026-12-17-implementation/inventory"

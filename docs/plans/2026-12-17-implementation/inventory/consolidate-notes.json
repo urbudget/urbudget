@@ -615,7 +615,21 @@
     "r:desktop:To: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
     "r:desktop:From: {account}": "Fits: a scheduled transfer with no payee is named in the Forecast as the register names it (A6-F51).",
     "r:android:loan_planner": "Fits: the balance sheet's loan item opens the payoff planner (A6-F72; it was \"Loan details & payoff\").",
-    "e:ios:Localizable:Time": "Settled in 3d7d92af: \"Time\" is now only the weekly check-in reminder's time of day (09.md:12 and l10n-fixes.md:84 agree, with a catalog comment). l10n-fixes.md:83 describes the new key payoff.time (English \"Time\"), the debt comparison's duration, which has its own entry. One translation each."
+    "e:ios:Localizable:Time": "Settled in 3d7d92af: \"Time\" is now only the weekly check-in reminder's time of day (09.md:12 and l10n-fixes.md:84 agree, with a catalog comment). l10n-fixes.md:83 describes the new key payoff.time (English \"Time\"), the debt comparison's duration, which has its own entry. One translation each.",
+    "b:04.md:49": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:04.md:50": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:ios-catalog.md:260": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:ios-catalog.md:261": "Added in this range, then removed in 05376cf9: the import review now shows \"Add as the scheduled transaction\" with \"due %@\" (or the payee · \"due %@\") as its detail line, both in the iOS table (ImportsSupport.swift:210–212). Nothing to translate under the old keys.",
+    "b:06.md:224": "Added in this range, then removed in 05376cf9 when loans and Forecast were made to say one thing (b2d43558); no code uses it. Nothing to translate.",
+    "b:ios-catalog.md:355": "Added in this range, then removed in 05376cf9 when loans and Forecast were made to say one thing (b2d43558); no code uses it. Nothing to translate.",
+    "b:06.md:274": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The app reads payoff_funding_of, which is in the Android table.",
+    "b:06.md:391": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:visual-fixes-android.md:32": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:visual-fixes-android.md:33": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate.",
+    "b:subcategory-rows-desktop.md:25": "Not a catalog: the assistant's guide (crates/urbudget-services/src/assistant/guide.md) is English the assistant reads, kept in step with each app's own labels by the test every_quoted_label_is_in_that_apps_own_text. Review the English in §6 if you like; nothing to translate.",
+    "name:category_delete_ready_to_assign": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The row uses category_unassigned.",
+    "name:payoff_loan_details_payoff": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate. The item uses loan_planner.",
+    "name:target_open_planner_for": "Added in this range with no consumer and removed in 05376cf9 (\"dead English-only keys removed\"); never in a translated catalog. Nothing to translate."
   },
   "extraE": [
     {

@@ -18,7 +18,7 @@ This report covers deliverables 2–7 of the [prompt's §9](2026-12-17-opus-5.5-
 
 | Item | Value |
 | --- | --- |
-| **Candidate** | **`CANDIDATE`**: the lead fills this in at handoff. Use the same commit as `CANDIDATE` in [gemini-handoff.md](gemini-handoff.md) §1. |
+| **Candidate** | **`79a1dda9`** (`79a1dda93690dbc6c8b9854ccea96961a39391a1`), filled in by the lead on 18 Dec, the same as [gemini-handoff.md](gemini-handoff.md) §1. The full suites ran at `4efd55bc` (§4.1a); `79a1dda9` adds one CSS rule (a long category name wraps to two lines in a narrow name column) and the inventory was regenerated at it. Later commits on `lead/merge` change only `docs/`, screenshots and `scripts/screenshots/`. |
 | Baseline for comparison | `6353eee2`. This is the merge of PR #105 (12 Dec 2026), which all three released apps' tags point to: `desktop-v1.0.20`, `ios-v1.0.10` and `android-v1.0.11`. It is the base for review 7, Android lint at base, the older `sync_qa` builds, the consolidated inventory and the Gemini handoff. |
 | Plan's reviewed baseline | `a58384ea`. `main` at the start was `6d88dc5d`, which differs only in `docs/` ([tracker.md](tracker.md), Baseline). The tracker's baseline suites ran at `6d88dc5d`; see §4.1. Review 7 counts 26 commits between `6353eee2` and `a58384ea`. Both are ancestors of the candidate line. |
 | Integration branch | `lead/merge`. The tracker's Baseline table calls it `claude/release-2026-12-integration`; locally that name points at `c59403ff`, on the same line. |
@@ -399,6 +399,28 @@ Merges and their dates are in the tracker's [integration log](tracker.md#integra
 - **The lead's verdict at `58dc6992`:** "Every failure is a translation check that waits for Gemini."
 - **The iPad suite** last passed 553 on the iOS visual fixer's branch ([visual-fixes-ios](reports/visual-fixes-ios.md), merged `a84dcc6c`). It was not run at `58dc6992`, after `014e552b` and `fb0483f5` changed iOS.
 
+### 4.1a The candidate's suites (lead, 18 Dec, at `4efd55bc`; the commits after it add only captures and documents)
+
+| Suite | Command | Result |
+| --- | --- | --- |
+| Rust core and services | `cargo test --locked --no-fail-fast -p urbudget-core -p urbudget-services` | 1,439 passed, 1 failed: `i18n::tests::every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` (expected) |
+| Desktop types | `npx tsc --noEmit -p tsconfig.json` | clean |
+| Desktop UI | `npx vitest run` | 128 of 129 files passed; 26 failed, all in `src/i18n/catalog.test.ts` (13 languages × 2, expected) |
+| Tauri | `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml` | 12 passed, 3 ignored |
+| Tauri release | `npx tauri build --no-bundle` | ok, arm64, 46.5 MB; 1 warning (`StoreInstallStatus` dead code, since the base); Vite's chunk-size advisory |
+| Android JVM | `:app:testDebugUnitTest` (JDK 21, arm64-v8a) | 788 run, 1 failed: `StringResourcesTest.everyStringIsTranslated` (expected) |
+| Android device tests | `:app:compileDebugAndroidTestKotlin` | compiles (not run: §5.3) |
+| Android lint | `:app:lintDebug` | 464 errors, all `MissingTranslation` (expected); 875 warnings, 6 hints |
+| Android release | `:app:assembleRelease` | ok: `app-release-unsigned.apk`, 36.2 MB, arm64-v8a, R8 |
+| iOS, iPhone | `xcodebuild test`, Xcode 27, iPhone 17 Pro simulator (iOS 27.0) | 572 tests, 0 failures (`AmountPrivacyTests.testSearchAndWhatsSentKeepTheFigures`, reported failing by the iOS rows agent, passes) |
+| iOS, iPad | `test-without-building` on the same build, iPad Pro 11-inch (M5), iOS 27.0 | 572 tests, 0 failures |
+| iOS catalog coverage | `check-catalog-coverage.mjs` | 3,283 strings from 115 files and Info.plist: every one in its catalog |
+| iOS translations | `check-translations.mjs` | exit 1: 3 catalogs, 3,372 strings, 5,993 problems (expected) |
+| iOS release | Release, `generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO` | BUILD SUCCEEDED, 88 MB app; the 10 Swift warnings of §4.3 (LoanPlannerView's now at line 99) |
+| Inventory | `consolidate.mjs --base 6353eee2 --head 4efd55bc` | 1,729 rows; untranslated keys at head: Rust 190, desktop 439, Android 464, iOS 459 (5,993 problems), none not covered |
+
+Every failure is a translation check that waits for Gemini.
+
 ### 4.2 Expected translation failures, by exact test (at `c59403ff`, from [gemini-handoff.md](gemini-handoff.md) §5.3)
 
 | Suite | Exact test or step | Result at `c59403ff` |
@@ -449,7 +471,7 @@ Merges and their dates are in the tracker's [integration log](tracker.md#integra
 
 ### 4.4 Release builds
 
-All four were built at the release checks and none since:
+All four were built at the release checks; the desktop, Android and iOS release builds were built again at the candidate (§4.1a). At the release checks:
 
 | Platform | Commit | Command and result | Since then |
 | --- | --- | --- | --- |
@@ -557,6 +579,16 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 **L11:** see the matrix row. The Tauri timing test has had no quiet-machine run since the loan and funding fixes.
 
 ---
+
+### 4.9 CI at the candidate (`lead/merge` `4efd55bc`, dispatched by the lead, 18 Dec)
+
+| Run | Workflow | Result |
+| --- | --- | --- |
+| 50278138088 | App validation | Shared UI failed only in `catalog.test.ts`: 26 failed, 1,467 passed, 128 of 129 files (expected). Desktop skipped by the workflow while Shared UI fails (§4.3 gate ordering); the Tauri tests and release build ran locally (§4.1a). |
+| 50278148959 | Sync protocol validation | Passed. |
+| 50278143511 | Native iOS (Xcode 26.6) | IOS_RESULT |
+
+`android-native` was not dispatched: on `workflow_dispatch` it uploads APKs. Android ran locally (§4.1a).
 
 ## 5. Outstanding native checks
 
