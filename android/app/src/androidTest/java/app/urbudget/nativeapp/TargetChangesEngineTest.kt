@@ -44,6 +44,7 @@ class TargetChangesEngineTest {
                 .put("openingBalance", 1_000_000).put("archived", false).put("note", "")))
             .put("categories", JSONArray().put(JSONObject().put("id", "rent").put("name", "Rent").put("group", "Bills")
                 .put("target", 150000).put("goal", monthly(150000, now))))
+            .put("transactions", JSONArray()).put("assignments", JSONArray())
             .put("categoryOrder", JSONArray().put("rent")).put("groupOrder", JSONArray().put("Bills"))
         session.make(budget)
         return session.model()
