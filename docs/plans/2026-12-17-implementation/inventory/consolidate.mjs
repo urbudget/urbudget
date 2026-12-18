@@ -1401,6 +1401,17 @@ const isTranslated = (e) => Array.isArray(e.missing) && e.missing.length === 0 &
 
 // (a) strings in the diff that no agent inventory lists (for their platform).
 const bucketA = entries.filter((e) => live(e) && !e.rows.length && !e.fixed);
+// Strings added in this range and taken out again before the release (no-upgrade-prompt.md: the
+// owner's decision of 19 Dec 2026). Neither revision has them, so their "Removed" rows, and the
+// earlier rows that added them, match no diff entry: they're listed as removed, not as stale.
+const removedRow = (row) => row.type === "inventory" && /^removed\b/i.test(row.action.trim());
+const REMOVED = { names: new Set(), english: new Set() };
+for (const row of INV.rows.filter(removedRow)) {
+  for (const t of row.tokens) if (t.includes("_")) REMOVED.names.add(t);
+  for (const m of row.action.matchAll(/“([^”]+)”/g)) REMOVED.english.add(m[1]);
+}
+const namesRemoved = (row) => [...row.tokens].some((t) => REMOVED.names.has(t)) || (row.type === "keys" && REMOVED.english.has(row.key));
+
 // (b) inventory rows that match no diff entry.
 const bucketB = [];
 for (const row of INV.rows) {
@@ -1436,9 +1447,13 @@ for (const row of INV.rows) {
         : row.type === "keys"
           ? "listed key unchanged in this range"
           : "listed as new or changed, but unchanged in this range"
-    : noKey
-      ? "no key"
-      : "no key found at head (stale or misspelled)";
+    : removedRow(row)
+      ? "removed before the release (expected)"
+      : namesRemoved(row)
+        ? "added, then removed before the release (expected)"
+        : noKey
+          ? "no key"
+          : "no key found at head (stale or misspelled)";
   bucketB.push({ row, present, kind, unknownNames });
 }
 // Android rows whose resource names exist nowhere (misspellings), even if the row matched something else.
@@ -1446,7 +1461,7 @@ const misspelledNames = [];
 for (const row of INV.rows) {
   if (!row.platforms.has("android")) continue;
   for (const t of row.tokens) {
-    if (!t.includes("_") || HEAD_KEYS.android.has(t) || BASE_KEYS.android.has(t)) continue;
+    if (!t.includes("_") || HEAD_KEYS.android.has(t) || BASE_KEYS.android.has(t) || REMOVED.names.has(t)) continue;
     if (!/^(?:[a-z]+_)+[a-z0-9]+$/.test(t)) continue;
     // Words that are Kotlin or Rust identifiers, not resources, are told apart by the code at head.
     const inCode = [...S.head.android.blobs.values()].some((text) => text.includes(t)) || [...S.head.rust.blobs.values()].some((text) => text.includes(t));
@@ -1893,7 +1908,7 @@ const aUntranslated = bucketA.filter((e) => !isTranslated(e));
 push("| Bucket | Count | What it holds |", "| --- | --- | --- |");
 push(`| (a) In the diff, in no agent inventory | ${bucketA.length} | ${aUntranslated.length} still need translation; ${bucketA.length - aUntranslated.length} came with all 13 translations in this range. By platform: ${PLATFORMS.map((p) => `${p} ${bucketA.filter((e) => e.platform === p).length}`).join(", ")}. Marked **lead-added** in the tables. |`);
 const bStale = bucketB.filter((b) => /stale/.test(b.kind));
-push(`| (b) Inventory rows with no diff entry | ${bucketB.length} | ${bStale.length} name no string found at head (stale or misspelled); ${bucketB.filter((b) => /listed as new/.test(b.kind)).length} call a string new or changed that this range left unchanged; ${bucketB.filter((b) => /listed key unchanged/.test(b.kind)).length} are key-list rows for keys this range left unchanged; ${bucketB.filter((b) => /plural forms/.test(b.kind)).length} are integer formats checked for plural forms and left as they were; ${bucketB.filter((b) => /reused/.test(b.kind)).length} reuse an unchanged key, as they say; ${bucketB.filter((b) => b.kind === "no key").length} have no key (no text, or not a catalog). Plus ${misspelledNames.filter((m) => !m.inCode).length} Android-looking names in rows that exist nowhere. |`);
+push(`| (b) Inventory rows with no diff entry | ${bucketB.length} | ${bStale.length} name no string found at head (stale or misspelled); ${bucketB.filter((b) => /listed as new/.test(b.kind)).length} call a string new or changed that this range left unchanged; ${bucketB.filter((b) => /listed key unchanged/.test(b.kind)).length} are key-list rows for keys this range left unchanged; ${bucketB.filter((b) => /plural forms/.test(b.kind)).length} are integer formats checked for plural forms and left as they were; ${bucketB.filter((b) => /reused/.test(b.kind)).length} reuse an unchanged key, as they say; ${bucketB.filter((b) => b.kind === "no key").length} have no key (no text, or not a catalog); ${bucketB.filter((b) => /removed before the release/.test(b.kind)).length} are strings added and removed again before the release. Plus ${misspelledNames.filter((m) => !m.inCode).length} Android-looking names in rows that exist nowhere. |`);
 push(`| (c) English changed under an unchanged key, or reworded at its call site | ${bucketC.length} | ${PLATFORMS.map((p) => `${p} ${bucketC.filter((e) => e.platform === p).length}`).join(", ")}. ${bucketC.filter((e) => /STALE/.test(translationNote(e))).length} leave existing translations stale. |`);
 push(`| (d) Removed, or no longer used | ${bucketD.length} | ${bucketD.filter((e) => e.action === "remove").length} removed, ${bucketD.filter((e) => e.action === "unused").length} kept but no longer used, ${bucketD.filter((e) => e.addedUnused).length} added in this range but used by nothing. By platform: ${PLATFORMS.map((p) => `${p} ${bucketD.filter((e) => e.platform === p).length}`).join(", ")}. ${bucketD.filter((e) => e.consumers?.length).length} have a possible consumer in the code (see the list). |`);
 push(`| (e) Same English, different meanings | ${bucketE.length} | ${bucketE.filter((x) => x.entry).length} where inventories describe one key two ways; ${bucketE.filter((x) => !x.entry && !x.lead).length} Android English shared by several names; ${bucketE.filter((x) => x.lead).length} found by the lead. Verdicts below. Also ${bucketReuse.length} keys translated before this range and now called from a new file (reuse check), ${bucketReuse.filter((x) => /^(doesn't fit|wrong|needs)/i.test(NOTES.verdicts["r:" + x.platform + ":" + x.key] ?? "")).length} of them marked as not fitting. |`);
@@ -1957,7 +1972,7 @@ push(`${bucketA.length} strings. Each is a row in the tables below marked **lead
 }
 // (b)
 push("### (b) Inventory rows with no diff entry", "");
-const bOrder = ["no key found at head (stale or misspelled)", "listed as new or changed, but unchanged in this range", "listed key unchanged in this range", "checked for plural forms and left unchanged (expected)", "unchanged key, reused (expected)", "no key"];
+const bOrder = ["no key found at head (stale or misspelled)", "listed as new or changed, but unchanged in this range", "listed key unchanged in this range", "checked for plural forms and left unchanged (expected)", "unchanged key, reused (expected)", "no key", "added, then removed before the release (expected)", "removed before the release (expected)"];
 for (const kind of bOrder) {
   const list = bucketB.filter((b) => b.kind === kind);
   if (!list.length) continue;
