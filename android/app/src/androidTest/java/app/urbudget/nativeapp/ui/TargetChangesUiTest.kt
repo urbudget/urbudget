@@ -61,7 +61,6 @@ class TargetChangesUiTest {
         compose.onNodeWithText(january).assertIsDisplayed().performClick()
         compose.onNodeWithContentDescription(Words[app.urbudget.nativeapp.R.string.target_change_remove_named, monthLabel("2027-07")]).performClick()
         compose.onNodeWithText(Words[app.urbudget.nativeapp.R.string.target_change_later]).performClick()
-        compose.onNodeWithText(Words[app.urbudget.nativeapp.R.string.target_changes_help]).assertExists()
         compose.runOnIdle {
             assertEquals(listOf("2027-01"), opened)
             assertEquals(listOf("2027-07"), removed)

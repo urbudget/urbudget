@@ -705,13 +705,32 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun assign(category: String, amount: Long) = runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", state.value.month).put("categoryId", category).put("amount", amount)))
 
-    /** A category's target saved with how the Forecast counts it, as one change: one Undo takes both back (F11). */
-    fun saveTargetWithTreatment(record: JSONObject, treatment: String) {
+    /**
+     * A category's target saved with how the Forecast counts it, as one change: one Undo takes both back (F11).
+     * [whole]: the record replaces the stored one rather than merging into it (replaceCategory).
+     */
+    fun saveTargetWithTreatment(record: JSONObject, treatment: String, whole: Boolean = false) {
         val frozen = record.toString()
         val id = record.optString("id")
         val guard = recordGuard("categories", id)
         val action = JSONObject().put("action", JSONObject().put("type", "setForecastTreatment").put("categoryId", id).put("treatment", treatment))
-        change { publish(repository.editThenCommands(guard, { it.upsertRecord("categories", JSONObject(frozen)) }, listOf("workflow" to action))) }
+        change { publish(repository.editThenCommands(guard, { if (whole) it.putWholeCategory(JSONObject(frozen)) else it.upsertRecord("categories", JSONObject(frozen)) }, listOf("workflow" to action))) }
+    }
+
+    /**
+     * A category's record put in place whole, not merged as `upsert` does, so a key it no longer has
+     * goes: a new target's leftover changes from one an older UrBudget removed (Request 59).
+     */
+    fun replaceCategory(record: JSONObject) {
+        val frozen = record.toString()
+        val guard = recordGuard("categories", record.optString("id"))
+        change { publish(repository.edit(guard) { it.putWholeCategory(JSONObject(frozen)) }) }
+    }
+
+    private fun JSONObject.putWholeCategory(record: JSONObject) {
+        val id = record.optString("id")
+        require(records("categories").any { it.optString("id") == id }) { Words[R.string.model_category_not_found] }
+        put("categories", JSONArray(records("categories").map { if (it.optString("id") == id) record else it }))
     }
 
     /** A category's goal, or with null its whole target taken away: its changes from later months go with it (Request 59). */

@@ -2,6 +2,7 @@ package app.urbudget.nativeapp
 
 import app.urbudget.nativeapp.ui.buildBudgetModel
 import app.urbudget.nativeapp.ui.targetChangeSummary
+import app.urbudget.nativeapp.ui.withTargetChangesStop
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -180,6 +181,19 @@ class TargetChangesTest {
         assertFalse(record.has("goal"))
         assertFalse(record.has("targetChanges"))
         assertEquals("rent", record.getString("id"))
+    }
+
+    @Test fun theTargetFormsTourStopsAtItsChanges() {
+        val engine = listOf("behavior", "amount", "repeat", "due").map { TourStop(it, formTarget(FormTours.TARGET, it), "Words for $it") }
+        val tour = withTargetChangesStop(FormTours.TARGET, engine)
+        assertEquals(engine, tour.dropLast(1))
+        assertEquals(TourStop("changes", "target:changes", "A change sets the target from its month on, and earlier months keep the target they had. " +
+            "An older UrBudget shows the earlier target in these months."), tour.last())
+        // An engine with a stop of its own there keeps its words; no tour, or another form's, is left as it is.
+        val own = engine + TourStop("changes", "target:changes", "The engine's")
+        assertEquals(own, withTargetChangesStop(FormTours.TARGET, own))
+        assertEquals(emptyList<TourStop>(), withTargetChangesStop(FormTours.TARGET, emptyList()))
+        assertEquals(engine, withTargetChangesStop(FormTours.ACCOUNT, engine))
     }
 
     @Test fun aChangeAheadReadsAsTheTargetsUsualSummary() {

@@ -634,7 +634,10 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
             val goal = draftGoal(amount)
             when (version) {
                 TargetVersion.Base -> {
-                    val record = category.copyJson().put("target", amount).put("goal", goal)
+                    // A target an older UrBudget removed may have left its changes behind, ignored since: a new one starts without them.
+                    val leftovers = !TargetChanges.ordinary(category) && category.has("targetChanges")
+                    val record = category.copyJson().put("target", amount).put("goal", goal).apply { if (leftovers) remove("targetChanges") }
+                    val store = { if (leftovers) vm.replaceCategory(record) else vm.upsert("categories", record) }
                     val done = {
                         toast(Words[R.string.target_set_toast, category.text("name"), money(amount, currency)], true)
                         close()
@@ -644,11 +647,11 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
                     if (treatment != "automatic" || savedTreatment.isNotEmpty()) {
                         vm.query("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(), amount, goal), onError = { error = it }) { read ->
                             val change = forecastTreatmentToSave(read, treatment)
-                            if (change != null) vm.saveTargetWithTreatment(record, change) else vm.upsert("categories", record)
+                            if (change != null) vm.saveTargetWithTreatment(record, change, whole = leftovers) else store()
                             done()
                         }
                     } else {
-                        vm.upsert("categories", record)
+                        store()
                         done()
                     }
                 }

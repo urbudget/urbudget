@@ -25,6 +25,8 @@ import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.TargetChange
+import app.urbudget.nativeapp.TourStop
+import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.formTarget
 import org.json.JSONObject
 
@@ -33,6 +35,17 @@ import org.json.JSONObject
  * (docs/plans/2026-12-17-implementation/target-changes.md, "Apps"). The editor itself is
  * BudgetSheets.kt's TargetEditor; these are drawn with its cards, rows and help lines.
  */
+
+/** The tour stop at a target's changes: the Changes ahead card, or a new change's From field. */
+internal const val TARGET_CHANGES_STOP = "changes"
+
+/**
+ * The target form's tour, with a stop at its changes after the engine's while the engine's tour has
+ * none of that name; its words are the editor's help line. Any other form's tour is as the engine's.
+ */
+internal fun withTargetChangesStop(form: String, stops: List<TourStop>): List<TourStop> =
+    if (form != FormTours.TARGET || stops.isEmpty() || stops.any { it.name == TARGET_CHANGES_STOP }) stops
+    else stops + TourStop(TARGET_CHANGES_STOP, formTarget(FormTours.TARGET, TARGET_CHANGES_STOP), Words[R.string.target_changes_help])
 
 /** A change's usual summary under its month: "Set aside each month", as the category sheet's Target row says it. */
 internal fun targetChangeSummary(change: TargetChange): String {
@@ -52,7 +65,7 @@ internal fun TargetChangeFrom(from: String) {
 /** A new change's From month, on the app's month field, with why a month can't be its start ([refusal]) under it. */
 @Composable
 internal fun TargetChangeMonth(from: String, refusal: String?, pick: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.tourTarget(formTarget(FormTours.TARGET, TARGET_CHANGES_STOP)), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         MonthField(from, pick, stringResource(R.string.target_change_from_label))
         if (refusal != null) Text(refusal, Modifier.padding(start = 4.dp), color = ur.negative, style = MaterialTheme.typography.bodySmall)
     }
@@ -60,11 +73,12 @@ internal fun TargetChangeMonth(from: String, refusal: String?, pick: (String) ->
 
 /**
  * Under the fields of the month's own version: the changes after it, each a line that opens it to be
- * edited, with its remove button, then "Change from a later month…" and what a change does.
+ * edited, with its remove button, then "Change from a later month…". What a change does is the form
+ * tour's stop here, and the help line on a new change's form.
  */
 @Composable
 internal fun TargetChangesAhead(ahead: List<TargetChange>, currency: String, open: (String) -> Unit, remove: (String) -> Unit, add: () -> Unit) {
-    Column(Modifier.tourTarget(formTarget(FormTours.TARGET, "changes")), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.tourTarget(formTarget(FormTours.TARGET, TARGET_CHANGES_STOP)), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (ahead.isNotEmpty()) Text(stringResource(R.string.target_changes_ahead), Modifier.padding(start = 4.dp, top = 4.dp),
             style = MaterialTheme.typography.titleSmall, color = ur.text)
         ListCard {
@@ -77,11 +91,10 @@ internal fun TargetChangesAhead(ahead: List<TargetChange>, currency: String, ope
             }
             ListRow(stringResource(R.string.target_change_later), icon = Icons.Outlined.EditCalendar, titleColor = ur.accent, onClick = add, chevron = false)
         }
-        TargetChangesHelp()
     }
 }
 
-/** What a change does, and what an older UrBudget shows, in the editor's help style. */
+/** What a change does, and what an older UrBudget shows, in the editor's help style: on a new change's form, under its fields. */
 @Composable
 internal fun TargetChangesHelp() {
     Text(stringResource(R.string.target_changes_help), Modifier.padding(start = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
