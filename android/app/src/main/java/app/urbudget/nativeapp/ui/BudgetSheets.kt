@@ -580,8 +580,9 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
     var forecastAmount by remember { mutableStateOf(opening.target) }
     val need = behaviour == "set" || behaviour == "refill"
     val payment = category.text("paymentAccountId").isNotBlank()
-    // Snoozing is for the month shown, so only its own version has the switch.
-    val snoozable = home && month == YearMonth.now().toString() && !payment && saved
+    // Snoozing is for the month shown (this one), so only the version in effect then has it; the switch once there's a target.
+    val snoozeMonth = home && month == YearMonth.now().toString() && !payment
+    val snoozable = snoozeMonth && saved
     val options = targetBehaviours + listOfNotNull(
         if (existingType == "MF") Triple("MF", R.string.target_kind_monthly_funding, R.string.target_behaviour_monthly_funding_hint) else null,
         if (existingType == "DEBT") Triple("DEBT", R.string.target_behaviour_debt, R.string.target_behaviour_debt_hint) else null,
@@ -597,7 +598,7 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
         val goal = (if (sameGoal) existing!!.copyJson() else JSONObject().put("goal_creation_month", "${YearMonth.now()}-01")).put("goal_type", type)
         goal.put("goal_target", Math.multiplyExact(amount, 10L))
         if (type != "TB") goal.put("goal_creation_month", "${YearMonth.parse(if (version == TargetVersion.Base) start else from)}-01")
-        if (snoozable) goal.put("goal_snoozed_at", if (snoozed) "$month-01" else JSONObject.NULL)
+        if (snoozeMonth) goal.put("goal_snoozed_at", if (snoozed) "$month-01" else JSONObject.NULL)
         if (type == "NEED") {
             val every = targetEvery(interval)
             require(every in 1..100) { Words[R.string.target_interval_range] }
