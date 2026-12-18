@@ -269687,7 +269687,29 @@
       }
     },
     "A change can only start after this month.": {},
-    "A change can only start after the month its target starts.": {}
+    "A change can only start after the month its target starts.": {},
+    "target.change.from": {
+      "comment": "The month a target change starts in: the target applies from this month on (\"From January 2027\"). Not a date range's start, a source, or money moved from a month.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "From %@"
+          }
+        }
+      }
+    },
+    "target.change.fromLabel": {
+      "comment": "Label of the month a new target change starts in (the target applies from it on). Not a source account or a date range's start.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "From"
+          }
+        }
+      }
+    }
   },
   "version": "1.0"
 }

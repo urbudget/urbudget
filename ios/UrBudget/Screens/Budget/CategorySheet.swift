@@ -737,6 +737,13 @@ private struct TargetEditor: View {
     var categoryId: String
     var close: () -> Void
 
+    /// "From January 2027": the month a target change takes effect (Request 59). Its own key: the
+    /// register's "From %@" is a date filter's start, translated for that.
+    static func changeFrom(_ month: String) -> String {
+        String(localized: "target.change.from", defaultValue: "From \(Dates.monthLabel(month))",
+               comment: "The month a target change starts in: the target applies from this month on (\"From January 2027\"). Not a date range's start, a source, or money moved from a month.")
+    }
+
     /// The page as it opened: a save, an undo or a sync that puts another version in effect doesn't
     /// turn it into another one.
     @State private var page: TargetPage
@@ -835,7 +842,9 @@ private struct TargetEditor: View {
             if page == .new {
                 // The month it starts in, first: the rest is what the target becomes then.
                 Section {
-                    MonthRow(title: String(localized: "From"), month: Binding(get: { from ?? "" }, set: { from = $0 }))
+                    MonthRow(title: String(localized: "target.change.fromLabel", defaultValue: "From",
+                                           comment: "Label of the month a new target change starts in (the target applies from it on). Not a source account or a date range's start."),
+                             month: Binding(get: { from ?? "" }, set: { from = $0 }))
                 } footer: {
                     if let from, let refusal = TargetChanges.refusal(from, category: category, month: store.month, current: Dates.currentMonth) {
                         Text(refusal).foregroundStyle(Color.urWarning)
@@ -858,7 +867,7 @@ private struct TargetEditor: View {
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
             } header: {
                 // A change says which one it is, above its fields; the months before it keep theirs.
-                if page != .new, let from { Text("From \(Dates.monthLabel(from))") }
+                if page != .new, let from { Text(Self.changeFrom(from)) }
             }
             Section("Target") {
                 // The rows a choice brings or takes away below come and go in place.
@@ -1004,7 +1013,7 @@ private struct TargetEditor: View {
             ForEach(ahead, id: \.from) { change in
                 let month = change.from ?? ""
                 NavigationLink(value: CategoryRoute.targetChange(month)) {
-                    ValueRow(title: String(localized: "From \(Dates.monthLabel(month))"), value: money(change.target, currency),
+                    ValueRow(title: Self.changeFrom(month), value: money(change.target, currency),
                              subtitle: targetDescription(change.fields))
                 }
                 // As the loan planner's rate changes: a swipe, or a long press.
