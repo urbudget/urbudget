@@ -486,7 +486,12 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
                     inst.credited_required += r;
                     rest -= r;
                     add(&mut trace, &inst.due_date.clone(), r, 0);
-                    if let Some(occ) = inst.occurrence.as_ref().filter(|o| !o.posted && !o.skipped && o.covered < o.amount) {
+                    // Only once its date has come: a transfer due later isn't missing yet, and the
+                    // catch-up that would enter it reads the timeline as of that date, so it's
+                    // still held for the question then (`loan_writes::linked_occurrence`).
+                    if let Some(occ) = inst.occurrence.as_ref()
+                        .filter(|o| !o.posted && !o.skipped && o.covered < o.amount && o.scheduled_date.as_str() <= as_of)
+                    {
                         reviews.push(Review::OpenOccurrence {
                             due_date: inst.due_date.clone(),
                             schedule_id: occ.schedule_id.clone(),

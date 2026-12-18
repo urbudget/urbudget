@@ -792,7 +792,7 @@ struct TransactionEditor: View {
                         AmountField(title: String(localized: "Amount"), text: $part.amount, labeled: false).frame(maxWidth: 130)
                         TextField("Memo", text: $part.memo)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.filled)
                     if ((try? Money.parse(part.amount)) ?? 0) == 0 {
                         PadReader {
                             let left = (pad.cents ?? 0) - assigned

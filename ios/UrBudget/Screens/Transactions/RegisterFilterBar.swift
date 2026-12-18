@@ -47,11 +47,13 @@ enum RegisterFilterWords {
         Chip(title: String(localized: "More"), active: !minimum.isEmpty || !maximum.isEmpty || order != "newest")
     }
 
-    private static func range(_ from: String, _ through: String) -> String {
+    /// A custom range in the budget's date format, as the reports and the rest of the app write
+    /// dates ("12/01/2026 – 12/31/2026"): the register's filter line says the same.
+    static func range(_ from: String, _ through: String) -> String {
         switch (from.isEmpty, through.isEmpty) {
-        case (false, false): return "\(Dates.shortDay(from)) – \(Dates.shortDay(through))"
-        case (false, true): return String(localized: "From \(Dates.shortDay(from))")
-        default: return String(localized: "Through \(Dates.shortDay(through))")
+        case (false, false): return "\(Money.date(from)) – \(Money.date(through))"
+        case (false, true): return String(localized: "From \(Money.date(from))")
+        default: return String(localized: "Through \(Money.date(through))")
         }
     }
 }

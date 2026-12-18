@@ -19,7 +19,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
@@ -148,8 +147,10 @@ private fun ChoiceRow(name: String, detail: String?, available: Long?, status: S
                 if (chosen) selected = true
             }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(Money.own(name), style = MaterialTheme.typography.bodyLarge, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, color = ur.text,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // Whole, on as many lines as it takes, as the subcategory manager shows it: a long
+                // name cut at two lines at a large font left the choice unreadable.
+                Text(Money.own(name), style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, color = ur.text)
                 detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
             }
             if (chosen) Icon(Icons.Outlined.Check, null, Modifier.padding(end = 8.dp), tint = ur.accent)

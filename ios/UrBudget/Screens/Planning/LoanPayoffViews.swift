@@ -270,6 +270,11 @@ enum LoanQuote {
         }
     }
 
+    /// Whether a reservation's line takes the warning colour: only when it says it's short, as on
+    /// desktop and Android (A6-F44). A later transfer paying a late installment carries the
+    /// installment's `overdue`, which its words ("…, not known yet") don't say.
+    static func reservationWarns(_ r: JSON) -> Bool { r.text("status") == "short" }
+
     /// The reservations that are this loan's: its installments, and its linked transfer's.
     static func reservations(_ reply: JSON, accountId: String, plan: JSON?) -> [JSON] {
         reply.rows("items").filter { r in

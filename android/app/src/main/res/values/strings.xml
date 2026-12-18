@@ -3982,8 +3982,8 @@
     <string name="bank_suggested_transfer">Suggested: same transfer</string>
     <!-- A chip on a bank text's row: the subcategory beside its category comes from one of the person's payee rules. -->
     <string name="sms_label_from_rule">From rule</string>
-    <!-- A button chip on a bank text's row that adds it under its category alone, without the subcategory shown. -->
-    <string name="sms_label_none">No subcategory</string>
+    <!-- A button chip on a bank text's row, beside its "Category › Subcategory" chip: tapped, the text is added under its category alone, without the subcategory shown. Worded as an action, since "No subcategory" beside a subcategory read as a contradiction. -->
+    <string name="sms_label_none">Clear subcategory</string>
     <!-- Spoken for the Change chip on a bank text's row: it opens the row's editor to choose its subcategory. -->
     <string name="sms_label_change_spoken">Change subcategory</string>
     <!-- Under a lender's row on a planned loan's account in an import review: imported, it's that installment's statement. %1$s is a date, %2$s an amount. -->
