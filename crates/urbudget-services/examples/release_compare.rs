@@ -120,6 +120,18 @@ fn minstr() -> f64 {
     usage().instructions as f64 / 1e6
 }
 #[cfg(target_os = "macos")]
+extern "C" {
+    fn syscall(number: i32, ...) -> i32;
+}
+/// Millions of instructions this thread has retired: `thread_selfcounts` (`SYS_thread_selfcounts`,
+/// 186, type 1 gives instructions then cycles). A save's own count while another thread types.
+#[cfg(target_os = "macos")]
+fn tinstr() -> f64 {
+    let mut counts = [0u64; 2];
+    let r = unsafe { syscall(186, 1i32, counts.as_mut_ptr(), std::mem::size_of_val(&counts)) };
+    if r == 0 { counts[0] as f64 / 1e6 } else { f64::NAN }
+}
+#[cfg(target_os = "macos")]
 fn footprint() -> (usize, usize) {
     let u = usage();
     (u.phys_footprint as usize, u.lifetime_max_phys_footprint as usize)
@@ -137,29 +149,35 @@ fn minstr() -> f64 {
     0.0
 }
 #[cfg(not(target_os = "macos"))]
+fn tinstr() -> f64 {
+    0.0
+}
+#[cfg(not(target_os = "macos"))]
 fn footprint() -> (usize, usize) {
     (0, 0)
 }
-/// Wall, this thread's CPU and the process's CPU, in ms, and the process's instructions in
-/// millions, of one step.
+/// Wall, this thread's CPU and the process's CPU, in ms, and the process's and this thread's
+/// instructions in millions, of one step.
 struct Took {
     wall: f64,
     thread: f64,
     process: f64,
     instructions: f64,
+    thread_instructions: f64,
 }
 fn timed<T>(f: impl FnOnce() -> T) -> (T, Took) {
-    let (t0, c0, p0, i0) = (Instant::now(), cpu(), pcpu(), minstr());
+    let (t0, c0, p0, i0, j0) = (Instant::now(), cpu(), pcpu(), minstr(), tinstr());
     let out = f();
-    (out, Took { wall: ms(t0.elapsed()), thread: cpu() - c0, process: pcpu() - p0, instructions: minstr() - i0 })
+    (out, Took { wall: ms(t0.elapsed()), thread: cpu() - c0, process: pcpu() - p0, instructions: minstr() - i0, thread_instructions: tinstr() - j0 })
 }
 fn series(v: &[Took]) -> Value {
     json!({"wallMs": stats(v.iter().map(|t| t.wall).collect()), "threadCpuMs": stats(v.iter().map(|t| t.thread).collect()),
-        "processCpuMs": stats(v.iter().map(|t| t.process).collect()), "processMInstructions": stats(v.iter().map(|t| t.instructions).collect())})
+        "processCpuMs": stats(v.iter().map(|t| t.process).collect()), "processMInstructions": stats(v.iter().map(|t| t.instructions).collect()),
+        "threadMInstructions": stats(v.iter().map(|t| t.thread_instructions).collect())})
 }
 fn one(t: &Took) -> Value {
     let r = |x: f64| (x * 10.0).round() / 10.0;
-    json!({"wallMs": r(t.wall), "threadCpuMs": r(t.thread), "processCpuMs": r(t.process), "processMInstructions": r(t.instructions)})
+    json!({"wallMs": r(t.wall), "threadCpuMs": r(t.thread), "processCpuMs": r(t.process), "processMInstructions": r(t.instructions), "threadMInstructions": r(t.thread_instructions)})
 }
 fn stats(mut v: Vec<f64>) -> Value {
     v.sort_by(f64::total_cmp);
