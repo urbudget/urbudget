@@ -21,6 +21,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -134,6 +135,41 @@ class SearchChecksDeviceTest {
         }
         session.close()
         assertEquals(emptyList<String>(), wrong)
+    }
+
+    // S12 freshness: a transaction saved through the app's own view model is found by its new memo on
+    // the next query once search has refreshed on the new revision, and no longer by its old one.
+    @Test fun aSaveOnThePhoneIsFoundOnTheNextQueryAfterTheRefresh() = runBlocking {
+        val (id, token) = opened(sample())
+        val vm = edits.model()
+        val budget = vm.state.value.budget!!
+        val list = budget.getJSONArray("transactions")
+        val record = (0 until list.length()).map { list.getJSONObject(it) }.first { t ->
+            val splits = t.optJSONArray("splits")
+            splits != null && splits.length() == 1 && !splits.getJSONObject(0).isNull("categoryId") && t.optLong("amount") < 0 &&
+                (t.isNull("transferAccountId") || t.optString("transferAccountId").isEmpty())
+        }
+        val txId = record.getString("id")
+        val session = SearchSession(service)
+        session.open(context(id, token))
+        assertEquals(emptySet<String>(), receipts(session, "zqxfresh"))
+        edits.onMain { vm.saveTransaction(JSONObject(record.toString()).put("memo", "zqxfresh lunch")) }
+        vm.settle()
+        assertNull("the save went through", vm.state.value.error)
+        val saved = token()
+        assertTrue("a new revision", saved != token)
+        session.refresh(context(id, saved))
+        val found = receipts(session, "zqxfresh")
+        // The same edit again, as S15 makes it on the workload: a memo with a number in it.
+        edits.onMain { vm.saveTransaction(JSONObject(record.toString()).put("memo", "S15 save 11")) }
+        vm.settle()
+        session.refresh(context(id, token()))
+        val numbered = receipts(session, "S15 save 11")
+        val gone = receipts(session, "zqxfresh")
+        session.close()
+        assertEquals(setOf(txId), found)
+        assertEquals(setOf(txId), numbered)
+        assertEquals(emptySet<String>(), gone)
     }
 
     // S13: two language switches in quick succession (English → Arabic → English): a reply to a request
