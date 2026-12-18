@@ -55,10 +55,13 @@ class SearchChecksDeviceTest {
     }
     private fun token() = (NativeServices.call("native_budget_status") as JSONObject).getString("token")
 
-    private fun context(id: String?, token: String, access: String = "open", language: String = "en", hide: Boolean = false) = SearchContext(
+    private fun context(id: String?, token: String, access: String = "open", language: String = "en", hide: Boolean = false,
+                        month: String = "2026-12", day: String = "2026-12-17") = SearchContext(
         scene = "main", profile = "local", budget = id?.let { BudgetIdentity(it, token) }, access = access, capabilities = SearchWire.CAPABILITIES,
-        handlers = SearchRoutes.HANDLERS.map { HandlerInfo(it) }, language = language, hideAmounts = hide, viewMonth = "2026-12", asOfDate = "2026-12-17", page = "budget",
+        handlers = SearchRoutes.HANDLERS.map { HandlerInfo(it) }, language = language, hideAmounts = hide, viewMonth = month, asOfDate = day, page = "budget",
     )
+    private fun fixture(name: String): JSONObject = InstrumentationRegistry.getInstrumentation().context.assets.open(name).bufferedReader().use { JSONObject(it.readText()) }
+    private fun answer(page: SearchPage) = page.best?.answer ?: page.best?.choices?.firstNotNullOfOrNull { it.answer }
 
     private fun ask(session: SearchSession, text: String, scope: SearchScope = SearchScope.All): SearchPage {
         repeat(80) {
@@ -215,5 +218,77 @@ class SearchChecksDeviceTest {
         if (modified != null) assertEquals("the budget file is untouched", modified, file.lastModified())
         val log = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "--pid=${android.os.Process.myPid()}")).inputStream.bufferedReader().readText()
         assertTrue("the query's words are not in the app's log", !log.contains(secret))
+    }
+
+    // S07–S10 on Android: the figures, as the phone's client reads them from the engine, are the review's.
+    @Test fun theReviewsFiguresAsThePhoneReadsThem() {
+        val wrong = mutableListOf<String>()
+        fun check(what: String, actual: Any?, expected: Any?) { if (actual != expected) wrong += "$what: $actual, expected $expected" }
+
+        // S07: both paths to December Groceries; a term and its lesson apart.
+        val (sampleId, sampleToken) = opened(sample())
+        var session = SearchSession(service)
+        session.open(context(sampleId, sampleToken))
+        val typed = answer(ask(session, "How much did I spend on groceries in December 2026?"))
+        check("S07 spent", typed?.figure("spent")?.amount, 6420L)
+        check("S07 receipts", typed?.transactions, listOf("small", "mixed", "credit"))
+        val row = ask(session, "groceries").best
+        check("S07 row", row?.key to row?.fields?.available, "category:food" to 13580L)
+        val link = row?.related?.firstOrNull { it.role == "spendingThisMonth" }?.link
+        val linked = link?.let { l -> session.next("groceries", SearchScope.All, l)?.let { (n, r) -> session.query(n, r) } }?.let(::answer)
+        check("S07 linked spent", linked?.figure("spent")?.amount to linked?.transactions, 6420L to listOf("small", "mixed", "credit"))
+        val left = answer(ask(session, "How much is left in groceries?"))
+        check("S07 left", Triple(left?.figure("available")?.amount, left?.figure("assigned")?.amount, left?.figure("activity")?.amount), Triple(13580L, 20000L, -6420L))
+        val term = ask(session, "what does available mean").best
+        check("S07 term", term?.key, "term:available")
+        val lesson = term?.related?.firstOrNull { it.role == "lesson" }?.destination
+        if (lesson == null || lesson == term.destination) wrong += "S07: the term's lesson is its own destination: ${term?.destination} / $lesson"
+        session.close()
+
+        // S08: subcategory case A4 at schema 3, October 2026.
+        val subs = fixture("subcategories.json")
+        val a4 = JSONObject(subs.getJSONObject("budget").toString()).put("name", "S08 A4 ${System.nanoTime()}")
+            .put("transactions", subs.getJSONObject("cases").getJSONObject("A4").getJSONArray("transactions"))
+        a4.put("schemaVersion", maxOf(3, a4.optInt("schemaVersion")))
+        val (a4Id, a4Token) = opened(a4)
+        session = SearchSession(service)
+        session.open(context(a4Id, a4Token, month = "2026-10", day = "2026-10-20"))
+        check("S08 food", answer(ask(session, "How much did I spend on food & drinks?"))?.figure("spent")?.amount, 5500L)
+        check("S08 groceries", answer(ask(session, "How much did I spend on groceries?"))?.figure("spent")?.amount, 4000L)
+        check("S08 coffee", answer(ask(session, "How much did I spend on coffee?"))?.figure("spent")?.amount, 500L)
+        val parent = answer(ask(session, "How much is left in groceries?"))
+        check("S08 available in parent", parent?.summary to parent?.figure("available")?.amount, "availableInParent" to 44500L)
+        check("S08 card reserve", answer(ask(session, "Why is my card payment short?"))?.figure("available")?.amount, 4500L)
+        val coffee = ask(session, "coffee").best
+        check("S08 coffee row", Triple(coffee?.kind, coffee?.fields?.path, coffee?.fields?.available), Triple("subcategory", listOf("Everyday", "Food & Drinks", "Coffee"), 44500L))
+        session.close()
+
+        // S09 and S10 on the engine fixture, 17 December 2026.
+        val (engineId, engineToken) = opened(fixture("search-engine.json").getJSONObject("budget"))
+        session = SearchSession(service)
+        session.open(context(engineId, engineToken))
+        val due = answer(ask(session, "What's due in the next 7 days?"))
+        check("S09 window", due?.period?.from to due?.period?.to, "2026-12-17" to "2026-12-24")
+        if (due?.figures?.none { it.role == "bill" && it.subject?.optString("scheduleId") == "electric" } != false) wrong += "S09: electricity (the 20th) not in the window: ${due?.figures}"
+        check("S09 rent", answer(ask(session, "Did I pay rent?"))?.let { it.summary to it.transactions }, "linkedEntry" to listOf("scheduled:rent:2026-12-01"))
+        val insurance = ask(session, "insurance").let { p -> hits(p).firstOrNull { it.key == "schedule:insurance" } }
+        check("S09 paused", insurance?.kind to insurance?.fields?.inactive, "schedule" to true)
+        val car = ask(session, "When will I finish my car loan?")
+        check("S09 planless", answer(car)?.let { it.summary to it.figure("balance")?.amount }, "planlessLoan" to 1_500_000L)
+        if (answer(car)?.figures?.any { it.role == "regularMonthly" } != false || car.best?.related?.none { it.role == "setUpPlan" } != false) wrong += "S09: planless loan has a monthly figure or no Set up a plan"
+        val owe = answer(ask(session, "What do I owe this month?"))
+        check("S09 owe", Triple(owe?.figure("totalRequired")?.amount, owe?.figure("totalArrears")?.amount, owe?.figure("totalExtra")?.amount), Triple(150_000L, 0L, 0L))
+        val fuel = ask(session, "How much did I spend on fuel last month?").best
+        check("S10 fuel", fuel?.kind to fuel?.choices?.map { it.fields.path }, "choices" to listOf(listOf("Everyday", "Fuel"), listOf("Travel", "Fuel")))
+        val pick = fuel?.choices?.firstOrNull()?.related?.firstOrNull()?.link
+        check("S10 picked period", pick?.json?.optJSONObject("period")?.optString("from"), "2026-11-01")
+        val picked = pick?.let { l -> session.next("How much did I spend on fuel last month?", SearchScope.All, l)?.let { (n, r) -> session.query(n, r) } }?.let(::answer)
+        check("S10 picked spent", picked?.figure("spent")?.amount, 6000L)
+        check("S10 VTI", ask(session, "What is VTI worth?").best?.let { it.kind to it.choices.size }, "choices" to 2)
+        check("S10 two cards", ask(session, "Why is my card payment short?").best?.kind, "choices")
+        val none = ask(session, "How much did I spend on xyzzy?").best
+        if (none != null && (none.answer != null || none.kind == "choices")) wrong += "S10: a name no record has got ${none.kind}"
+        session.close()
+        assertEquals(emptyList<String>(), wrong)
     }
 }
