@@ -105,6 +105,41 @@ class SearchChecksDeviceTest {
         assertEquals(emptyList<String>(), wrong)
     }
 
+    // S02: a transfer in two legs is one receipt. A query naming Savings reads the leg that arrives
+    // there, and its row opens the register on that receipt with that leg's line alone (Reserve, the
+    // 30); a word alone on All accounts reads the receipt's own side (contract section 7). The phone
+    // expands the movement on Savings with the same lines.
+    @Test fun aTransferIsOneReceiptAndReserveOpensOnlyItsThirtyLeg() = runBlocking {
+        val (id, token) = opened(sample())
+        val session = SearchSession(service)
+        session.open(context(id, token))
+        val wrong = mutableListOf<String>()
+        fun rows(text: String) = hits(ask(session, text, SearchScope.Transactions)).filter { it.kind == "transaction" }
+        val savings = rows("account:Savings")
+        if (savings.map { it.destination?.text("transactionId") } != listOf("legs")) wrong += "account:Savings: ${savings.map { it.key }}, expected one legs row"
+        for ((text, line, memo) in listOf(Triple("account:Savings Reserve", "legs:1", "Reserve"), Triple("account:Savings Vault", "legs:0", "Vault"))) {
+            val hit = rows(text).singleOrNull()
+            if (hit == null) { wrong += "$text: ${rows(text).map { it.key }}, expected one legs row"; continue }
+            if (hit.fields.lines.map { it.lineKey } != listOf(line)) wrong += "$text lines: ${hit.fields.lines.map { it.lineKey }}, expected [$line]"
+            if (hit.fields.matched != "memo" || hit.fields.excerpt?.contains(memo) != true) wrong += "$text: matched ${hit.fields.matched} ${hit.fields.excerpt}"
+            val route = hit.destination?.let(SearchRoutes::route) as? app.urbudget.nativeapp.search.SearchRoute.Register
+            val handoff = route?.handoff
+            if (handoff?.focus != "legs" || handoff.lineKeys != listOf(line)) wrong += "$text opens ${handoff?.focus} ${handoff?.lineKeys}, expected legs [$line]"
+        }
+        if (rows("Reserve").isNotEmpty()) wrong += "Reserve alone on All accounts: ${rows("Reserve").map { it.key }}"
+        val reads = RegisterReads(service)
+        val prepared = reads.prepared("")
+        val onSavings = reads.matches(prepared.revision, RegisterQueries.live(SavedViews.State(search = "Reserve")), "savings", "2026-12-17")
+        if (onSavings?.members != setOf("legs") || onSavings.lines != mapOf("legs" to listOf(1)) || onSavings.receivingRows != 1)
+            wrong += "Savings register Reserve: ${onSavings?.members} ${onSavings?.lines} ${onSavings?.receivingRows}"
+        // With nothing chosen a receipt is matched whole: no lines are named, and the register draws both legs.
+        val whole = reads.matches(prepared.revision, RegisterQueries.live(SavedViews.State()), "savings", "2026-12-17")
+        if (whole?.members != setOf("legs") || (whole.lines["legs"] ?: listOf(0, 1)) != listOf(0, 1) || whole.receivingRows != 2)
+            wrong += "Savings register: ${whole?.members} ${whole?.lines} ${whole?.receivingRows}"
+        session.close(); reads.releaseAll()
+        assertEquals(emptyList<String>(), wrong)
+    }
+
     // S13: Turkish dotted capitals, German ß, Arabic words that begin like the article, Japanese and a
     // whole-unit currency with dot grouping (VND: “25.000” is 25,000 dong, stored as 2,500,000).
     @Test fun turkishGermanArabicJapaneseAndVndOnAndroid() {
