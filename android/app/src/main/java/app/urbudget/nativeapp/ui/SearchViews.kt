@@ -77,6 +77,11 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -609,21 +614,27 @@ private fun SearchWindow(search: SearchController) {
         val ime = androidx.compose.foundation.layout.WindowInsets.ime
         val imeShown = ime.getBottom(density) > 0
         BackHandler { search.back(imeShown) }
-        FollowLanguage {
-            CompositionLocalProviderSearch {
-                if (!wide || area != null) {
-                    Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets)) { SearchScreen(search, keyboard) }
-                } else {
-                    // A panel over the page, on the start side of a hinge, a readable width.
-                    val width = (hinge?.start ?: windowWidth()) - 32.dp
-                    Box(Modifier.fillMaxSize().background(ur.text.copy(alpha = .18f)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { search.close() }) {
-                        Box(Modifier.statusBarsPadding().padding(top = 12.dp, start = 16.dp).widthIn(max = minOf(width, 640.dp)).fillMaxWidth().fillMaxHeight(.86f)
-                            .clip(RoundedCornerShape(22.dp)).background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
-                            SearchScreen(search, keyboard)
+        // Escape from a keyboard is Back without the on-screen keyboard's step. A dialog stops taking it as
+        // Back once the app answers Back through OnBackInvokedCallback (the manifest turns that on).
+        Box(Modifier.onPreviewKeyEvent { event ->
+            if (event.key != Key.Escape) false else { if (event.type == KeyEventType.KeyUp) search.back(false); true }
+        }) {
+            FollowLanguage {
+                CompositionLocalProviderSearch {
+                    if (!wide || area != null) {
+                        Box(Modifier.fillMaxSize().background(ur.bg).windowInsetsPadding(RailInsets)) { SearchScreen(search, keyboard) }
+                    } else {
+                        // A panel over the page, on the start side of a hinge, a readable width.
+                        val width = (hinge?.start ?: windowWidth()) - 32.dp
+                        Box(Modifier.fillMaxSize().background(ur.text.copy(alpha = .18f)).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { search.close() }) {
+                            Box(Modifier.statusBarsPadding().padding(top = 12.dp, start = 16.dp).widthIn(max = minOf(width, 640.dp)).fillMaxWidth().fillMaxHeight(.86f)
+                                .clip(RoundedCornerShape(22.dp)).background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+                                SearchScreen(search, keyboard)
+                            }
                         }
                     }
+                    if (search.covered) Box(Modifier.fillMaxSize().background(ur.bg).clearAndSetSemantics { })
                 }
-                if (search.covered) Box(Modifier.fillMaxSize().background(ur.bg).clearAndSetSemantics { })
             }
         }
     }

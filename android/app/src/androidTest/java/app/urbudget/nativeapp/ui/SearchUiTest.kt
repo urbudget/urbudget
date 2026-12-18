@@ -10,7 +10,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,11 +20,14 @@ import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso
@@ -46,9 +51,9 @@ import org.junit.runner.RunWith
 /**
  * Search UrBudget on screen (Request 57): the magnifier last on a bar (first in Arabic) as a 48 dp
  * button, the window opening and Close ending it, amounts masked from the first frame with a reveal
- * of one figure, Back collapsing Related before it closes, and Ctrl+K waiting for an editor or a
- * selection to end. The engine is a typed stand-in in the contract's shapes; no budget or engine is
- * opened.
+ * of one figure, Back (and Escape) collapsing Related before it closes, and Ctrl+K waiting for an
+ * editor or a selection to end. The engine is a typed stand-in in the contract's shapes; no budget or
+ * engine is opened.
  */
 @RunWith(AndroidJUnit4::class)
 class SearchUiTest {
@@ -183,6 +188,25 @@ class SearchUiTest {
         compose.waitUntil(5_000) { search().related == null }
         assertTrue(search().shown)
         Espresso.pressBack()
+        compose.waitUntil(5_000) { !search().shown }
+        compose.waitUntil(5_000) { engine.count("search_close") == 1 }
+    }
+
+    /** S13: Escape from a keyboard is Back: Related first, then search closes. */
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun escapeFromAKeyboardIsBack() {
+        val engine = Engine()
+        val search = show(engine)
+        compose.runOnIdle { search().show("maple") }
+        compose.waitUntil(5_000) { search().page?.best != null }
+        compose.onNodeWithText(context.getString(R.string.search_related)).performClick()
+        compose.waitUntil(5_000) { search().related != null }
+        val field = compose.onNode(hasSetTextAction())
+        field.performKeyInput { pressKey(Key.Escape) }
+        compose.waitUntil(5_000) { search().related == null }
+        assertTrue(search().shown)
+        assertEquals("maple", search().text)
+        field.performKeyInput { pressKey(Key.Escape) }
         compose.waitUntil(5_000) { !search().shown }
         compose.waitUntil(5_000) { engine.count("search_close") == 1 }
     }
