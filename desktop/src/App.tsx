@@ -369,6 +369,12 @@ export default function App() {
   useEffect(() => {
     if (fromReport && !childOfReport && !searchTrip) setFromReport(null);
   }, [fromReport, childOfReport, searchTrip]);
+  // What search opened Reports on applies once: Reports opened again later starts as it usually
+  // does, not on that search's period and category.
+  const reportsShown = page === "reports" || !!fromReport || !!searchTrip?.reports;
+  useEffect(() => {
+    if (!reportsShown) setReportOpen(undefined);
+  }, [reportsShown]);
   const backToReport = () => {
     // Keep handling Back while editing so the webview can't navigate away from the draft.
     if (planningEditor) return;

@@ -43,16 +43,17 @@ vi.mock("../assistant/api", async (importOriginal) => {
     noticeDue: false, hasOpenaiKey: false, hasAnthropicKey: false, storage: null, signingIn: false, mcp: { command: "", args: [], config: {} } };
   return { ...actual, assistant: { ...actual.assistant, status: vi.fn(async () => status), onEvent: vi.fn(async () => () => {}) } };
 });
-const shown = vi.hoisted(() => ({ mounts: 0 }));
+const shown = vi.hoisted(() => ({ mounts: 0, opens: [] as unknown[] }));
 vi.mock("../Reports", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../Reports")>();
   return {
     ...actual,
     warmReports: () => () => {},
-    Reports: ({ onInspect, away }: Parameters<typeof actual.Reports>[0]) => {
+    Reports: ({ onInspect, away, open }: Parameters<typeof actual.Reports>[0]) => {
       const [count, setCount] = useState(0);
       useEffect(() => {
         shown.mounts++;
+        shown.opens.push(open);
       }, []);
       return (
         <div className="page" data-testid="reports" hidden={away}>
@@ -75,6 +76,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   shown.mounts = 0;
+  shown.opens = [];
   kept.budget = null;
   double = createDouble();
   setSearchTransport(double);
@@ -195,4 +197,25 @@ it("goes from a result to its page, and Back returns to search; going elsewhere 
   await waitFor(() => expect(double.calls.at(-1)?.call).toBe("close"));
   fireEvent.keyDown(window, { key: "ArrowLeft", altKey: true });
   expect(field()).toBeNull();
+});
+
+it("opens Reports where a result says once: Reports opened again later doesn't go back to that search's report", async () => {
+  render(
+    <ToastProvider>
+      <App />
+    </ToastProvider>,
+  );
+  shortcut();
+  fireEvent.change(field()!, { target: { value: "Spending by category" } });
+  await waitFor(() => expect(screen.getAllByText("Spending by category").length).toBeGreaterThan(0));
+  fireEvent.keyDown(field()!, { key: "Enter" });
+  await waitFor(() => expect(shown.mounts).toBe(1));
+  expect(shown.opens[0]).toMatchObject({ place: "spending", view: "categories" });
+  // Somewhere else, which ends the trip, then Reports again from the sidebar.
+  await act(async () => void (await new Promise((r) => setTimeout(r, 450))));
+  fireEvent.click(screen.getByRole("button", { name: "Budget" }));
+  await waitFor(() => expect(screen.queryByTestId("reports")).toBeNull());
+  fireEvent.click(screen.getByRole("button", { name: "Reports" }));
+  await waitFor(() => expect(shown.mounts).toBe(2));
+  expect(shown.opens[1]).toBeUndefined();
 });
