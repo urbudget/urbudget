@@ -461,6 +461,37 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
         XCTAssertEqual(SubcategoryRows.wanted(index, closed: ["food"]), ["dining"])
     }
 
+    func testAFoldedGroupsCategoriesAreNotReadUntilItsUnfolded() throws {
+        var budget = try budget()
+        budget["categories"] = .array(budget["categories"].array.map { c in
+            var c = c
+            if c.text("id") == "dining" { c["group"] = "Fun" }
+            return c
+        })
+        let index = SubcategoryIndex(budget: budget)
+        let categories = budget.rows("categories")
+        func wanted(showHidden: Bool = false, folded: Set<String>) -> [String] {
+            let unseen = SubcategoryRows.unseen(categories, showHidden: showHidden, folded: folded)
+            return SubcategoryRows.wanted(index, closed: [], skip: unseen.contains)
+        }
+        XCTAssertEqual(wanted(folded: []), ["food", "dining"])
+        XCTAssertEqual(wanted(folded: ["Fun"]), ["food"], "Dining's group is folded: its rows can't be seen")
+        XCTAssertEqual(wanted(folded: ["Everyday", "Fun"]), [])
+        // Unfolded, it's read again.
+        XCTAssertEqual(wanted(folded: ["Everyday"]), ["dining"])
+
+        // A hidden category is in the hidden categories' group: read only while it shows, unfolded.
+        budget["categories"] = .array(budget["categories"].array.map { c in
+            var c = c
+            if c.text("id") == "dining" { c["hidden"] = true }
+            return c
+        })
+        let hidden = budget.rows("categories")
+        XCTAssertEqual(SubcategoryRows.unseen(hidden, showHidden: false, folded: []), ["dining"])
+        XCTAssertEqual(SubcategoryRows.unseen(hidden, showHidden: true, folded: [HiddenGroup]), ["dining"])
+        XCTAssertEqual(SubcategoryRows.unseen(hidden, showHidden: true, folded: ["Fun"]), [], "Its own group no longer holds it")
+    }
+
     // MARK: Eligibility and masks
 
     func testOnlyOrdinaryCategoriesOpenAndFiguresAreMaskedAsActivityIs() throws {

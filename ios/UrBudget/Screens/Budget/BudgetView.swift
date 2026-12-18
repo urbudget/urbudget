@@ -411,12 +411,13 @@ struct BudgetView: View {
     /// The month's spending by subcategory for the categories that show it (Request 35), read
     /// beside the list: one read per category, month and revision, reused until the revision
     /// changes. Only categories with subcategories that are open are read (and those whose chevron
-    /// waits on it); hidden ones only while Hidden shows.
+    /// waits on it); hidden ones only while Hidden shows, and none in a folded group: unfolded,
+    /// its categories are read then.
     private var subcategoryReads: some View {
         let index = store.subcategories
-        let hidden: Set<String> = index.list.isEmpty || showHidden ? []
-            : Set(store.budget?.rows("categories").filter { $0.flag("hidden") }.map { $0.text("id") } ?? [])
-        let wanted = SubcategoryRows.wanted(index, closed: subFolds, skip: hidden.contains)
+        let unseen: Set<String> = index.list.isEmpty ? []
+            : SubcategoryRows.unseen(store.budget?.rows("categories") ?? [], showHidden: showHidden, folded: collapsed)
+        let wanted = SubcategoryRows.wanted(index, closed: subFolds, skip: unseen.contains)
         let month = store.month
         let stamp = SubcategoryReadStamp(owner: store.pageOwner, month: month, version: store.pageVersion)
         let reads = subReads

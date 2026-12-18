@@ -260,6 +260,19 @@ enum SubcategoryRows {
         return out
     }
 
+    /// The categories whose rows can't be seen, so whose month isn't read: hidden ones while
+    /// Hidden doesn't show, and every one in a folded group (by its name, as the budget folds
+    /// them: hidden ones are in `HiddenGroup`). As Android's `readIds`. For `wanted`'s `skip`.
+    static func unseen(_ categories: [JSON], showHidden: Bool, folded: Set<String>) -> Set<String> {
+        var out: Set<String> = []
+        for category in categories {
+            let hidden = category.flag("hidden")
+            let group = hidden ? HiddenGroup : category.text("group", "Everyday")
+            if hidden && !showHidden || folded.contains(group) { out.insert(category.text("id")) }
+        }
+        return out
+    }
+
     /// The rows under an open category, in order: its active subcategories as the Subcategories
     /// settings list them, archived ones that spent this month (marked), No subcategory when the
     /// category spent without one, then Add subcategory. Together they're its Activity: No
