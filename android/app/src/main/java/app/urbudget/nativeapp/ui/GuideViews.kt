@@ -595,8 +595,7 @@ internal fun rememberFormTour(form: String, fromGuide: Boolean = false, practice
 @Composable
 internal fun FormTourFrame(formTour: FormTour, modifier: Modifier = Modifier, scroll: ScrollState? = null, content: @Composable () -> Unit) {
     val tour = formTour.tour
-    // Request 59: the target form's tour also stops at its changes (TargetChangeViews.kt).
-    val stops = withTargetChangesStop(formTour.form, rememberLearn()?.firstOrNull()?.form(formTour.form)?.stops.orEmpty())
+    val stops = rememberLearn()?.firstOrNull()?.form(formTour.form)?.stops.orEmpty()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val prefs = LocalPreferences.current

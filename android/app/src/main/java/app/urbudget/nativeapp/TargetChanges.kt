@@ -19,8 +19,11 @@ data class TargetChange(val from: String, val target: Long, val goal: JSONObject
  * app reads that for a month's figures, and the stored list only for what the editor lists and checks.
  */
 object TargetChanges {
-    /** The kinds a change's goal can be: an ordinary target's. */
+    /** The kinds a change's goal can be: an ordinary target's. A goal without a kind reads as MF, as the category's own does. */
     private val goalTypes = setOf("NEED", "TB", "TBD", "MF", "DEBT")
+
+    /** The engine's largest amount (domain.rs's MAX_AMOUNT). */
+    private const val MAX_AMOUNT = 1_000_000_000_000L
 
     private val monthText = Regex("\\d{4}-\\d{2}")
 
@@ -31,27 +34,29 @@ object TargetChanges {
         value?.takeIf { monthText.matches(it) }?.let { runCatching { YearMonth.parse(it) }.getOrNull() }
 
     /**
-     * Whether [category]'s target is one that changes apply to. Not without a target (no goal and 0),
-     * not a linked loan goal (its plan is its target), not a card payment category's debt target:
-     * changes stored on those are ignored as a whole, as the engine ignores them.
+     * Whether [category]'s target is one that changes apply to, as the engine's target_changes.rs has it:
+     * an amount or a goal, not a linked loan goal (its plan is its target), not a card payment category's.
+     * Changes stored on any other are ignored as a whole.
      */
     fun ordinary(category: JSONObject): Boolean {
+        if (category.opt("paymentAccountId") is String) return false
         val goal = category.optJSONObject("goal")
-        if (goal == null && category.long("target") <= 0) return false
-        val type = goal?.optString("goal_type")
-        if (type == "LOAN") return false
-        if (type == "DEBT" && category.optString("paymentAccountId").isNotBlank()) return false
-        return true
+        if (goal?.optString("goal_type") == "LOAN") return false
+        return goal != null || category.long("target") != 0L
     }
 
-    /** One stored change, or null when it's malformed: a bad month, a negative or missing amount, a goal of a kind no target has. */
+    /**
+     * One stored change, or null when it's malformed, as the engine reads it: a bad month, a whole amount
+     * out of range or missing, a goal that isn't an object, or one of a kind no ordinary target has (a
+     * linked loan goal's included). No goal is a plain amount; a goal without a kind is a monthly savings builder.
+     */
     private fun parse(entry: JSONObject): TargetChange? {
-        val from = month(entry.optString("from"))?.toString() ?: return null
-        if (!entry.has("target") || entry.isNull("target")) return null
-        val target = entry.opt("target").let { it as? Number }?.toLong() ?: return null
-        if (target < 0) return null
-        val goal = if (entry.isNull("goal")) null else entry.optJSONObject("goal") ?: return null
-        if (goal != null && goal.optString("goal_type") !in goalTypes) return null
+        val from = month(entry.opt("from") as? String)?.toString() ?: return null
+        val amount = entry.opt("target")
+        val target = (if (amount is Int || amount is Long) (amount as Number).toLong() else null)?.takeIf { it in 0..MAX_AMOUNT } ?: return null
+        val goal = if (entry.isNull("goal")) null else entry.opt("goal") as? JSONObject ?: return null
+        val kind = goal?.opt("goal_type")
+        if (goal != null && kind != null && kind != JSONObject.NULL && kind !in goalTypes) return null
         return TargetChange(from, target, goal)
     }
 
@@ -96,9 +101,9 @@ object TargetChanges {
     fun baseStart(category: JSONObject): YearMonth? = category.optJSONObject("goal")?.optString("goal_creation_month")?.take(7)?.let(::month)
 
     /**
-     * The last month a new change can't start in, from the editor opened on [shown] [today]: the later
-     * of the two, or the base's start when that's later. A change is from a later month than the one
-     * shown, and the engine adds one only after this month and the base's start.
+     * The last month a new change's From starts after by default, from the editor opened on [shown]
+     * [today]: the later of the two, or the base's start when that's later. A change is from a later
+     * month than the one shown, and the engine adds one only after this month and the base's start.
      */
     fun floor(category: JSONObject, shown: String, today: YearMonth = YearMonth.now()): YearMonth =
         listOfNotNull(month(shown), today, baseStart(category)).max()
@@ -111,11 +116,16 @@ object TargetChanges {
         return from
     }
 
-    /** Why [from] can't be a new change's month, in a plain sentence, or null when it can. */
-    fun refusal(category: JSONObject, shown: String, from: String, today: YearMonth = YearMonth.now()): String? {
-        val floor = floor(category, shown, today)
+    /**
+     * Why [from] can't be a new change's month in the editor opened on [shown], in a plain sentence, or
+     * null when the editor sends it: a month not after the one shown, or one that already has a change
+     * (which the engine would replace). A month the engine refuses (this month or earlier, or the
+     * target's start or earlier) is sent, and the engine's own words say why.
+     */
+    fun refusal(category: JSONObject, shown: String, from: String): String? {
         val picked = month(from)
-        if (picked == null || picked <= floor) return Words[R.string.target_change_from_after, monthLabel(floor.toString())]
+        val after = month(shown)
+        if (picked == null || (after != null && picked <= after)) return Words[R.string.target_change_from_after, monthLabel(shown)]
         if (of(category).any { it.from == picked.toString() }) return Words[R.string.target_change_from_taken, monthLabel(picked.toString())]
         return null
     }

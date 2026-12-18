@@ -4028,14 +4028,12 @@
     <string name="target_change_set_toast">The %1$s target changes to %2$s from %3$s.</string>
     <!-- A message after removing a change, with Undo. %1$s is the category's name, %2$s the month and year the change applied from. -->
     <string name="target_change_removed_toast">The %1$s target no longer changes from %2$s.</string>
-    <!-- Under the From field when the month picked is too early: a change starts after the month shown, this month and the target's own start. %1$s is the last month it can't start in, with its year. -->
+    <!-- Under the From field when the month picked is too early: a change starts after the month the editor was opened on. %1$s is that month, with its year. -->
     <string name="target_change_from_after">Choose a month after %1$s.</string>
     <!-- Under the From field when another change already starts in the month picked. %1$s is that month and year. -->
     <string name="target_change_from_taken">There\'s already a change from %1$s.</string>
     <!-- Why a change's form can't be saved yet: its amount is empty or zero. -->
     <string name="target_change_amount_required">Enter a target amount above zero.</string>
-    <!-- Help under the changes, in the target editor: what a change does, and that an older version of the app shows the earlier target in the months a change covers. -->
-    <string name="target_changes_help">A change sets the target from its month on, and earlier months keep the target they had. An older UrBudget shows the earlier target in these months.</string>
     <!-- The title of the confirmation before removing a whole target that has changes planned for later months. %1$s is the category's name. -->
     <string name="target_remove_title">Remove the target for %1$s?</string>
     <!-- The confirmation's text: how many changes planned for later months are removed with the target. %1$s is the count. -->

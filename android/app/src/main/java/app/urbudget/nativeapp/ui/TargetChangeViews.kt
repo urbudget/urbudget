@@ -25,8 +25,6 @@ import app.urbudget.nativeapp.FormTours
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.TargetChange
-import app.urbudget.nativeapp.TourStop
-import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.formTarget
 import org.json.JSONObject
 
@@ -36,16 +34,13 @@ import org.json.JSONObject
  * BudgetSheets.kt's TargetEditor; these are drawn with its cards, rows and help lines.
  */
 
-/** The tour stop at a target's changes: the Changes ahead card, or a new change's From field. */
+/** The engine's tour stop at a target's changes (guide/content.rs): the Changes ahead card, or a new change's From field. */
 internal const val TARGET_CHANGES_STOP = "changes"
 
-/**
- * The target form's tour, with a stop at its changes after the engine's while the engine's tour has
- * none of that name; its words are the editor's help line. Any other form's tour is as the engine's.
- */
-internal fun withTargetChangesStop(form: String, stops: List<TourStop>): List<TourStop> =
-    if (form != FormTours.TARGET || stops.isEmpty() || stops.any { it.name == TARGET_CHANGES_STOP }) stops
-    else stops + TourStop(TARGET_CHANGES_STOP, formTarget(FormTours.TARGET, TARGET_CHANGES_STOP), Words[R.string.target_changes_help])
+/** What the engine's tour says at [TARGET_CHANGES_STOP], in the app's language, once it has said; null until then. */
+@Composable
+internal fun rememberTargetChangesHelp(): String? =
+    rememberLearn()?.firstOrNull()?.form(FormTours.TARGET)?.stops?.firstOrNull { it.name == TARGET_CHANGES_STOP }?.text
 
 /** A change's usual summary under its month: "Set aside each month", as the category sheet's Target row says it. */
 internal fun targetChangeSummary(change: TargetChange): String {
@@ -94,10 +89,10 @@ internal fun TargetChangesAhead(ahead: List<TargetChange>, currency: String, ope
     }
 }
 
-/** What a change does, and what an older UrBudget shows, in the editor's help style: on a new change's form, under its fields. */
+/** What a change does, and what an older UrBudget shows, in the editor's help style: the engine's tour stop's words, on a new change's form under its fields. */
 @Composable
-internal fun TargetChangesHelp() {
-    Text(stringResource(R.string.target_changes_help), Modifier.padding(start = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+internal fun TargetChangesHelp(text: String) {
+    Text(text, Modifier.padding(start = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
 }
 
 /** Removing a whole target that has changes ahead: how many go with it, said before it's done. */

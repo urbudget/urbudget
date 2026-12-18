@@ -553,7 +553,8 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
     }
     val changes = remember(category) { TargetChanges.of(category) }
     val existing = opening.goal
-    val existingType = existing?.text("goal_type")
+    // A goal without a kind is a monthly savings builder, as the engine reads it (a change's can be one, Request 59).
+    val existingType = existing?.text("goal_type")?.ifBlank { "MF" }
     // Whether there's a target to edit or remove: the category's own, a change, but not yet a new change.
     val saved = version is TargetVersion.Change || (version == TargetVersion.Base && (existing != null || opening.target > 0))
     var behaviour by remember { mutableStateOf(when { existing == null -> "set"; existingType == "NEED" -> if (existing.optBoolean("goal_needs_whole_amount", true)) "set" else "refill"; else -> existingType ?: "set" }) }
@@ -624,7 +625,8 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
                 forecastAmount.takeIf { draftText != null }, draftText?.let(::JSONObject))).getOrThrow()
         }.value
     } else null
-    // A new change's month, refused when it's this month or earlier, or one that already has a change.
+    // A new change's month, refused here when it isn't after the month shown or already has a change;
+    // one the engine refuses (this month or earlier, the target's start or earlier) is refused in the engine's words.
     val refusal = if (version == TargetVersion.New) remember(from, changes) { TargetChanges.refusal(category, month, from) } else null
     val save = {
         runCatching {
@@ -741,7 +743,7 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
                         // The month's own version lists what changes after it, and plans another (not for a target of no ordinary kind).
                         if (home && saved && TargetChanges.ordinary(category)) TargetChangesAhead(changes.filter { it.from > month }, currency,
                             open = { openVersion(TargetVersion.Change(it)) }, remove = { removeChange(it, false) }, add = { openVersion(TargetVersion.New) })
-                        if (version == TargetVersion.New) TargetChangesHelp()
+                        if (version == TargetVersion.New) rememberTargetChangesHelp()?.let { TargetChangesHelp(it) }
                         FormError(error)
                         if (version is TargetVersion.Change) TextButton({ removeChange(version.from, true) }) { Text(stringResource(R.string.target_change_remove), color = ur.negative) }
                         else if (saved) TextButton({ if (changes.isNotEmpty()) confirmRemove = true else removeTarget() }) { Text(stringResource(R.string.target_remove), color = ur.negative) }

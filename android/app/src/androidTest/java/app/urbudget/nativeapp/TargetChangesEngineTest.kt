@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import app.urbudget.nativeapp.ui.row
 import app.urbudget.nativeapp.ui.rows
 import app.urbudget.nativeapp.ui.text
@@ -20,7 +21,8 @@ import java.time.YearMonth
 /**
  * Request 59 on the real engine, through the view model as the target editor calls it: a change
  * added, read on its month's row, edited, removed and undone; the whole target removed with its
- * changes; a month that isn't later refused; and an older app's round trip, which keeps them.
+ * changes; a month that isn't later refused; an older app's round trip, which keeps them; and the
+ * shared fixture (shared/fixtures/target-changes.json) calculated on the engine and read by the app.
  */
 @RunWith(AndroidJUnit4::class)
 class TargetChangesEngineTest {
@@ -128,5 +130,63 @@ class TargetChangesEngineTest {
         assertTrue(rent(vm).has("targetChanges"))
         assertEquals(emptyList<Pair<String, Long>>(), changes(vm))
         assertNull(TargetChanges.inRow(row(vm, next)))
+    }
+
+    private val fixture by lazy {
+        JSONObject(InstrumentationRegistry.getInstrumentation().context.assets.open("target-changes.json").bufferedReader().use { it.readText() })
+    }
+
+    private fun case(name: String): JSONObject {
+        val cases = fixture.getJSONArray("cases")
+        return (0 until cases.length()).map(cases::getJSONObject).single { it.getString("name") == name }
+    }
+
+    @Test fun theSharedFixturesRowsAreTheEnginesAndTheAppReadsThem() {
+        val cases = fixture.getJSONArray("cases")
+        assertEquals(9, cases.length())
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            // As of 18 December 2026, as the engine's own replay has it.
+            val budget = JSONObject(case.getJSONObject("budget").toString())
+                .put("calculationAsOfMonth", fixture.getString("asOfMonth")).put("calculationAsOfDate", fixture.getString("today"))
+            val id = case.getString("categoryId")
+            val category = budget.getJSONArray("categories").let { list -> (0 until list.length()).map(list::getJSONObject).single { it.getString("id") == id } }
+            val expected = case.getJSONObject("expected")
+            for (month in expected.keys()) {
+                val e = expected.getJSONObject(month)
+                val at = "$name $month"
+                val response = JSONObject(NativeBridge.invoke(JSONObject().put("version", 1).put("method", "calculate").put("budget", budget)
+                    .put("params", JSONObject().put("month", month).put("asOfMonth", fixture.getString("asOfMonth"))).toString()))
+                assertTrue("$at: ${response.optString("error")}", response.getBoolean("ok"))
+                val row = response.getJSONObject("value").rows("categories").single { it.text("id") == id }
+                val from = if (e.isNull("from")) null else e.getString("from")
+                assertEquals("$at: the row's change", from, TargetChanges.inRow(row)?.from)
+                assertEquals("$at: the stored list's", from, TargetChanges.inEffect(category, month)?.from)
+                assertEquals("$at: target", e.getLong("target"), TargetChanges.inMonth(category, row).optLong("target"))
+                assertEquals("$at: needed", e.getLong("needed"), row.getLong("needed"))
+                assertEquals("$at: funded", e.getLong("funded"), row.getLong("targetFundingFunded"))
+                assertEquals("$at: indicator", e.getString("indicator"), row.getString("availableIndicator"))
+                val status = CategoryStatuses.of(category, row, month)
+                assertEquals("$at: snoozed", e.getString("indicator") == "snoozed", status.snoozed)
+                assertEquals("$at: the app's needed", e.getLong("needed"), status.needed)
+            }
+        }
+    }
+
+    @Test fun aFreshTargetOnARemovedOneDropsItsLeftoverChanges() {
+        session.make(case("removedBase").getJSONObject("budget"))
+        val vm = session.model()
+        val leftover = vm.state.value.budget!!.row("categories", case("removedBase").getString("categoryId"))!!
+        assertTrue(leftover.has("targetChanges"))
+        assertFalse(TargetChanges.ordinary(leftover))
+        // What the editor saves there: the record whole, its new target and no changes.
+        val record = JSONObject(leftover.toString()).put("target", 4000).put("goal", monthly(4000, now)).apply { remove("targetChanges") }
+        done(vm, "a fresh target") { vm.replaceCategory(record) }
+        val saved = vm.state.value.budget!!.row("categories", leftover.getString("id"))!!
+        assertEquals(4000L, saved.optLong("target"))
+        assertFalse(saved.has("targetChanges"))
+        done(vm, "undo") { vm.undo() }
+        assertTrue(vm.state.value.budget!!.row("categories", leftover.getString("id"))!!.has("targetChanges"))
     }
 }

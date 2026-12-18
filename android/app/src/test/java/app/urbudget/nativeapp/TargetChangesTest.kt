@@ -2,7 +2,6 @@ package app.urbudget.nativeapp
 
 import app.urbudget.nativeapp.ui.buildBudgetModel
 import app.urbudget.nativeapp.ui.targetChangeSummary
-import app.urbudget.nativeapp.ui.withTargetChangesStop
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -58,10 +57,12 @@ class TargetChangesTest {
     @Test fun aMalformedChangeIsLeftOutOnItsOwnAndTheRestApply() {
         val c = rent(change("2027-13", 1000), change("2027-1", 1000), change("2027-02-01", 1000), change("2027-03", -5),
             JSONObject().put("from", "2027-04"), change("2027-05", 1000, JSONObject().put("goal_type", "WISH")),
-            change("2027-06", 160000), change("2027-06", 999), change("2027-08", 180000, null), JSONObject().put("from", "2027-09").put("target", 1000).put("goal", "NEED"))
-        assertEquals(listOf("2027-06" to 160000L, "2027-08" to 180000L), TargetChanges.of(c).map { it.from to it.target })
+            change("2027-06", 160000), change("2027-06", 999), change("2027-08", 180000, null), JSONObject().put("from", "2027-09").put("target", 1000).put("goal", "NEED"),
+            change("2027-10", 1000, JSONObject().put("goal_type", "LOAN")), JSONObject().put("from", "2027-11").put("target", 1000.5),
+            JSONObject().put("from", "2027-12").put("target", 1_000_000_000_001L), change("2028-01", 20000, JSONObject().put("goal_creation_month", "2028-01-01")))
+        assertEquals(listOf("2027-06" to 160000L, "2027-08" to 180000L, "2028-01" to 20000L), TargetChanges.of(c).map { it.from to it.target })
         // A change without a goal is a plain amount each month, as a category without one is.
-        assertNull(TargetChanges.of(c).last().goal)
+        assertNull(TargetChanges.of(c)[1].goal)
     }
 
     @Test fun changesAreIgnoredAsAWholeWithoutAnOrdinaryTarget() {
@@ -74,6 +75,10 @@ class TargetChangesTest {
         assertEquals(emptyList<TargetChange>(), TargetChanges.of(loan))
         val card = JSONObject().put("id", "c").put("target", 30000).put("paymentAccountId", "visa").put("goal", JSONObject().put("goal_type", "DEBT")).put("targetChanges", changes)
         assertEquals(emptyList<TargetChange>(), TargetChanges.of(card))
+        // A card payment category's target of any kind.
+        assertFalse(TargetChanges.ordinary(JSONObject().put("target", 30000).put("paymentAccountId", "visa").put("goal", monthly(30000, "2026-01"))))
+        // A goal of no amount is still a target.
+        assertTrue(TargetChanges.ordinary(JSONObject().put("target", 0).put("goal", JSONObject().put("goal_type", "MF"))))
         // A plain amount with no goal is an ordinary target.
         assertTrue(TargetChanges.ordinary(JSONObject().put("target", 5000)))
     }
@@ -142,14 +147,17 @@ class TargetChangesTest {
         val later = rent().put("goal", monthly(150000, "2027-05"))
         assertEquals(YearMonth.parse("2027-06"), TargetChanges.firstFree(later, "2026-12", today))
 
-        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "2026-12", today))
-        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "2026-08", today))
-        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "not a month", today))
-        assertEquals("Choose a month after March 2027.", TargetChanges.refusal(c, "2027-03", "2027-02", today))
-        assertEquals("Choose a month after May 2027.", TargetChanges.refusal(later, "2026-12", "2027-05", today))
-        assertEquals("There's already a change from January 2027.", TargetChanges.refusal(c, "2026-12", "2027-01", today))
-        assertNull(TargetChanges.refusal(c, "2026-12", "2027-02", today))
-        assertNull(TargetChanges.refusal(c, "2027-03", "2027-04", today))
+        // The editor refuses a month not after the one shown, and one that has a change (the engine would replace it).
+        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "2026-12"))
+        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "2026-08"))
+        assertEquals("Choose a month after December 2026.", TargetChanges.refusal(c, "2026-12", "not a month"))
+        assertEquals("Choose a month after March 2027.", TargetChanges.refusal(c, "2027-03", "2027-02"))
+        assertEquals("There's already a change from January 2027.", TargetChanges.refusal(c, "2026-12", "2027-01"))
+        assertNull(TargetChanges.refusal(c, "2026-12", "2027-02"))
+        assertNull(TargetChanges.refusal(c, "2027-03", "2027-04"))
+        // This month or the base's start, from a month shown before them, is the engine's to refuse, in its words.
+        assertNull(TargetChanges.refusal(c, "2026-10", "2026-12"))
+        assertNull(TargetChanges.refusal(later, "2026-12", "2027-05"))
     }
 
     @Test fun addingAndRemovingAChangeSendTheEnginesActions() {
@@ -183,17 +191,15 @@ class TargetChangesTest {
         assertEquals("rent", record.getString("id"))
     }
 
-    @Test fun theTargetFormsTourStopsAtItsChanges() {
-        val engine = listOf("behavior", "amount", "repeat", "due").map { TourStop(it, formTarget(FormTours.TARGET, it), "Words for $it") }
-        val tour = withTargetChangesStop(FormTours.TARGET, engine)
-        assertEquals(engine, tour.dropLast(1))
-        assertEquals(TourStop("changes", "target:changes", "A change sets the target from its month on, and earlier months keep the target they had. " +
-            "An older UrBudget shows the earlier target in these months."), tour.last())
-        // An engine with a stop of its own there keeps its words; no tour, or another form's, is left as it is.
-        val own = engine + TourStop("changes", "target:changes", "The engine's")
-        assertEquals(own, withTargetChangesStop(FormTours.TARGET, own))
-        assertEquals(emptyList<TourStop>(), withTargetChangesStop(FormTours.TARGET, emptyList()))
-        assertEquals(engine, withTargetChangesStop(FormTours.ACCOUNT, engine))
+    @Test fun theTargetFormsTourStopsAtItsChangesWhenTheyreOnTheForm() {
+        val engine = listOf("behavior", "amount", "repeat", "due", "changes").map { TourStop(it, formTarget(FormTours.TARGET, it), "Words for $it") }
+        val form = mapOf("target:amount" to Area(40f, 150f, 1040f, 300f), "target:behavior" to Area(40f, 320f, 1040f, 800f),
+            "target:repeat" to Area(40f, 820f, 1040f, 900f))
+        // The Changes ahead card, or a new change's From field, under the fields: the tour ends there.
+        assertEquals("target:changes", formTarget(FormTours.TARGET, app.urbudget.nativeapp.ui.TARGET_CHANGES_STOP))
+        assertEquals(listOf("amount", "behavior", "repeat", "changes"), formStops(engine, form + ("target:changes" to Area(40f, 1000f, 1040f, 1300f))).map { it.name })
+        // Not drawn (a linked loan goal, a target not saved yet): no stop.
+        assertEquals(listOf("amount", "behavior", "repeat"), formStops(engine, form).map { it.name })
     }
 
     @Test fun aChangeAheadReadsAsTheTargetsUsualSummary() {
@@ -202,5 +208,47 @@ class TargetChangesTest {
         assertEquals("Set aside", targetChangeSummary(TargetChange("2027-02", 5000, null)))
         val refill = monthly(20000, "2027-02").put("goal_needs_whole_amount", false).put("goal_cadence", 2).put("goal_cadence_frequency", 2)
         assertEquals("Refill up to every 2 weeks", targetChangeSummary(TargetChange("2027-02", 20000, refill)))
+    }
+
+    /**
+     * shared/fixtures/target-changes.json, the engine's own replay (target_changes/tests.rs): each case's
+     * category read through the app's model month by month. The stored list gives the change the engine
+     * names on the row, malformed, untyped and loan entries alike; and a row as the engine sends it (its
+     * `targetChange`, `needed`, funding and indicator) gives the target and status the app shows.
+     */
+    @Test fun theSharedFixtureReadsMonthByMonthAsTheEngineHasIt() {
+        val fixture = JSONObject(java.io.File("../../shared/fixtures/target-changes.json").readText())
+        val cases = fixture.getJSONArray("cases")
+        assertEquals(9, cases.length())
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            val category = case.getJSONObject("budget").getJSONArray("categories").let { list ->
+                (0 until list.length()).map(list::getJSONObject).single { it.getString("id") == case.getString("categoryId") }
+            }
+            val expected = case.getJSONObject("expected")
+            for (month in expected.keys()) {
+                val e = expected.getJSONObject(month)
+                val at = "$name $month"
+                val from = if (e.isNull("from")) null else e.getString("from")
+                val change = TargetChanges.inEffect(category, month)
+                assertEquals("$at: from", from, change?.from)
+                // The row as the engine sends it: the change in effect, its goal starting in its month.
+                val row = JSONObject().put("id", category.getString("id")).put("needed", e.getLong("needed"))
+                    .put("targetFundingFunded", e.getLong("funded")).put("availableIndicator", e.getString("indicator"))
+                    .apply { change?.let { c -> put("targetChange", JSONObject().put("from", c.from).put("target", c.target)
+                        .apply { c.goal?.let { put("goal", JSONObject(it.toString()).put("goal_creation_month", "${c.from}-01")) } }) } }
+                assertEquals("$at: from on the row", from, TargetChanges.inRow(row)?.from)
+                assertEquals("$at: target", e.getLong("target"), TargetChanges.inMonth(category, row).optLong("target"))
+                assertEquals("$at: amount", e.getLong("target"), EffectiveTargets.amount(category, row))
+                val status = CategoryStatuses.of(category, row, month)
+                assertEquals("$at: snoozed", e.getString("indicator") == "snoozed", status.snoozed)
+                assertEquals("$at: needed", e.getLong("needed"), status.needed)
+                assertEquals("$at: has a target", e.getLong("target") > 0, EffectiveTargets.has(category, row))
+            }
+            // The editor opened on December, the fixture's month, lists ahead the changes the engine's later rows name.
+            val named = expected.keys().asSequence().map(expected::getJSONObject).filter { !it.isNull("from") }.map { it.getString("from") }.toSortedSet().toList()
+            assertEquals("$name: ahead", named, TargetChanges.after(category, fixture.getString("asOfMonth")).map { it.from })
+        }
     }
 }
