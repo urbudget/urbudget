@@ -227,7 +227,8 @@ object SearchRoutes {
             "settings.hideAmounts" -> SearchRoute.Page(SETTINGS, "privacy")
             "settings.feedback" -> SearchRoute.Page(SETTINGS, "more")
             "settings.widgets" -> SearchRoute.Page(WIDGETS)
-            "settings.dueWithin" -> SearchRoute.Page(SETTINGS, "preferences")
+            // How far ahead a short bill warns: a row of the Widgets page's nudges, under bill nudges.
+            "settings.dueWithin" -> SearchRoute.Page(WIDGETS, "nudges")
 
             "assistant.open" -> SearchRoute.Assistant(false)
             "assistant.settings" -> SearchRoute.Assistant(true)

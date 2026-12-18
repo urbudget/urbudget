@@ -28,6 +28,9 @@ import kotlinx.coroutines.launch
  * show (worked out on the phone), the assistant's part (once it's connected, all off until turned
  * on), whether figures show at all, and whose colours they wear.
  */
+/** Search's anchor on the Widgets page: the nudges, the third item, where Due within is. */
+internal const val WIDGET_NUDGES = "nudges"
+
 @Composable
 internal fun WidgetSettingsScreen() {
     val context = LocalContext.current
@@ -74,7 +77,15 @@ internal fun WidgetSettingsScreen() {
         Triple(R.string.widget_runway_name, R.string.widget_runway_description, RunwayReceiver::class.java) to Icons.Outlined.HourglassEmpty,
         Triple(R.string.widget_this_week, R.string.widget_week_description, ThisWeekReceiver::class.java) to Icons.Outlined.AutoAwesome,
     )
-    PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Search's "Due within" (Request 57): the nudges it belongs to scrolled to the top once, then the page is the person's.
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val anchors = LocalPageAnchor.current
+    LaunchedEffect(anchors?.key) {
+        if (anchors?.take(app.urbudget.nativeapp.search.SearchRoutes.WIDGETS) != WIDGET_NUDGES) return@LaunchedEffect
+        withFrameNanos { }
+        list.scrollToItem(2)
+    }
+    PageList(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { SectionTitle(stringResource(R.string.widget_add_title), stringResource(if (canPin) R.string.widget_add_detail else R.string.widget_add_detail_manual)) }
         item {
             ListCard {
