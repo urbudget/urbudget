@@ -177,7 +177,7 @@ export function RegisterToolbar({
             <span className="header-label">{t("Import")}</span>
           </button>
         )}
-        <button className="header-button" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
+        <button className="header-button" data-search-anchor="export" onClick={onExport} disabled={!exportable} title={t("Save these transactions as a CSV file")}>
           <Download size={15} aria-hidden />
           <span className="header-label">{t("Export")}</span>
         </button>

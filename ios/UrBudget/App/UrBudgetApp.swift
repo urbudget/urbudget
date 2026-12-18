@@ -900,6 +900,12 @@ struct TransactionEditorRequest: Identifiable {
 /// "+ Transaction" floats above the tab bar on Liquid Glass, as Android's floats on its frosted
 /// glass, and shrinks to its plus while a list scrolls down (see `shrinksAddButton`).
 struct AddTransactionButton: View {
+    /// Room a list it floats over keeps at its end, so the last row scrolls clear of it: its 48
+    /// points and the 12 under it, the home indicator's 20 (the button keeps above it; a list's
+    /// end can reach under it, as the budget's did beside an inspector on the 13-inch iPad, where
+    /// the button covered "Category group") and 12 between.
+    static let listClearance: CGFloat = 12 + 48 + 20 + 12
+
     var account = ""
     /// Its page's scrolling, which shrinks it (`shrinksAddButton`).
     var shrink: AddButtonShrink?

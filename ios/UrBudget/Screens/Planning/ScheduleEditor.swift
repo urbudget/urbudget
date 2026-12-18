@@ -435,7 +435,7 @@ private struct ScheduleForm: View {
                         AmountField(title: String(localized: "Amount"), text: $part.amount, labeled: false).frame(maxWidth: 130)
                         TextField("Memo", text: $part.memo)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.filled)
                     if left != 0 && ((try? Money.parse(part.amount)) ?? 0) == 0 {
                         Button(amounts: String(localized: "Use the \(money(Int64(left.magnitude), currency)) left")) { part.amount = Money.editable(left) }
                             .font(.subheadline).buttonStyle(.borderless)

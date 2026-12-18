@@ -155,7 +155,7 @@ export function LoanCompare({ budget, close }: { budget: Budget; close: () => vo
       )}
       {page.error && <p className="form-error" role="alert">{page.error}</p>}
       <p className="help">
-        {t("Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.")}
+        {t("Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Until the 1st of next month, each debt gets only what's due, overdue payments included; the monthly amount starts then.")}
       </p>
     </Modal>
   );

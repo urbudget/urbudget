@@ -940,7 +940,7 @@ export function BudgetPage({
                 {folded ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}
                 {folded ? t("Expand all") : t("Collapse all")}
               </button>
-              <button className="secondary" onClick={() => setAddingGroup(true)}>
+              <button className="secondary" data-search-anchor="newGroup" onClick={() => setAddingGroup(true)}>
                 <FolderPlus size={15} /> {t("Group")}
               </button>
               <PageHelpButton page="budget" />
@@ -1013,7 +1013,7 @@ export function BudgetPage({
             const real = name !== HIDDEN_GROUP;
             const closed = collapsed.has(name);
             return (
-              <div key={name} className="budget-group" role="rowgroup">
+              <div key={name} className="budget-group" role="rowgroup" data-group={name}>
                 <GroupRow
                   name={name}
                   count={categories.length}

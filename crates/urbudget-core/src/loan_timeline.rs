@@ -486,7 +486,12 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
                     inst.credited_required += r;
                     rest -= r;
                     add(&mut trace, &inst.due_date.clone(), r, 0);
-                    if let Some(occ) = inst.occurrence.as_ref().filter(|o| !o.posted && !o.skipped && o.covered < o.amount) {
+                    // Only once its date has come: a transfer due later isn't missing yet, and the
+                    // catch-up that would enter it reads the timeline as of that date, so it's
+                    // still held for the question then (`loan_writes::linked_occurrence`).
+                    if let Some(occ) = inst.occurrence.as_ref()
+                        .filter(|o| !o.posted && !o.skipped && o.covered < o.amount && o.scheduled_date.as_str() <= as_of)
+                    {
                         reviews.push(Review::OpenOccurrence {
                             due_date: inst.due_date.clone(),
                             schedule_id: occ.schedule_id.clone(),
@@ -712,8 +717,9 @@ impl Timeline {
         self.balance.saturating_add(self.estimated_charges)
     }
 
-    /// Where the projection starts: (due date, credited, charged).
-    fn start(&self) -> Option<(String, i64, bool)> {
+    /// Where the projection starts: (due date, credited, charged). `loanCompare` starts a planned
+    /// debt here too, so its months are the plan's.
+    pub fn start(&self) -> Option<(String, i64, bool)> {
         match self.first_open() {
             Some(i) => Some((i.due_date.clone(), i.credited(), i.charge_posted > 0 || i.charge_estimated > 0)),
             None => Some((self.next_due()?, 0, false)),

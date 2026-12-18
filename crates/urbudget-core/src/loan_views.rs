@@ -13,8 +13,10 @@
 //!   payment can come from, and for a draft plan the exact funding sets `loanSavePlan` needs.
 //! - `loanCompare`: several debts paid from one fixed monthly amount: every minimum first, then
 //!   what's left to one debt at a time, highest rate or smallest balance first, with the order
-//!   fixed at the start and stable tie breaks (`web/public/assets/debts.js`). Read-only: choosing
-//!   a strategy changes nothing.
+//!   fixed at the start and stable tie breaks (`web/public/assets/debts.js`). Each debt's
+//!   installments are its own projection's (an overdue one paid now, each on the plan's due day),
+//!   so a debt paid at its minimum is paid off when its plan says. Read-only: choosing a strategy
+//!   changes nothing.
 //! - `loanUncharged`: this month's payments into a loan without a plan whose month has no
 //!   interest charge yet, by the core classifier (`loan_charges`), never by a flag alone.
 //! - `loanReshapeSetup`: the loan-payment review sheet (03a's proposal): what reshaping a
@@ -482,13 +484,14 @@ pub struct ExcludedDebt {
 #[serde(rename_all = "camelCase")]
 pub struct Comparison {
     pub as_of_date: String,
-    /// The first month's payment date; one step a month from it.
+    /// The 1st of next month: the monthly amount starts here. Until then each debt is paid only
+    /// what's due, an overdue installment on the as-of day, as its own projection pays it.
     pub start: String,
     pub strategy: Strategy,
     pub limit: i64,
     /// Every minimum together.
     pub required: i64,
-    /// What the limit leaves after the minimums in the first month, for the first debt in order.
+    /// What the limit leaves after the minimums each month from `start`, for the first debt in order.
     pub extra: i64,
     /// Account IDs in the strategy's order.
     pub order: Vec<String>,
@@ -510,73 +513,160 @@ struct Debt {
     id: String,
     owed: i64,
     terms: Terms,
+    /// Its first installment's original due date, where its own projection starts: a planned
+    /// loan's first open installment (`Timeline::start`, an overdue one included), else the 1st
+    /// of next month, as a loan without a plan projects its terms. The next ones follow a month
+    /// apart, dated as `loans::project_installments` dates them.
+    first_due: chrono::NaiveDate,
+    /// What that first installment already received, and whether its interest and fees are
+    /// already in `owed`.
+    credited: i64,
+    charged: bool,
+}
+
+/// One installment of a debt in a comparison.
+struct Due {
+    /// Its original due date: its interest is at that day's rate.
+    date: String,
+    /// The day it's paid: its due date, or the as-of day once that has passed (plan 9.8).
+    paid: String,
+    /// The month it's paid in, counted from the as-of month.
+    month: i64,
+}
+
+impl Debt {
+    fn due(&self, index: usize, as_of: chrono::NaiveDate) -> Result<Due, CompareUnavailable> {
+        let date = u32::try_from(index).ok().and_then(|k| self.first_due.checked_add_months(chrono::Months::new(k)))
+            .ok_or(CompareUnavailable::TooLong)?;
+        let paid = date.max(as_of);
+        Ok(Due { date: date.to_string(), paid: paid.to_string(), month: calendar::months_between(as_of, paid) })
+    }
 }
 
 struct Run {
-    paid_off: Vec<Option<usize>>,
+    /// The day each debt's last payment is made.
+    paid_off: Vec<Option<String>>,
     payments: Vec<usize>,
     interest: Vec<i64>,
     fees: Vec<i64>,
+    /// How long the longest debt takes, in months as a plan counts its payments left: from the
+    /// first month with a payment through its last, each overdue installment one more.
     months: usize,
     leftover: i64,
 }
 
-/// The months: interest and fees, then every minimum (or what's owed, if less), then with
-/// `order` whatever is left of `monthly` down the order. Without `order`, the minimums alone.
-fn run(debts: &[Debt], start: chrono::NaiveDate, monthly: i64, order: Option<&[usize]>) -> Result<Run, CompareUnavailable> {
+/// Month by month from the as-of month, every debt's installments in the month they're paid (an
+/// overdue one on the as-of day, so in this month), as its own projection has them: interest and
+/// fees, then every minimum (or what's owed, if less), then with `order` whatever is left of
+/// `monthly` down the order. The rest of this month pays only what's due: the monthly amount
+/// starts on the 1st of next month. Without `order`, the minimums alone.
+fn run(debts: &[Debt], as_of: chrono::NaiveDate, monthly: i64, order: Option<&[usize]>) -> Result<Run, CompareUnavailable> {
     let n = debts.len();
     let mut owed: Vec<i64> = debts.iter().map(|d| d.owed).collect();
+    // Each debt's next installment.
+    let mut next = vec![0usize; n];
     let mut out = Run { paid_off: vec![None; n], payments: vec![0; n], interest: vec![0; n], fees: vec![0; n], months: 0, leftover: 0 };
+    let mut first_month = None;
+    // Each debt's installments paid this month, and the month of its last.
+    let mut now = vec![0usize; n];
+    let mut last_month = vec![0i64; n];
+    let mut month = 0;
     while owed.iter().any(|&o| o > 0) {
-        if out.months >= 1200 {
+        if month >= 1200 {
             return Err(CompareUnavailable::TooLong);
         }
-        let date = start.checked_add_months(chrono::Months::new(out.months as u32)).ok_or(CompareUnavailable::TooLong)?.to_string();
-        let interest: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { loans::interest(owed[i], loans::rate_at(&debts[i].terms, &date)) } else { 0 }).collect();
-        let fees: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { debts[i].terms.monthly_fees } else { 0 }).collect();
-        let due: Vec<i64> = (0..n).map(|i| owed[i] + interest[i] + fees[i]).collect();
-        let mut pay: Vec<i64> = (0..n).map(|i| if owed[i] > 0 { debts[i].terms.monthly_payment.min(due[i]) } else { 0 }).collect();
-        let mut left = monthly - pay.iter().sum::<i64>();
-        if let Some(order) = order {
-            for &i in order {
-                if left <= 0 {
-                    break;
+        // This month in rounds of one installment per debt: several only for overdue ones.
+        loop {
+            let mut rows: Vec<Option<Due>> = Vec::with_capacity(n);
+            for (i, d) in debts.iter().enumerate() {
+                if owed[i] <= 0 {
+                    rows.push(None);
+                    continue;
                 }
-                let more = left.min(due[i] - pay[i]);
-                pay[i] += more;
-                left -= more;
+                if next[i] >= 1200 {
+                    return Err(CompareUnavailable::TooLong);
+                }
+                rows.push(Some(d.due(next[i], as_of)?).filter(|due| due.month <= month));
+            }
+            if rows.iter().all(Option::is_none) {
+                break;
+            }
+            first_month.get_or_insert(month);
+            // The first installment has its charge already when the plan says so, and what it
+            // already received counts toward its minimum and toward covering that charge.
+            let first = |i: usize| next[i] == 0;
+            let (mut interest, mut fees, mut due, mut pay) = (vec![0; n], vec![0; n], vec![0; n], vec![0; n]);
+            for (i, row) in rows.iter().enumerate() {
+                let Some(row) = row else { continue };
+                if !(first(i) && debts[i].charged) {
+                    interest[i] = loans::interest(owed[i], loans::rate_at(&debts[i].terms, &row.date));
+                    fees[i] = debts[i].terms.monthly_fees;
+                }
+                due[i] = owed[i] + interest[i] + fees[i];
+                let minimum = if first(i) { (debts[i].terms.monthly_payment - debts[i].credited).max(0) } else { debts[i].terms.monthly_payment };
+                pay[i] = minimum.min(due[i]);
+            }
+            let mut left = monthly - pay.iter().sum::<i64>();
+            if let Some(order) = order.filter(|_| month > 0) {
+                for &i in order {
+                    if left <= 0 {
+                        break;
+                    }
+                    if rows[i].is_some() {
+                        let more = left.min(due[i] - pay[i]);
+                        pay[i] += more;
+                        left -= more;
+                    }
+                }
+            }
+            // A debt that still owes and didn't go down. With the rollover, a month in which every
+            // owing debt is stuck repeats forever; otherwise only one charged at least the whole
+            // amount. Before next month the monthly amount hasn't started: it may still be enough.
+            let owing = (0..n).filter(|&i| owed[i] > 0).count();
+            let paying = rows.iter().flatten().count();
+            let stuck: Vec<usize> = (0..n)
+                .filter(|&i| rows[i].is_some() && pay[i] < due[i] && pay[i] + if first(i) { debts[i].credited } else { 0 } <= interest[i] + fees[i])
+                .collect();
+            let never = match order {
+                None => !stuck.is_empty(),
+                Some(_) if month == 0 => false,
+                Some(_) if stuck.len() == paying && paying == owing => !stuck.is_empty(),
+                Some(_) => stuck.iter().any(|&i| interest[i] + fees[i] >= monthly),
+            };
+            if never {
+                return Err(CompareUnavailable::Never);
+            }
+            for (i, row) in rows.into_iter().enumerate() {
+                let Some(row) = row else { continue };
+                owed[i] = due[i] - pay[i];
+                out.interest[i] += interest[i];
+                out.fees[i] += fees[i];
+                out.payments[i] += 1;
+                next[i] += 1;
+                last_month[i] = month;
+                if month == 0 {
+                    now[i] += 1;
+                }
+                if owed[i] <= 0 {
+                    out.paid_off[i] = Some(row.paid);
+                }
+            }
+            out.leftover = if month > 0 { left.max(0) } else { 0 };
+            if month > 0 {
+                break;
             }
         }
-        // A debt that still owes and didn't go down. With the rollover, a month in which every
-        // owing debt is stuck repeats forever; otherwise only one charged at least the whole amount.
-        let owing = (0..n).filter(|&i| owed[i] > 0).count();
-        let stuck: Vec<usize> = (0..n).filter(|&i| owed[i] > 0 && pay[i] < due[i] && pay[i] <= interest[i] + fees[i]).collect();
-        let never = if order.is_none() || stuck.len() == owing { !stuck.is_empty() } else { stuck.iter().any(|&i| interest[i] + fees[i] >= monthly) };
-        if never {
-            return Err(CompareUnavailable::Never);
-        }
-        for i in 0..n {
-            if owed[i] <= 0 {
-                continue;
-            }
-            owed[i] = due[i] - pay[i];
-            out.interest[i] += interest[i];
-            out.fees[i] += fees[i];
-            out.payments[i] += 1;
-            if owed[i] <= 0 {
-                out.paid_off[i] = Some(out.months);
-            }
-        }
-        out.months += 1;
-        out.leftover = left.max(0);
+        month += 1;
     }
+    let first = first_month.unwrap_or(0);
+    out.months = (0..n).filter(|&i| out.payments[i] > 0)
+        .map(|i| (last_month[i] - first + 1) as usize + now[i].saturating_sub(1)).max().unwrap_or(0);
     Ok(out)
 }
 
-fn outcome(run: &Run, start: chrono::NaiveDate) -> Outcome {
-    let date = |m: usize| start.checked_add_months(chrono::Months::new(m as u32)).map(|d| d.to_string());
+fn outcome(run: &Run) -> Outcome {
     Outcome {
-        payoff_date: run.months.checked_sub(1).and_then(date),
+        payoff_date: run.paid_off.iter().flatten().max().cloned(),
         months: run.months,
         interest: run.interest.iter().sum(),
         fees: run.fees.iter().sum(),
@@ -634,7 +724,16 @@ pub fn compare(b: &Budget, p: &Value) -> Result<Comparison, String> {
             _ => None,
         };
         match (reason, entry.and_then(|e| e.record)) {
-            (None, Some(record)) => debts.push(Debt { id: id.clone(), owed, terms: record.terms() }),
+            (None, Some(record)) => {
+                // Counted from where its own projection starts, so its months are its plan's: an
+                // overdue installment is paid now and each one on the plan's due day.
+                let opening = (read.basis == Basis::Plan).then(|| loan_timeline::for_loan(b, id, &as_of).ok()).flatten()
+                    .filter(|t| !t.incomplete)
+                    .and_then(|t| t.start())
+                    .and_then(|(due, credited, charged)| Some((calendar::parse_date(&due).ok()?, credited, charged)));
+                let (first_due, credited, charged) = opening.unwrap_or((start, 0, false));
+                debts.push(Debt { id: id.clone(), owed, terms: record.terms(), first_due, credited, charged });
+            }
             (reason, _) => excluded.push(ExcludedDebt { account_id: id.clone(), name: name_of(b, id), owed, reason: reason.unwrap_or(Excluded::NoTerms) }),
         }
     }
@@ -667,7 +766,7 @@ pub fn compare(b: &Budget, p: &Value) -> Result<Comparison, String> {
             rate: rates[i],
             minimum: d.terms.monthly_payment,
             rank: rank.get(&i).copied().unwrap_or(i),
-            payoff_date: run.and_then(|r| r.paid_off[i]).and_then(|m| start.checked_add_months(chrono::Months::new(m as u32))).map(|d| d.to_string()),
+            payoff_date: run.and_then(|r| r.paid_off[i].clone()),
             payments: run.map_or(0, |r| r.payments[i]),
             interest: run.map_or(0, |r| r.interest[i]),
             fees: run.map_or(0, |r| r.fees[i]),
@@ -682,11 +781,11 @@ pub fn compare(b: &Budget, p: &Value) -> Result<Comparison, String> {
         comparison.unavailable = Some(CompareUnavailable::Short);
         return Ok(comparison);
     }
-    comparison.minimums_only = run(&debts, start, required, None).ok().map(|r| outcome(&r, start));
-    match run(&debts, start, limit, Some(&order)) {
+    comparison.minimums_only = run(&debts, today, required, None).ok().map(|r| outcome(&r));
+    match run(&debts, today, limit, Some(&order)) {
         Ok(r) => {
             comparison.debts = listed(Some(&r));
-            comparison.total = Some(outcome(&r, start));
+            comparison.total = Some(outcome(&r));
             comparison.leftover = r.leftover;
         }
         Err(why) => {

@@ -20,6 +20,19 @@ final class RegisterFilterBarTests: XCTestCase {
         XCTAssertTrue(RegisterFilterWords.dates(preset: "custom", from: "2026-11-01", through: "", presets: presets).active)
     }
 
+    /// A custom range is written in the budget's date format, as reports write it, never "1 Dec
+    /// 2026" beside a report's "12/01/2026" (phone screenshot fixes, item 1).
+    func testACustomRangeUsesTheBudgetsDateFormat() {
+        Money.configure(budget: ["currency": "USD", "dateFormat": "mdy"])
+        defer { Money.configure(budget: ["currency": "SAR"]) }
+        let custom = RegisterFilterWords.dates(preset: "custom", from: "2026-12-01", through: "2026-12-31", presets: presets)
+        XCTAssertEqual(custom.title, "12/01/2026 – 12/31/2026")
+        XCTAssertEqual(RegisterFilterWords.range("2026-12-01", ""), String(localized: "From \("12/01/2026")"))
+        XCTAssertEqual(RegisterFilterWords.range("", "2026-12-31"), String(localized: "Through \("12/31/2026")"))
+        Money.configure(budget: ["currency": "EUR", "dateFormat": "dmy"])
+        XCTAssertEqual(RegisterFilterWords.range("2026-12-01", "2026-12-31"), "01/12/2026 – 31/12/2026")
+    }
+
     func testStatusAndFlagSayWhatsChosen() {
         XCTAssertFalse(RegisterFilterWords.status("").active)
         XCTAssertEqual(RegisterFilterWords.status("approval"), .init(title: String(localized: "Needs approval"), active: true))

@@ -301,32 +301,62 @@ impl ResolvedQuery {
     }
 }
 
+/// One word as typed, where it sits in the text, and whether it is free text: not a field
+/// (`account:Savings`), a bound (`>20`), an amount or a quoted phrase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypedWord {
+    pub range: std::ops::Range<usize>,
+    pub free: bool,
+}
+
+/// The typed text's words, in order, as the register reads them. Only free words may be
+/// corrected or offered as a chip; the rest stays exactly as typed.
+pub fn typed_words(text: &str, format: &NumberFormat) -> Vec<TypedWord> {
+    spans(text)
+        .into_iter()
+        .map(|(token, range)| {
+            let free = match token {
+                Token::Word(word) => prefixed(&word, format).is_none() && comparison(&word, format).is_none() && format.parse(&word).is_none(),
+                Token::Phrase(_) => false,
+            };
+            TypedWord { range, free }
+        })
+        .collect()
+}
+
 enum Token {
     Word(String),
     Phrase(String),
 }
-/// Words between white space; "double", “curly” or «angle» quotes keep a phrase whole, and a
-/// field prefix can take one (`payee:"Bus, Rail"`). An unclosed quote runs to the end.
 fn tokens(text: &str) -> Vec<Token> {
+    spans(text).into_iter().map(|(token, _)| token).collect()
+}
+/// Words between white space, with where each sits in `text`; "double", “curly” or «angle»
+/// quotes keep a phrase whole, and a field prefix can take one (`payee:"Bus, Rail"`). An unclosed
+/// quote runs to the end.
+fn spans(text: &str) -> Vec<(Token, std::ops::Range<usize>)> {
     let mut out = vec![];
-    let mut chars = text.chars().peekable();
+    let mut chars = text.char_indices().peekable();
     let mut word = String::new();
+    let mut start = 0;
     let closing = |open: char| match open {
         '“' => '”',
         '«' => '»',
         '「' => '」',
         _ => '"',
     };
-    while let Some(c) = chars.next() {
+    while let Some((i, c)) = chars.next() {
         if c.is_whitespace() {
             if !word.is_empty() {
-                out.push(Token::Word(std::mem::take(&mut word)));
+                out.push((Token::Word(std::mem::take(&mut word)), start..i));
             }
         } else if matches!(c, '"' | '“' | '«' | '「' | '”') {
             let close = closing(c);
             let mut phrase = String::new();
-            for d in chars.by_ref() {
+            let mut end = text.len();
+            for (j, d) in chars.by_ref() {
                 if d == close || (close == '"' && d == '”') {
+                    end = j + d.len_utf8();
                     break;
                 }
                 phrase.push(d);
@@ -335,19 +365,22 @@ fn tokens(text: &str) -> Vec<Token> {
                 // A field with a quoted value: `payee:"Maple Market"`.
                 word.push('"');
                 word.push_str(&phrase);
-                out.push(Token::Word(std::mem::take(&mut word)));
+                out.push((Token::Word(std::mem::take(&mut word)), start..end));
             } else {
                 if !word.is_empty() {
-                    out.push(Token::Word(std::mem::take(&mut word)));
+                    out.push((Token::Word(std::mem::take(&mut word)), start..i));
                 }
-                out.push(Token::Phrase(phrase));
+                out.push((Token::Phrase(phrase), i..end));
             }
         } else {
+            if word.is_empty() {
+                start = i;
+            }
             word.push(c);
         }
     }
     if !word.is_empty() {
-        out.push(Token::Word(word));
+        out.push((Token::Word(word), start..text.len()));
     }
     out
 }

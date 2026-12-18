@@ -85,12 +85,12 @@ it("compares debts from one amount, and opens a debt's plan only when asked", as
   api.loanRead.mockResolvedValue({
     asOfDate: today(), start: "2027-01-01", strategy: "highestRate", limit: 60000, required: 50000, extra: 10000, order: ["loan", "bike"],
     debts: [
-      { accountId: "loan", name: "Car loan", owed: 1200000, rate: 6000, minimum: 35000, rank: 0, payoffDate: "2029-03-01", payments: 27, interest: 89449, fees: 0 },
+      { accountId: "loan", name: "Car loan", owed: 1200000, rate: 6000, minimum: 35000, rank: 0, payoffDate: "2029-03-20", payments: 27, interest: 89449, fees: 0 },
       { accountId: "bike", name: "Bike loan", owed: 300000, rate: 5000, minimum: 15000, rank: 1, payoffDate: "2028-09-01", payments: 21, interest: 13895, fees: 0 },
     ],
     excluded: [{ accountId: "family", name: "Family loan", owed: 50000, reason: "noTerms" }],
-    total: { payoffDate: "2029-03-01", months: 27, interest: 103344, fees: 0 },
-    minimumsOnly: { payoffDate: "2030-02-01", months: 38, interest: 133570, fees: 0 },
+    total: { payoffDate: "2029-03-20", months: 27, interest: 103344, fees: 0 },
+    minimumsOnly: { payoffDate: "2030-02-20", months: 38, interest: 133570, fees: 0 },
     leftover: 16656,
   });
   const a = actions();
