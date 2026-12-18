@@ -143,6 +143,7 @@ When a PR exists, add its link to each request's details.
 
 | Date | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
+| 2026-12-18 | Release scope | **Everything releases together** (owner, in chat): Search UrBudget (Request 57, `lead/search`) ships in the December release, not after it. `lead/merge` fast-forwarded to `lead/search` (`8900c9fc`, which contained `lead/merge` `ce4c9093`); one candidate, one Gemini pass for both handoffs; S01–S15 run on the combined branch. | Owner's message, 18 Dec |
 | 2026-12-17 | Baseline | Start from `6d88dc5d`; the only change since `a58384e` is documentation. | `git diff --stat a58384e 6d88dc5d` |
 | 2026-12-17 | Check status policy | `passed` means the whole check ran green in automated tests on the platforms named; device and visual parts are listed under outstanding native checks. A check with only some parts run stays `unexecuted` (or `blocked` when it waits on another brief) with the passed parts named. | This table |
 | 2026-12-17 | Schema floor source | `format::required` is the only floor function; `loan_records::uses_new_records` is to be removed or delegate (05 wave 2). A `legId` alone does not raise the floor: the plan assigns it inside the protected loan edit alongside `loanAllocations`. | `format.rs`, `loan-records.md` line 20 |

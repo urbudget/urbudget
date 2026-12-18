@@ -48,6 +48,7 @@
 
 | Date | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
+| 2026-12-18 | Release scope | Owner: **everything releases together.** Search ships in the December release. `lead/merge` now equals this branch plus what follows; Search's handoff joins December's (one candidate, one Gemini pass). |
 | 2026-12-17 | Zero matches never widen | An answer's "see these transactions" destination carries its exact `transactionIds`, an explicit `[]` for none, and no filters. The register treats IDs as authoritative, with filters only narrowing within them, and reads no IDs, no text and no filters as an empty view. Raised by the matcher agent (`a992b6b9`); engine and register agents told. | Plan 5 "A safe handoff to Transactions" |
 | 2026-12-17 | Module ownership in `search/` | The engine owns `search/mod.rs`, contract, registry, intents and index; the matcher's `query`, `normalize` and `matcher` modules register there after it merges `4b4ab8d7`. `search::text::fold` is the engine's adapter until it switches to `normalize`. | Lead |
 | 2026-12-17 | One attention state | At engine integration, `search::contract` re-exports `crate::attention::{Availability, ClientAttentionState, ClientGroup as ClientAttentionGroup, Kind as AttentionKind}` instead of its own copy (field for field the same, per the shared-reads agent), and `search_sources` calls `validate()`, so a malformed client summary is refused rather than read as all-clear. | `reports/shared-reads.md`; lead |
