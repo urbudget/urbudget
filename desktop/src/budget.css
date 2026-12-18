@@ -205,16 +205,24 @@
 /* One grid for the header, groups, categories and Total: a gutter for the grip and the selection
    box, the name (with its target meter and status on the same line), the three money columns, and
    the row's menu. Every amount ends 14px from its column's right edge, fields and pills included,
-   so no column lines are needed. */
+   so no column lines are needed. The gutter and the menu column are as narrow as what they hold
+   (the owner found the room before names and after the pills too wide, 18 Dec 2026), and the name
+   column gives way before the table spills: with the inspector open, wider amounts (large text,
+   long currencies) pushed the menu past the table's edge just above the narrow layout's width. */
 .budget-table {
   /* The register shares --row, so the budget's rows get their own height. */
   --budget-row: 36px;
   --budget-line: color-mix(in srgb, var(--border) 70%, transparent);
-  --budget-gutter: 36px;
-  --budget-columns: var(--budget-gutter) minmax(260px, 1fr) max(124px, var(--assigned-width, 0px)) max(112px, var(--activity-width, 0px)) max(128px, var(--available-width, 0px)) 36px;
-  /* Never narrower than its columns: if the page is too narrow even so, the whole table scrolls
-     sideways instead of its last column spilling past the border. */
-  min-width: min-content;
+  --budget-gutter: 28px;
+  --assigned-min: 124px;
+  --activity-min: 112px;
+  --available-min: 128px;
+  --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(var(--assigned-min), var(--assigned-width, 0px)) max(var(--activity-min), var(--activity-width, 0px)) max(var(--available-min), var(--available-width, 0px)) 28px;
+  /* Never narrower than its columns' least widths (and its 1px sides): if the page is too narrow
+     even so, the whole table scrolls sideways instead of its last column spilling past the border.
+     Not min-content, which sizes the name column to its longest line unwrapped ("$45.00 more
+     needed by the 31st" and all), so the table spilled while names could still wrap. */
+  min-width: calc(var(--budget-gutter) + 180px + max(var(--assigned-min), var(--assigned-width, 0px)) + max(var(--activity-min), var(--activity-width, 0px)) + max(var(--available-min), var(--available-width, 0px)) + 28px + 2px);
   background: var(--surface);
   border: 1px solid var(--border);
   /* The sticky header and total draw the top and bottom edges, so they stay put while the rows
@@ -227,8 +235,9 @@
    the width where the inspector starts to float) gets slimmer ones. */
 @container (max-width: 700px) {
   .budget-table {
-    --budget-gutter: 28px;
-    --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(108px, var(--assigned-width, 0px)) max(100px, var(--activity-width, 0px)) max(112px, var(--available-width, 0px)) 28px;
+    --assigned-min: 108px;
+    --activity-min: 100px;
+    --available-min: 112px;
   }
 }
 .budget-head,
@@ -649,10 +658,11 @@
   gap: 6px;
 }
 
-/* Gutter: the grip and a selection box (categories) or the chevron (groups). */
+/* Gutter: the grip and a selection box (categories) or the chevron (groups): 2px, the 8px grip,
+   2px, then the 14px box or 16px chevron, in 28px. */
 .budget-table .row-gutter {
   padding-block: 0;
-  padding-inline: 4px 0;
+  padding-inline: 2px 0;
 }
 .row-gutter[draggable="true"],
 .category-cell[draggable="true"],
@@ -663,7 +673,7 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 10px;
+  width: 8px;
   height: 24px;
   color: var(--muted);
   opacity: 0;
@@ -679,7 +689,7 @@
 .budget-table .row-select {
   width: 14px;
   height: 14px;
-  margin-inline-start: 4px;
+  margin-inline-start: 2px;
   opacity: 0;
   transition:
     opacity 0.12s var(--ease),
@@ -706,7 +716,7 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-inline-start: 3px;
+  margin-inline-start: 2px;
   color: var(--text-2);
   cursor: pointer;
 }
@@ -943,7 +953,7 @@
    in that room rather than in the cell's content, so the name column measures the same on every
    row. */
 .budget-table.has-subcategories {
-  --subcategory-slot: 20px;
+  --subcategory-slot: 18px;
 }
 .budget-table.has-subcategories :is(.budget-head, .budget-row, .budget-total) > .category-cell {
   position: relative;
@@ -952,10 +962,10 @@
 .subcategory-toggle {
   position: absolute;
   top: 50%;
-  inset-inline-start: 2px;
+  inset-inline-start: 0;
   display: grid;
   place-items: center;
-  width: 20px;
+  width: 18px;
   height: 20px;
   margin-top: -10px;
   padding: 0;
@@ -975,14 +985,16 @@
   font-weight: 400;
 }
 /* The rows themselves: one level deeper than categories, a little shorter and quieter. They have
-   a name and the month's Activity, and nothing in Assigned or Available. */
-.budget-row.subcategory-row {
+   a name and the month's Activity, and nothing in Assigned or Available. Their own class, not
+   Reports' .subcategory-row: that one's gap (12px between every cell) made these rows 60px wider
+   than the table, so their menu stuck out past its edge in a narrow window. */
+.budget-row.budget-subrow {
   --subcategory-indent: 22px;
   grid-template-rows: minmax(29px, auto);
   cursor: pointer;
 }
-.budget-table .budget-row.subcategory-row > .category-cell {
-  padding-inline-start: calc(var(--subcategory-slot, 20px) + var(--subcategory-indent));
+.budget-table .budget-row.budget-subrow > .category-cell {
+  padding-inline-start: calc(var(--subcategory-slot, 18px) + var(--subcategory-indent));
 }
 .subcategory-row-name {
   display: flex;
@@ -1003,7 +1015,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.subcategory-row > .num {
+.budget-subrow > .num {
   overflow: visible;
   font-size: 12.5px;
   white-space: nowrap;

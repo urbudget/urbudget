@@ -164,7 +164,7 @@ const grid = () => screen.getByRole("grid", { name: "Monthly plan" });
 const category = (id: string) => grid().querySelector<HTMLElement>(`[data-category="${id}"]`)!;
 /** The rows under a category, as each shows: its name (and Archived) | its Activity. */
 const rowsOf = (id: string) =>
-  [...category(id).querySelectorAll<HTMLElement>(".subcategory-row:not(.subcategory-add)")].map(
+  [...category(id).querySelectorAll<HTMLElement>(".budget-subrow:not(.subcategory-add)")].map(
     (r) => `${r.querySelector(".name")!.textContent} | ${r.querySelector(".num")!.textContent}`,
   );
 const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
@@ -183,7 +183,7 @@ describe("the rows under a category", () => {
     // Bulk is archived with nothing spent this month: it doesn't show.
     expect(within(category("groceries")).queryByText("Bulk")).toBeNull();
     // Add subcategory ends them.
-    const all = [...category("groceries").querySelectorAll(".subcategory-row")];
+    const all = [...category("groceries").querySelectorAll(".budget-subrow")];
     expect(all.at(-1)!.textContent!.trim()).toBe("Add subcategory");
     // Read once, for the budget month, every account and no report's exclusions.
     expect(read).toHaveBeenCalledWith(expect.anything(), "subcategory_breakdown", {
@@ -195,7 +195,7 @@ describe("the rows under a category", () => {
     const b = budget();
     setup(b);
     await settle();
-    const figures = [...category("groceries").querySelectorAll<HTMLElement>(".subcategory-row .num")].map((n) => n.textContent);
+    const figures = [...category("groceries").querySelectorAll<HTMLElement>(".budget-subrow .num")].map((n) => n.textContent);
     const activity = categoryActivity(b, "groceries", month).reduce((n, l) => n + l.amount, 0);
     // The model itself: the rows' figures add up to Activity exactly.
     const rows = budgetSubcategoryRows(subcategoryIndex(b), "groceries", breakdown("groceries"), monthDetail(b, month)!.activity.get("groceries"));
@@ -248,10 +248,10 @@ describe("the rows under a category", () => {
     // isn't selected, and selects nothing.
     const pantry = within(category("groceries")).getByRole("button", { name: /^Pantry/ });
     expect(pantry.getAttribute("aria-label")).toMatch(/^Pantry, .+ in .+, subcategory of Groceries$/);
-    expect(category("groceries").querySelector(".subcategory-row input[type=checkbox]")).toBeNull();
+    expect(category("groceries").querySelector(".budget-subrow input[type=checkbox]")).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Select Groceries" })).toHaveProperty("checked", false);
     // Nothing a child doesn't have: no Assigned, Available, target, status or warning.
-    for (const r of category("groceries").querySelectorAll(".subcategory-row"))
+    for (const r of category("groceries").querySelectorAll(".budget-subrow"))
       expect(r.querySelector(".amount-input, .available, .target-bar, .row-status, .snoozed")).toBeNull();
   });
 
