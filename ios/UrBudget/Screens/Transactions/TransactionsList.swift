@@ -1207,7 +1207,9 @@ struct TransactionsList: View {
             }
             .disabled(sections?.allSatisfy(\.lines.isEmpty) ?? true)
         } label: {
-            Image(systemName: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+            // Its name with the symbol: the bar shows the symbol alone, and the menu a narrow bar
+            // folds it into (an iPad's "•••") shows both, as More actions does.
+            Label("Filters and actions", systemImage: activeFilters > 0 ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
         }
         .accessibilityLabel("Filters and actions")
     }
