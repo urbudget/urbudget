@@ -423,11 +423,11 @@ internal class ComingUpWidget : UrWidget() {
         val height = LocalSize.current.height
         // A row is two lines of date beside the payee, about 40dp with its gap; the header and padding about 58dp.
         val count = ((height.value - 58f) / 40f).toInt().coerceIn(1, 7)
-        val bills = data.upcoming.take(count)
+        val bills = data.comingUp(today).take(count)
         // A large one its bills don't fill says what they come to, at the bottom, rather than end in an empty half.
         val footer = bills.isNotEmpty() && height >= 280.dp && height.value - 58f - bills.size * 40f >= 34f
         // The bills it has no room for, and those the file counted past its eight: the heading goes to Scheduled, where they are.
-        val more = data.moreBills(bills.size)
+        val more = data.moreBills(today, bills.size)
         val window = if (more > 0) w[R.string.widget_next_14_days] + " · " + w.count(R.plurals.widget_more_bills, more) else w[R.string.widget_next_14_days]
         Card(colors, null) {
             Column(GlanceModifier.fillMaxSize()) {
@@ -449,7 +449,7 @@ internal class ComingUpWidget : UrWidget() {
     /** Every bill of the fortnight, counted and added up, and what they're short of between them. */
     @Composable
     private fun Footer(s: WidgetScope) {
-        val bills = s.data.upcoming
+        val bills = s.data.comingUp(s.today)
         val short = bills.filter { it.status == "short" }
         val count = s.w.count(R.plurals.widget_bills, bills.size)
         Column(GlanceModifier.fillMaxWidth().clickable(s.open(AppLink.Scheduled))) {
@@ -528,7 +528,7 @@ internal class MonthWidget : UrWidget() {
                 }
                 if (chart == null) Spacer(GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.height(8.dp))
-                if (nudges.isEmpty()) Words(w.count(R.plurals.widget_all_clear_window, data.settings.billDays), colors.text2, 12.5.sp, lines = 2)
+                if (nudges.isEmpty()) Words(w.allClear(data) ?: w[R.string.widget_all_clear], colors.text2, 12.5.sp, lines = 2)
                 nudges.forEach { n ->
                     val view = NudgeView.of(n, data, w)
                     Row(GlanceModifier.fillMaxWidth().padding(vertical = 3.dp).then(view.fixLink?.let { GlanceModifier.clickable(open(it)) } ?: GlanceModifier),
@@ -566,7 +566,7 @@ internal class NeedsYouWidget : UrWidget() {
                     Badge(colors, R.drawable.widget_ic_check, Tone.POSITIVE, 34.dp)
                     Spacer(GlanceModifier.height(8.dp))
                     Words(w[R.string.widget_all_clear], colors.text, 15.sp, FontWeight.Bold)
-                    Words(w.count(R.plurals.widget_all_clear_window, data.settings.billDays), colors.muted, 12.sp, lines = 3)
+                    w.allClear(data)?.let { Words(it, colors.muted, 12.sp, lines = 3) }
                 }
             }
             return

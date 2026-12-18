@@ -339,6 +339,46 @@ final class WidgetModelTests: XCTestCase {
         XCTAssertEqual(WidgetContext(file: file, prefs: prefs, date: WidgetSample.date).moreBillWarnings, 0)
     }
 
+    /// Needs you's all-clear says only what the nudges switched on looked at.
+    func testTheAllClearSaysOnlyWhatTheNudgesLookedAt() {
+        // The file's window is the setting's unless given; `.some(nil)` is an earlier app's file, which has none.
+        func said(_ prefs: WidgetPrefs, fileDays: Int?? = .none) -> String? {
+            var file = WidgetSample.file()
+            file.snapshot?.billNudgeDays = fileDays ?? prefs.billDays
+            return WidgetContext(file: file, prefs: prefs, date: WidgetSample.date).allClearDetail
+        }
+        XCTAssertEqual(said(WidgetPrefs()), "Nothing overspent, and bills due in the next 7 days have what they need.")
+        XCTAssertEqual(said(WidgetPrefs(billDays: 14)), "Nothing overspent, and bills due in the next 14 days have what they need.")
+        // Bill nudges off: the bills weren't looked at, so nothing is said of them.
+        XCTAssertEqual(said(WidgetPrefs(bills: false)), "Nothing overspent.")
+        XCTAssertEqual(said(WidgetPrefs(bills: false, billDays: 3)), "Nothing overspent.")
+        // Overspending off: nor of that.
+        XCTAssertEqual(said(WidgetPrefs(overspent: false, billDays: 3)), "Bills due in the next 3 days have what they need.")
+        XCTAssertNil(said(WidgetPrefs(overspent: false, bills: false)))
+        // A window chosen since the file was written: only the narrower of the two was looked at,
+        // and an earlier app's file is a week's.
+        XCTAssertEqual(said(WidgetPrefs(billDays: 14), fileDays: 7), "Nothing overspent, and bills due in the next 7 days have what they need.")
+        XCTAssertEqual(said(WidgetPrefs(billDays: 14), fileDays: .some(nil)), "Nothing overspent, and bills due in the next 7 days have what they need.")
+        XCTAssertEqual(said(WidgetPrefs(billDays: 3), fileDays: 14), "Nothing overspent, and bills due in the next 3 days have what they need.")
+    }
+
+    /// Coming up leaves out a past bill an earlier app's file still has once it has its money, as
+    /// Next bill and Android's Coming up do; a short one stays, and so does a late one a later app's
+    /// file keeps on purpose.
+    func testComingUpLeavesOutAPastBillWithItsMoney() {
+        func bill(_ date: String, _ status: String, due: String? = nil) -> WidgetSnapshot.Bill {
+            .init(scheduleId: date, date: date, payee: "Bill", amount: 1000, categoryId: "phone", categoryName: "Mobile plan",
+                  status: status, short: 0, dueDate: due, fundingStatus: due == nil ? nil : status, shortfall: due == nil ? nil : 0)
+        }
+        let earlier = sample { $0.upcoming = [bill("2026-12-10", "funded"), bill("2026-12-12", "short"), bill("2026-12-20", "funded")] }
+        XCTAssertEqual(earlier.upcomingBills.map(\.date), ["2026-12-12", "2026-12-20"])
+        XCTAssertEqual(earlier.moreBills(shown: 1), 1)
+        let written = sample("2026-12-18") { $0.upcoming = [bill("2026-12-17", "funded"), bill("2026-12-20", "funded")] }
+        XCTAssertEqual(written.upcomingBills.map(\.date), ["2026-12-20"])
+        let later = sample("2026-12-20") { $0.today = "2026-12-19"; $0.upcoming = [bill("2026-12-19", "funded", due: "2026-12-18"), bill("2026-12-20", "funded", due: "2026-12-20")] }
+        XCTAssertEqual(later.upcomingBills.compactMap(\.dueDate), ["2026-12-18", "2026-12-20"])
+    }
+
     func testDayShareMovesOnAndMonthsGoStale() {
         let file = WidgetSample.file()
         let dining = file.snapshot!.category("dining")!
@@ -930,8 +970,10 @@ final class WidgetRenderTests: XCTestCase {
     }
 
     private func sheet(_ c: WidgetContext, mode: WidgetRenderingMode, large: Bool) -> some View {
+        // Nothing to show with the nudges switched on, so the all-clear says what they looked at.
         var allClear = c
-        allClear.prefs = WidgetPrefs(overspent: false, bills: false, needsCategory: false, runningOut: false, newMonth: false)
+        allClear.file.snapshot?.nudges = []
+        allClear.prefs = WidgetPrefs()
         var disconnected = c
         disconnected.file.assistant.connected = false
         let ready = c.snapshot?.readyToAssign ?? 0

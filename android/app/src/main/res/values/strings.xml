@@ -3649,6 +3649,13 @@
         <item quantity="one">Nothing overspent, and bills due in the next %1$s day have what they need.</item>
         <item quantity="other">Nothing overspent, and bills due in the next %1$s days have what they need.</item>
     </plurals>
+    <!-- The same, with the "Bills that are short" nudges switched off in Settings › Widgets, so nothing was checked about bills. -->
+    <string name="widget_all_clear_overspent">Nothing overspent.</string>
+    <!-- The same, with the "Overspending" nudges switched off, so nothing was checked about overspending: the bills in the warning window chosen. -->
+    <plurals name="widget_all_clear_bills">
+        <item quantity="one">Bills due in the next %1$s day have what they need.</item>
+        <item quantity="other">Bills due in the next %1$s days have what they need.</item>
+    </plurals>
     <!-- Brief 02 -->
     <!-- A new card's or loan's balance: what's typed is owed (stored below zero). -->
     <string name="account_balance_owed">Money owed</string>
