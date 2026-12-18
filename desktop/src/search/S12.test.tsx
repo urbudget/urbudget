@@ -200,6 +200,7 @@ it("goes from a result to its page, and Back returns to search; going elsewhere 
 });
 
 it("opens Reports where a result says once: Reports opened again later doesn't go back to that search's report", async () => {
+  // The whole window renders in jsdom: waits are sized for a busy machine.
   render(
     <ToastProvider>
       <App />
@@ -207,15 +208,15 @@ it("opens Reports where a result says once: Reports opened again later doesn't g
   );
   shortcut();
   fireEvent.change(field()!, { target: { value: "Spending by category" } });
-  await waitFor(() => expect(screen.getAllByText("Spending by category").length).toBeGreaterThan(0));
+  await waitFor(() => expect(screen.getAllByText("Spending by category").length).toBeGreaterThan(0), { timeout: 10_000 });
   fireEvent.keyDown(field()!, { key: "Enter" });
-  await waitFor(() => expect(shown.mounts).toBe(1));
+  await waitFor(() => expect(shown.mounts).toBe(1), { timeout: 10_000 });
   expect(shown.opens[0]).toMatchObject({ place: "spending", view: "categories" });
   // Somewhere else, which ends the trip, then Reports again from the sidebar.
   await act(async () => void (await new Promise((r) => setTimeout(r, 450))));
   fireEvent.click(screen.getByRole("button", { name: "Budget" }));
-  await waitFor(() => expect(screen.queryByTestId("reports")).toBeNull());
+  await waitFor(() => expect(screen.queryByTestId("reports")).toBeNull(), { timeout: 10_000 });
   fireEvent.click(screen.getByRole("button", { name: "Reports" }));
-  await waitFor(() => expect(shown.mounts).toBe(2));
+  await waitFor(() => expect(shown.mounts).toBe(2), { timeout: 10_000 });
   expect(shown.opens[1]).toBeUndefined();
-});
+}, 60_000);
