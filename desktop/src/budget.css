@@ -678,6 +678,11 @@
   color: var(--muted);
   opacity: 0;
 }
+/* The 14px grip icon centred on its 8px slot (it overflowed toward the box, leaving its dots
+   0.7px from it): about 3.7px of space each side of the dots. */
+.drag-handle svg {
+  margin-inline: -3px;
+}
 .drag-handle.can-drag {
   cursor: grab;
 }
