@@ -457,7 +457,12 @@
         "movement history",
         "money moves",
         "recent changes"
-      ]
+      ],
+      "requiredOn": {
+        "desktop": [
+          "categoryId"
+        ]
+      }
     },
     {
       "id": "budget.moveMoney",
@@ -603,7 +608,12 @@
       "aliases": [
         "snooze",
         "snooze target"
-      ]
+      ],
+      "requiredOn": {
+        "desktop": [
+          "categoryId"
+        ]
+      }
     },
     {
       "id": "budget.newGroup",
@@ -685,7 +695,12 @@
       "title": "Forecast treatment",
       "aliases": [
         "forecast treatment"
-      ]
+      ],
+      "requiredOn": {
+        "desktop": [
+          "categoryId"
+        ]
+      }
     },
     {
       "id": "budget.hiddenGroup",
@@ -894,7 +909,6 @@
       "area": "accounts",
       "kind": "setting",
       "platforms": [
-        "desktop",
         "ios",
         "android"
       ],
@@ -1608,7 +1622,6 @@
       "area": "payees",
       "kind": "setting",
       "platforms": [
-        "desktop",
         "ios",
         "android"
       ],
@@ -1664,7 +1677,6 @@
       "area": "investments",
       "kind": "record",
       "platforms": [
-        "desktop",
         "ios",
         "android"
       ],
@@ -2576,7 +2588,6 @@
       "area": "learn",
       "kind": "page",
       "platforms": [
-        "desktop",
         "ios",
         "android"
       ],

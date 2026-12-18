@@ -206,3 +206,56 @@ fn new_sources_answer_with_the_sessions_context_key() {
     assert_eq!(s.set_sources(&session, ClientSources::default()).unwrap().context_key, refreshed.context_key);
     assert!(s.set_sources("nobody", ClientSources::default()).unwrap_err().starts_with(errors::NO_SESSION));
 }
+
+/// S12 (engine part): replies never cross a budget switch or midnight. Another budget with the
+/// same transaction ids and the same revision token is refused until the session is refreshed;
+/// the next day is answered on the same index with the new day; and every page carries its
+/// context key, so a slow reply bound to the old budget or day is told apart.
+#[test]
+fn s12_a_switched_budget_with_the_same_ids_or_a_new_day_needs_a_refresh() {
+    let s = Sessions::default();
+    let ctx = context("t1");
+    let id = ready(&s, &ctx, sample());
+    let first = s.query(&ctx, &request(&id, 1, "apples")).unwrap();
+    assert!(first.best.iter().chain(first.groups.iter().flat_map(|g| g.hits.iter())).any(|h| h.key == "transaction:mixed"));
+    // Another budget: identical ids, identical token, another identity.
+    let other = SearchContext { budget: Some(BudgetIdentity { id: "b2".into(), token: "t1".into(), draft_generation: 0 }), ..ctx.clone() };
+    assert!(s.query(&other, &request(&id, 2, "apples")).unwrap_err().starts_with(errors::STALE_CONTEXT));
+    // Midnight: the same budget on the 18th needs no new index (the day is the request's), and the
+    // page is bound to the new day's context, so the client tells it from a reply of the 17th.
+    let tomorrow = SearchContext { calculation: CalculationContext::new("2026-12", "2026-12-18").unwrap(), ..ctx.clone() };
+    let next_day = s.query(&tomorrow, &request(&id, 3, "What's due today?")).unwrap();
+    assert_eq!(next_day.context_key, tomorrow.key());
+    assert_ne!(next_day.context_key, first.context_key);
+    let period = next_day.best.as_ref().and_then(|b| b.answer.as_ref()).and_then(|a| a.period.clone()).unwrap();
+    assert_eq!((period.from.as_str(), period.to.as_str()), ("2026-12-18", "2026-12-18"));
+    // Refreshed for the switched budget (its own rows, the same ids): pages carry its key.
+    let mut theirs = sample();
+    theirs.transactions.retain(|t| t.id != "mixed");
+    let refreshed = s.refresh(&id, &other, None, None, || Ok(Some(theirs.clone()))).unwrap();
+    assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
+    assert_eq!(refreshed.context_key, other.key());
+    assert_ne!(other.key(), first.context_key);
+    let page = s.query(&other, &request(&id, 4, "apples")).unwrap();
+    assert_eq!(page.context_key, other.key());
+    assert!(!page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).any(|h| h.key == "transaction:mixed"), "the other budget's rows only");
+    // The first budget's context is now the stale one.
+    assert!(s.query(&ctx, &request(&id, 5, "apples")).unwrap_err().starts_with(errors::STALE_CONTEXT));
+}
+
+/// S11 (engine part): a destination the desktop has only on a category (movement history,
+/// snoozing, forecast treatment) is refused there at selection without one, and opens with one;
+/// the phones open it either way.
+#[test]
+fn s11_a_destination_the_desktop_has_only_on_a_category_is_refused_bare() {
+    let s = Sessions::default();
+    let ctx = SearchContext { platform: Platform::Desktop, ..context("t1") };
+    let id = ready(&s, &ctx, sample());
+    let d = |args: DestinationArgs| SearchDestination { key: DestinationKey::new("budget.moves"), args };
+    let bare = s.resolve(&id, &ctx, d(DestinationArgs::default())).unwrap();
+    assert_eq!((bare.valid, bare.reason.as_deref()), (false, Some("capability")));
+    let on = s.resolve(&id, &ctx, d(DestinationArgs { category_id: Some("food".into()), ..Default::default() })).unwrap();
+    assert!(on.valid, "{on:?}");
+    let phone = s.resolve(&id, &SearchContext { platform: Platform::Ios, ..ctx.clone() }, d(DestinationArgs::default())).unwrap();
+    assert!(phone.valid, "{phone:?}");
+}
