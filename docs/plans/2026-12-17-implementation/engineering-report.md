@@ -493,24 +493,19 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 - `TransactionsList.withSheets` was split with `withEditors`, from 679–778 ms to 39 and 77 ms.
 - `RootView.body` is unchanged: 26.6 compiled it at `2ee226f7`.
 - Agent: 553 passed on Xcode 27.1, coverage 3,276.
-- The tracker's open-defects row still says **open**, because CI on 26.6 hasn't reported.
+- CI on 26.6 reported at `58dc6992` (run 50170984318): the build and simulator tests pass. The tracker's R-xcode-26 row is fixed for December.
 
-> **PLACEHOLDER: newest CI results (lead to fill in).** Runs dispatched at `58dc6992` (`lead/merge`) and `3526a689` (`lead/search`). The tracker doesn't say which run belongs to which branch.
->
-> | Run | Workflow | Branch | Result |
-> | --- | --- | --- | --- |
-> | 50170984318 | Native iOS | ? | ? |
-> | 50170995824 | Native iOS | ? | ? |
-> | 50170990110 | App validation | ? | ? |
-> | 50171001812 | App validation | ? | ? |
-> | 50171018970 | Sync protocol validation | ? | ? |
->
-> - **Expected on `lead/merge`, if R-xcode-26 is fixed:**
->   - the iOS build and simulator tests pass on Xcode 26.6;
->   - "Every string is translated" fails (expected);
->   - App validation fails only in `catalog.test.ts`;
->   - Sync passes.
-> - **Then:** update the R-xcode-26 row.
+**Runs at `58dc6992` and `3526a689` (lead, 18 Dec, read from GitHub):**
+
+| Run | Workflow | Branch and commit | Result |
+| --- | --- | --- | --- |
+| 50170984318 | Native iOS | `lead/merge` `58dc6992` | **R-xcode-26 fixed.** Bridge passed; on Xcode 26.6 "Test on the iOS Simulator", "Every string the code uses is in its catalog" and "Build for devices (unsigned)" passed. Only "Every string is translated" failed (expected). |
+| 50170990110 | App validation | `lead/merge` `58dc6992` | Shared UI failed only in `catalog.test.ts`: 26 failed, 1,437 passed, 126 of 127 files passed (expected). Desktop skipped by the workflow, as before. |
+| 50171018970 | Sync protocol validation | `lead/merge` `58dc6992` | Passed. |
+| 50170995824 | Native iOS | `lead/search` `3526a689` | Bridge passed; the iOS job was cancelled: "The job was not acquired by Runner of type hosted even after multiple attempts" (GitHub's macOS capacity, not the code). To dispatch again on Search. |
+| 50171001812 | App validation | `lead/search` `3526a689` | Shared UI failed only in `catalog.test.ts` (expected). |
+
+**Runs at the candidate** (`4efd55bc`, dispatched 18 Dec): App validation 50278138088, Native iOS 50278143511, Sync protocol validation 50278148959. Results: §4.9.
 
 `android-native` was not dispatched (§1). Its Android CI coverage did not run: both ABIs, `preview`, and the `sync-lifecycle` emulator job.
 
