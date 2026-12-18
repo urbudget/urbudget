@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The pages a category's sheet leads to; a long press on a category can open one directly.
-enum CategoryRoute: Hashable { case target, details, delete, history, subcategories }
+/// The pages a category's sheet leads to; a long press on a category can open one directly. The
+/// target's page leads on to a change ahead's (by its month) and a new change's (Request 59).
+enum CategoryRoute: Hashable { case target, details, delete, history, subcategories, targetChange(String), newTargetChange }
 
 /// The engine request for a Quick assign option over the given (default: every visible) categories.
 func quickAssignParams(_ budget: JSON, month: String, mode: String, categories: [String]? = nil, limit: Bool = true) -> JSON {
@@ -99,6 +100,11 @@ struct CategorySheet: View {
         if close != nil { route = [] } else { dismiss() }
     }
 
+    /// Back a page, after a page of the target's has saved.
+    private func back() {
+        if !route.isEmpty { route.removeLast() }
+    }
+
     @State private var asking: AssistantRequest?
     @State private var editingAssigned = false
     @State private var pad = PadState(nil)
@@ -143,8 +149,14 @@ struct CategorySheet: View {
                     if let category, EffectiveTarget.linked(category: category, summary: total) {
                         LinkedTargetPage(category: category) { loanFor = LoanEditor.planOf($0) }
                     } else {
-                        TargetEditor(categoryId: categoryId) { finished() }
+                        // The version in effect in the month shown: a change from an earlier month, or its own.
+                        // Another month (beside the budget, the month can change under it) opens its own.
+                        TargetEditor(categoryId: categoryId, page: .shown(from: category.flatMap { TargetChanges.inEffect($0, row: total).from })) { finished() }
+                            .id(store.month)
                     }
+                // A change's page goes back to the target's, where the changes ahead are listed.
+                case .targetChange(let from): TargetEditor(categoryId: categoryId, page: .change(from)) { back() }
+                case .newTargetChange: TargetEditor(categoryId: categoryId, page: .new) { back() }
                 case .details: CategoryDetailsEditor(categoryId: categoryId) { finished() }
                 case .delete: DeleteCategoryView(categoryId: categoryId) { leave() }
                 case .history: MovesView(categoryId: categoryId)
@@ -314,7 +326,9 @@ struct CategorySheet: View {
         let assigned = total?.long("assigned") ?? 0
         let available = total?.long("available") ?? 0
         let payment = !category.text("paymentAccountId").isEmpty
-        let target = category.long("target")
+        // The month's target: a change from an earlier month when one applies (Request 59).
+        let monthTarget = TargetChanges.forMonth(category, row: total)
+        let target = monthTarget.long("target")
         let moves = store.budget.map { categoryMoves($0, category: categoryId, month: month, assigned: assigned) } ?? []
         let colors = StatusColors(state.status)
         let (from, through) = Dates.monthBounds(month)
@@ -397,7 +411,7 @@ struct CategorySheet: View {
                     LinkedTargetRows(target: linked, currency: currency)
                 } else if target > 0 {
                     NavigationLink(value: CategoryRoute.target) {
-                        ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetDescription(category))
+                        ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetDescription(monthTarget))
                     }
                 }
             }
@@ -703,13 +717,36 @@ private let targetBehaviours: [(id: String, label: String, hint: String)] = { ()
 /// The days a weekly target can fall on, Sunday first, as the budget numbers them.
 private let weekdayNames: [LocalizedStringKey] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
+/// Which version of a category's target a page of its editor edits (Request 59).
+enum TargetPage: Hashable {
+    /// The version in effect in the month shown, the page a category's target opens on: its own
+    /// target (`from` nil), or the change from an earlier month that applies then.
+    case shown(from: String?)
+    /// A change ahead, by its month.
+    case change(String)
+    /// A new change from a later month.
+    case new
+}
+
 /// Creating or changing a target, as the desktop's editor does: the four behaviours, the amount on
-/// the keypad, how often it repeats and from when, and snoozing for this month.
+/// the keypad, how often it repeats and from when, and snoozing for this month. It edits the
+/// version in effect in the month shown; under the fields, the changes ahead and a new one from
+/// a later month, each on a page of its own (Request 59).
 private struct TargetEditor: View {
     @Environment(BudgetStore.self) private var store
     var categoryId: String
     var close: () -> Void
 
+    /// The page as it opened: a save, an undo or a sync that puts another version in effect doesn't
+    /// turn it into another one.
+    @State private var page: TargetPage
+    /// The month of the change this page edits or adds (a new one's, as picked); nil for the
+    /// category's own target.
+    @State private var from: String?
+    /// The version the page opened with: what a change's fields come from while it's still there
+    /// to read, and a new one's.
+    @State private var opened: TargetChanges.Version?
+    @State private var confirmingRemoval = false
     @State private var loaded = false
     @State private var behaviour = "set"
     @State private var pad = PadState(nil)
@@ -734,11 +771,38 @@ private struct TargetEditor: View {
     @Environment(GuideFormTour.self) private var tour: GuideFormTour?
     @State private var keypadAfterTour = false
 
+    init(categoryId: String, page: TargetPage, close: @escaping () -> Void) {
+        self.categoryId = categoryId
+        self.close = close
+        _page = State(initialValue: page)
+        switch page {
+        case .shown(let from): _from = State(initialValue: from)
+        case .change(let from): _from = State(initialValue: from)
+        case .new: _from = State(initialValue: nil)
+        }
+    }
+
     private var category: JSON? { store.budget?.row("categories", id: categoryId) }
+    /// The category's row of the month's figures.
+    private var row: JSON? { store.summary?.rows("categories").first { $0.text("id") == categoryId } }
+
+    /// The category's own target: no change's month to save to.
+    private var base: Bool { page == .shown(from: nil) }
+    /// The page the target opens on, the version in effect in the month shown.
+    private var shown: Bool { if case .shown = page { return true } else { return false } }
+
+    /// The version this page edits, as it stands: a change still in the list is read from there.
+    private func edited(_ category: JSON) -> TargetChanges.Version {
+        if base { return TargetChanges.base(category) }
+        if page != .new, let from, let change = TargetChanges.list(category).first(where: { $0.from == from }) { return change }
+        return opened ?? TargetChanges.Version(from: from, target: 0, goal: [:])
+    }
 
     /// Starts the form's tour; by itself, once the sheet or page is up and settled.
     private func startTour(auto: Bool = false) {
-        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval) }
+        // "Change from a later month…" shows under the fields of a target that can change (Request 59).
+        let changes = shown && category.map(TargetChanges.ordinary) == true
+        tour?.start(after: .milliseconds(auto ? 700 : 350)) { Guide.targetStops(behaviour: behaviour, cadence: cadence, interval: interval, changes: changes) }
     }
 
     /// The keypad steps aside while the tour runs, and comes back after it.
@@ -754,11 +818,11 @@ private struct TargetEditor: View {
 
     var body: some View {
         let category = category ?? [:]
-        let existing = category["goal"]
+        let existing = edited(category).goal
         let existingType = existing.text("goal_type")
         let need = behaviour == "set" || behaviour == "refill"
         let payment = !category.text("paymentAccountId").isEmpty
-        let hasTarget = existing.isObject || category.long("target") > 0
+        let hasTarget = base ? existing.isObject || category.long("target") > 0 : true
         var options = targetBehaviours
         if existingType == "MF" {
             options.append(("MF", String(localized: "Monthly funding"), String(localized: "An imported target: assign this amount each month.")))
@@ -768,6 +832,16 @@ private struct TargetEditor: View {
         }
         return ScrollViewReader { scroll in
         CompactForm {
+            if page == .new {
+                // The month it starts in, first: the rest is what the target becomes then.
+                Section {
+                    MonthRow(title: String(localized: "From"), month: Binding(get: { from ?? "" }, set: { from = $0 }))
+                } footer: {
+                    if let from, let refusal = TargetChanges.refusal(from, category: category, month: store.month, current: Dates.currentMonth) {
+                        Text(refusal).foregroundStyle(Color.urWarning)
+                    }
+                }
+            }
             Section {
                 Button {
                     keypad = true
@@ -782,6 +856,9 @@ private struct TargetEditor: View {
                 }
                 .guideField("amount")
                 .listRowBackground(keypad ? Color.urAccent.opacity(0.12) : Color.cardBackground)
+            } header: {
+                // A change says which one it is, above its fields; the months before it keep theirs.
+                if page != .new, let from { Text("From \(Dates.monthLabel(from))") }
             }
             Section("Target") {
                 // The rows a choice brings or takes away below come and go in place.
@@ -836,8 +913,9 @@ private struct TargetEditor: View {
                     }
                 }
                 if behaviour == "TBD" { DayPicker(title: String(localized: "Reach it by"), iso: $due).guideField("due") }
-                if behaviour != "TB" { MonthRow(title: String(localized: "Starts"), month: $start) }
-                if store.month == Dates.currentMonth && !payment && hasTarget {
+                // A change starts in its own month.
+                if behaviour != "TB" && base { MonthRow(title: String(localized: "Starts"), month: $start) }
+                if shown && store.month == Dates.currentMonth && !payment && hasTarget {
                     Toggle(isOn: $snoozed) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Snooze this month")
@@ -846,16 +924,24 @@ private struct TargetEditor: View {
                     }
                 }
             }
-            forecastSection(forecast.value)
+            if shown && TargetChanges.ordinary(category) { changesSection(category) }
+            if base { forecastSection(forecast.value) }
             if let error { FormErrorView(message: error) }
-            if hasTarget {
+            if hasTarget && page != .new {
                 Section {
-                    Button("Remove target", role: .destructive) {
-                        attempt($error, saving: $saving) {
-                            try await store.saveTarget(category: categoryId, goal: nil, amount: 0)
-                            store.showToast(String(localized: "Removed the \(category.text("name")) target."), undo: true)
-                            close()
+                    if base {
+                        let changes = TargetChanges.list(category).count
+                        Button("Remove target", role: .destructive) {
+                            if changes == 0 { removeTarget(category.text("name")) } else { confirmingRemoval = true }
                         }
+                        // The changes from later months go with it: said first when there are any.
+                        .confirmationDialog(Text("Remove the target for \(category.text("name"))?"), isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                            Button("Remove target", role: .destructive) { removeTarget(category.text("name")) }
+                        } message: {
+                            Text("Its \(changes) changes ahead are removed too. You can undo this.")
+                        }
+                    } else if let from {
+                        Button("Remove this change", role: .destructive) { removeChange(from, name: category.text("name"), leaving: true) }
                     }
                 }
             }
@@ -863,10 +949,11 @@ private struct TargetEditor: View {
         .scrollsToGuideField(scroll)
         }
         .lockedWhileSaving(saving)
-        .navigationTitle(hasTarget ? "Edit target" : "Create target")
+        .navigationTitle(page == .new ? "Change from a later month" : hasTarget ? "Edit target" : "Create target")
         .inlineTitle()
         .toolbar {
-            if tour != nil {
+            // The tour is the target's page's: the fields of a change's are the same ones.
+            if tour != nil && shown {
                 ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }
             }
             ToolbarItem(placement: .confirmationAction) { SaveButton(saving: saving, action: save) }
@@ -877,34 +964,71 @@ private struct TargetEditor: View {
         .animation(.snappy(duration: 0.25), value: keypad)
         // Read as the keypad goes, not at each key: a key would work the form out again.
         .onChange(of: keypad) { _, open in if !open, let cents = pad.cents { forecastAmount = cents } }
-        .loadPage("target.forecastTreatment", scope: ForecastScope(category: categoryId, draft: forecastDraft?.serialized() ?? ""),
-                  version: store.version, into: $forecast) { [categoryId, draft = forecastDraft] in
+        // The Forecast's treatment is the category's, set with its own target.
+        .loadPage("target.forecastTreatment", scope: ForecastScope(category: categoryId, draft: forecastDraft?.serialized() ?? "", base: base),
+                  version: store.version, into: $forecast) { [categoryId, draft = forecastDraft, own = base] in
+            guard own else { throw CancellationError() }
             var params: JSON = ["categoryId": .string(categoryId), "today": .string(Dates.today)]
             if let draft { params["draft"] = draft }
             return try await store.query("forecastTreatment", params)
         }
         .onChange(of: tour?.active == true) { _, active in touring(active) }
         // The amount is the draft's own to read: read here, every key would work the form out again.
-        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "snoozed": .bool(snoozed)],
+        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "from": .string(from ?? ""), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "snoozed": .bool(snoozed)],
                               amount: "amountExpression", on: pad)
         .onAppear {
             let first = !loaded
             load()
-            if first && loaded && Guide.formTourStartsItself("target", guided: false, practice: GuidePractice.isPractice(store.budget)) {
+            if first && loaded && shown && Guide.formTourStartsItself("target", guided: false, practice: GuidePractice.isPractice(store.budget)) {
                 startTour(auto: true)
             }
+        }
+    }
+
+    /// The changes after the month shown, each opening on its own page and removed with a swipe or
+    /// a long press, then a new one from a later month. The form's tour says what a change does.
+    @ViewBuilder private func changesSection(_ category: JSON) -> some View {
+        let currency = store.currency
+        let ahead = TargetChanges.ahead(category, after: store.month)
+        Section {
+            ForEach(ahead, id: \.from) { change in
+                let month = change.from ?? ""
+                NavigationLink(value: CategoryRoute.targetChange(month)) {
+                    ValueRow(title: String(localized: "From \(Dates.monthLabel(month))"), value: money(change.target, currency),
+                             subtitle: targetDescription(change.fields))
+                }
+                // As the loan planner's rate changes: a swipe, or a long press.
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) { removeChange(month, name: category.text("name"), leaving: false) } label: {
+                        Label("Remove", systemImage: "trash")
+                    }
+                }
+                .contextMenu {
+                    Button(role: .destructive) { removeChange(month, name: category.text("name"), leaving: false) } label: {
+                        Label("Remove this change", systemImage: "trash")
+                    }
+                }
+            }
+            NavigationLink(value: CategoryRoute.newTargetChange) {
+                Label("Change from a later month…", systemImage: "calendar.badge.plus")
+            }
+            // What a change does is the tour's last stop (the engine's words, guide/content.rs).
+            .guideField("changes")
+        } header: {
+            if !ahead.isEmpty { Text("Changes ahead") }
         }
     }
 
     private struct ForecastScope: Hashable {
         var category: String
         var draft: String
+        var base: Bool
     }
 
     /// The target as it would be saved, for the engine's read of its Forecast treatment; nil while
-    /// there's no amount or it can't be saved yet (no due date chosen).
+    /// there's no amount or it can't be saved yet (no due date chosen), and on a change's page.
     private var forecastDraft: JSON? {
-        guard let category, forecastAmount > 0, let goal = try? draftGoal(category, amount: forecastAmount) else { return nil }
+        guard base, let category, forecastAmount > 0, let goal = try? draftGoal(category, amount: forecastAmount) else { return nil }
         return ["target": .int(forecastAmount), "goal": goal]
     }
 
@@ -958,12 +1082,26 @@ private struct TargetEditor: View {
     private func load() {
         guard !loaded, let category else { return }
         loaded = true
-        let existing = category["goal"]
+        let version: TargetChanges.Version
+        switch page {
+        case .shown(nil):
+            version = TargetChanges.base(category)
+        case .shown(let from?):
+            version = TargetChanges.list(category).first { $0.from == from } ?? TargetChanges.inEffect(category, row: row)
+        case .change(let from):
+            version = TargetChanges.list(category).first { $0.from == from } ?? TargetChanges.Version(from: from, target: 0, goal: [:])
+        case .new:
+            // What the month shown has, from the first month that can change.
+            version = TargetChanges.inEffect(category, row: row)
+            from = TargetChanges.defaultFrom(category, month: store.month, current: Dates.currentMonth)
+        }
+        opened = version
+        let existing = version.goal
         let type = existing.text("goal_type")
         if !existing.isObject { behaviour = "set" }
         else if type == "NEED" { behaviour = existing.flag("goal_needs_whole_amount", true) ? "set" : "refill" }
         else { behaviour = type.isEmpty ? "set" : type }
-        let target = category.long("target")
+        let target = version.target
         pad = PadState(target > 0 ? target : nil)
         keypad = target <= 0
         due = existing.text("goal_target_date").isEmpty ? "\(store.month)-28" : existing.text("goal_target_date")
@@ -973,7 +1111,7 @@ private struct TargetEditor: View {
         monthDay = cadence == 1 && existing.has("goal_day") && !existing["goal_day"].isNull ? min(31, max(1, Int(existing.long("goal_day")))) : 0
         let created = String(existing.text("goal_creation_month").prefix(7))
         start = Dates.isMonth(created) ? created : store.month
-        snoozed = existing.text("goal_snoozed_at").hasPrefix(store.month)
+        snoozed = page != .new && existing.text("goal_snoozed_at").hasPrefix(store.month)
         let saved = category.text("forecastTreatment")
         treatment = ["everyday", "setAside"].contains(saved) ? saved : "automatic"
         forecastAmount = max(0, target)
@@ -983,8 +1121,22 @@ private struct TargetEditor: View {
         attempt($error, saving: $saving) {
             guard let category else { throw AppError(String(localized: "This category was deleted.")) }
             guard let amount = pad.cents else { throw AppError(String(localized: "Finish the sum first.")) }
-            guard amount > 0 else { throw AppError(String(localized: "Enter a target amount, or remove the target.")) }
+            guard amount > 0 else {
+                throw AppError(base ? String(localized: "Enter a target amount, or remove the target.")
+                               : page == .new ? String(localized: "Enter a target amount.")
+                               : String(localized: "Enter a target amount, or remove this change."))
+            }
             let goal = try draftGoal(category, amount: amount)
+            let name = category.text("name")
+            if !base, let from {
+                if page == .new, let refusal = TargetChanges.refusal(from, category: category, month: store.month, current: Dates.currentMonth) {
+                    throw AppError(refusal)
+                }
+                try await store.saveTargetChange(category: categoryId, from: from, target: amount, goal: goal)
+                store.showToast(String(localized: "Set the \(name) target from \(Dates.monthLabel(from)) to \(money(amount, store.currency))."), undo: true)
+                close()
+                return
+            }
             // What the treatment becomes is worked out for the target as saved: a choice it can't
             // keep goes with the old one. Without a choice, saved or made, it's the plain save.
             let saved = category.text("forecastTreatment")
@@ -995,14 +1147,33 @@ private struct TargetEditor: View {
                 change = forecastTreatmentToSave(read, choice: treatment)
             }
             try await store.saveTarget(category: categoryId, goal: goal, amount: amount, treatment: change)
-            store.showToast(String(localized: "Set the \(category.text("name")) target to \(money(amount, store.currency))."), undo: true)
+            store.showToast(String(localized: "Set the \(name) target to \(money(amount, store.currency))."), undo: true)
             close()
+        }
+    }
+
+    /// The whole target, its changes from later months with it.
+    private func removeTarget(_ name: String) {
+        attempt($error, saving: $saving) {
+            try await store.saveTarget(category: categoryId, goal: nil, amount: 0)
+            store.showToast(String(localized: "Removed the \(name) target."), undo: true)
+            close()
+        }
+    }
+
+    /// One change: the version before it carries on in its months. From its own page, the page
+    /// goes; from the list, the list stays.
+    private func removeChange(_ month: String, name: String, leaving: Bool) {
+        attempt($error, saving: $saving) {
+            try await store.removeTargetChange(category: categoryId, from: month)
+            store.showToast(String(localized: "Removed the \(name) target change from \(Dates.monthLabel(month))."), undo: true)
+            if leaving { close() }
         }
     }
 
     /// The goal as the editor would save it for `amount`.
     private func draftGoal(_ category: JSON, amount: Int64) throws -> JSON {
-        let existing = category["goal"]
+        let existing = edited(category).goal
         let need = behaviour == "set" || behaviour == "refill"
         let type = need ? "NEED" : behaviour
         let payment = !category.text("paymentAccountId").isEmpty
@@ -1011,9 +1182,14 @@ private struct TargetEditor: View {
         let (scaled, overflow) = amount.multipliedReportingOverflow(by: 10)
         guard !overflow else { throw AppError(String(localized: "The amount is too large.")) }
         goal["goal_target"] = .int(scaled)
-        if type != "TB" { goal["goal_creation_month"] = .string("\(start)-01") }
-        if store.month == Dates.currentMonth && !payment {
+        // A change counts from its own month, as a new target would (the engine sets it too).
+        if !base, let from { goal["goal_creation_month"] = .string("\(from)-01") }
+        else if type != "TB" { goal["goal_creation_month"] = .string("\(start)-01") }
+        if shown && store.month == Dates.currentMonth && !payment {
             goal["goal_snoozed_at"] = snoozed ? .string("\(store.month)-01") : .null
+        } else if page == .new {
+            // The month shown's snooze is that month's, not the new change's.
+            goal.remove("goal_snoozed_at")
         }
         if type == "NEED" {
             goal["goal_cadence"] = .int(Int64(cadence))
@@ -1097,8 +1273,7 @@ extension BudgetStore {
         try await planningEdit(then: [("workflow", ["action": action])]) { budget in
             var rows = budget["categories"].array
             guard let index = rows.firstIndex(where: { $0.text("id") == category }) else { throw AppError(String(localized: "Category not found.")) }
-            rows[index]["goal"] = goal
-            rows[index]["target"] = .int(amount)
+            TargetChanges.setBase(&rows[index], goal: goal, amount: amount)
             budget["categories"] = .array(rows)
         }
     }

@@ -967,8 +967,8 @@ final class BudgetStore {
         try await editing { budget in
             var rows = budget["categories"].array
             guard let index = rows.firstIndex(where: { $0.text("id") == category }) else { throw AppError(String(localized: "Category not found.")) }
-            if let goal { rows[index]["goal"] = goal; rows[index]["target"] = .int(amount) }
-            else { rows[index].remove("goal"); rows[index]["target"] = 0 }
+            // Removing the target removes its changes from later months too (Request 59).
+            TargetChanges.setBase(&rows[index], goal: goal, amount: amount)
             budget["categories"] = .array(rows)
         }
     }

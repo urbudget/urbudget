@@ -269634,7 +269634,60 @@
           }
         }
       }
-    }
+    },
+    "Change from a later month…": {},
+    "Change from a later month": {},
+    "Changes ahead": {},
+    "Remove this change": {},
+    "Remove the target for %@?": {},
+    "Choose a month after %@.": {},
+    "The target already changes from %@. Open that change under Changes ahead to edit it.": {},
+    "Enter a target amount.": {},
+    "Enter a target amount, or remove this change.": {},
+    "Set the %@ target from %@ to %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Set the %1$@ target from %2$@ to %3$@."
+          }
+        }
+      }
+    },
+    "Removed the %@ target change from %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Removed the %1$@ target change from %2$@."
+          }
+        }
+      }
+    },
+    "Its %lld changes ahead are removed too. You can undo this.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Its %lld change ahead is removed too. You can undo this."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Its %lld changes ahead are removed too. You can undo this."
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "A change can only start after this month.": {},
+    "A change can only start after the month its target starts.": {}
   },
   "version": "1.0"
 }
