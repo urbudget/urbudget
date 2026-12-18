@@ -586,7 +586,7 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 | --- | --- | --- |
 | 50278138088 | App validation | Shared UI failed only in `catalog.test.ts`: 26 failed, 1,467 passed, 128 of 129 files (expected). Desktop skipped by the workflow while Shared UI fails (§4.3 gate ordering); the Tauri tests and release build ran locally (§4.1a). |
 | 50278148959 | Sync protocol validation | Passed. |
-| 50278143511 | Native iOS (Xcode 26.6) | IOS_RESULT |
+| 50278143511 | Native iOS (Xcode 26.6) | Bridge (`cargo test -p urbudget-ios`) passed; "Test on the iOS Simulator", "Every string the code uses is in its catalog" and "Build for devices (unsigned)" passed. Only "Every string is translated" failed (expected). |
 
 `android-native` was not dispatched: on `workflow_dispatch` it uploads APKs. Android ran locally (§4.1a).
 
