@@ -10,8 +10,12 @@ import kotlin.time.Duration.Companion.minutes
 
 /**
  * Register typing on the shared search workload (Search UrBudget, Request 57, check S05): the
- * register index is prepared once, then each state of the workload's keystrokes is matched as the
- * Transactions screen matches it ([RegisterIndex.matching]), timed on the host JVM.
+ * register index is prepared once, then each state of the workload's keystrokes is matched by the
+ * register's own filter ([RegisterIndex.matching]), timed on the host JVM. That is the base, and
+ * the register's fallback now. What the register does now (`register_prepare`, then
+ * `register_query`, then [RegisterIndex.select]) needs the engine, which the host JVM can't load:
+ * its JNI entry points are built for Android only and start through the Android Keystore. A device
+ * times it, against this base, in RegisterTypingDeviceCheck.
  *
  * Opt-in, as the Rust benchmarks are. Write the workload, then run (a single-use daemon takes the
  * variables from this shell):

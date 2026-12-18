@@ -12,6 +12,8 @@ import type { Answer, AttentionKind, Figure, GroupKind, Period, Related, Scope, 
 /** The names the window knows, for ids in a page (the engine sends ids, the client names them). */
 export type Names = {
   category(id: string): string | undefined;
+  /** A child of a category by its id, "Groceries › Fruit" (the engine sends the resolved child). */
+  subcategory?(categoryId: string, id: string): string | undefined;
   account(id: string): string | undefined;
   /** A destination's breadcrumb, in the language shown (routes.ts). */
   crumb?(key: string): string | undefined;
@@ -103,7 +105,7 @@ function subjectName(s: SubjectRef | undefined, names: Names, fallback: string) 
     case "category":
       return names.category(s.categoryId) ?? fallback;
     case "subcategory":
-      return names.category(s.categoryId) ?? fallback;
+      return names.subcategory?.(s.categoryId, s.subcategoryId) ?? names.category(s.categoryId) ?? fallback;
     case "account":
     case "loan":
       return names.account(s.accountId) ?? fallback;

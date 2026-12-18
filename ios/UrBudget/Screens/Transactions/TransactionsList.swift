@@ -532,6 +532,7 @@ struct TransactionsList: View {
                                           minimum: low, maximum: high,
                                           invalidAmount: !minimum.isEmpty && low == nil || !maximum.isEmpty && high == nil,
                                           search: query, order: order, only: only, scope: target.scope.map(Set.init), subcategory: subcategory)
+        if !target.chips.isEmpty { filter.terms = target.chips.compactMap(\.registerTerm) }
         filter.matched = match.matched(RegisterMatchQuery.make(filter))
         return filter
     }
@@ -1059,7 +1060,11 @@ struct TransactionsList: View {
         // The ones a card of the assistant named: "Assistant · 3 transactions".
         if !only.isEmpty { parts += [String(localized: "Assistant"), transactionCount(only.count)] }
         // Search's view: its ids are the whole membership (Request 57).
-        if let scope = target.scope { parts += [String(localized: "Search"), transactionCount(scope.count)] }
+        if let scope = target.scope {
+            parts += [String(localized: "search.register.view", defaultValue: "Search",
+                             comment: "A noun, not the Search button: names search's list of transactions in the register's title, \"Search · 12 transactions\"."),
+                      transactionCount(scope.count)]
+        }
         if !from.isEmpty || !through.isEmpty { parts.append(dateRangeLabel(from, through)) }
         switch status {
         case "approval": parts.append(String(localized: "Needs approval"))
@@ -1075,6 +1080,7 @@ struct TransactionsList: View {
         else if !category.isEmpty && category != target.category { parts.append(categoryName(category)) }
         if order != "newest" { parts.append(orderLabel) }
         if !minimum.isEmpty || !maximum.isEmpty { parts.append(amountRange) }
+        parts += target.chips.map { SearchWords.chip($0, budget: store.budget) }.filter { !$0.isEmpty }
         return parts.joined(separator: " · ")
     }
 
@@ -1365,7 +1371,7 @@ struct TransactionsList: View {
         if savedViews.scope != nil {
             SavedViewsMenu(model: savedViews, budget: store.budget ?? [:], state: viewState,
                            // Search's temporary list of ids is never saved as a view (Request 57).
-                           savable: target.scope == nil && (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
+                           savable: target.scope == nil && target.chips.isEmpty && (minimum.isEmpty || (try? Money.parse(minimum)) != nil) && (maximum.isEmpty || (try? Money.parse(maximum)) != nil),
                            apply: applyView)
                 .labelStyle(.titleAndIcon)
                 .font(.subheadline)
@@ -1413,7 +1419,7 @@ struct TransactionsList: View {
     }
 
     /// Whether the list shows less than the whole register, so an export takes just what it shows.
-    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 || target.scope != nil }
+    private var filtered: Bool { !target.account.isEmpty || !category.isEmpty || !query.isEmpty || activeFilters > 0 || target.scope != nil || !target.chips.isEmpty }
 
     private func export() {
         var params: JSON = [:]

@@ -4459,5 +4459,7 @@
         <item quantity="one">%1$s more filter</item>
         <item quantity="other">%1$s more filters</item>
     </plurals>
+    <!-- A Go to result's title: the assign sheet's choice to assign only the money that's available. -->
+    <string name="search_title_only_available">Only use available money</string>
     <string name="views_problem_newer">A newer version of UrBudget saved this view. Update UrBudget to open it.</string>
 </resources>

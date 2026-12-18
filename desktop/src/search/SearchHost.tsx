@@ -24,7 +24,7 @@ import type { Budget } from "../types";
 import { useBack, useToast } from "../ui";
 import { useAmountsHidden } from "../ui/privacy";
 import type { Attention } from "../needsCategory";
-import { keyLabel, os } from "../platform";
+import { keyLabel, os, type Os } from "../platform";
 import type { Names } from "./answers";
 import type { ClientAttentionState, ClientSources, Scope, SearchContext, SearchDestination } from "./contract";
 import { focusAnchor, onSearchRequest, requestSearch, type SearchRequestDetail } from "./requests";
@@ -41,6 +41,14 @@ const LauncherContext = createContext<Launcher>({ open: () => {}, shortcut: "", 
 export const useSearchLauncher = () => useContext(LauncherContext);
 /** The shortcut as this system writes it: ⌘K on a Mac, Ctrl+K elsewhere. */
 export const searchShortcut = () => keyLabel("Ctrl+K");
+/**
+ * Whether a key press is the search shortcut on [system]: ⌘K on macOS, Ctrl+K elsewhere (plan
+ * section 3). On a Mac, Ctrl+K stays the text fields' own (delete to the end of the line).
+ */
+export function isSearchShortcut(e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">, system: Os = os): boolean {
+  const command = system === "macos" ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  return command && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k";
+}
 
 export type SearchHostProps = {
   branch: SearchBranch;
@@ -187,7 +195,7 @@ export function SearchHost(props: SearchHostProps) {
   // ⌘K / Ctrl+K: inside a page's own search field, that field's text comes along (the field keeps it).
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "k") return;
+      if (!isSearchShortcut(e)) return;
       e.preventDefault();
       const el = document.activeElement;
       const local = el instanceof HTMLInputElement && el.closest(".search-box, [data-local-search]") ? el.value : undefined;

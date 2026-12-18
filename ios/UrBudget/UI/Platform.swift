@@ -616,8 +616,10 @@ struct MenuSearch: ViewModifier {
             })
             .toolbar {
                 if !inMenu {
+                    // Named for the page's own field and drawn apart from Search UrBudget's magnifier
+                    // beside it (Request 57): this one finds on this page only.
                     ToolbarItem(placement: .primaryAction) {
-                        Button { searching = true } label: { Label("Search", systemImage: "magnifyingglass") }
+                        Button { searching = true } label: { Label(prompt, systemImage: "doc.text.magnifyingglass") }
                     }
                 }
             }

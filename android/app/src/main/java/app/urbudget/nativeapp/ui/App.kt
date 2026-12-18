@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -682,14 +683,15 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     }
     // What search reads from the page under it, and its handlers' visible titles.
     val searchNames = remember(state.budget) {
-        state.budget?.let { b -> (b.rows("accounts") + b.rows("categories")).associate { it.text("id") to it.text("name") } }.orEmpty()
+        state.budget?.let { b ->
+            val own = (b.rows("accounts") + b.rows("categories")).associate { it.text("id") to it.text("name") }
+            // A child by its parent's id and its own (SearchViews.subjectName): "Groceries › Fruit".
+            own + b.rows("subcategories").associate { "${it.text("categoryId")}/${it.text("id")}" to "${own[it.text("categoryId")].orEmpty()} › ${it.text("name")}" }
+        }.orEmpty()
     }
-    val searchTitles = mapOf(
-        "schedules.list" to stringResource(R.string.page_scheduled), "payees.rules" to stringResource(R.string.page_payees),
-        "imports.bankSync" to stringResource(R.string.page_banks), "account.settings" to stringResource(R.string.page_account_sync),
-        "library.open" to stringResource(R.string.page_library), "learn.home" to stringResource(R.string.guide_learn),
-        "assistant.open" to stringResource(R.string.assistant_title), "settings.widgets" to stringResource(R.string.widget_settings_title),
-    )
+    // Every destination's title in the app's language (SearchTitles), read again when it changes.
+    val searchConfiguration = LocalConfiguration.current
+    val searchTitles = remember(searchConfiguration, context) { app.urbudget.nativeapp.search.SearchTitles.of(context.resources) }
     val searchLanguage = stringResource(R.string.language_code)
     val searchProfile = SavedViews.profileOf(NativeServices.syncStatus.collectAsStateWithLifecycle().value) ?: "local"
     val searchPlace = SearchPlace(

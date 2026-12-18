@@ -69,7 +69,8 @@ function Shell() {
           <SearchLauncher variant="top" />
         </div>
         <div className="settings-page">
-          <h1>{view === "firstRun" ? t("Welcome to UrBudget") : t("Budget library")}</h1>
+          {/* A development-only page: its first-run heading isn't shown by any build, so it isn't translated. */}
+          <h1>{view === "firstRun" ? "Welcome to UrBudget" : t("Budget library")}</h1>
         </div>
       </div>
     ) : (

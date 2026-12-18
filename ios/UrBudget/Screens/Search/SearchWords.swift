@@ -335,8 +335,9 @@ enum SearchWords {
             return budget?.rows("accounts").first { $0.text("id") == subject.accountId }?.text("name") ?? ""
         case "category", "subcategory":
             guard let category = budget?.rows("categories").first(where: { $0.text("id") == subject.categoryId }) else { return "" }
+            // The engine sends the resolved child (Request 57, S08); the budget keeps children apart from their parent.
             if let child = subject.subcategoryId,
-               let sub = category.rows("subcategories").first(where: { $0.text("id") == child }) {
+               let sub = budget?.rows("subcategories").first(where: { $0.text("id") == child && $0.text("categoryId") == subject.categoryId }) {
                 return "\(category.text("name")) › \(sub.text("name"))"
             }
             return category.text("name")
