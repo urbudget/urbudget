@@ -17,6 +17,7 @@ import { TargetFields, type TargetMonthContext } from "./TargetFields";
 import { saveWithTreatment, savedTreatment, TreatmentField, useTreatmentRead } from "./TargetEditor";
 import type { TreatmentChoice } from "./forecastTreatment";
 import { isLinked } from "./effectiveTarget";
+import { ordinaryTarget, setTargetChange, versionIn, withChange } from "./targetChanges";
 import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
@@ -40,7 +41,7 @@ import {
 import { usePayeeChoices } from "./usePayeeChoices";
 import { publishEditorChoice } from "./editorCheckpoint";
 import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
-import { editableAmount, errorText, evaluateAmount, money, tone } from "./format";
+import { editableAmount, errorText, evaluateAmount, money, monthName, tone } from "./format";
 import { getPref } from "./prefs";
 import { ACCOUNT_TYPES, accountType, creditLimitOf, isLiability, isLoanType, kindForType, onBudget, purchaseAccount, signedOpening, typeName, type BalanceMode } from "./accounts";
 import { api } from "./bridge";
@@ -59,7 +60,7 @@ import {
   type Status,
   type Split,
 } from "./types";
-import { msg, t } from "./i18n";
+import { msg, t, tc } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 
 /** A text field that saves after a pause in typing, on Enter, or on blur — not per keystroke. */
@@ -527,8 +528,12 @@ export function CategoryForm({
   );
   const [categoryNote, setCategoryNote] = useState(initial?.note ?? "");
   const [hidden, setHidden] = useState(initial?.hidden ?? false);
+  // The target in effect in the month shown (Request 59): the category's own, or a change from an
+  // earlier month, which saving the dialog changes alone.
+  const [inMonth] = useState(() => (initial ? versionIn(initial, month ?? currentMonth ?? today().slice(0, 7)) : null));
+  const changeFrom = inMonth?.change?.from ?? null;
   const [goal, setGoal] = useState<Record<string, unknown>>(
-    initial?.goal ?? {
+    inMonth?.goal ?? {
       goal_type: "NEED",
       goal_cadence: 1,
       goal_cadence_frequency: 1,
@@ -538,7 +543,7 @@ export function CategoryForm({
   );
   const [goalChanged, setGoalChanged] = useState(false);
   const [target, setTarget] = useState(
-    editableAmount(initial?.target ?? 0),
+    editableAmount(inMonth?.target ?? 0),
   );
   const [error, setError] = useState("");
   const [treatment, setTreatment] = useState<TreatmentChoice>(initial ? savedTreatment(initial) : "automatic");
@@ -553,7 +558,7 @@ export function CategoryForm({
   })();
   const draft = typed === null || typed <= 0 || (typed === initial?.target && !goalChanged) ? null : { target: typed, goal: { ...goal, goal_target: typed * 10 } };
   const linked = isLinked(initial ?? { goal } as Category);
-  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked ? budget : undefined, draft, target);
+  const read = useTreatmentRead(initial?.id ?? "", initial && transform && !linked && !changeFrom ? budget : undefined, draft, target);
   return (
     <Modal
       title={initial ? t("Edit category") : t("New category")}
@@ -567,8 +572,29 @@ export function CategoryForm({
             if (!name.trim() || !group.trim())
               throw new Error(t("Enter a category name and group."));
             if (amount < 0) throw new Error(t("Targets cannot be negative."));
+            if (initial && inMonth?.change) {
+              // A change from an earlier month is in effect: the category's own target stays, and
+              // the change is saved with the engine's setTargetChange in the same step.
+              if (!amount) throw new Error(t("Enter a target amount, or remove this change."));
+              const category: Category = { ...initial, name: name.trim(), group: group.trim(), note: categoryNote, hidden };
+              if (amount === inMonth.target && !goalChanged) return save(category);
+              const from = inMonth.change.from;
+              const change = { from, target: amount, goal: { ...goal, goal_target: amount * 10, goal_creation_month: `${from}-01` } };
+              if (!transform) return save({ ...category, targetChanges: withChange(category, change) });
+              setSaving(true);
+              transform((b) =>
+                api.action({ ...b, categories: b.categories.map((c) => (c.id === category.id ? category : c)) }, setTargetChange(category.id, change)),
+              )
+                .then(close, (e) => setError(errorText(e)))
+                .finally(() => setSaving(false));
+              return;
+            }
+            // A target removed takes its changes from later months with it, and a new one doesn't
+            // bring back those of a target that's gone (removed on an older UrBudget).
+            const { targetChanges, ...kept } = initial ?? ({} as Partial<Category>);
             const category: Category = {
-              ...initial,
+              ...kept,
+              ...(amount > 0 && targetChanges && initial && ordinaryTarget(initial) ? { targetChanges } : {}),
               id: initial?.id ?? id(),
               name: name.trim(),
               group: group.trim(),
@@ -632,6 +658,8 @@ export function CategoryForm({
             </label>
           )}
         </div>
+        {/* The target amount above is a change's from its month on (Request 59). */}
+        {changeFrom && <p className="target-from">{tc("target change", "From {month}", { month: monthName(changeFrom) })}</p>}
         {linked ? (
           // A linked loan goal's target is its plan, edited in the planner; saving keeps it.
           <p className="help">
@@ -647,6 +675,7 @@ export function CategoryForm({
           month={month}
           currentMonth={currentMonth}
           paymentCategory={!!initial?.paymentAccountId}
+          startMonth={!changeFrom}
           onChange={(g) => {
             setGoal(g);
             setGoalChanged(true);

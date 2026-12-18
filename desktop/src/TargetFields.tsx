@@ -41,10 +41,13 @@ export function TargetFields({
   currentMonth = today().slice(0, 7),
   month = currentMonth,
   paymentCategory = false,
+  startMonth = true,
 }: {
   goal: Record<string, unknown>;
   onChange: (g: Record<string, unknown>) => void;
   paymentCategory?: boolean;
+  /** Off for a change from a later month (Request 59): it starts in its From month. */
+  startMonth?: boolean;
 } & TargetMonthContext) {
   const change = (values: Record<string, unknown>) =>
     onChange(updateTarget(goal, values));
@@ -171,7 +174,7 @@ export function TargetFields({
           </label>
         )
       )}
-      {type !== "TB" && (
+      {type !== "TB" && startMonth && (
         <label>
           {t("Start month")}
           {/* Not <input type=month>: the Mac's window shows it as text and rewrote it as typed (Request 58). */}

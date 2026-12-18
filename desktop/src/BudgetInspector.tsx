@@ -13,7 +13,7 @@ import { SubcategoryManager } from "./SubcategoryManager";
 import type { Budget, Category, MoneyMove, Summary } from "./types";
 import { cardDestination } from "./accounts";
 import type { TargetMonthContext } from "./TargetFields";
-import { hasTarget } from "./effectiveTarget";
+import { forMonth, hasTarget } from "./effectiveTarget";
 import type { EffectiveTarget } from "./types";
 import { Reveal, useToast } from "./ui";
 import { PrivateAmountInput, useMasked } from "./ui/privacy";
@@ -336,6 +336,8 @@ export function BudgetInspector({
   );
   const one = selected.length === 1 ? selected[0] : null;
   const s = one ? of(one) : null;
+  // Its target in this month: a change from an earlier month when one applies (Request 59).
+  const oneInMonth = one ? forMonth(one, s) : null;
   const oneState = one && s ? categoryState(one, s, month) : null;
   // A single category's target as a sentence, with its deadline; it says what Still needed would.
   const oneTarget = one && s && oneState ? targetText(one, s, oneState) : null;
@@ -391,14 +393,14 @@ export function BudgetInspector({
           <dd>{money(totals.activity)}</dd>
         </div>
         {one && s?.effectiveTarget && <LinkedFunding target={s.effectiveTarget} budget={budget} progress={oneState?.progress ?? null} row={s} />}
-        {one && one.target > 0 && !s?.effectiveTarget && (
+        {one && oneInMonth && oneInMonth.target > 0 && !s?.effectiveTarget && (
           <div className="target-figures">
             <dt>
-              {one.goal?.goal_type === "DEBT"
+              {oneInMonth.goal?.goal_type === "DEBT"
                 ? t("Loan payment target")
-                : one.goal?.goal_type === "TB" || one.goal?.goal_type === "TBD"
+                : oneInMonth.goal?.goal_type === "TB" || oneInMonth.goal?.goal_type === "TBD"
                   ? t("Balance target")
-                  : one.goal?.goal_needs_whole_amount === false
+                  : oneInMonth.goal?.goal_needs_whole_amount === false
                     ? t("Refill up to")
                     : t("Set aside")}
               {s && oneState?.progress != null && (
@@ -408,7 +410,7 @@ export function BudgetInspector({
             <dd>
               {s?.targetPeriod && oneState?.progress != null && oneState.progress < 100
                 ? progressAmounts(s.targetPeriod)
-                : money(one.target)}
+                : money(oneInMonth.target)}
             </dd>
           </div>
         )}
