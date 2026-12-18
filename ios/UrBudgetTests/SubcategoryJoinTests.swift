@@ -39,7 +39,7 @@ final class SubcategoryJoinTests: XCTestCase {
     func testTheFirstSubcategoryIsReviewedAndStalePreviewsAreTheSheetsToAnswer() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Joined", currency: "SAR", sample: true)
+        store.createBudget(name: "Joined", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
         await settled(store)
         var asked: [JSON] = []
         var answer = EditReviewAnswer.later
