@@ -277,8 +277,12 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* The header keeps its height: its Target heading stays on one line. */
 .budget-head .row-status {
+  overflow: hidden;
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .group-row {
   height: 34px;
@@ -301,8 +305,11 @@
   font-size: 12.5px;
   font-weight: 500;
 }
+/* Every row is this tall, except one whose status needs more than its line (.row-status): that
+   row grows to show it whole (A6-F12). Its one track has the height (less the line above it),
+   so its cells fill it. */
 .budget-row {
-  height: var(--budget-row);
+  grid-template-rows: minmax(calc(var(--budget-row) - 1px), auto);
   border-top: 1px solid var(--budget-line);
 }
 .budget-row:hover {
@@ -721,13 +728,15 @@
   display: grid;
   flex: 1;
   /* The status grows to fit a deadline ("1,093.00 more needed by the 31st") as the name does, and
-     the meter takes the rest. Neither depends on the row's text, so meters line up. */
+     the meter takes the rest. Neither depends on the row's text, so meters line up; a longer
+     status wraps in its column. */
   grid-template-columns: minmax(96px, 200px) minmax(48px, 1fr) minmax(112px, 200px);
   column-gap: 14px;
   align-items: center;
   min-width: 0;
   height: 100%;
-  padding-block: 0;
+  /* Keeps a wrapped status off the row's lines; one line stays well inside the row. */
+  padding-block: 4px;
   padding-inline: 4px 14px;
   border: none;
   background: transparent;
@@ -754,16 +763,18 @@
   }
 }
 /* What's left to do sits beside the Assigned amount it's about, right-aligned: the amount in
-   colour, the word quiet. */
+   colour, the word quiet. It reads whole, date and all: one too long for its column wraps onto
+   another line (lines of even length) and its row grows, rather than cutting it off with "…"
+   ("$230.00 more needed, past due since November 28th", A6-F12). */
 .row-status {
   min-width: 0;
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  line-height: 1.3;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: break-word;
 }
 .row-status b {
   color: var(--warning);
@@ -792,8 +803,8 @@
 /* A narrow name column: the meter goes under the name, and the status stays on the name's line.
    (A 1440px window with the inspector beside the table keeps one line: 418px.) */
 @container (max-width: 400px) {
-  /* The name takes what it needs, up to 55%, and the status the rest: a long one cuts off, and its
-     tooltip says it all. */
+  /* The name takes what it needs, up to 55%, and the status the rest: a long one wraps there, as
+     at any width. */
   .category-name {
     grid-template-columns: fit-content(55%) minmax(0, 1fr);
     align-content: center;
