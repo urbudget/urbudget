@@ -123,7 +123,9 @@ for (const condition of conditions) {
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push({
       name: `${s.name}${c.suffix}`, launch, settle: s.settle ?? (c.lang === 'ar' ? 8 : 4),
-      steps: ((ipad && s.ipadSteps) || (!ipad && s.phoneSteps) || s.steps || []).map((step) => masked(localize(step, c.lang, seed), c)),
+      // A step with `when` runs only in those conditions (a list that needs scrolling only at large text).
+      steps: ((ipad && s.ipadSteps) || (!ipad && s.phoneSteps) || s.steps || [])
+        .filter((step) => !step.when || step.when.includes(condition)).map(({ when, ...step }) => masked(localize(step, c.lang, seed), c)),
       shot: path.join(out, `${s.file ?? s.name}${c.suffix}.png`),
       dumpOnFail: path.join(out, `.fail-${s.name}${c.suffix}.txt`),
     });
