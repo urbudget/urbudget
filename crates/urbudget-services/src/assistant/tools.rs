@@ -1106,8 +1106,10 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             "activity": money(r.activity),
             "available": money(r.available),
         });
-        if c.target > 0 {
-            row["target"] = json!(money(c.target));
+        // The month's target: the base, or a change from a later month (target_changes.rs).
+        let target = crate::targets::for_month(c, &month).target;
+        if target > 0 {
+            row["target"] = json!(money(target));
         }
         if r.needed > 0 {
             row["needed"] = json!(money(r.needed));
@@ -1882,6 +1884,12 @@ fn get_setup(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             if !g.is_empty() {
                 row["goal"] = Value::Object(g);
             }
+        }
+        // Changes from later months, each its month and amount (target_changes.rs).
+        let changes: Vec<Value> = urbudget_core::target_changes::changes(c).into_iter()
+            .map(|change| json!({"from": change.from, "target": money(change.target)})).collect();
+        if !changes.is_empty() {
+            row["targetChanges"] = json!(changes);
         }
         if hidden(c) {
             row["hidden"] = json!(true);
@@ -3865,6 +3873,39 @@ pub mod tests {
         assert_eq!((p.kind.as_str(), p.card.rows.len(), p.card.rows[0].label.as_str()), ("delete", 1, "Corner Bakery · Sep 5"));
         let after = p.change.unwrap().run(b.clone()).unwrap();
         assert!(!after.transactions.iter().any(|t| t.id == "t3") && after.transactions.len() == b.transactions.len() - 1);
+    }
+
+    /// Request 59: the assistant reads a month's target as the month's version, lists changes from
+    /// later months in setup, sets the change in effect in this month, and removes a target whole.
+    #[test]
+    fn a_target_change_in_effect_is_the_one_the_assistant_reads_and_sets() {
+        let key = urbudget_core::target_changes::KEY;
+        let mut b = sample();
+        let files = Files::empty();
+        for (id, changes) in [("groceries", json!([{ "from": "2026-10", "target": 45000 }, { "from": "2027-01", "target": 50000 }])), ("dining", json!([{ "from": "2026-11", "target": 15000 }]))] {
+            let c = b.categories.iter_mut().find(|c| c.id == id).unwrap();
+            c.target = 40000;
+            c.extra.insert("goal".into(), json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_creation_month": "2026-01-01" }));
+            c.extra.insert(key.into(), changes);
+        }
+        let setup = call("get_setup", &json!({}), &ctx(&b, &files)).output.to_string();
+        assert!(setup.contains(r#""targetChanges":[{"from":"2026-10","target":"450.00"},{"from":"2027-01","target":"500.00"}]"#), "{setup}");
+        // October's target is groceries' October change; dining's change starts in November.
+        let month = call("get_month", &json!({}), &ctx(&b, &files)).output.to_string();
+        assert!(month.contains(r#""id":"groceries","name":"Groceries","needed":"450.00","target":"450.00""#), "{month}");
+        assert!(month.contains(r#""id":"dining","name":"Dining out","needed":"240.00","target":"400.00""#), "{month}");
+        let out = call("propose_category_changes", &json!({ "targets": [{ "id": "groceries", "amount": 470 }, { "id": "dining", "amount": 0 }] }), &ctx(&b, &files));
+        let after = out.proposal.unwrap().change.unwrap().run(b.clone()).unwrap();
+        let cat = |id: &str| after.categories.iter().find(|c| c.id == id).unwrap().clone();
+        // October's target is the October change: that one is set; the base and January stay.
+        let groceries = cat("groceries");
+        let months: Vec<(String, i64)> = groceries.extra[key].as_array().unwrap().iter()
+            .map(|e| (e["from"].as_str().unwrap().to_owned(), e["target"].as_i64().unwrap())).collect();
+        assert_eq!((groceries.target, months), (40000, vec![("2026-10".to_owned(), 47000), ("2027-01".to_owned(), 50000)]));
+        assert_eq!(groceries.extra[key][0]["goal"]["goal_creation_month"], "2026-10-01");
+        // Removing a target removes its changes with it.
+        let dining = cat("dining");
+        assert_eq!((dining.target, dining.extra.get("goal"), dining.extra.get(key)), (0, None, None));
     }
 
     #[test]

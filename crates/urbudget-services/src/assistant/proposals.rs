@@ -962,13 +962,21 @@ impl Change {
                             }
                             match amount {
                                 None => {
+                                    // The whole target goes, with its changes from later months.
                                     c.target = 0;
                                     c.extra.remove("goal");
+                                    c.extra.remove(urbudget_core::target_changes::KEY);
                                 }
                                 Some(amount) => {
+                                    // A change from a later month in effect in `since` is the target
+                                    // then, so that's the one set, as the apps' editors do on that month.
+                                    let change = urbudget_core::target_changes::in_effect(c, since);
                                     // The goal as the apps' own target editor writes it: an amount in
                                     // thousandths, the month it was set, and how it's funded.
-                                    let mut goal = c.extra.get("goal").and_then(Value::as_object).cloned().unwrap_or_default();
+                                    let mut goal = match &change {
+                                        Some(change) => change.goal.as_ref().and_then(Value::as_object).cloned().unwrap_or_default(),
+                                        None => c.extra.get("goal").and_then(Value::as_object).cloned().unwrap_or_default(),
+                                    };
                                     let (kind_of, whole) = match kind.as_str() {
                                         "refill" => ("NEED", json!(false)),
                                         "balance" => ("TB", Value::Null),
@@ -988,8 +996,15 @@ impl Change {
                                         None => goal.remove("goal_target_date"),
                                     };
                                     goal.remove("goal_snoozed_at");
-                                    c.target = *amount;
-                                    c.extra.insert("goal".into(), Value::Object(goal));
+                                    match change {
+                                        Some(change) => {
+                                            b = workflows::apply(b, &json!({ "type": "setTargetChange", "categoryId": id, "from": change.from, "target": amount, "goal": goal }))?;
+                                        }
+                                        None => {
+                                            c.target = *amount;
+                                            c.extra.insert("goal".into(), Value::Object(goal));
+                                        }
+                                    }
                                 }
                             }
                         }
