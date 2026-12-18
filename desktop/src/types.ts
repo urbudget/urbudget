@@ -80,9 +80,10 @@ export type Category = {
 };
 /**
  * A category's target from a later month (Request 59): `target` and `goal` mean what the
- * category's own do, and apply from `from` ("YYYY-MM") until the next change.
+ * category's own do, and apply from `from` ("YYYY-MM") until the next change. No `goal` is a plain
+ * amount each month.
  */
-export type TargetChange = { from: string; target: number; goal: Record<string, unknown> };
+export type TargetChange = { from: string; target: number; goal?: Record<string, unknown> | null };
 export type Split = {
   transferAccountId?: string | null;
   transferStatus?: Status;

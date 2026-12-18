@@ -5,11 +5,12 @@ type Row = Summary["categories"][number];
 /**
  * The category with the month's target (Request 59): its `target` and `goal` replaced by the
  * change in effect when the month's row has one (`targetChange`, from the engine's
- * targets::for_month), else the category itself. Every read of a target for a month goes through
- * it, here and in the rows and the inspector, so they show the month's version.
+ * target_changes::for_month; absent when the base applies), else the category itself. Every read
+ * of a target for a month goes through it, here and in the rows and the inspector, so they show
+ * the month's version.
  */
 export const forMonth = (c: Category, s?: Row | null): Category =>
-  s?.targetChange ? { ...c, target: s.targetChange.target, goal: s.targetChange.goal } : c;
+  s?.targetChange ? { ...c, target: s.targetChange.target, goal: s.targetChange.goal ?? null } : c;
 
 /**
  * A category's target as the engine works it out (funding.rs). A linked loan goal stores no

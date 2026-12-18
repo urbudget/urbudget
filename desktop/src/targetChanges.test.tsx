@@ -3,13 +3,15 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { produce } from "immer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// The engine's two actions (workflows.rs), as the contract has them: setTargetChange adds the
-// change at its month or replaces the one there, counted from its month and kept in order;
-// removeTargetChange removes one, and the last takes the list with it.
-const engine = vi.hoisted(() => ({ refuse: null as string | null }));
+// The engine's two actions (target_changes::set and remove), as it has them: setTargetChange adds
+// the change at its month or replaces the one there, counted from its month and kept in order, and
+// refuses in its own words a new month not after the budget's current month (`engine.month`) or the
+// target's start, and a category without an ordinary target; removeTargetChange removes one, and
+// the last takes the list with it.
+const engine = vi.hoisted(() => ({ refuse: null as string | null, month: "2026-12" }));
 vi.mock("./bridge", async (importOriginal) => {
   const real = await importOriginal<typeof import("./bridge")>();
-  const { putChange, dropChange } = await import("./targetChanges");
+  const { putChange, dropChange, ordinaryTarget } = await import("./targetChanges");
   return {
     ...real,
     api: {
@@ -24,8 +26,18 @@ vi.mock("./bridge", async (importOriginal) => {
       needsCategory: vi.fn(async (_b: unknown, asOfDate: string) => ({ asOfDate, count: 0, amount: 0, byAccount: {}, transactions: [] })),
       action: vi.fn(async (b: import("./types").Budget, a: Record<string, unknown>) => {
         if (engine.refuse) throw new Error(engine.refuse);
-        const { type, categoryId, from, target, goal } = a as { type: string; categoryId: string; from: string; target: number; goal: Record<string, unknown> };
-        if (type === "setTargetChange") return produce(b, (d) => putChange(d, categoryId, { from, target, goal }));
+        const { type, categoryId, from, target, goal } = a as { type: string; categoryId: string; from: string; target: number; goal?: Record<string, unknown> };
+        const c = b.categories.find((x) => x.id === categoryId);
+        if (type === "setTargetChange") {
+          if (c?.goal?.goal_type === "LOAN") throw new Error("A loan's plan sets this target, so it can't change from a later month.");
+          if (!c || !ordinaryTarget(c)) throw new Error("This category has no target to change from a later month.");
+          if (!c.targetChanges?.some((x) => x.from === from)) {
+            if (from <= engine.month) throw new Error("A change can only start after this month.");
+            const start = String(c.goal?.goal_creation_month ?? "").slice(0, 7);
+            if (start && from <= start) throw new Error("A change can only start after the month its target starts.");
+          }
+          return produce(b, (d) => putChange(d, categoryId, goal ? { from, target, goal } : { from, target }));
+        }
         if (type === "removeTargetChange") return produce(b, (d) => dropChange(d, categoryId, from));
         return b;
       }),
@@ -39,15 +51,16 @@ import { api } from "./bridge";
 import { BudgetInspector } from "./BudgetInspector";
 import { BudgetPage } from "./BudgetPage";
 import { ToastProvider } from "./ui";
-import { TargetEditor } from "./TargetEditor";
 import { CategoryRow, type CategorySummary } from "./CategoryRow";
 import { CategoryForm } from "./forms";
 import { demoBudget } from "./demo";
-import { money } from "./format";
+import { editableAmount, money, monthName } from "./format";
 import { setPref } from "./prefs";
+import { formStops } from "./guideState";
 import { forMonth, hasTarget, overfunded, snoozedIn } from "./effectiveTarget";
-import { changesAfter, firstFreeMonth, fromProblem, targetChanges, targetSummary, versionIn } from "./targetChanges";
+import { changesAfter, dropChange, firstFreeMonth, fromProblem, ordinaryTarget, targetChanges, targetSummary, versionIn, withChange } from "./targetChanges";
 import type { Budget, Category, Summary, TargetChange } from "./types";
+import fixture from "../../shared/fixtures/target-changes.json";
 
 const noop = () => {};
 const DEC = "2026-12";
@@ -59,7 +72,7 @@ const monthly = (over: Record<string, unknown> = {}) => ({
 const rent: Category = { id: "rent", name: "Rent", group: "Essentials", target: 150000, goal: monthly() };
 const jan: TargetChange = { from: JAN, target: 165000, goal: monthly({ goal_creation_month: "2027-01-01" }) };
 const jul: TargetChange = { from: "2027-07", target: 170000, goal: monthly({ goal_creation_month: "2027-07-01" }) };
-const withRent = (c: Category): Budget => produce(demoBudget(), (d) => void (d.categories = [...d.categories.filter((x) => x.id !== "rent"), c]));
+const withRent = (c: Category): Budget => produce(demoBudget(), (d) => void (d.categories = [...d.categories.filter((x) => x.id !== c.id), c]));
 
 /** The month's row, as the engine would say it: the change in effect, if any (targets::for_month). */
 const rowFor = (c: Category, month: string, over: Partial<CategorySummary> = {}): CategorySummary => {
@@ -70,6 +83,7 @@ const rowFor = (c: Category, month: string, over: Partial<CategorySummary> = {})
 beforeEach(() => {
   vi.clearAllMocks();
   engine.refuse = null;
+  engine.month = DEC;
 });
 afterEach(cleanup);
 
@@ -89,7 +103,7 @@ function inspector(category: Category, month: string, { open = true, currentMont
   );
   return { view, transform, edit, onSaved, onTargetOpen, after: () => budget.categories.find((c) => c.id === category.id)! };
 }
-const editor = () => screen.getByRole("form", { name: "Target for Rent" });
+const editor = (name = "Rent") => screen.getByRole("form", { name: `Target for ${name}` });
 const figure = (container: HTMLElement) => container.querySelector(".target-figures dd")?.textContent;
 
 describe("which target a month has", () => {
@@ -97,22 +111,42 @@ describe("which target a month has", () => {
     const c = { ...rent, targetChanges: [jul, jan] };
     expect(targetChanges(c).map((x) => x.from)).toEqual([JAN, "2027-07"]);
     expect(versionIn(c, DEC)).toEqual({ change: null, target: 150000, goal: rent.goal });
-    expect(versionIn(c, JAN).change).toBe(jan);
+    expect(versionIn(c, JAN).change).toEqual(jan);
     expect(versionIn(c, "2027-06").target).toBe(165000);
     expect(versionIn(c, "2027-07").target).toBe(170000);
     expect(changesAfter(c, DEC).map((x) => x.from)).toEqual([JAN, "2027-07"]);
     expect(changesAfter(c, JAN).map((x) => x.from)).toEqual(["2027-07"]);
   });
 
-  it("leaves out malformed changes one by one", () => {
+  it("leaves out malformed changes one by one, as the engine does", () => {
     const bad = [
       { from: "2027-13", target: 1, goal: monthly() },
+      { from: "2027-02-01", target: 1, goal: monthly() },
       { from: "2027-02", target: -1, goal: monthly() },
+      { from: "2027-02", target: 1.5, goal: monthly() },
       { from: "2027-03", target: 1, goal: { goal_type: "SOMEDAY" } },
-      { from: "2027-04", target: 1, goal: null },
+      { from: "2027-03", target: 1, goal: { goal_type: "LOAN", loanAccountIds: ["car"] } },
+      { from: "2027-03", target: 1, goal: monthly({ goal_cadence: 15 }) },
+      { from: "2027-03", target: 1, goal: monthly({ goal_target_date: "2027-02-30" }) },
+      { from: "2027-03", target: 1, goal: monthly({ goal_needs_whole_amount: "yes" }) },
+      { from: "2027-03", target: 1, goal: [] },
       { from: JAN, target: 99, goal: monthly() },
     ] as unknown as TargetChange[];
     expect(targetChanges({ ...rent, targetChanges: [jan, ...bad] })).toEqual([jan]);
+    // A bad entry first doesn't hide a good one for its month after it.
+    expect(targetChanges({ ...rent, targetChanges: [bad[2], { ...jan, from: "2027-02", goal: monthly() }] }).map((x) => x.target)).toEqual([165000]);
+  });
+
+  it("reads a change without a goal as a plain amount, one without a kind as a monthly savings builder, and counts each from its month", () => {
+    const plain = { from: "2027-04", target: 500 } as TargetChange;
+    const untyped = { from: "2027-05", target: 600, goal: { goal_creation_month: "2026-01-01" } };
+    const c = { ...rent, targetChanges: [jan, plain, { ...plain, from: "2027-03", goal: null }, untyped] };
+    expect(versionIn(c, "2027-04")).toEqual({ change: plain, target: 500, goal: null });
+    expect(versionIn(c, "2027-03").goal).toBeNull();
+    // The engine counts a change from its own month, whatever it stored.
+    expect(versionIn(c, "2027-05").goal).toEqual({ goal_creation_month: "2027-05-01" });
+    expect(targetSummary(600, versionIn(c, "2027-05").goal)).toBe(`${money(600)} each month`);
+    expect(targetSummary(500, null)).toBe(`${money(500)} each month`);
   });
 
   it("ignores them as a whole without an ordinary target", () => {
@@ -120,7 +154,21 @@ describe("which target a month has", () => {
     expect(targetChanges({ ...rent, ...changes, target: 0, goal: null })).toEqual([]);
     expect(targetChanges({ ...rent, ...changes, target: 0, goal: { goal_type: "LOAN", loanAccountIds: ["car"] } })).toEqual([]);
     expect(targetChanges({ ...rent, ...changes, paymentAccountId: "card", goal: { goal_type: "DEBT" } })).toEqual([]);
+    expect(targetChanges({ ...rent, ...changes, paymentAccountId: "card" })).toEqual([]);
     expect(targetChanges({ ...rent, ...changes })).toEqual([jan]);
+    // A goal with no amount yet is a target too, as an amount with no goal is.
+    expect(ordinaryTarget({ ...rent, target: 0 })).toBe(true);
+    expect(ordinaryTarget({ ...rent, goal: null })).toBe(true);
+  });
+
+  it("adds, replaces and removes a change as the engine's actions do", () => {
+    const extra = { ...jan, note: "kept" } as TargetChange;
+    // Replacing keeps fields this version doesn't know; a change without a goal is a plain amount.
+    expect(withChange({ ...rent, targetChanges: [extra] }, { from: JAN, target: 170000 })).toEqual([{ from: JAN, target: 170000, note: "kept" }]);
+    expect(withChange(rent, { ...jul, goal: monthly() }).map((x) => x.goal?.goal_creation_month)).toEqual(["2027-07-01"]);
+    const d = withRent({ ...rent, targetChanges: [jan] });
+    // A month that isn't listed changes nothing.
+    expect(produce(d, (x) => dropChange(x, "rent", "2027-02")).categories.find((c) => c.id === "rent")!.targetChanges).toEqual([jan]);
   });
 
   it("reads the month's row for what rows, Reduce Overfunding and snooze use", () => {
@@ -165,11 +213,85 @@ describe("the From month of a new change", () => {
   });
 
   it("refuses an earlier month, and one that already has a change, in plain words", () => {
-    expect(fromProblem(rent, DEC, DEC, DEC)).toBe("Choose a month after December 2026.");
-    expect(fromProblem(rent, "2026-11", DEC, DEC)).toBe("Choose a month after December 2026.");
-    expect(fromProblem(rent, "2027-02", "2027-03", DEC)).toBe("Choose a month after March 2027.");
-    expect(fromProblem({ ...rent, targetChanges: [jan] }, JAN, DEC, DEC)).toBe("There's already a change from January 2027.");
-    expect(fromProblem(rent, JAN, DEC, DEC)).toBeNull();
+    expect(fromProblem(rent, DEC, DEC)).toBe("Choose a month after December 2026.");
+    expect(fromProblem(rent, "2026-11", DEC)).toBe("Choose a month after December 2026.");
+    expect(fromProblem(rent, "2027-02", "2027-03")).toBe("Choose a month after March 2027.");
+    expect(fromProblem({ ...rent, targetChanges: [jan] }, JAN, DEC)).toBe("There's already a change from January 2027.");
+    expect(fromProblem(rent, JAN, DEC)).toBeNull();
+    // With no month given, the engine refuses the rest itself; a malformed entry isn't a change.
+    expect(fromProblem(rent, "2026-11")).toBeNull();
+    expect(fromProblem({ ...rent, targetChanges: [{ ...jan, target: -1 }] }, JAN)).toBeNull();
+  });
+});
+
+/** Each of the fixture's cases: its category, and per month what the engine's row says. */
+type Expected = { target: number; from: string | null; needed: number; funded: number; indicator: string };
+const cases = fixture.cases.map((c) => ({
+  name: c.name,
+  category: c.budget.categories.find((x) => x.id === c.categoryId) as unknown as Category,
+  expected: c.expected as Record<string, Expected>,
+}));
+
+describe("the shared fixture (shared/fixtures/target-changes.json), as the engine reads it", () => {
+  it("has the version in effect in every month of every case", () => {
+    expect(fixture.asOfMonth).toBe(DEC);
+    let months = 0;
+    for (const { name, category, expected } of cases)
+      for (const [month, e] of Object.entries(expected)) {
+        const v = versionIn(category, month);
+        expect([name, month, v.target, v.change?.from ?? null]).toEqual([name, month, e.target, e.from]);
+        // The month's row, with targetChange only when a change is in effect, is what rows and the inspector read.
+        const row = rowFor(category, month, { needed: e.needed });
+        expect([name, month, "targetChange" in row]).toEqual([name, month, e.from !== null]);
+        expect([name, month, forMonth(category, row).target]).toEqual([name, month, e.target]);
+        months++;
+      }
+    expect(months).toBe(47);
+  });
+
+  it("keeps December's target and changes January's in every case with a change from January", () => {
+    const changed = cases.filter((c) => c.expected[JAN].from === JAN);
+    expect(changed.map((c) => c.name)).toEqual(["rentRises", "twoChanges", "byDateToMonthly", "weeklyAmount", "snoozedChange", "malformed", "untypedGoal"]);
+    for (const { name, category, expected } of changed) {
+      expect([name, versionIn(category, DEC)]).toEqual([name, { change: null, target: category.target, goal: category.goal ?? null }]);
+      expect([name, expected[DEC].target]).toEqual([name, category.target]);
+      expect([name, versionIn(category, JAN).target === category.target]).toEqual([name, false]);
+    }
+  });
+
+  it("agrees on the malformed, untyped, loan and removed cases", () => {
+    const by = Object.fromEntries(cases.map((c) => [c.name, c.category]));
+    // The bad month, the negative February, March's unknown kind and January's second entry left
+    // out; February's valid entry, stored after the negative one, applies.
+    expect(targetChanges(by.malformed).map((x) => [x.from, x.target])).toEqual([[JAN, 32000], ["2027-02", 34000]]);
+    // No kind is a monthly savings builder.
+    const untyped = versionIn(by.untypedGoal, JAN);
+    expect(untyped.goal).toEqual({ goal_creation_month: "2027-01-01" });
+    expect(targetSummary(untyped.target, untyped.goal)).toBe(`${money(25000)} each month`);
+    // A change is never a loan goal: January's is left out, February's applies.
+    expect(targetChanges(by.loanGoalChange).map((x) => x.from)).toEqual(["2027-02"]);
+    // A removed target takes its changes with it.
+    expect(ordinaryTarget(by.removedBase)).toBe(false);
+    expect(targetChanges(by.removedBase)).toEqual([]);
+  });
+
+  it("shows December's and January's target in the inspector and its editor, in every case", () => {
+    for (const { name, category, expected } of cases)
+      for (const month of [DEC, JAN]) {
+        const e = expected[month];
+        const label = `${name} ${month}`;
+        const { view } = inspector(category, month);
+        const form = editor(category.name);
+        if (e.target > 0) {
+          expect([label, figure(view.container)]).toEqual([label, money(e.target)]);
+          expect([label, (within(form).getByRole("textbox", { name: "Amount" }) as HTMLInputElement).value]).toEqual([label, editableAmount(e.target)]);
+          expect([label, form.querySelector(".target-from")?.textContent ?? null]).toEqual([label, e.from && `From ${monthName(e.from)}`]);
+        } else {
+          expect(within(form).getByRole("heading", { name: "Create target" })).toBeTruthy();
+          expect(within(form).queryByRole("button", { name: "Change from a later month…" })).toBeNull();
+        }
+        view.unmount();
+      }
   });
 });
 
@@ -183,7 +305,6 @@ describe("the target editor in the inspector", () => {
     expect(within(editor()).getByRole("heading", { name: "Change from a later month" })).toBeTruthy();
     const from = screen.getByRole("textbox", { name: "First month of the change" }) as HTMLInputElement;
     expect(from.value).toBe("January 2027");
-    expect(within(editor()).getByText(/An older UrBudget shows the earlier target in these months/)).toBeTruthy();
     expect(within(editor()).queryByRole("textbox", { name: "Target start month" })).toBeNull();
     expect(within(editor()).queryByRole("checkbox", { name: "Snooze target this month" })).toBeNull();
     const amount = screen.getByRole("textbox", { name: "Amount" }) as HTMLInputElement;
@@ -348,47 +469,80 @@ describe("the target editor in the inspector", () => {
     expect(screen.queryByRole("button", { name: "Change from a later month…" })).toBeNull();
   });
 
-  it("refuses a From month that isn't later, in plain words, and saves nothing", async () => {
-    const { transform } = inspector({ ...rent, targetChanges: [{ ...jan, from: "2027-02" }] }, DEC);
+  it("refuses a From month that isn't later, in the engine's words, and one that has a change, and saves nothing", async () => {
+    const { after } = inspector({ ...rent, targetChanges: [{ ...jan, from: "2027-02" }] }, DEC);
     fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
     const from = screen.getByRole("textbox", { name: "First month of the change" });
+    // The engine's rule, and its words, as the change is saved: no second copy of it here.
     fireEvent.change(from, { target: { value: "2026-11" } });
-    expect(screen.getByRole("alert").textContent).toBe("Choose a month after December 2026.");
+    expect(screen.queryByRole("alert")).toBeNull();
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
-    expect(screen.getByRole("alert").textContent).toBe("Choose a month after December 2026.");
+    expect(screen.getByRole("alert").textContent).toBe("A change can only start after this month.");
+    // A month that has a change: setTargetChange would replace it, so the editor says so first.
     fireEvent.change(from, { target: { value: "Feb 2027" } });
     expect(screen.getByRole("alert").textContent).toBe("There's already a change from February 2027.");
+    vi.mocked(api.action).mockClear();
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
-    expect(transform).not.toHaveBeenCalled();
+    expect(api.action).not.toHaveBeenCalled();
+    expect(after().targetChanges).toEqual([{ ...jan, from: "2027-02" }]);
     fireEvent.change(from, { target: { value: "2027-03" } });
     expect(screen.queryByRole("alert")).toBeNull();
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
     expect(api.action).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ type: "setTargetChange", from: "2027-03", target: 150000 }));
+    expect(after().targetChanges?.map((c) => c.from)).toEqual(["2027-02", "2027-03"]);
+  });
+
+  it("says the engine's refusal of a month before the target starts", async () => {
+    const { after } = inspector({ ...rent, goal: monthly({ goal_creation_month: "2027-05-01" }) }, DEC);
+    fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
+    // The default is past it.
+    expect((screen.getByRole("textbox", { name: "First month of the change" }) as HTMLInputElement).value).toBe("June 2027");
+    fireEvent.change(screen.getByRole("textbox", { name: "First month of the change" }), { target: { value: "2027-04" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
+    expect(screen.getByRole("alert").textContent).toBe("A change can only start after the month its target starts.");
+    expect(after()).not.toHaveProperty("targetChanges");
   });
 
   it("from a later month shown, counts from that month", () => {
     inspector(rent, "2027-03");
     fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
     expect((screen.getByRole("textbox", { name: "First month of the change" }) as HTMLInputElement).value).toBe("April 2027");
+    // The month shown is after this one: a month before it is the editor's to refuse.
     fireEvent.change(screen.getByRole("textbox", { name: "First month of the change" }), { target: { value: "2027-02" } });
     expect(screen.getByRole("alert").textContent).toBe("Choose a month after March 2027.");
   });
 
   it("says what the engine refuses", async () => {
     inspector(rent, DEC);
-    engine.refuse = "This category's target can't change from a later month.";
+    engine.refuse = "This category has no target to change from a later month.";
     fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
-    expect(screen.getByRole("alert").textContent).toContain("can't change from a later month");
+    expect(screen.getByRole("alert").textContent).toBe("This category has no target to change from a later month.");
   });
 
-  it("works without an engine round trip too", async () => {
+  it("works without an engine round trip too, refusing an earlier month itself", async () => {
     const { edit, after } = inspector(rent, DEC, { transform: false });
     fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "First month of the change" }), { target: { value: "2026-11" } });
+    expect(screen.getByRole("alert").textContent).toBe("Choose a month after December 2026.");
+    fireEvent.change(screen.getByRole("textbox", { name: "First month of the change" }), { target: { value: "2027-01" } });
     fireEvent.change(screen.getByRole("textbox", { name: "Amount" }), { target: { value: "1650" } });
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save target" })));
     expect(edit).toHaveBeenCalledOnce();
     expect(after().targetChanges).toEqual([expect.objectContaining({ from: JAN, target: 165000 })]);
+  });
+
+  it("points the target tour's changes stop, the engine's, at the changes ahead and at a new change's From month", () => {
+    const words = "A change from a later month gives the target a new amount from that month on.";
+    const stops = formStops("target", [{ page: "target", title: "Target", stops: [{ id: "amount", text: "Amount" }, { id: "changes", text: words }] }]);
+    expect(stops.map((x) => [x.id, x.text])).toEqual([["amount", "Amount"], ["changes", words]]);
+    // Nothing of desktop's own when the engine's tour has no such stop.
+    expect(formStops("target", [{ page: "target", title: "Target", stops: [] }])).toEqual([]);
+    inspector({ ...rent, targetChanges: [jan] }, DEC);
+    expect(document.querySelector(stops[1].target)?.className).toBe("target-changes");
+    fireEvent.click(screen.getByRole("button", { name: "Change from a later month…" }));
+    expect(document.querySelector(stops[1].target)?.textContent).toContain("From");
+    expect(document.querySelector(stops[1].target)?.querySelector("input")).toBeTruthy();
   });
 
   it("lists the changes right to left in Arabic, each month and amount kept whole", () => {

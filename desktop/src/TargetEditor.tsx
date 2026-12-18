@@ -15,7 +15,7 @@ import { useLoanActions } from "./Planning";
 import { PrivateAmountInput } from "./ui/privacy";
 import { Modal } from "./forms";
 import {
-  CHANGE_HELP,
+  changeFloor,
   changesAfter,
   dropChange,
   firstFreeMonth,
@@ -98,12 +98,12 @@ export function TargetEditor({
   // A change from a later month is for an ordinary target the category already has.
   const changeable = has && ordinaryTarget(category);
   const opened = view.kind === "ahead" ? targetChanges(category).find((c) => c.from === view.from) : undefined;
-  const version = opened ? { change: opened, target: opened.target, goal: opened.goal } : inMonth;
+  const version = opened ? { change: opened, target: opened.target, goal: opened.goal ?? null } : inMonth;
   /** The month of the change being edited, or null for the category's own target. */
   const changeFrom = view.kind === "new" ? from : view.kind === "ahead" ? view.from : (inMonth.change?.from ?? null);
   const fill = (next: View) => {
     const at = next.kind === "ahead" ? targetChanges(category).find((c) => c.from === next.from) : undefined;
-    const v = at ? { target: at.target, goal: at.goal } : inMonth;
+    const v = at ? { target: at.target, goal: at.goal ?? null } : inMonth;
     setView(next);
     setAmount(v.target > 0 ? editableAmount(v.target) : "");
     // A new change starts from the month's target, without a snooze that was only for its month.
@@ -127,6 +127,10 @@ export function TargetEditor({
     setOpenedFor(opening);
     if (opening) fill({ kind: "month" });
   }
+  // The months a new change can't start in that the editor refuses itself: up to the month shown,
+  // when that's after the current month. The engine refuses a month not after the current one or
+  // the target's start, in its own words, as the change is saved; with no engine, the editor does.
+  const fromAfter = transform ? (shown > now ? shown : "") : changeFloor(category, shown, now);
   // The category's own target, edited in a month it's in effect: the Forecast treatment goes with it.
   const ownTarget = view.kind === "month" && !inMonth.change;
   // The target as it would be saved, for the Forecast treatment's preview: none while the amount
@@ -181,7 +185,7 @@ export function TargetEditor({
       const value = amount.trim() ? evaluateAmount(amount) : 0;
       if (value < 0) throw new Error(t("Targets can't be negative."));
       if (view.kind === "new") {
-        const problem = fromProblem(category, from, shown, now);
+        const problem = fromProblem(category, from, fromAfter);
         if (problem) throw new Error(problem);
         if (!value) throw new Error(t("Enter an amount above zero."));
       }
@@ -252,21 +256,18 @@ export function TargetEditor({
         <FormHelpButton form="target" />
       </div>
       {view.kind === "new" ? (
-        <>
-          <label data-form-stop="changes">
-            {tc("target change", "From")}
-            <MonthInput
-              label={t("First month of the change")}
-              required
-              value={from}
-              onChange={(m) => {
-                setFrom(m);
-                setError(m ? (fromProblem(category, m, shown, now) ?? "") : "");
-              }}
-            />
-          </label>
-          <p className="help">{t(CHANGE_HELP)}</p>
-        </>
+        <label data-form-stop="changes">
+          {tc("target change", "From")}
+          <MonthInput
+            label={t("First month of the change")}
+            required
+            value={from}
+            onChange={(m) => {
+              setFrom(m);
+              setError(m ? (fromProblem(category, m, fromAfter) ?? "") : "");
+            }}
+          />
+        </label>
       ) : (
         changeFrom && <p className="target-from">{tc("target change", "From {month}", { month: monthName(changeFrom) })}</p>
       )}

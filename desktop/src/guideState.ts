@@ -6,7 +6,6 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { msg } from "./i18n";
 import type { Budget } from "./types";
-import { CHANGE_HELP } from "./targetChanges";
 
 /** A line of a lesson card's example, in cents. */
 export type ExampleRow = { label: string; amount: number; before?: number; tone?: "positive" | "negative" | "attention" };
@@ -399,15 +398,10 @@ const FORM_FIELDS: Record<FormTour, string[]> = {
   account: ["type", "balance", "netWorth"],
   target: ["behavior", "amount", "repeat", "due", "changes"],
 };
-/** Stops desktop words itself while the engine's tour has none for them: a target's changes (Request 59). */
-const OWN_STOPS: Partial<Record<FormTour, { id: string; text: string }[]>> = {
-  target: [{ id: "changes", text: CHANGE_HELP }],
-};
-/** A form's stops: the engine's, then desktop's own, each pointing at the field marked with its id. */
+/** A form's stops: the engine's, each pointing at the field marked with its id. */
 export function formStops(form: FormTour, forms: EngineFormTour[] = []): TourStop[] {
   const tour = forms.find((f) => f.page === form);
-  const own = tour ? (OWN_STOPS[form] ?? []).filter((s) => !tour.stops.some((x) => x.id === s.id)) : [];
-  return [...(tour?.stops ?? []), ...own].flatMap((s) =>
+  return (tour?.stops ?? []).flatMap((s) =>
     FORM_FIELDS[form].includes(s.id) ? [{ id: s.id, target: `[data-form-stop="${s.id}"]`, text: s.text }] : [],
   );
 }
