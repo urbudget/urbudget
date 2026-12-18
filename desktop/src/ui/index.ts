@@ -13,6 +13,7 @@ export {
   type RangePreset,
 } from "./DatePickers";
 export { Calendar, DateInput, useFirstWeekday } from "./DateInput";
+export { MonthInput, parseMonth, shiftMonth } from "./MonthInput";
 export { ToastProvider, useToast, type ToastInput } from "./Toast";
 export { Tabs } from "./Tabs";
 export { TooltipLayer } from "./Tooltip";

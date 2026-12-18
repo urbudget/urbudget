@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { X } from "lucide-react";
-import { CategoryPicker } from "./ui";
+import { CategoryPicker, MonthInput } from "./ui";
 import { editableAmount, evaluateAmount, monthName } from "./format";
 import { parseRate, parseRateChange, rateText } from "./Planning";
 import { today, type Budget, type LoanTerms } from "./types";
@@ -72,7 +72,7 @@ export function RateChanges({ value, onChange }: { value: Rates; onChange: (rate
       <div className="rate-change-add">
         <label>
           {t("From")}
-          <input aria-label={t("Rate change month")} type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+          <MonthInput label={t("Rate change month")} value={month} onChange={setMonth} />
         </label>
         <label>
           {t("New rate (%)")}

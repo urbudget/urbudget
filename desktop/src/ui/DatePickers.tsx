@@ -31,7 +31,6 @@ export function MonthPicker({
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const [year, setYear] = useState(Number(value.slice(0, 4)));
-  const current = thisMonth();
   return (
     <>
       <button
@@ -54,44 +53,67 @@ export function MonthPicker({
         )}
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={button} label={label} className="month-grid">
-        <div className="month-grid-head">
-          <button className="icon-button" aria-label={t("Previous year")} onClick={() => setYear(year - 1)}>
-            <ChevronLeft size={15} />
-          </button>
-          <strong>{year}</strong>
-          <button className="icon-button" aria-label={t("Next year")} onClick={() => setYear(year + 1)}>
-            <ChevronRight size={15} />
-          </button>
-        </div>
-        <div className="month-grid-body">
-          {(monthNames() ?? SHORT).map((name, i) => {
-            const month = `${year}-${pad(i + 1)}`;
-            return (
-              <button
-                key={month}
-                className={`${month === value ? "selected" : ""}${month === current ? " today" : ""}`}
-                aria-pressed={month === value}
-                data-autofocus={month === value || undefined}
-                onClick={() => {
-                  onChange(month);
-                  setOpen(false);
-                }}
-              >
-                {name}
-              </button>
-            );
-          })}
-        </div>
-        <button
-          className="link-button"
-          onClick={() => {
-            onChange(current);
+        <MonthGrid
+          value={value}
+          year={year}
+          setYear={setYear}
+          onPick={(month) => {
+            onChange(month);
             setOpen(false);
           }}
-        >
-          {t("This month")}
-        </button>
+        />
       </Popover>
+    </>
+  );
+}
+
+/**
+ * A year of months to pick from, with the year's arrows and This month: the inside of
+ * MonthPicker's popover, and of MonthInput's (Request 58).
+ */
+export function MonthGrid({
+  value,
+  year,
+  setYear,
+  onPick,
+}: {
+  value: string;
+  year: number;
+  setYear: (year: number) => void;
+  onPick: (month: string) => void;
+}) {
+  const current = thisMonth();
+  return (
+    <>
+      <div className="month-grid-head">
+        <button type="button" className="icon-button" aria-label={t("Previous year")} onClick={() => setYear(year - 1)}>
+          <ChevronLeft size={15} />
+        </button>
+        <strong>{year}</strong>
+        <button type="button" className="icon-button" aria-label={t("Next year")} onClick={() => setYear(year + 1)}>
+          <ChevronRight size={15} />
+        </button>
+      </div>
+      <div className="month-grid-body">
+        {(monthNames() ?? SHORT).map((name, i) => {
+          const month = `${year}-${pad(i + 1)}`;
+          return (
+            <button
+              type="button"
+              key={month}
+              className={`${month === value ? "selected" : ""}${month === current ? " today" : ""}`}
+              aria-pressed={month === value}
+              data-autofocus={month === value || undefined}
+              onClick={() => onPick(month)}
+            >
+              {name}
+            </button>
+          );
+        })}
+      </div>
+      <button type="button" className="link-button" onClick={() => onPick(current)}>
+        {t("This month")}
+      </button>
     </>
   );
 }
