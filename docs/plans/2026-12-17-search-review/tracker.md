@@ -2,6 +2,8 @@
 
 [Plan](../2026-12-17-app-wide-search.md) · [Execution prompt](../2026-12-17-app-wide-search-opus-5.5-prompt.md) · [Review evidence](README.md) · [Synthetic budget](search-sample.json) · [December tracker](../2026-12-17-implementation/tracker.md)
 
+> **19 Dec 2026:** Search ships with the December release (owner, 18 Dec). It is merged into `lead/merge`; the final candidate is **`c6ac37ec`**, with its suites in the [engineering report](../2026-12-17-implementation/engineering-report.md) §4.1b and one [Gemini handoff](../2026-12-17-implementation/gemini-handoff.md) for the whole release. Still open for Search: Escape on iPhone/iPad with a real keyboard, the 13 phrase catalogs (Gemini), and the people checks (screen readers, thumb reach).
+
 ## Baseline
 
 - **Request:** 57, "Search all of UrBudget from any screen" (feature, `us`, status building), created 17 December 2026 at kickoff. No earlier search request existed (`list --view all --q search`, `--q find`).

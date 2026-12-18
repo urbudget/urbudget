@@ -45,6 +45,8 @@ Searched every status on 17 December 2026. Requests 31 (what the everyday estima
 | 44 | B03 unrelated bank match | 55 | F18 weekly check-in |
 | 45 | B04 desktop editors agree | 56 | F19 short-bill window |
 
+Also in this release: **57** Search UrBudget (its own [tracker](../2026-12-17-search-review/tracker.md)), **58** the Mac's Start month field (R58-month-field), and **59** target changes from a later month ([design](target-changes.md); set to `building` on 18 Dec).
+
 When a PR exists, add its link to each request's details.
 
 ## Assignments
@@ -138,11 +140,16 @@ When a PR exists, add its link to each request's details.
 | 2026-12-18 | Search client fixes (`worktree-agent-acfe4ab1…`, 5 commits) into `lead/search` at `0635a030`; December into Search at `4212e7b2` | Conflicts: `Localizable.xcstrings` (merged key by key: December's 9 new keys added, 3 removed, none changed on both sides, layout round-trips) and `TransactionsList.swift` (Search's filter chips kept; December's "Filters and actions" name was for the button Search replaced) | S05 iOS p95 201.2 → 41.1 ms. Open for the engine: base and candidate match different counts on 14 of 52 keystrokes ("بقالة" 185 vs 2,871). |
 | 2026-12-18 | Captures: desktop `c7893044`, Android `8498195e` at `ebc31739` | None | Rows add up to Activity on both (Groceries $358.00; 1,342.50 SAR); no pill, bar or status colour on rows; masked rows read "Spent •••"; A6-F10's ring centre and Reimburse's header whole. Wording differences for Gemini's English review: Android "Add subcategory" / sheet "New subcategory", iPhone "Add subcategory…" / "Add subcategory". |
 | 2026-12-18 | Name wrap `79a1dda9` (lead), after the desktop re-take at `4efd55bc` (`e45467ff`) showed "Student & Personal …" cut at 1360px with the inspector open; iPhone and iPad captures `f9894ac3`, `1fa68bef`; re-take `b38a6afc` | None | In a narrow name column a long name wraps to at most two lines. Re-take: "Student & Personal / Loans" and the Arabic name both whole on two lines (38px); only rows with two-line content grew (3 of 28); every ⋯ inside the table; the table fits its pane, also at 696px with the inspector docked. Lead looked at `budget-overview.png`. iPhone/iPad rows add up to Activity (\$358.00) and match the iPad inspector's Spending by subcategory; the Add subcategory sheet opens without focus on both, as New category does (left as is). |
+| 2026-12-18 | Request 59, target changes: engine `684b3c3a`, iPhone/iPad `18f0cb0d`, desktop `0e68ab9c`, assistant `d4833098`, Android `25742326` | None | Shared fixture `target-changes.json` (9 cases) on all four; schema stays 2 (`set_adds_a_later_month_sorted_with_its_creation_month`). On screen: desktop review copy, Android and iPhone/iPad in English and Arabic. |
+| 2026-12-18 | Search checks merged: iPhone/iPad `96124228`, Android `9be810bb`, engine follow-ups `79212495`, desktop window `482b9288`, window follow-ups `91b9a35b` | `search.test.tsx` (kept both tests) | Search tracker's R, D, I and A columns. |
+| 2026-12-19 | iOS follow-ups and target-change captures `a930d491`; desktop register and search timing `f5ec11f0` | None | iPhone and iPad 132 tests in 15 classes; S05 and S15 pass on the desktop with release builds (p50 17–18 vs December's 22–23 ms). |
+| 2026-12-19 | Final candidate: Android fixes `ff7ae4e3` (PageLoadingGuardTest reason for Search's midnight wait; lint `RememberReturnType`), iPhone target-change keys `c6ac37ec` (`target.change.from`, `target.change.fromLabel`) | None | Engineering report §4.1b: every failure is a translation check waiting for Gemini. Candidate **`c6ac37ec`**. |
 
 ## Decisions and discrepancies
 
 | Date | Topic | Decision | Evidence |
 | --- | --- | --- | --- |
+| 2026-12-19 | iPhone target-change "From" keys | The editor's "From %@" and the new change's "From" get their own keys, as desktop and Android already had: the shared keys' translations mean a date filter's start and a payment's source (ja "支払い元"). | Inventory reuse check; `c6ac37ec`. |
 | 2026-12-18 | Release scope | **Everything releases together** (owner, in chat): Search UrBudget (Request 57, `lead/search`) ships in the December release, not after it. `lead/merge` fast-forwarded to `lead/search` (`8900c9fc`, which contained `lead/merge` `ce4c9093`); one candidate, one Gemini pass for both handoffs; S01–S15 run on the combined branch. | Owner's message, 18 Dec |
 | 2026-12-17 | Baseline | Start from `6d88dc5d`; the only change since `a58384e` is documentation. | `git diff --stat a58384e 6d88dc5d` |
 | 2026-12-17 | Check status policy | `passed` means the whole check ran green in automated tests on the platforms named; device and visual parts are listed under outstanding native checks. A check with only some parts run stays `unexecuted` (or `blocked` when it waits on another brief) with the passed parts named. | This table |

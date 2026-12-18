@@ -1,10 +1,10 @@
-# Post-localization checklist · December 2026
+# Post-localization checklist · December 2026 (Requests 35, 36, 57, 58, 59)
 
 [Gemini brief](gemini-localization.md) · [Gemini handoff](gemini-handoff.md) · [Tracker](tracker.md) · [Plan section 12](2026-12-17-urbudget-implementation-plan.md#verification) · [Privacy brief](10-privacy.md)
 
 The lead works through this list after Gemini returns the localized candidate. Every item ends with a result recorded in the tracker: the commit, the command, the counts or what was seen. An item that can't run is reported as not run, with the reason. It is never marked passed.
 
-The candidate commit and baseline are filled in at handoff: **candidate `TBD`**, **baseline `6353eee2`**. Use the same candidate as `CANDIDATE` in [the handoff](gemini-handoff.md).
+**Candidate `c6ac37ec`** (on `lead/merge`; later commits there change only `docs/`), **baseline `6353eee2`**, the same as [the handoff](gemini-handoff.md)'s. The counts below that say "at `c6ac37ec`" are the failures expected before Gemini's pass.
 
 ## 1. What Gemini returns
 
@@ -51,17 +51,18 @@ node ios/scripts/check-catalog-coverage.mjs <derivedData from an iOS build>
 
 From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest`
 
-- [ ] Rust: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` passes. It has failed since December's new messages, as expected: at `c59403ff`, 187 keys missing in all 13 (250 lines in Arabic, a line per call site), and 6 of the 7 `i18n::tests` pass.
-- [ ] Desktop: `catalog.test.ts` passes in all 13 languages. At `c59403ff` it failed 26 times, as expected (26 failed, 27 passed across `src/i18n`). In each language:
-  - "translates every string the code uses and has nothing unused" fails: 432 keys missing, then 3 unused entries;
+- [ ] Rust: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` passes. At `c6ac37ec` it fails, as expected: 216 keys missing in all 13 (280 lines in Arabic, a line per call site), and 6 of the 7 `i18n::tests` pass.
+- [ ] Search's phrase catalogs: every `crates/urbudget-core/src/search/catalog/<lang>.json` has status `complete` (handoff §4.7), and `search::intents::tests::every_locale_has_phrases_for_every_intent` and `search::tests::every_english_positive_example_is_recognized_and_every_ambiguous_one_gives_no_single_answer` pass. At `c6ac37ec` the first fails, as expected: all 19 intents in all 13 languages.
+- [ ] Desktop: `catalog.test.ts` passes in all 13 languages. At `c6ac37ec` it failed 26 times, as expected (26 failed, 27 passed across `src/i18n`). In each language:
+  - "translates every string the code uses and has nothing unused" fails: 617 keys missing (736 call-site lines), then 3 unused entries;
   - "has plural forms exactly where the code counts" fails: 2 keys.
-- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. At `05376cf9` it failed, as expected: 457 names missing in `values-ar`, the first locale it checks. The other five tests passed.
-- [ ] iOS: `check-translations.mjs` reports 0 problems. At `05376cf9` it reported 5,889 (5,915 at `c59403ff`, 5,161 at `df2b237d`):
-  - 5,707 missing translations (439 keys);
+- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. At `c6ac37ec` it failed, as expected: 589 names missing in `values-ar`, the first locale it checks. The other five tests passed.
+- [ ] iOS: `check-translations.mjs` reports 0 problems. At `c6ac37ec` it reported 8,398:
+  - 8,216 missing translations (632 keys);
   - 182 one-form translations of English that now varies by count (12 keys).
 
   The "Every string is translated" step in `ios-native.yml` (`df2b237d`) goes green.
-- [ ] Android lint has no new `MissingTranslation`, `StringFormatInvalid` or `PluralsCandidate` errors.
+- [ ] Android lint (`:app:lintDebug`) has no errors. At `c6ac37ec` its only errors were the 589 `MissingTranslation`; there must also be no new `StringFormatInvalid` or `PluralsCandidate`.
 
 ## 4. Builds and full suites
 
@@ -89,7 +90,8 @@ Repeat every command in [release-checks.md](reports/release-checks.md) on Gemini
   - amount entry (decimal and grouping separators);
   - dates;
   - the bank-message parsers' own language lists, which are separate from interface text.
-- [ ] Search phrases, if Search ships in this candidate: `search::intents::tests::every_locale_has_phrases_for_every_intent` passes.
+- [ ] Search in Arabic, German, Japanese and Polish: a page alias, a question ("how much is left in {a category}") and a month typed in the language reach the same answer as in English, on desktop, iPhone and Android.
+- [ ] Search's shared cases (`shared/fixtures/search-register.json`, the 64 register cases) and the target-change fixture (`shared/fixtures/target-changes.json`) still pass on every client.
 
 ## 6. Visual comparison with translated content
 
@@ -100,11 +102,14 @@ Repeat the visual reviewer's comparisons for every new or changed screen with re
   - isolated numbers and amounts inside sentences;
   - Western digits;
   - masked figures inside RTL sentences;
+  - Search's results: a path's › separators and the scope chips read right to left, with amounts and dates isolated;
   - the strings the visual capture showed still in English at `6c7e21a6`: "Credit" in the sidebar, "Views", "Default subcategory", "No subcategory", the Needs updating note, "Rule subcategory".
 - [ ] **Long languages** (German, Russian, Polish, French), for clipping and truncation in:
   - Quick assign's options;
   - the loan review lines and payoff plan;
-  - the category sheet's subcategory rows;
+  - the category sheet's subcategory rows, and the subcategory rows under their category on the budget;
+  - Search UrBudget: the launcher's field and scope chips, a result row with its path and figure, Go to and Learn rows, attention groups, Related, and the register's search bar and chips;
+  - the target editor's Changes ahead rows and "From {month}" header, and the new change's form (iPhone at the largest text size too);
   - the register filter bar and saved views;
   - Settings rows;
   - small widgets;
@@ -169,4 +174,4 @@ From the three sweep reports (`reports/10-sweep-*.md`, the "Left for the final a
 ## 10. Hand back to the owner
 
 - [ ] The final report: implemented features, changed paths, test IDs, commands, results, limits, and the Gemini model and locale results.
-- [ ] Publication, store submissions, marking Requests 35 and 36 (and 57 for Search) shipped, and telling requesters all stay with the owner. None of them is part of this checklist.
+- [ ] Publication, store submissions, marking Requests 35, 36, 57, 58 and 59 shipped, and telling requesters all stay with the owner. None of them is part of this checklist.

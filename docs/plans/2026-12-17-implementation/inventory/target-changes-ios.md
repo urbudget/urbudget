@@ -3,7 +3,7 @@
 [Format](../gemini-localization.md#inventory) · [Spec](../target-changes.md)
 
 Text added by the target editor's changes from a later month (Request 59, the owner's decision of
-18 December). English only: the 14 new entries in `ios/UrBudget/Localizable.xcstrings` have no
+18 December). English only: the 16 new entries in `ios/UrBudget/Localizable.xcstrings` have no
 other language yet, and translators fill them in all 13 languages. Every one is in
 `ios/UrBudget/Screens/Budget/CategorySheet.swift` (`TargetEditor`) unless the row says otherwise.
 Reused keys are listed after the table.
@@ -12,6 +12,8 @@ Reused keys are listed after the table.
 | --- | --- | --- | --- | --- | --- |
 | Request 59 · a category's target page, under the fields | `TargetEditor.changesSection`; key `Change from a later month…` | Add "Change from a later month…" | A row with a calendar symbol that opens a page for a new change: the same target fields, prefilled with the month's target, and a From month. Saving makes the target different from that month on; earlier months keep theirs. Not offered on a loan's payoff plan or a card payment's target. | None | Row label in a form; the ellipsis says a page follows. Same words as the desktop's and Android's button. |
 | Request 59 · the new change's page | `TargetEditor` `.navigationTitle`; key `Change from a later month` | Add "Change from a later month" | The navigation bar title of the page above. | None | Inline bar title between Back and Save on a phone: keep it short. Where the bar is narrow (an iPad's column) it takes two lines, then a size smaller. |
+| Request 59 · a change's page, and each row under Changes ahead | `TargetEditor.changeFrom`; key `target.change.from` | Add "From %@" | The month a change takes effect, "starting in": the header above a change's fields ("From January 2027") and the title of each row under Changes ahead. The target applies from that month on; earlier months keep theirs. Not the register's date filter "From %@" (a day a range starts), a source, or money moved from a month: the lead gave it its own key on 19 Dec because those translations read as a date filter or a source (tr "Kaynak:", zh "来自"). | `%@` a month and year ("January 2027"), from `Dates.monthLabel` | Section header and row title: keep it short. |
+| Request 59 · the new change's page | `TargetEditor`; key `target.change.fromLabel` | Add "From" | Label of the month row on a new change's page, which opens the month grid: the month the change starts in. Its own key for the same reason as `target.change.from`: the shared `From` is translated as a payment's source account (ja "支払い元", zh "来源账户"). | None | Row label beside a month: one word where the language allows. |
 | Request 59 · a category's target page | `TargetEditor.changesSection`; key `Changes ahead` | Add "Changes ahead" | The heading over the list of the target's changes that start after the month shown, one row each ("From February 2027 · $1,650.00 · Set aside each month"). Shown only when there are any. | None | Form section header (small capitals in English). |
 | Request 59 · the target page of a change, or one opened from Changes ahead | `TargetEditor`; key `Remove this change` | Add "Remove this change" | A red button at the bottom of a change's page. Removes only that change: the target before it carries on in its months, and the other changes stay. Undo in the message after. | None | Destructive button label. |
 | Request 59 · removing the whole target, confirmation title | `TargetEditor`; key `Remove the target for %@?` | Add "Remove the target for %@?" | Asked before Remove target when the target has changes from later months (with none, the target goes at once, with Undo). The desktop's title. | `%@`: the category's name, as the person wrote it | Action sheet title (a popover on iPad). |
@@ -27,8 +29,6 @@ Reused keys are listed after the table.
 
 Reused with the same meaning, no catalog change:
 
-- `From`: the new change's month row, which opens the month grid (as the loan planner's and Reports' From month).
-- `From %@`: above the fields of a change's page ("From January 2027": the change applies from that month), and the title of each row under Changes ahead. The catalog's note says "Date filter: from a day"; here it's a month, with the same meaning.
 - `Remove target`: the whole target's button, and the confirmation's button.
 - `Remove`: a change's swipe action under Changes ahead.
 - `Edit target`: the bar title of a change's page, as of the target's.

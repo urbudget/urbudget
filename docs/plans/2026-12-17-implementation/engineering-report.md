@@ -1,6 +1,6 @@
 # Engineering report · December 2026 release candidate (Requests 35, 36, 57, 58, 59)
 
-> **18–19 Dec 2026:** the release now also carries Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59); §2 has a section for each and §6 the storage note. §1, §3, §4 and §8 are refreshed at the final candidate.
+> **18–19 Dec 2026:** the release now also carries Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59). §1 names the final candidate, `c6ac37ec`; §2 has a section for each request; §4.1b and §4.9b have the final candidate's suites and CI; §6 has the storage note; §8 adds what is still open. The 92-check matrix (§3) is December's; Search's S01–S15 are in the [Search tracker](../2026-12-17-search-review/tracker.md).
 
 [Tracker](tracker.md) · [Plan](2026-12-17-urbudget-implementation-plan.md) · [Release checks](reports/release-checks.md) · [Gemini handoff](gemini-handoff.md) · [Post-localization checklist](post-localization-checklist.md)
 
@@ -20,13 +20,13 @@ This report covers deliverables 2–7 of the [prompt's §9](2026-12-17-opus-5.5-
 
 | Item | Value |
 | --- | --- |
-| **Candidate** | **`79a1dda9`** (`79a1dda93690dbc6c8b9854ccea96961a39391a1`), filled in by the lead on 18 Dec, the same as [gemini-handoff.md](gemini-handoff.md) §1. The full suites ran at `4efd55bc` (§4.1a); `79a1dda9` adds one CSS rule (a long category name wraps to two lines in a narrow name column) and the inventory was regenerated at it. Later commits on `lead/merge` change only `docs/`, screenshots and `scripts/screenshots/`. |
+| **Candidate** | **`c6ac37ec`** (`c6ac37ec565a905add59f57322dc16a4c18cd3bb`), on `lead/merge`, filled in by the lead on 19 Dec, the same as [gemini-handoff.md](gemini-handoff.md) §1. The full suites ran on it (§4.1b): Rust, desktop and Tauri at `e0a267b5`, whose code differs from `c6ac37ec` only in two Android and two iOS files, then Android and iOS again at the fixes. December's own candidate was `79a1dda9` (§4.1a). |
 | Baseline for comparison | `6353eee2`. This is the merge of PR #105 (12 Dec 2026), which all three released apps' tags point to: `desktop-v1.0.20`, `ios-v1.0.10` and `android-v1.0.11`. It is the base for review 7, Android lint at base, the older `sync_qa` builds, the consolidated inventory and the Gemini handoff. |
 | Plan's reviewed baseline | `a58384ea`. `main` at the start was `6d88dc5d`, which differs only in `docs/` ([tracker.md](tracker.md), Baseline). The tracker's baseline suites ran at `6d88dc5d`; see §4.1. Review 7 counts 26 commits between `6353eee2` and `a58384ea`. Both are ancestors of the candidate line. |
 | Integration branch | `lead/merge`. The tracker's Baseline table calls it `claude/release-2026-12-integration`; locally that name points at `c59403ff`, on the same line. |
 | Heads | `c59403ff` when this report started. `6da3067f` when it was written: the Gemini handoff draft, docs only. |
-| Size against the baseline | `git diff --stat 6353eee2 c59403ff`: 691 files, +124,372 / −7,337, in 465 commits. Outside `docs/`: 577 files, +97,134 / −7,324. |
-| Search (Request 57) | On `lead/search`, with its own tracker. "Nothing from search enters `lead/merge`" (tracker, Decisions, 17 Dec). |
+| Size against the baseline | `git diff --stat 6353eee2 c6ac37ec`: 1,062 files, +196,688 / −8,451, in 831 commits. Outside `docs/`: 761 files, +152,932 / −8,438. (December alone, at `c59403ff`: 691 files, +124,372 / −7,337.) |
+| Search (Request 57) | Built on `lead/search`, with its own tracker, and merged into `lead/merge` after the owner decided on 18 Dec that everything releases together (superseding "Nothing from search enters `lead/merge`", 17 Dec). `lead/search` is fast-forwarded to `lead/merge`. |
 
 **What was pushed, and why.** The owner approved pushing `lead/merge` and `lead/search` (not `main`) so that GitHub CI could run the iOS, desktop and sync workflows (tracker, Decisions, "Pushing the working branches", 2026-12-17).
 
@@ -43,7 +43,7 @@ This report covers deliverables 2–7 of the [prompt's §9](2026-12-17-opus-5.5-
 - No service was deployed and no production flag was changed.
 - `main` was not pushed: the local remote-tracking ref `origin/main` is still `6d88dc5d`.
 - No requester was contacted.
-- Requests 35–56 stay `building` (tracker, Requests). Marking them shipped stays with the owner ([checklist §10](post-localization-checklist.md)).
+- Requests 35–56 stay `building` (tracker, Requests); Request 59 was set to `building` on 18 Dec, with the design doc in its details. Marking them shipped stays with the owner ([checklist §10](post-localization-checklist.md)).
 - English review and translation wait for Gemini ([gemini-handoff.md](gemini-handoff.md)).
 
 ---
@@ -445,6 +445,30 @@ Design: [target-changes.md](target-changes.md). Reports: `reports/target-changes
 
 Every failure is a translation check that waits for Gemini.
 
+### 4.1b The final candidate's suites (lead, 19 Dec)
+
+Rust, desktop and Tauri ran at `e0a267b5`. The Android run there found two Search problems (a wait the loading guard had no reason for, and a lint `RememberReturnType`), fixed at `ff7ae4e3`; reading the inventory's reuse list then found the iPhone's target-change "From" and "From %@" reusing keys translated for other meanings, given their own keys at `c6ac37ec`. Android ran again at `ff7ae4e3` and iOS at `c6ac37ec`. Neither fix touches Rust, desktop or Tauri.
+
+| Suite | Command | At | Result |
+| --- | --- | --- | --- |
+| Rust core and services | `cargo test --locked --no-fail-fast -p urbudget-core -p urbudget-services` | `e0a267b5` | 1,568 passed, 4 ignored, 2 failed: `i18n::tests::every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` and `search::intents::tests::every_locale_has_phrases_for_every_intent` (both expected) |
+| Desktop types | `npx tsc --noEmit -p tsconfig.json` | `e0a267b5` | clean |
+| Desktop UI | `npx vitest run --testTimeout=60000` | `e0a267b5` | 141 of 143 files passed, 1 skipped; 1,691 tests passed, 1 skipped, 26 failed, all in `src/i18n/catalog.test.ts` (13 languages × 2, expected) |
+| Tauri | `cargo test --locked --manifest-path desktop/src-tauri/Cargo.toml` | `e0a267b5` | 12 passed, 3 ignored |
+| Tauri release | `npx tauri build --no-bundle` | `e0a267b5` | ok, arm64, 46.4 MB; 1 warning (`StoreInstallStatus`, since the base) |
+| Android JVM | `:app:testDebugUnitTest` (JDK 21, arm64-v8a) | `ff7ae4e3` | 874 run, 1 skipped, 1 failed: `StringResourcesTest.everyStringIsTranslated` (expected). At `e0a267b5` `PageLoadingGuardTest` also failed (fixed) |
+| Android device tests | `:app:compileDebugAndroidTestKotlin` | `ff7ae4e3` | compiles (not run: §5.3) |
+| Android lint | `:app:lintDebug` | `ff7ae4e3` | 589 errors, all `MissingTranslation` (expected); 878 warnings, 6 hints. At `e0a267b5` also 1 `RememberReturnType` (fixed) |
+| Android release | `:app:assembleRelease` | `ff7ae4e3` | ok: `app-release-unsigned.apk`, 36.2 MB, arm64-v8a, R8 |
+| iOS, iPhone | `xcodebuild test`, iPhone 17 simulator (iOS 27.0) | `c6ac37ec` | 692 tests, 3 skipped, 0 failures (also 692 / 0 at `e0a267b5`) |
+| iOS, iPad | `test-without-building`, iPad Pro 11-inch (M5) | `c6ac37ec` | 692 tests, 3 skipped, 0 failures (also at `e0a267b5`) |
+| iOS catalog coverage | `check-catalog-coverage.mjs` | `c6ac37ec` | 3,469 strings from 129 files and Info.plist: every one in its catalog |
+| iOS translations | `check-translations.mjs` | `c6ac37ec` | exit 1: 3 catalogs, 3,557 strings, 8,398 problems (expected) |
+| iOS release | Release, `generic/platform=iOS`, `CODE_SIGNING_ALLOWED=NO` | `c6ac37ec` | BUILD SUCCEEDED, 93 MB app; 12 Swift warnings: December's 10 (§4.3) and 2 from Search, `RegisterMatching.swift:150` and `SearchSession.swift:248`, both errors-in-waiting for Swift 6 mode like R-swift6 |
+| Inventory | `consolidate.mjs --base 6353eee2 --head c6ac37ec`, both inventory folders | `c6ac37ec` | 2,248 rows; untranslated at head: Rust 216 keys, desktop 617, Android 589, iOS 644 (8,398 problems), none not covered |
+
+Every failure is a translation check that waits for Gemini. The skipped tests are opt-in timing runs: on iOS the register's typing bench, S05's comparison with December and S15; on Android the register's typing bench; on the desktop the typing bench file.
+
 ### 4.2 Expected translation failures, by exact test (at `c59403ff`, from [gemini-handoff.md](gemini-handoff.md) §5.3)
 
 | Suite | Exact test or step | Result at `c59403ff` |
@@ -613,6 +637,16 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 | 50278143511 | Native iOS (Xcode 26.6) | Bridge (`cargo test -p urbudget-ios`) passed; "Test on the iOS Simulator", "Every string the code uses is in its catalog" and "Build for devices (unsigned)" passed. Only "Every string is translated" failed (expected). |
 
 `android-native` was not dispatched: on `workflow_dispatch` it uploads APKs. Android ran locally (§4.1a).
+
+### 4.9b CI at the final candidate (dispatched by the lead, 19 Dec)
+
+| Run | Workflow | At | Result |
+| --- | --- | --- | --- |
+| 50393258673 | App validation | `e0a267b5` | Shared UI failed only in `catalog.test.ts` (26 failed, 13 languages × 2, expected); 141 files passed. Desktop skipped by the workflow while Shared UI fails (§4.3); the Tauri tests and release build ran locally (§4.1b). No desktop or shared code changed after `e0a267b5`. |
+| 50393270644 | Sync protocol validation | `e0a267b5` | Passed. |
+| (pending) | Native iOS | `c6ac37ec`'s docs tip | Dispatched after the push; recorded in the tracker's log when it finishes. |
+
+`android-native` was not dispatched: on `workflow_dispatch` it uploads APKs. Android ran locally (§4.1b). A first iOS run at `e0a267b5` (50393265111) waited for a runner and was cancelled once `c6ac37ec` changed iOS.
 
 ## 5. Outstanding native checks
 
@@ -993,9 +1027,22 @@ Captures still missing ([captures.md](visual/captures.md), "Outstanding visual c
 | [07-review-fixes](reports/07-review-fixes.md) (tracker Assignments, 07 review fixes) | Left minor: non-transfer templates; template category ≠ plan category; an occurrence over a month early; a future-dated payoff; loan payments entered as expenses | Lead |
 | [05-review-fixes](reports/05-review-fixes.md) | Whole-budget saves without the loan check, and the other items in §6 risk 3 | Lead |
 
+**Open after Search and target changes (19 Dec):**
+
+| Item | Area | Status |
+| --- | --- | --- |
+| Escape steps back in Search on iPhone and iPad | iOS, Request 57 | Fixed in code with a test, but the test framework's Escape never reaches the app on a simulator. Needs one check with a real keyboard (an iPad, or the Simulator app's hardware keyboard). |
+| `PrivacySettingsUiTest` finds two switches where it expects one | Android instrumented | Unresolved; seen by the target-changes agent on an emulator, outside its change. The instrumented suite as a whole has not run (§5.3). |
+| Search's 13 phrase catalogs are `pending` | Engine, Request 57 | Gemini's (handoff §4.7). Until then people typing in another language get English phrase matching; their own names still match. |
+| "Update required" offers every destination | Search, all clients | Minor, open. A budget from a newer app still lists every Go to destination. |
+| The desktop's test double decides no-budget offers itself | Desktop tests, Request 57 | Minor, open: `double.ts` doesn't ask the registry's `withoutBudget`, so a registry change could pass the desktop's unit tests. The engine's own tests cover the registry. |
+| Two devices add different target-change months before syncing | Sync, Request 59 | Known limit, documented in [target-changes.md](target-changes.md): one conflict on the category's `targetChanges`, answered with one side's whole list. |
+| Rows stack at accessibility text sizes | iOS, Request 59 | The shared row now puts the amount under the title at those sizes; the category sheet, loan payoff and YNAB import rows use it too and were not checked on screen. At the largest size the Due day picker shows "Last d…month" (the system picker; Request 3's row, not this change). |
+| Desktop search's first result after launch | Desktop, Request 57 | Passes (452–508 ms against 1 s). Asking again after about 100 ms instead of 300 ms in `SearchDialog.tsx` would bring it to about 0.3 s; not done. |
+
 **Risks and decisions waiting:**
 
-1. **Android shopping-run lock screen (owner decision).**
+1. **Android shopping-run lock screen.** The owner decided on 18 Dec: follow the phone's own lock-screen setting. What follows is the earlier state, kept for the record.
    - The tracker marks P-shopping-run fixed, "as the option the owner chose said".
    - The fixer's report says **"Owner decision needed"**: on a phone left at AOSP defaults, the lock screen shows the figures; Android has no "Hide amounts while locked" switch; and the Android 16 chip keeps its figure.
    - Until the owner confirms, the owner's 17 Dec rule ("While locked, no figures with 'Hide amounts while locked'") is not met on Android by default.

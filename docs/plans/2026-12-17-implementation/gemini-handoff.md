@@ -1,6 +1,6 @@
 # Gemini handoff · December 2026 release (Requests 35, 36, 57, 58, 59)
 
-**Candidate:** `CANDIDATE`, filled in by the lead at handoff, with every count below regenerated at it. Until then the counts in §2, §5 and §7 are December's at `79a1dda9`; the sections on Search (§2.3, §4.7, §4.8, §6.10, §7.9) and on target changes (§6.11) are current.
+**Candidate:** `c6ac37ec` on `lead/merge`. Every count below was regenerated at it, and the full suites ran at it (engineering report §4.1b).
 
 **One release, one handoff.** The owner decided on 18 Dec 2026 that everything releases together. This handoff now covers all of it in one pass: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59). It replaces the separate Search handoff (`docs/plans/2026-12-17-search-review/gemini-handoff.md`), whose Search-only material is folded in below.
 
@@ -13,10 +13,10 @@ This document gives Gemini what it needs for the final English review and for al
 | | |
 | --- | --- |
 | Repository | `urbudget/urbudget`; the lead's checkout is `/Users/ahmedhoranieh/Documents/projects/urbudget` |
-| Candidate (work from this commit) | `79a1dda9` (`79a1dda93690dbc6c8b9854ccea96961a39391a1`), on `lead/merge`. Later commits on `lead/merge` change only `docs/`, screenshots and `scripts/screenshots/`: `git diff --stat 79a1dda9 origin/lead/merge -- . ':!docs' ':!scripts/screenshots'` must print nothing. Start from the tip of `lead/merge` and report it |
+| Candidate (work from this commit) | `c6ac37ec` (`c6ac37ec565a905add59f57322dc16a4c18cd3bb`), on `lead/merge`. Later commits on `lead/merge` change only `docs/`, screenshots and `scripts/screenshots/`: `git diff --stat c6ac37ec origin/lead/merge -- . ':!docs' ':!scripts/screenshots'` must print nothing. Start from the tip of `lead/merge` and report it |
 | Baseline | `6353eee2` (`6353eee2e5a1ec6d769b496c23375a335410e1e9`) |
-| Inventory and suite counts taken at | `79a1dda9`. The full suites ran at `4efd55bc`; `79a1dda9` changes one CSS rule after it (engineering report §4.1a) |
-| Range to review | `git diff 6353eee2..79a1dda9` |
+| Inventory and suite counts taken at | `c6ac37ec`, where the full suites also ran (engineering report §4.1b) |
+| Range to review | `git diff 6353eee2..c6ac37ec` |
 
 The work goes in two passes, in this order:
 
@@ -29,49 +29,54 @@ Preserve program behavior and financial meaning. Product decisions, publishing a
 
 ### 2.1 By platform
 
-"Rows" counts the strings this range added or changed that are still in use, from the [consolidated inventory](inventory/consolidated.md). "Untranslated" is what each platform's check reports at `79a1dda9`.
+"Rows" counts the strings this range added or changed that are still in use, from the [consolidated inventory](inventory/consolidated.md). "Untranslated" is what each platform's check reports at `c6ac37ec`.
 
-| Platform | Catalogs | Rows | Untranslated at `79a1dda9` |
+| Platform | Catalogs | Rows | Untranslated at `c6ac37ec` |
 | --- | --- | --- | --- |
-| Rust engine (also covers `desktop/src-tauri`) | `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs` | 77 | 190 keys in all 13 (engine and help together) |
-| Help (the guide and lessons, in the engine) | The same Rust catalogs. Sources: `crates/urbudget-core/src/guide/content.rs` (91), `explain.rs` (11), `journey.rs` (8) | 113 | Included in the 190 |
-| Desktop | `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts` | 480 | 439 keys in all 13. Also 2 entries of the wrong kind and 3 unused entries |
-| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 502 | 464 names in all 13 |
-| iOS, WidgetKit, Live Activity and shortcuts | `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` (one new key, `CFBundleName`), `AppShortcuts.xcstrings` (unchanged) | 507 | 459 keys: 447 missing in all 13, and 12 whose English now varies by count while their translations don't |
+| Rust engine (also covers `desktop/src-tauri`) | `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs` | 85 | 216 keys in all 13 (engine and help together) |
+| Help (the guide and lessons, in the engine) | The same Rust catalogs. Sources: `crates/urbudget-core/src/guide/content.rs` (112), `explain.rs` (11), `journey.rs` (8). One more row is the website's getting-started page, English only | 132 | Included in the 216 |
+| Search's phrase catalogs | `crates/urbudget-core/src/search/catalog/<lang>.json` (§4.7) | 19 intents | All 19 in all 13 (247 gaps) |
+| Desktop | `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts` | 658 | 617 keys in all 13. Also 2 entries of the wrong kind and 3 unused entries |
+| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 627 | 589 names in all 13 |
+| iOS, WidgetKit, Live Activity and shortcuts | `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` (one new key, `CFBundleName`), `AppShortcuts.xcstrings` (unchanged) | 692 | 644 keys: 632 missing in all 13, and 12 whose English now varies by count while their translations don't |
 
-Some rows arrived already translated: 39 on desktop, 37 on Android and 47 on iOS. These are mostly the reports work. The website's getting-started page (`web/public/getting-started/`) did not change in this range, so no guide asset needs rebuilding with `web/scripts/app-guide.mjs`.
+Some rows arrived already translated: 41 on desktop, 38 on Android and 47 on iOS. These are mostly the reports work and the target progress setting. The website's getting-started page gained one sentence about Search (English only, like the rest of that page), and the phones' guide page was regenerated from it with `web/scripts/app-guide.mjs`.
 
 ### 2.2 By brief
 
-Rows still in use, by the brief whose inventory lists them. Every row in this table is untranslated in all 13 locales, with these exceptions:
+Rows still untranslated in all 13 locales, by the brief or request whose inventory lists them. The columns add up to §2.1's counts: Rust and Help to 216, desktop to 617, Android to 589 and iOS to 632. Not in the table:
 
-- the reports row, noted in its cell;
-- two desktop rows, one under Help and one under Localization fixes. Their translations exist but are the wrong kind (§7.4).
+- 12 iOS keys whose English gained plural forms (§7.4), which make iOS 644;
+- iOS `CFBundleName` ("UrBudget", a name that is never translated);
+- two desktop keys whose 13 translations exist but are the wrong kind (§7.4), one from Help and one from the localization fixes;
+- Request 58 (the Mac's Start month field), which reuses the month field and adds no string.
 
 | Brief | Changed surfaces | Rust | Help | Desktop | Android | iOS |
 | --- | --- | --- | --- | --- | --- | --- |
-| [01](01-storage-sync-and-protection.md) Storage, sync and protection | The review sheet before a change (every client), what closing or deleting an account affects, the desktop sync conflict viewer, YNAB refresh review, the reconciled-entry protection setting, sync notes | 19 | | 51 | 54 | 47 |
+| [01](01-storage-sync-and-protection.md) Storage, sync and protection | The review sheet before a change (every client), what closing or deleting an account affects, the desktop sync conflict viewer, YNAB refresh review, the reconciled-entry protection setting, sync notes | 19 | | 50 | 54 | 46 |
 | [02](02-accounts.md) Accounts | New account forms, the account type picker, the card payment form, the setup walkthrough | 2 | | 5 | 4 | 3 |
-| [03](03-transaction-entry.md) Transaction entry, with 03a subcategories | Subcategory pickers and paths, create and rename errors, a category's Activity, bulk categorize | 13 | | 26 | 26 | 20 |
-| [03b](03b-rules-and-reimbursements.md) Rules and reimbursements | Import rules and payee defaults, the Reimburse sheet, deleting a category with a replacement | 19 | | 29 | 31 | 29 |
-| [04](04-imports.md) Imports | Import review on every client (bank file, bank connections, Interactive Brokers, assistant), bank message chips, the YNAB import | | | 16 | 21 | 16 |
+| [03](03-transaction-entry.md) Transaction entry, with 03a subcategories | Subcategory pickers and paths, create and rename errors, a category's Activity, bulk categorize | 13 | | 16 | 26 | 20 |
+| Subcategory rows on the budget (03a follow-up, §6.8a) | Subcategories as rows under their category on every client, with their add and arrange controls ([desktop](inventory/subcategory-rows-desktop.md), [iOS](inventory/subcategory-rows-ios.md), [Android](inventory/subcategory-rows-android.md)) | | 3 | 16 | 5 | 6 |
+| [03b](03b-rules-and-reimbursements.md) Rules and reimbursements | Import rules and payee defaults, the Reimburse sheet, deleting a category with a replacement | 19 | | 28 | 30 | 28 |
+| [04](04-imports.md) Imports | Import review on every client (bank file, bank connections, Interactive Brokers, assistant), bank message chips, the YNAB import | | | 16 | 21 | 14 |
 | [05](05-occurrences-and-posting.md) Occurrences and posting | Engine errors and reads for loan records | 10 | | | 1 | |
-| [06](06-payoff-experience.md) Payoff experience | The loan header and its quote, the payoff plan form, the payoff planner, Compare debts, Pay a loan, review payment lines, waivers and charges. This is the largest set | 1 | | 207 | 206 | 200 |
-| [07](07-funding-and-forecast.md) Funding and Forecast | The target editor, Quick assign, the budget inspector, the Forecast, desktop help | 9 | | 41 | 39 | 47 |
-| [08](08-reports-and-views.md) Reports and views | Saved views (menu and sheet), repair dialogs, report details | 4 | | 19 | 26 | 19 |
-| [09](09-widgets-and-reminders.md) Widgets and reminders | Settings › Widgets, widget nudges, the weekly check-in reminder (phones only) | | | | 13 | 13 |
-| [10](10-privacy.md) Amount privacy | The Hide amounts switch and its help, hidden messages, the share prompt, hidden amounts in conflicts | | | 24 | 24 | 21 |
-| Help | The guide and lessons ([inventory](inventory/help.md)) | | 110 | 1 | 1 | |
-| Visual fixes (review 6, `A6-…`) | Wording fixes from the visual review on every client ([desktop](inventory/visual-fixes-desktop.md), [iOS](inventory/visual-fixes-ios.md), [Android](inventory/visual-fixes-android.md), [loans](inventory/visual-fixes-loans.md)) | | | 14 | 14 | 17 |
-| Localization fixes | Whole sentences, plurals and split keys ([inventory](inventory/l10n-fixes.md)) | | | 1 | | |
-| Reports work, no agent inventory | Balance sheet, Investing, Inspection, Holdings, report math. The lead wrote the meanings. Most of these arrived translated: untranslated are 0 on desktop, 0 on Android and 21 on iOS | | | 39 | 38 | 69 |
+| [06](06-payoff-experience.md) Payoff experience | The loan header and its quote, the payoff plan form, the payoff planner, Compare debts, Pay a loan, review payment lines, waivers and charges. This is the largest set | 1 | | 207 | 205 | 204 |
+| [07](07-funding-and-forecast.md) Funding and Forecast | The target editor, Quick assign, the budget inspector, the Forecast, desktop help | 9 | | 39 | 38 | 45 |
+| [08](08-reports-and-views.md) Reports and views | Saved views (menu and sheet), repair dialogs, report details | 4 | | 18 | 26 | 19 |
+| [09](09-widgets-and-reminders.md) Widgets and reminders | Settings › Widgets, widget nudges, the weekly check-in reminder (phones only) | | | | 15 | 17 |
+| [10](10-privacy.md) Amount privacy | The Hide amounts switch and its help, hidden messages, the share prompt, hidden amounts in conflicts | | | 23 | 25 | 20 |
+| Search UrBudget (Request 57) | The launcher and its results on every client, Go to and Learn, attention groups, the register's search bar, chips and saved views, the Learn lesson and the assistant's guide ([Search inventories](../2026-12-17-search-review/inventory/)) | 4 | 17 | 157 | 111 | 176 |
+| Target changes from a later month (Request 59) | The target editor's Changes ahead and its change form, the month row's line, the engine's refusals and the tour stop ([desktop](inventory/target-changes-desktop.md), [iOS](inventory/target-changes-ios.md), [Android](inventory/target-changes-android.md), [engine](inventory/target-changes-engine.md)) | 4 | 1 | 26 | 14 | 16 |
+| Help | The guide and lessons ([inventory](inventory/help.md)) | | 110 | | 1 | |
+| Visual fixes (review 6, `A6-…`) | Wording fixes from the visual review on every client ([desktop](inventory/visual-fixes-desktop.md), [iOS](inventory/visual-fixes-ios.md), [Android](inventory/visual-fixes-android.md), [loans](inventory/visual-fixes-loans.md)) | | | 14 | 13 | 16 |
+| Lead integration | Two desktop strings from merges ([lead](inventory/lead.md)) | | | 2 | | |
+| Reports work, no agent inventory | Balance sheet, Investing, Inspection, Holdings, report math. The lead wrote the meanings. Almost all arrived translated: 33 rows on desktop, 34 on Android and 43 on iOS, of which only one on iOS is untranslated | | | | | 1 |
 
-Cross-cutting surfaces, counted by call-site path. These rows are already in the table above.
+Cross-cutting surfaces, counted by call-site path among the untranslated rows. These rows are already in the table above.
 
-- **Widgets and the shopping run:** Android 10 (Glance and the shopping-run notification); iOS 10 (WidgetKit and the Live Activity).
-- **Assistant UI:** Rust 1, desktop 7, Android 8, iOS 8.
-- **Amount privacy outside brief 10:** desktop 13, Android 17, iOS 11.
-- **Guide, Learn and the check-in reminder:** help 110, desktop 1, Android 5, iOS 6.
+- **Widgets and the shopping run:** Android 12 (Glance and the shopping-run notification); iOS 15 (WidgetKit and the Live Activity).
+- **Assistant UI:** Rust 1, desktop 6, Android 8, iOS 6.
+- **Guide, Learn and the check-in reminder:** help 131, desktop 1, Android 6, iOS 9.
 - **InfoPlist:** iOS 1 (`CFBundleName`, "UrBudget", a name that is never translated). **AppShortcuts:** no change.
 
 ### 2.3 Search UrBudget: platform exclusions
@@ -113,7 +118,7 @@ Both glossaries have gaps (§7.8):
   json.dumps(data, indent=2, ensure_ascii=False, separators=(',', ': ')) + '\n'
   ```
 
-  All three catalogs round-trip byte for byte this way at `79a1dda9` (checked by the lead): check that before your first edit.
+  All three catalogs round-trip byte for byte this way at `c6ac37ec` (checked by the lead): check that before your first edit.
 - **Never open a catalog in Xcode, and never run `xcstringstool`** (sync, export or import). Either rewrites the whole file.
 - **Every translated unit is `"state": "translated"`.** Leave no `new` or `needs_review` on a shipped key.
 - **Plurals.** Where the English has plural forms, give each locale its CLDR categories:
@@ -207,10 +212,11 @@ These hold the words people **type** to reach a destination or ask a question, o
 - To regenerate at the candidate, from the repository root:
 
   ```sh
-  node docs/plans/2026-12-17-implementation/inventory/consolidate.mjs --base 6353eee2 --head 79a1dda9
+  node docs/plans/2026-12-17-implementation/inventory/consolidate.mjs --base 6353eee2 --head c6ac37ec \
+    --inventories docs/plans/2026-12-17-implementation/inventory,docs/plans/2026-12-17-search-review/inventory
   ```
 
-- At `79a1dda9` it lists 1,729 rows: rust 77, help 113, desktop 491, android 524, ios 524. These include the removed and unused rows.
+- At `c6ac37ec` it lists 2,248 rows: rust 85, help 133, desktop 669, android 649, ios 712. These include the removed and unused rows. The Search inventories in `docs/plans/2026-12-17-search-review/inventory/` are read with December's, so one list covers the whole release.
 
 Each platform's table has one row per string. The columns are:
 
@@ -227,14 +233,14 @@ Each platform's table has one row per string. The columns are:
 
 The reconciliation at the top of `consolidated.md` sorts what needs a second look. Every item in (b) to (f) carries a lead verdict.
 
-| Bucket | At `79a1dda9` | What it holds and what to do |
+| Bucket | At `c6ac37ec` | What it holds and what to do |
 | --- | --- | --- |
 | (a) In the diff, in no owner inventory | 133 | Strings the lead documented: desktop 48, Android 38, iOS 47. Translate them like any other row; 124 of them arrived translated |
-| (b) Inventory rows with no diff entry | 117 | Inventory rows naming text that is no longer there, unchanged, or reused. Nothing to translate; read the verdict when a row seems missing |
+| (b) Inventory rows with no diff entry | 138 | Inventory rows naming text that is no longer there, unchanged, or reused. Nothing to translate; read the verdict when a row seems missing |
 | (c) English changed under an unchanged key, or reworded | 21 | Existing translations that no longer match their English. See §7.4 |
-| (d) Removed, or no longer used | 61 | Keys to remove, or already removed. See §7.1 |
-| (e) The same English with different meanings | 53, plus a reuse check of 314 keys | Where one English string means two things, or an old translation now shows somewhere new. See §7.5 |
-| (f) Placeholder or plural differences between platforms | 9 | The same phrase with different arguments on two platforms. All are intended. See §7.6 |
+| (d) Removed, or no longer used | 65 | Keys to remove, or already removed. See §7.1 |
+| (e) The same English with different meanings | 86, plus a reuse check of 602 keys | Where one English string means two things, or an old translation now shows somewhere new. See §7.5 |
+| (f) Placeholder or plural differences between platforms | 22 | The same phrase with different arguments on two platforms, or the same words with different meanings. All are intended. See §7.6 |
 
 "English decisions needing context", at the end of `consolidated.md`, lists every open English question with its call site. §6 below explains the ones that need the most background.
 
@@ -242,16 +248,16 @@ The reconciliation at the top of `consolidated.md` sorts what needs a second loo
 
 Run from the repository root, except Gradle. All four must pass at the end, and none may be weakened.
 
-| Check | Command | At `79a1dda9` |
+| Check | Command | At `c6ac37ec` |
 | --- | --- | --- |
-| Rust | `cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core i18n::tests` | 6 passed, 1 failed: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`. Its message lists 253 lines for Arabic, one for each call site; they are 190 distinct keys. No unused entries |
+| Rust | `cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core i18n::tests search::intents` | i18n: 6 passed, 1 failed: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`. Its message lists 280 lines for Arabic, one for each call site; they are 216 distinct keys. No unused entries. Search: `search::intents::tests::every_locale_has_phrases_for_every_intent` fails, listing 19 intents for each of the 13 languages (247 lines, §4.7) |
 | Desktop | `npm --prefix desktop run test:ui -- src/i18n` | 3 files, 53 tests: 26 failed, 27 passed. All 26 are in `src/i18n/catalog.test.ts`, two for each language (details below the table) |
-| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 464 names missing in `values-ar` (the test stops at the first locale; the inventory finds the same 464 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
-| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3372 strings (126 with plural forms) across 13 languages: 5993 problems". That is 5,811 "missing" (447 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
+| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 589 names missing in `values-ar` (the test stops at the first locale; the inventory finds the same 589 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
+| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3557 strings (126 with plural forms) across 13 languages: 8398 problems". That is 8,216 "missing" (632 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
 
 The 26 desktop failures are, for each of the 13 languages:
 
-- **"translates every string the code uses and has nothing unused":** 439 keys missing. The 3 unused entries are reported once the missing ones are fixed.
+- **"translates every string the code uses and has nothing unused":** 617 keys missing (736 lines, one for each call site). The 3 unused entries are reported once the missing ones are fixed.
 - **"has plural forms exactly where the code counts":** 2 keys.
 
 Every key each check reports is a row in the inventory ("Against the test suites' missing-translation lists" in `consolidated.md`: not covered, none).
@@ -270,7 +276,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ANDROID_HOME=$HOME/Library/Android/sdk \
   --offline -PandroidAbis=arm64-v8a
 ```
 
-Also run Android lint (`:app:lintDebug`): no new `MissingTranslation`, `StringFormatInvalid` or `PluralsCandidate` errors. The lead reruns builds, `ios/scripts/check-catalog-coverage.mjs` after an iOS build, and the behavior tests (see the [post-localization checklist](post-localization-checklist.md)).
+Also run Android lint (`:app:lintDebug`). At the candidate its only errors are the 589 `MissingTranslation`; afterwards there must be none, and no new `MissingTranslation`, `StringFormatInvalid` or `PluralsCandidate` errors. The lead reruns builds, `ios/scripts/check-catalog-coverage.mjs` after an iOS build, and the behavior tests (see the [post-localization checklist](post-localization-checklist.md)).
 
 ## 6. English decisions needing context
 
@@ -449,9 +455,9 @@ The engine can hold only one. Choose one wording, apply it to all three apps' ro
 
 Its English is lowercase, without punctuation, and full of near-synonyms on purpose ("move money", "move funds", "transfer between categories"). Review it for what people would type, not for style. Questions are casual: no politeness formulas. A month name with no year means the latest such month up to now; "next week" means today through 7 days from today, as the bill warnings count, not the next calendar week.
 
-#### 6.10.3 iPhone "Search": a button and a noun
+#### 6.10.3 iPhone "Search": the noun has its own key
 
-`Search` was translated for a search button, a verb in some languages (de "Suchen"). Search now also uses it as a noun, naming search's temporary list in the register's title ("Search · 12 transactions", `ios/UrBudget/Screens/Transactions/TransactionsList.swift`). Either give the list its own key (an English change: record it) or a translation that fits both.
+Search's temporary list in the register's title ("Search · 12 transactions", `ios/UrBudget/Screens/Transactions/TransactionsList.swift`) uses its own key, `search.register.view`, English "Search", with a comment saying it's a noun. Translate it as a noun. The old `Search` key, translated for a search button (a verb in some languages, de "Suchen"), is no longer used by the code: remove it (§7.1).
 
 #### 6.10.4 "Search UrBudget" is the feature's name
 
@@ -469,7 +475,7 @@ All, Transactions, Budget, Go to and Learn are search's scope tabs; Payees, Cate
 
 A category's target can now change from a later month without touching earlier months: rent is 1,500.00 a month until December and 1,650.00 from January. The design is [target-changes.md](target-changes.md); the strings are in the inventories `target-changes-{engine,desktop,ios,android}.md`.
 
-- **"From {month}" here means "starting in".** The editor shows "From January 2027" above the fields when the target being edited is a change, and each line of Changes ahead starts the same way. It is not the "From {month}" of money carried from a month, nor the "From" of a transfer's account or a date range's start. Each platform keeps it under its own key for that reason: desktop `tc("target change", "From {month}")` and `tc("target change", "From")`; Android `target_change_from` and `target_change_from_label`; iOS its own keys. Translate it as the month a change takes effect.
+- **"From {month}" here means "starting in".** The editor shows "From January 2027" above the fields when the target being edited is a change, and each line of Changes ahead starts the same way. It is not the "From {month}" of money carried from a month, nor the "From" of a transfer's account or a date range's start. Each platform keeps it under its own key for that reason: desktop `tc("target change", "From {month}")` and `tc("target change", "From")`; Android `target_change_from` and `target_change_from_label`; iOS `target.change.from` ("From %@") and `target.change.fromLabel` ("From"). The iOS pair replaced the shared "From %@" (a date filter's start) and "From" (a payment's source account) on 19 Dec, whose translations didn't fit. Translate it as the month a change takes effect.
 - **Changes ahead lines differ by platform on purpose.** Desktop writes one line, "From {month}: {target}", where `{target}` is a short summary from the family "{amount} each month", "{amount} every {count} months", "{amount} by {date}", "A balance of {amount}", "Refill up to {target}" and so on. iPhone and Android show the month, the amount and the target's kind in separate places. Bucket (f) lists the argument differences; all are intended.
 - **"Change from a later month…" and "Change from a later month".** The first is the button (it opens a form, hence the ellipsis); the second is that form's title on iPhone. "Remove this change" removes one change; "Remove target" removes the whole target with its changes, and its confirmation says how many changes go with it.
 - **The engine's refusals** are shown as they are: "A change can only start after this month.", "A change can only start after the month its target starts.", "This category has no target to change from a later month." and "A loan's plan sets this target, so it can't change from a later month."
@@ -508,6 +514,8 @@ Before removing any key, check it with `git grep` at the candidate, and list eac
 - "No assets.";
 - "Nothing owed.";
 - "Payoff planner";
+- "Search", replaced by `search.register.view` (§6.10.3);
+- "What to do";
 - "Unsaved changes. The planner below already tries them; Save keeps them.";
 - "What you owe";
 - "What you own";
@@ -566,7 +574,7 @@ Correct the 12 translations to the verb, in each language's style for a button. 
 
 ### 7.5 Bucket (e) verdicts
 
-All 52 have a lead verdict in `consolidated.md`. These ask for different translations under the same English:
+All 86 have a lead verdict in `consolidated.md`. These ask for different translations under the same English:
 
 - **Android `target_kind_set_aside`, `widget_funded` and `payoff_set_aside`:** a kind of target (an action), a status, and the label of an amount already set aside.
 - **Android `filter_none`, `widget_key_none` and `review_none`:** different subjects, so languages with gender may need different forms.
@@ -575,7 +583,9 @@ All 52 have a lead verdict in `consolidated.md`. These ask for different transla
 - **Android `widget_shopping_end` and `report_end`:** the verb on a notification button, and the noun (the value at the end).
 - **Android `guide_reminder_time` and `payoff_time`; iOS `Time` and `payoff.time`:** a time of day, and a duration.
 - **Desktop "Set aside" and "Set aside (amount)":** see §6.6.
-- **The reuse check:** 308 old keys now also show in a new place. One doesn't fit: iOS "Pay" (§7.3).
+- **Android "From" and "From %1$s":** `target_change_from_label` and `target_change_from` are the month a target change starts in (§6.11); `date_from` and `date_range_from` a range's start; `reimburse_from`, `sms_from` and `widget_from_account` a source.
+- **Android `bank_needs_attention` and `search_group_attention`:** a bank connection that needs a look, and Search's group of things in the budget that need attention.
+- **The reuse check:** 602 old keys now also show in a new place. Two didn't fit and were given their own keys: iOS "From Net worth" (a report a page was opened from) and the target change's "From" and "From %@" (§6.11). One still doesn't fit: iOS "Pay" (§7.3).
 
 Every other (e) item has one meaning: keep one translation. The visual fixes added these:
 
@@ -585,7 +595,7 @@ Every other (e) item has one meaning: keep one translation. The visual fixes add
 
 ### 7.6 Bucket (f) mismatches
 
-All 9 are intended. Keep the arguments as they are on each platform:
+All 22 are intended. Keep the arguments as they are on each platform:
 
 - **"more needed past due since" and "needed past due since":** the phones put the amount before the phrase; the desktop's line carries `{amount}` itself.
 - **"each month for all of them", "of which interest and fees" and "charge amount":** Android adds the currency code in brackets ("(USD)").
@@ -593,6 +603,11 @@ All 9 are intended. Keep the arguments as they are on each platform:
 - **"due date":** Android's `conflict_due_date` is a "label: value" line.
 - **"planned loan payment":** Android puts the amount before it.
 - **"enter all due":** the Android button has no count; the iPhone's does (§7.4).
+- **"overspent":** desktop's `{amount}` is money ("40.00 overspent"); iOS's `%lld` counts categories ("2 overspent", plural). Translate each for its own.
+- **Search's attention groups** ("Overdue bills", "Bills to fund", "Forecast gaps", "Imports to review", "Saved views to repair", "Underfunded categories"): a group's title has no count where the count sits beside it (desktop, and iOS for some); the phones' counted forms put the count in the sentence, plural.
+- **"did you mean":** desktop shows "Did you mean" before the choices; Android puts the suggestion in the sentence ("Did you mean "maple"?").
+- **"some bills couldn't be checked":** iOS names the period inside ("Some bills in the next 7 days couldn't be checked"); desktop's sentence has none.
+- **"every … weeks", "each week", "every … years", "each year":** desktop's target summary carries the amount ("{amount} every {count} weeks"); the phones' cadence labels don't.
 
 ### 7.7 TODO-meaning
 
@@ -630,7 +645,7 @@ Add every term you settle on, in the same change as the translations.
 ## 8. What Gemini returns
 
 1. **The exact model identifier,** as the API or CLI reports it. Name the model itself, not its family. If you can't run as Gemini, stop and say so. No other model may stand in.
-2. **Commits.** The `lead/merge` tip you started from (it must contain `CANDIDATE`, with nothing after it outside `docs/` and `scripts/screenshots/`), and your commits on top of it.
+2. **Commits.** The `lead/merge` tip you started from (it must contain `c6ac37ec`, with nothing after it outside `docs/` and `scripts/screenshots/`), and your commits on top of it.
 3. **English changes:** a table of platform, key or name, old English, new English, call sites changed, and why. Include the phrase catalog's English (`en.json`) if you changed it.
 4. **Key mappings,** per platform: every key renamed, split, merged or removed, old to new. Include the removals from §7.1 and any English change on desktop, Rust or iOS, where the key is the English.
 5. **English decisions:** an answer to every item in §6 and in "English decisions needing context", with the zh-Hans wording chosen in §6.10.1.
@@ -641,9 +656,9 @@ Add every term you settle on, in the same change as the translations.
 
 ## 9. Prompt for Gemini
 
-> You are doing the final English review and localization of UrBudget's December 2026 release for desktop, iPhone and iPad, and Android: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59), all in one pass. Work in the repository at the tip of `lead/merge` (candidate `CANDIDATE`), and compare it with the baseline `6353eee2`.
+> You are doing the final English review and localization of UrBudget's December 2026 release for desktop, iPhone and iPad, and Android: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59), all in one pass. Work in the repository at the tip of `lead/merge` (candidate `c6ac37ec`), and compare it with the baseline `6353eee2`.
 >
-> Read `docs/plans/2026-12-17-implementation/gemini-handoff.md` first, then `gemini-localization.md` in the same folder, `docs/LOCALIZATION.md` and `docs/LOCALIZATION-GLOSSARY.md`. Your list of strings is `docs/plans/2026-12-17-implementation/inventory/consolidated.md`. Each row gives the key, every call site, the meaning, the placeholders and the length constraints. Check it against the full diff, and regenerate it with the command in the handoff if the candidate is newer than `CANDIDATE`.
+> Read `docs/plans/2026-12-17-implementation/gemini-handoff.md` first, then `gemini-localization.md` in the same folder, `docs/LOCALIZATION.md` and `docs/LOCALIZATION-GLOSSARY.md`. Your list of strings is `docs/plans/2026-12-17-implementation/inventory/consolidated.md`. Each row gives the key, every call site, the meaning, the placeholders and the length constraints. Check it against the full diff, and regenerate it with the command in the handoff if the candidate is newer than `c6ac37ec`.
 >
 > First, English. Read every new or changed English string in context at its call sites, including accessibility labels, widgets, the assistant's screens and the help guide. Make it clear, consistent across the three apps and true to the financial meaning. Answer every English decision in section 6 of the handoff. On desktop, Rust and iOS the key is the English, so a change is a new key: change it at every call site, in tests that read it and in every catalog, and record the mapping. Android resource names stay the same.
 >
