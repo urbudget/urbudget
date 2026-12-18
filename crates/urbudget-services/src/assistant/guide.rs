@@ -214,8 +214,8 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     /// Topics every app's users ask about, so none is dropped from the guide by accident.
-    const EXPECTED: [&str; 61] = [
-        "map", "assign-money", "move-money", "quick-assign", "targets", "categories", "subcategories", "groups", "reorder-categories", "month-navigation",
+    const EXPECTED: [&str; 62] = [
+        "map", "search", "assign-money", "move-money", "quick-assign", "targets", "categories", "subcategories", "groups", "reorder-categories", "month-navigation",
         "notes", "budget-views", "expected-income", "add-transaction", "split-transaction", "transfer", "edit-delete-transaction",
         "approve-clear", "search-filter", "saved-views", "bulk-edit", "scheduled", "export-csv", "add-account", "credit-cards", "reconcile",
         "reconciled-protection", "close-account", "loans", "payoff-plan", "credit-limit", "net-worth", "import-bank-file", "bank-connections",
@@ -276,6 +276,8 @@ mod tests {
             ("ask before changing reconciled transactions", "reconciled-protection"),
             ("hide my balances while sharing my screen", "hide-amounts"),
             ("save my filters as a view", "saved-views"),
+            ("search the whole app for a setting", "search"),
+            ("filter transactions by payee", "search-filter"),
         ] {
             assert_eq!(first(question, Platform::Desktop), topic, "{question}");
         }

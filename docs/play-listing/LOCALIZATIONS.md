@@ -17,6 +17,20 @@ Localized Google Play listing copy for `app.urbudget`, aligned with the English 
 
 ---
 
+## Release notes: Search UrBudget (draft, version not set)
+
+Draft English for Search UrBudget (Request 57), from `lead/search`. Nothing here is uploaded or
+published: the version is set when the release is planned, and Gemini adds the other languages
+under their tags from this text. The English is 482 characters of 500.
+
+```text
+<en-US>
+Search UrBudget: tap the magnifier at the top of any page to find a purchase, payee, category, account, bill, setting or lesson, or ask in plain words, like "How much did I spend on groceries last month?" or "What's due in the next 7 days?". Answers show their dates and the transactions behind them. Search stays on your phone and sends nothing anywhere, not even to the assistant. Transaction search now matches words in any order and ignores accents; quotes find an exact phrase.
+</en-US>
+```
+
+---
+
 ## Release notes: Android 1.0.11
 
 1.0.11 adds the twelve new languages and nothing else, so each language's notes say that. Paste the
