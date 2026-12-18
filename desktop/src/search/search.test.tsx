@@ -465,6 +465,20 @@ describe("dialog", () => {
     expect(titles).toEqual(["New budget", "Budgets", "Practice budget", "Learn", "Start here"]);
   });
 
+  it("with no budget, says no matches and nothing about a budget it couldn't search", async () => {
+    // Window check S14, an empty library: "No matches so far. Some of your budget couldn't be
+    // searched." and "Try searching again", though there was no budget to search.
+    render(<Harness budget={null} branch="library" nav={recordingNav({ hasBudget: false })} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "maple market" } });
+    await waitFor(() => expect(screen.getByText("No matches for “maple market”.")).toBeTruthy());
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).not.toMatch(/couldn't be searched|may be missing|Try searching again/);
+    fireEvent.change(field(), { target: { value: "budget" } });
+    await waitFor(() => expect(within(dialog).getAllByText("New budget").length).toBeGreaterThan(0));
+    expect(dialog.textContent).not.toMatch(/may be missing|Try searching again/);
+  });
+
   it("doesn't open over an editor, a selection, a tour or a confirmation, and says why", async () => {
     const budget = await budgetOpen();
     render(<Harness budget={budget} guard={() => "Save or cancel the edit first, then search."} />);
