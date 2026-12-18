@@ -205,8 +205,10 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     // Linked loan goals store no amount: their plans say what they ask (funding.rs).
     let mut loans = crate::funding::Loans::new(b, as_of, day);
     let mut available_history = HashMap::<String, Vec<i64>>::new();
-    let retain_target_history = b.categories.iter().any(|c| c.extra.get("goal")
-        .is_some_and(|g| g["goal_needs_whole_amount"].as_bool() == Some(false)));
+    // Each category's target in each month: the base, or a change from a later month (Request 59).
+    let versions: Vec<_> = b.categories.iter().map(crate::target_changes::Versions::of).collect();
+    let retain_target_history = b.categories.iter().zip(&versions).flat_map(|(c, v)| v.all(c))
+        .any(|c| c.extra.get("goal").is_some_and(|g| g["goal_needs_whole_amount"].as_bool() == Some(false)));
     let mut cursor = 0;
     let mut assigned = vec![0i64; nc];
     let mut cash = vec![0i64; nc];
@@ -384,6 +386,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
             .iter()
             .enumerate()
             .map(|(c, cat)| {
+                let (cat, target_change) = versions[c].in_month(cat, &m);
                 let available = available[c];
                 let previous_available = |previous: &str| available_history.get(previous).map(|values| values[c]).unwrap_or(0);
                 // Without an explicit target, YNAB's Underfunded pays off the uncovered
@@ -461,6 +464,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     },
                     needed: target_needed.max((upcoming - available).max(0)),
                     effective_target: linked.map(|loan| loan.effective),
+                    target_change: target_change.cloned(),
                 }
             })
             .collect();

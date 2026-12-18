@@ -434,6 +434,50 @@ fn f05_and_f11_and_labels_survive_a_combined_merge() {
     assert_eq!((b.transactions[0].status, child(b, "t1", 0).as_deref()), (Cleared::Reconciled, Some("sc-tea")));
 }
 
+/// Request 59: `targetChanges` merges as the category's other extras do (F11's path), as one
+/// field beside `target` and `goal`. Two devices that each add a different month both changed it,
+/// so that is one choice of whole list; a removal on one side with a base edit on the other merges
+/// without asking. Nothing raises the schema.
+#[test]
+fn target_changes_merge_as_a_category_extra() {
+    use crate::target_changes::KEY;
+    let mut base = sample();
+    base.extra.insert("calculationAsOfMonth".into(), json!("2026-12"));
+    base.categories[0].extra.insert(KEY.into(), json!([{"from": "2027-01", "target": 25000}]));
+    let add = |b: &Budget, from: &str, target: i64| crate::workflows::apply(b.clone(), &json!({
+        "type": "setTargetChange", "categoryId": "food", "from": from, "target": target, "goal": null})).unwrap();
+    let months = |b: &Budget| -> Vec<String> {
+        b.categories[0].extra.get(KEY).and_then(Value::as_array).into_iter().flatten()
+            .map(|e| e["from"].as_str().unwrap().to_owned()).collect()
+    };
+    // Two devices add different months: one question about the whole list.
+    let (local, remote) = (add(&base, "2027-07", 30000), add(&base, "2027-03", 27000));
+    let merged = merge(Some(&base), &local, &remote, &Choices::new()).unwrap();
+    assert_eq!(merged.conflicts.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["category/food/targetChanges"]);
+    assert_eq!(merged.conflicts[0].field.as_deref(), Some(KEY));
+    for (side, expected) in [("local", ["2027-01", "2027-07"]), ("cloud", ["2027-01", "2027-03"])] {
+        let chosen = merge(Some(&base), &local, &remote, &Choices::from([("*".to_owned(), side.to_owned())])).unwrap();
+        assert!(chosen.conflicts.is_empty(), "{side}");
+        assert_eq!(months(&chosen.budget), expected, "{side}");
+        assert_eq!(chosen.budget.schema_version, 2);
+    }
+    // One device removes January (the list goes with its last change), the other edits the base:
+    // both stay, without a question.
+    let removed = crate::workflows::apply(base.clone(), &json!({"type": "removeTargetChange", "categoryId": "food", "from": "2027-01"})).unwrap();
+    let mut edited = base.clone();
+    edited.categories[0].target = 22000;
+    let merged = merge(Some(&base), &removed, &edited, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty());
+    assert_eq!((merged.budget.categories[0].target, merged.budget.categories[0].extra.get(KEY)), (22000, None));
+    // One device adds July, the other edits the base: both, and each month reads its own.
+    let merged = merge(Some(&base), &add(&base, "2027-07", 30000), &edited, &Choices::new()).unwrap();
+    assert!(merged.conflicts.is_empty());
+    let food = &merged.budget.categories[0];
+    assert_eq!((food.target, months(&merged.budget)), (22000, vec!["2027-01".to_owned(), "2027-07".to_owned()]));
+    assert_eq!(["2026-12", "2027-01", "2027-07"].map(|m| crate::targets::for_month(food, m).target), [22000, 25000, 30000]);
+    assert_eq!(merged.budget.schema_version, 2);
+}
+
 #[test]
 fn a_discarded_combination_keeps_neither_its_notes_nor_its_recovery_list() {
     let mut b = with_children();
