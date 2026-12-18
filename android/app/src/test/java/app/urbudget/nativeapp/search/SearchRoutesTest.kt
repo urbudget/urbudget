@@ -108,6 +108,27 @@ class SearchRoutesTest {
         assertTrue(SearchRoutes.route(SearchDestination("budget.overspent", JSONObject().put("month", "2026-12"))) is SearchRoute.Budget)
     }
 
+    /**
+     * Every handler has a title from the app's own strings (SearchTitles), none of which formats an
+     * argument; a Go to row's title is said once, so two the registry lists apart never read alike.
+     */
+    @Test fun everyHandlerHasATitleFromTheAppsStrings() {
+        assertEquals(SearchRoutes.HANDLERS.toSet(), SearchTitles.PARTS.keys)
+        val names = app.urbudget.nativeapp.R.string::class.java.fields.associate { it.getInt(null) to it.name }
+        val english = app.urbudget.nativeapp.StringFile.of("values")
+        fun title(key: String) = SearchTitles.PARTS.getValue(key).joinToString(" › ") { id ->
+            val name = checkNotNull(names[id]) { "$key: not a string resource" }
+            val text = checkNotNull(english.strings[name]) { "$key: $name isn't in values/strings.xml" }
+            assertTrue("$key: $name formats an argument", !Regex("%\\d|%s|%d").containsMatchIn(text))
+            text
+        }
+        val listed = android.filter { it.getString("kind") !in setOf("record", "learn") }.map { it.getString("id") }
+        assertTrue("Go to destinations", listed.size > 80)
+        val byTitle = listed.groupBy(::title).filterValues { it.size > 1 }
+        assertEquals("Go to rows that read alike", emptyMap<String, List<String>>(), byTitle)
+        assertEquals("Spending › Over time", title("report.spending.trends"))
+    }
+
     @Test fun learnItemsArePreviewsByKind() {
         val route = SearchRoutes.route(SearchDestination("learn.item", JSONObject().put("learnKind", "term").put("learnId", "unassigned"))) as SearchRoute.Learn
         assertEquals("term" to "unassigned", route.kind to route.id)

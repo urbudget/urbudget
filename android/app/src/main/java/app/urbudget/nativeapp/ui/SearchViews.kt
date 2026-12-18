@@ -779,7 +779,7 @@ internal fun subjectName(search: SearchController, subject: org.json.JSONObject?
     fun id(key: String) = subject.optString(key).takeIf { it.isNotEmpty() }
     return when (subject.optString("kind")) {
         "category" -> id("categoryId")?.let(names::get)
-        "subcategory" -> id("subcategoryId")?.let(names::get) ?: id("categoryId")?.let(names::get)
+        "subcategory" -> names["${id("categoryId")}/${id("subcategoryId")}"] ?: id("categoryId")?.let(names::get)
         "account", "loan" -> id("accountId")?.let(names::get)
         "payee" -> id("payee")
         "holding" -> id("symbol")
