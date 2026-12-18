@@ -1032,7 +1032,7 @@ struct TransactionsList: View {
                              openId: pane?.openId ?? (target.focus.isEmpty ? nil : target.focus), guide: stop("row"),
                              categorizing: $categorizing, removingEstimate: $removingEstimate)
             }
-            Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            Color.clear.frame(height: AddTransactionButton.listClearance).listRowSeparator(.hidden).listRowBackground(Color.clear)
                 // The list's end in view while rows are still unlisted (another filter chosen far
                 // down the last one's rows, past the rows that ask): the next rows are added.
                 .onAppear { window.asked(.now(window.limit)) }

@@ -250,7 +250,7 @@ struct AccountsView: View {
             ForEach(sections) { section in
                 accountSection(section, first: first, currency: currency)
             }
-            Color.clear.frame(height: 56).listRowBackground(Color.clear)
+            Color.clear.frame(height: AddTransactionButton.listClearance).listRowBackground(Color.clear)
         }
     }
 
