@@ -95,7 +95,11 @@ const release = [
 
   // Transactions
   // On iPad the potluck row sits under the add button at large text: brought up to the middle.
-  { name: 'register-paths', launch: ['-tab', 'transactions'], ipadSteps: [{ scrollTo: 'Potluck share', contains: true, center: true }], ipad: true },
+  { name: 'register-paths', launch: ['-tab', 'transactions'], ipadSteps: [
+    // At large text Potluck share is below the fold, and the driver's own scroll swipes the window's middle,
+    // the detail pane: swipe the list itself on a day's header first.
+    { swipe: 'up', on: ', 2026', contains: true, kind: 'text', when: ['large'], after: 1.5 },
+    { scrollTo: 'Potluck share', contains: true, center: true }], ipad: true },
   { name: 'category-picker-children', launch: ['-open', 'categoryPicker'], steps: [{ scrollTo: 'Groceries' }, { tap: 'Show subcategories of Groceries', contains: true, after: 1.2 }], ipad: true },
   { name: 'editor-child', launch: ['-tab', 'transactions'], steps: [{ scrollTo: 'Morning Roasters, -$11.80', contains: true, scrollToAr: 'Morning Roasters', optional: true }, { tap: 'Morning Roasters, -$11.80', contains: true, tapAr: 'Morning Roasters', after: 1.5 }] },
   { name: 'editor-split-children', launch: ['-tab', 'transactions'], steps: [{ scrollTo: 'Potluck share', contains: true, optional: true }, { tap: 'Potluck share', contains: true, after: 1.5 }], ipad: true },
@@ -122,9 +126,11 @@ const release = [
   // Reports
   // At large text the segment is the only "Category" (index 1 is missing), so the button is tapped as well;
   // tapping the selected segment again changes nothing.
-  { name: 'report-subcategory-rows', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { tap: 'Category', index: 1, optional: true, after: 1 }, { tap: 'Category', kind: 'button', optional: true, timeout: 2, after: 1 }, { scrollTo: 'Groceries', direction: 'down', optional: true, max: 4 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'Subcategories', optional: true }], ipad: true },
+  { name: 'report-subcategory-rows', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { tap: 'Category', index: 1, optional: true, after: 1 }, { tap: 'Category', kind: 'button', optional: true, timeout: 2, after: 1 }, { scrollTo: 'Groceries', direction: 'down', optional: true, max: 4 }, { scrollTo: 'Groceries' }, { tap: 'Groceries', after: 1.5 }, { scrollTo: 'Subcategories', optional: true },
+    // At large text the rows sit below the header: bring the last one up.
+    { scrollTo: 'Household supplies', contains: true, optional: true, when: ['large'] },], ipad: true },
   // The ring's legend at large text (as Android's A6-F10): Spending by group, scrolled to the legend.
-  { name: 'report-spending-legend', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { swipe: 'up', on: 'Spending by group', after: 1 }, { swipe: 'up', on: 'Group', optional: true, after: 1.5 }], conditions: ['large'] },
+  { name: 'report-spending-legend', launch: ['-tab', 'reports', '-open', 'report:categories'], steps: [{ wait: 4 }, { scrollTo: 'Spending by group', contains: true, optional: true, max: 4 }, { waitFor: 'Category', timeout: 10, optional: true }, { scrollTo: 'Select a group to see its', contains: true, after: 1 }], conditions: ['large'] },
   { name: 'pinned-month-categories', launch: ['-tab', 'reports', '-open', 'report:trends'], steps: [{ scrollTo: '2026-10', optional: true, max: 4 }, { tap: '2026-10', after: 1.5 }, { scrollTo: 'Spending by category', contains: true, optional: true }], conditions: ['light', 'dark', 'ar', 'large'] },
   { name: 'forecast-planned-loan-row', launch: ['-tab', 'reports', '-open', 'report:forecast'], steps: [{ scrollTo: 'Coming up', contains: true, optional: true, max: 10 }, { swipe: 'up', optional: true, after: 1 }], stable: false, ipad: true },
   { name: 'forecast-due-now', launch: ['-tab', 'reports', '-open', 'report:forecast'], steps: [{ scrollTo: 'Due now' }, up], stable: false },
