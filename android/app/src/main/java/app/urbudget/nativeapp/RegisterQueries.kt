@@ -17,6 +17,26 @@ object RegisterQueries {
     private val STATUSES = mapOf("uncleared" to "uncleared", "cleared" to "cleared", "reconciled" to "reconciled", "notReconciled" to "unreconciled")
     private val FIELDS = setOf("text", "payee", "memo", "category", "account", "amount", "flag", "status", "approval", "categorization", "kind")
     private val OPS = setOf("=", ">", "<", ">=", "<=")
+    /**
+     * The keys the shared matcher reads, at every level of a query (engine `search::query`: `Query`,
+     * each `Term` by its field, `Dates` and a category's `SubcategorySelector`). It refuses any other
+     * (`deny_unknown_fields`), so a query with one is never sent ([known]).
+     */
+    private val QUERY_KEYS = setOf("text", "terms", "dates")
+    private val DATE_KEYS = setOf("preset", "from", "to")
+    private val SELECTOR_KEYS = setOf("mode", "id")
+    private val TERM_KEYS = mapOf(
+        "text" to setOf("value"), "payee" to setOf("value", "exact"), "memo" to setOf("value"),
+        "category" to setOf("value", "id", "subcategory", "detail"), "account" to setOf("value", "id"),
+        "amount" to setOf("op", "value", "scope"), "flag" to setOf("value"), "status" to setOf("value"),
+        "approval" to setOf("value"), "categorization" to setOf("value"), "kind" to setOf("value", "scope"),
+    )
+    /** The values the matcher reads for its fixed-choice chips (`StatusValue`, `Needed`, `Kind`, `AmountScope`). */
+    private val STATUS_VALUES = setOf("uncleared", "cleared", "reconciled", "unreconciled")
+    private val KINDS = setOf("split", "transfer", "inflow", "outflow")
+    private val SCOPES = setOf("receipt", "split")
+    /** The chips whose `value` the matcher requires. */
+    private val VALUE_REQUIRED = setOf("text", "payee", "memo", "flag", "status", "approval", "categorization", "kind")
 
     /** The query a live register sends: its dates as the days the pills show, so the list and the pills agree. */
     fun live(state: SavedViews.State): JSONObject = query(state, emptyMap(), names = false, live = true)
@@ -67,18 +87,58 @@ object RegisterQueries {
         return json
     }
 
-    /** Whether this version reads every part of a saved [query]: known fields, operators and presets. */
+    /**
+     * Whether this version reads every part of a saved [query]: its chips' values (operators, the
+     * fixed choices) and its preset. A key or a chip kind it doesn't know isn't this question: such a
+     * query is a newer UrBudget's ([known]), and [SavedViews.problems] asks that first.
+     */
     fun readable(query: JSONObject): Boolean {
         if (query.has("text") && query.opt("text") !is String) return false
         val terms = query.optJSONArray("terms") ?: if (query.has("terms")) return false else JSONArray()
         for (i in 0 until terms.length()) {
             val term = terms.optJSONObject(i) ?: return false
-            val field = term.optString("field")
-            if (field !in FIELDS) return false
-            if (field == "amount" && (term.optString("op") !in OPS || term.opt("value") !is Number)) return false
+            if (!readableTerm(term)) return false
         }
         val dates = query.optJSONObject("dates") ?: return !query.has("dates")
         return dates.optString("preset") in SavedViews.PRESETS
+    }
+
+    /** Whether this version reads a saved chip: one of the kinds it knows, with a value the matcher takes for that kind. */
+    fun readableTerm(term: JSONObject): Boolean {
+        val field = term.optString("field")
+        if (field !in FIELDS) return false
+        if (field == "amount" && (term.optString("op") !in OPS || term.opt("value") !is Number)) return false
+        val value = term.opt("value")
+        if (field in VALUE_REQUIRED && value !is String) return false
+        if (term.has("scope") && term.opt("scope") !in SCOPES) return false
+        return when (field) {
+            "status" -> value in STATUS_VALUES
+            "approval", "categorization" -> value == "needed"
+            "kind" -> value in KINDS
+            else -> true
+        }
+    }
+
+    /**
+     * Whether a saved [query] is all this version knows (register contract section 4): every key at
+     * every level (the query's, its dates', each chip's and a category's choice of lines) and every
+     * chip's kind. The matcher refuses anything else, so a view keeping it was saved by a newer
+     * UrBudget ([SavedViews.newer]): listed as such, never sent and never rewritten. A chip of a
+     * known kind with a value this version can't read is [readable]'s to judge.
+     */
+    fun known(query: JSONObject): Boolean {
+        fun keys(json: JSONObject, allowed: Set<String>) = json.keys().asSequence().all { it in allowed }
+        if (!keys(query, QUERY_KEYS)) return false
+        query.optJSONObject("dates")?.let { if (!keys(it, DATE_KEYS)) return false }
+        val terms = query.optJSONArray("terms") ?: return true
+        for (i in 0 until terms.length()) {
+            val term = terms.optJSONObject(i) ?: continue
+            val field = term.opt("field") as? String ?: continue
+            val allowed = TERM_KEYS[field] ?: return false
+            if (!keys(term, allowed + "field")) return false
+            term.optJSONObject("subcategory")?.let { if (!keys(it, SELECTOR_KEYS)) return false }
+        }
+        return true
     }
 
     /**
