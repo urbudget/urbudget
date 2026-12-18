@@ -26,10 +26,26 @@ pub struct Budget {
     pub transactions: Vec<Transaction>,
     pub assignments: Vec<Assignment>,
 }
+/// The schema of a budget the app makes from nothing: a blank or template budget, setup's, an
+/// import from YNAB, a fresh start (Request 35, the owner's decision of 19 December 2026).
+pub const NEW_BUDGET_SCHEMA: u32 = crate::format::NEW_BUDGET_SCHEMA;
+/// The schema of a budget whose file or copy doesn't say one: what every budget had before.
+pub const ABSENT_BUDGET_SCHEMA: u32 = crate::format::DEFAULT_BUDGET_SCHEMA;
+
+impl Budget {
+    /// An empty budget the app is making from nothing, at [`NEW_BUDGET_SCHEMA`]: its file is at
+    /// schema 3 / storage protocol 4 from its first save. Not for a copy of an existing budget,
+    /// which keeps the schema it says.
+    pub fn brand_new() -> Self {
+        Self { schema_version: NEW_BUDGET_SCHEMA, ..Self::default() }
+    }
+}
+/// An empty budget value at [`ABSENT_BUDGET_SCHEMA`], as one that doesn't say its schema is read.
+/// A budget the app makes from nothing starts from [`Budget::brand_new`] instead.
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
+            schema_version: ABSENT_BUDGET_SCHEMA,
             extra: Map::new(),
             name: "My budget".into(),
             currency: "SAR".into(),

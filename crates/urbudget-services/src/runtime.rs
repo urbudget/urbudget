@@ -402,6 +402,55 @@ mod tests {
         }
     }
 
+    /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
+    /// at schema 3 / storage protocol 4 from creation. A copy keeps its schema 2, and its first
+    /// subcategory commits without asking, after a verified backup, in one transaction.
+    #[test]
+    fn new_budgets_start_in_the_newer_format_and_an_old_one_upgrades_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let file = |path: &Value| {
+            let c = rusqlite::Connection::open_with_flags(path.as_str().unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            let fences: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'storage_v4_%'", [], |r| r.get(0)).unwrap();
+            (storage, schema, fences)
+        };
+        let backups = |path: &Value| -> Vec<PathBuf> {
+            std::fs::read_dir(Path::new(path.as_str().unwrap()).with_file_name("backups"))
+                .map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default()
+        };
+        let sample = urbudget_core::test_support::sample();
+        let mut new = domain::Budget::brand_new();
+        new.name = "New".into();
+        new.accounts = sample.accounts.clone();
+        new.categories = sample.categories.clone();
+        let id = call(&runtime, "create_budget", json!({"budget":new,"localOnly":true})).unwrap();
+        let opened = call(&runtime, "library_open", json!({"id":id})).unwrap();
+        assert_eq!(opened["budget"]["schemaVersion"], 3);
+        assert_eq!(file(&opened["databasePath"]), (4, Some(3), 36));
+        assert!(backups(&opened["databasePath"]).is_empty(), "nothing to back up before the first save");
+
+        // A copy of an existing budget keeps its schema.
+        let id = call(&runtime, "create_budget", json!({"budget":sample})).unwrap();
+        let old = call(&runtime, "library_open", json!({"id":id})).unwrap();
+        assert_eq!(old["budget"]["schemaVersion"], 2);
+        assert_eq!(file(&old["databasePath"]), (3, None, 0));
+        let steps = json!([{"method":"workflow","params":{"action":{"type":"createSubcategory","id":"sc-coffee","categoryId":"food","name":"Coffee"}}}]);
+        let review = call(&runtime, "edit_preview", json!({"steps":steps,"expectedToken":old["token"],"asOfMonth":"2026-10"})).unwrap();
+        assert_eq!(review["approvals"], json!([]));
+        assert_eq!((&review["upgrade"]["from"], &review["upgrade"]["to"]), (&json!(2), &json!(3)));
+        let edited = call(&runtime, "edit_budget", json!({"steps":steps,"expectedToken":old["token"],"month":"2026-10","asOfMonth":"2026-10"})).unwrap();
+        assert_ne!(edited["token"], old["token"]);
+        assert_eq!(file(&old["databasePath"]), (4, Some(3), 36));
+        assert_eq!(saved_budget(&runtime)["schemaVersion"], 3);
+        // The backup is the file as it was, and it opens.
+        let [backup] = backups(&old["databasePath"]).try_into().unwrap();
+        let before = Store::read_only(&backup, "", true).unwrap();
+        assert_eq!((before.storage, before.schema, before.update_required), (3, 2, false));
+        assert!(before.budget.unwrap().extra.get("subcategories").is_none());
+    }
+
     fn status_edit(id: &str, status: &str, token: &Value) -> Value {
         json!({"steps":[{"method":"workflow","params":{"action":{"type":"bulk","ids":[id],"operation":"status","value":status,"accountId":"all"}}}],
             "expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"})
@@ -491,12 +540,13 @@ mod tests {
         let amount = || saved_budget(&runtime)["transactions"].as_array().unwrap().iter().find(|t| t["id"] == "tx").unwrap()["amount"].clone();
         let refused = |result: Result<Value, String>, code: &str| { let e = result.unwrap_err(); assert!(e.starts_with(code), "{e}"); };
 
-        // Protection adopts the newer format: reviewed like any edit.
+        // Protection adopts the newer format, which asks nothing (the owner's decision of
+        // 19 December 2026): the review says so and the edit commits as it is.
         let protect = json!([{"method":"workflow","params":{"action":{"type":"setReconciledProtection","accountId":"cash","enabled":true}}}]);
-        refused(edit(&protect, &token, None), "CONFIRM_UPGRADE:");
         let review = preview(&protect, &token);
-        assert_eq!(review["approvals"], json!(["upgrade"]));
-        let protected = edit(&protect, &token, Some(&review["previewKey"])).unwrap();
+        assert_eq!(review["approvals"], json!([]));
+        assert_eq!(review["upgrade"]["to"], 3);
+        let protected = edit(&protect, &token, None).unwrap();
         // 50 becomes 62.
         groceries.amount = -6_200;
         groceries.splits[0].amount = -6_200;
@@ -1453,7 +1503,7 @@ impl Runtime {
     /// A refusal the person can answer by reviewing the edit (`edit_review`): one without an
     /// approval it needs, or with one given for another review.
     fn needs_review(error: &str) -> bool {
-        [crate::edit_review::CONFIRM_UPGRADE, crate::edit_review::CONFIRM_RECONCILED, crate::edit_review::STALE_PREVIEW]
+        [crate::edit_review::CONFIRM_RECONCILED, crate::edit_review::STALE_PREVIEW]
             .iter().any(|code| error.starts_with(code))
     }
 

@@ -113,8 +113,9 @@ fn dispatch(request: Request) -> Result<Value, String> {
     }
     let p = &request.params;
     match request.method.as_str() {
+        // A new budget, at schema 3 from its first save (Request 35).
         "defaultBudget" => {
-            let mut budget = domain::Budget::default();
+            let mut budget = domain::Budget::brand_new();
             if let Some(name) = optional(p, "name")? {
                 budget.name = name;
             }

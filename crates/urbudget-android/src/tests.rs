@@ -188,6 +188,8 @@ fn invalid_mutations_are_rejected_and_defaults_are_valid() {
     assert_eq!(empty["currency"], "USD");
     assert_eq!(empty["accounts"], json!([]));
     assert_eq!(empty["categories"], json!([]), "no template, no categories");
+    // A new budget starts in the newer format (Request 35), with or without a template.
+    assert_eq!(empty["schemaVersion"], 3);
     let family = value(call(
         "defaultBudget",
         Value::Null,
@@ -197,6 +199,7 @@ fn invalid_mutations_are_rejected_and_defaults_are_valid() {
     assert_eq!(names.len(), 18);
     assert!(names.contains(&"Childcare"));
     assert_eq!(family["groupOrder"], json!(["Home", "Kids", "Needs", "Family time", "Savings"]));
+    assert_eq!(family["schemaVersion"], 3);
     assert_eq!(
         call("defaultBudget", Value::Null, json!({"template":"nope"}))["ok"],
         false
@@ -275,6 +278,7 @@ fn the_sample_budget_has_a_card_three_groups_and_one_overspent_category() {
     assert_eq!(rebuilt["accounts"].as_array().unwrap().len(), 2, "{rebuilt}");
     assert_eq!(rebuilt["transactions"].as_array().unwrap().len(), 7);
     assert_eq!(rebuilt["categories"].as_array().unwrap().len(), 10);
+    assert_eq!(rebuilt["schemaVersion"], 3, "a YNAB import makes a new budget");
 }
 
 #[test]
@@ -406,6 +410,7 @@ fn setup_budget_builds_the_walkthroughs_answers_and_the_phone_can_fund_it() {
     assert_eq!((&budget["name"], &budget["currency"], &budget["expectedIncome"]), (&json!("Home"), &json!("USD"), &json!(500000)));
     assert_eq!(budget["accounts"][1]["openingBalance"], -42000);
     assert_eq!(budget["assignments"], json!([]));
+    assert_eq!(budget["schemaVersion"], 3, "setup makes a new budget");
     let categories = budget["categories"].as_array().unwrap();
     let named = |name: &str| categories.iter().find(|c| c["name"] == name).unwrap_or_else(|| panic!("no {name}"));
     assert_eq!(categories.len(), 16 - 1 + 1 + 1);

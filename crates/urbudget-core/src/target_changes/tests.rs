@@ -354,5 +354,8 @@ fn fresh_start_keeps_the_changes() {
     let rent = next.categories.iter().find(|c| c.id == "rent").unwrap();
     assert_eq!(rent.extra[KEY], b.categories[0].extra[KEY]);
     assert_eq!(for_month(rent, "2027-01").target, 165000);
-    assert_eq!(next.schema_version, 2);
+    // Target changes need nothing newer; the fresh start is at schema 3 only because every new
+    // budget is (Request 35).
+    assert_eq!(crate::format::required_schema(&next), 2);
+    assert_eq!(next.schema_version, crate::domain::NEW_BUDGET_SCHEMA);
 }

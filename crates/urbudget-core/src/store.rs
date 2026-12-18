@@ -1112,7 +1112,8 @@ impl Store {
 
     /// Checks a user's edit of the saved budget (`patch`, proposing `incoming` as its schema)
     /// against the approval in scope. Refuses it if it needs one it doesn't have; otherwise says
-    /// the schema to save it at and the schema it adopts, if any.
+    /// the schema to save it at and the schema it adopts, if any. Adopting one needs no approval:
+    /// `commit_inner` makes and verifies a backup first and adopts it with the edit.
     fn review_edit(&self, patch: &Patch, incoming: u32) -> Result<(u32, Option<u32>)> {
         let cache = self.cache.as_ref().expect("cache loaded");
         let checked = crate::edit_review::enforce(&Self::basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
