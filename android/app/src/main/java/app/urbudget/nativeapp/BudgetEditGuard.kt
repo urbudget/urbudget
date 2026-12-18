@@ -57,6 +57,8 @@ class BudgetEditGuard private constructor(
                 "savePayeeRule" -> if (action.optBoolean("apply")) whole(budget, identity)
                     else record(budget, identity, "payeeRules", action.optJSONObject("rule")?.optString("id").orEmpty())
                 "deletePayeeRule" -> record(budget, identity, "payeeRules", action.optString("id"))
+                // Request 59: a target change is its category's own; only that record must be as shown.
+                "setTargetChange", "removeTargetChange" -> record(budget, identity, "categories", action.optString("categoryId"))
                 else -> whole(budget, identity)
             }
         }

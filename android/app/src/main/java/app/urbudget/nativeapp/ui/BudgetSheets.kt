@@ -34,6 +34,8 @@ import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.TargetChange
+import app.urbudget.nativeapp.TargetChanges
 import app.urbudget.nativeapp.activitySpending
 import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.Words
@@ -86,7 +88,7 @@ internal fun categoryMoves(budget: JSONObject, categoryId: String, month: String
 }
 
 /** A target's kind, as the desktop's inspector names it. */
-private fun targetLabel(category: JSONObject): String {
+internal fun targetLabel(category: JSONObject): String {
     val goal = category.optJSONObject("goal") ?: return Words[R.string.target_kind_set_aside]
     return when (goal.text("goal_type")) {
         "NEED" -> Words[if (goal.optBoolean("goal_needs_whole_amount", true)) R.string.target_kind_set_aside else R.string.target_kind_refill]
@@ -97,7 +99,7 @@ private fun targetLabel(category: JSONObject): String {
     }
 }
 
-private fun cadenceLabel(goal: JSONObject?): String? {
+internal fun cadenceLabel(goal: JSONObject?): String? {
     if (goal == null || goal.text("goal_type") != "NEED") return goal?.takeIf { it.text("goal_type") == "TBD" }?.let { Words[R.string.cadence_by_date, Money.date(it.text("goal_target_date"))] }
     val every = goal.optInt("goal_cadence_frequency", 1)
     return when (val cadence = goal.optInt("goal_cadence", 1)) {
@@ -123,6 +125,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     val id = category.text("id")
     val toast = LocalToast.current
     val state = remember(category, total, month) { CategoryStatuses.of(category, total, month) }
+    // The month's version of the target (Request 59): a change's, when its row says one is in effect.
+    val shownTarget = remember(category, total) { TargetChanges.inMonth(category, total) }
     val language = languageKey()
     val words = remember(category, total, state, language) { CategoryStatuses.targetWords(category, total, state, budget.text("dateFormat") == "mdy") }
     // Where it starts is taken again each time it's asked for ([ask] counts them): docked beside the budget
@@ -260,8 +264,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = EffectiveTargets.has(category, total))
                 val linked = EffectiveTargets.of(total)
                 if (linked != null) LinkedTargetRows(linked, currency, editPlan)
-                else if (category.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(category), cadenceLabel(category.optJSONObject("goal"))).joinToString(" "),
-                    value = money(category.optLong("target"), currency), onClick = { page = "target" })
+                else if (shownTarget.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = listOfNotNull(targetLabel(shownTarget), cadenceLabel(shownTarget.optJSONObject("goal"))).joinToString(" "),
+                    value = money(shownTarget.optLong("target"), currency), onClick = { page = "target" })
             }
             // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
             if (!editingAssigned && !payment) ActivityByChild(vm, budget, total, id, month, total?.optLong("activity") ?: 0, currency) { choice ->
@@ -284,7 +288,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
                     SecondaryButton(when {
                         EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
-                        category.optLong("target") > 0 || category.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
+                        shownTarget.optLong("target") > 0 || shownTarget.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
                         else -> stringResource(R.string.target_create)
                     }, editPlan,
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
@@ -415,7 +419,7 @@ private val targetBehaviours = listOf(
 private fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
                            back: () -> Unit, close: () -> Unit) {
     if (section == "target" && EffectiveTargets.linked(category, total)) { LinkedTargetPage(category, budget, back, close); return }
-    if (section == "target") { TargetEditor(category, budget, month, vm, back, close); return }
+    if (section == "target") { TargetEditor(category, budget, total, month, vm, back, close); return }
     // Deleting reads the engine's replacement preview and can keep it as a subcategory (CategoryReplacement.kt, brief 03b).
     if (section == "delete") { DeleteCategorySheet(category, budget, vm, back, close); return }
     if (section == "subcategories") { SubcategoriesEditor(category, budget, vm, back, close); return }
@@ -492,23 +496,72 @@ internal fun targetEvery(interval: String): Int = interval.toIntOrNull() ?: 1
  */
 internal fun targetDueByDate(cadence: String, interval: String): Boolean = cadence != "1" || targetEvery(interval) > 1
 
+/** Which version of a category's target the editor has open (Request 59). */
+internal sealed interface TargetVersion {
+    /** The category's own target: from its start until its first change. */
+    data object Base : TargetVersion
+    /** The change from [from], a month. */
+    data class Change(val from: String) : TargetVersion
+    /** A new change from a later month. */
+    data object New : TargetVersion
+}
+
 /**
- * Creating or changing a target, as the desktop's editor does: the four behaviours, the amount on
- * the keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount,
- * the kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
+ * Creating or changing a target, as the desktop's editor does. Opened on [month] it edits the version
+ * in effect then (Request 59): the category's own target, or the change its month row says is in
+ * effect, named "From January 2027". From there a change ahead opens to be edited, and "Change from a
+ * later month…" plans a new one.
  */
 @Composable
-private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
-    val openedBudget = remember { budget }
+private fun TargetEditor(category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel, back: () -> Unit, close: () -> Unit) {
+    // The month's row says which version is in effect; without one, the stored list does.
+    val inEffect = remember(category, total, month) { if (total != null) TargetChanges.inRow(total) else TargetChanges.inEffect(category, month) }
+    val home = inEffect?.let { TargetVersion.Change(it.from) } ?: TargetVersion.Base
+    var open by remember(home) { mutableStateOf<TargetVersion>(home) }
+    // Each version is a form of its own: going to another one starts its fields afresh.
+    key(open) {
+        TargetForm(category, budget, month, vm, open, inEffect, home = open == home, back = if (open == home) back else ({ open = home }), close = close,
+            openVersion = { open = it })
+    }
+}
+
+/**
+ * One version of a target, as the desktop's editor edits it: the four behaviours, the amount on the
+ * keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount, the
+ * kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
+ * The version in effect in the month shown ([home]) also lists the changes ahead; a change's month is
+ * its start, so it has no Starts field, and only the category's own target says how the Forecast counts it.
+ */
+@Composable
+private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, vm: BudgetViewModel, version: TargetVersion, inEffect: TargetChange?,
+                       home: Boolean, back: () -> Unit, close: () -> Unit, openVersion: (TargetVersion) -> Unit) {
+    // A change ahead removed from this form is its own edit: the budget it checks against moves on with it.
+    var openedBudget by remember { mutableStateOf(budget) }
     val formTour = rememberFormTour(FormTours.TARGET, practice = isPracticeBudget(budget))
     val toast = LocalToast.current
     val currency = budget.text("currency")
-    val existing = category.optJSONObject("goal")
+    val id = category.text("id")
+    val base = remember { TargetChange("", category.optLong("target"), category.optJSONObject("goal")) }
+    // What the fields open with: the version's own target; for a new change, the one in effect in the month shown,
+    // less a snooze, which was for that month.
+    val opening = remember {
+        when (version) {
+            TargetVersion.Base -> base
+            is TargetVersion.Change -> TargetChanges.of(category).firstOrNull { it.from == version.from } ?: inEffect?.takeIf { it.from == version.from } ?: TargetChange(version.from, 0, null)
+            TargetVersion.New -> (inEffect ?: base).let { like -> like.copy(goal = like.goal?.copyJson()?.apply { remove("goal_snoozed_at") }) }
+        }
+    }
+    val changes = remember(category) { TargetChanges.of(category) }
+    val existing = opening.goal
     val existingType = existing?.text("goal_type")
+    // Whether there's a target to edit or remove: the category's own, a change, but not yet a new change.
+    val saved = version is TargetVersion.Change || (version == TargetVersion.Base && (existing != null || opening.target > 0))
     var behaviour by remember { mutableStateOf(when { existing == null -> "set"; existingType == "NEED" -> if (existing.optBoolean("goal_needs_whole_amount", true)) "set" else "refill"; else -> existingType ?: "set" }) }
-    val pad = rememberPad(category.optLong("target").takeIf { it > 0 }, category.text("id"))
-    var keypad by remember { mutableStateOf(category.optLong("target") <= 0) }
-    var due by remember { mutableStateOf(existing?.text("goal_target_date")?.ifBlank { null } ?: "$month-28") }
+    val pad = rememberPad(opening.target.takeIf { it > 0 }, id)
+    var keypad by remember { mutableStateOf(opening.target <= 0) }
+    // A new change's month: by default the first free one after the later of the month shown and this one.
+    var from by remember { mutableStateOf((version as? TargetVersion.Change)?.from ?: TargetChanges.firstFree(category, month).toString()) }
+    var due by remember { mutableStateOf(existing?.text("goal_target_date")?.ifBlank { null } ?: "${if (version == TargetVersion.Base) month else from}-28") }
     var cadence by remember { mutableStateOf((existing?.optInt("goal_cadence", 1) ?: 1).toString()) }
     var interval by remember { mutableStateOf((existing?.optInt("goal_cadence_frequency", 1) ?: 1).toString()) }
     // A weekly target's day of the week. Another kind's day (a monthly one's day of the month) isn't one: a weekly one then starts on Sunday.
@@ -519,28 +572,32 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
     // Whether it's snoozed for the month shown, which can change beside a docked sheet: read again for each, so saving in a month never clears a snooze the switch didn't show.
     var snoozed by remember(month) { mutableStateOf(existing?.text("goal_snoozed_at")?.startsWith(month) ?: false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var confirmRemove by remember { mutableStateOf(false) }
     // How the Forecast counts the target (F11): "automatic", "everyday" or "setAside".
     val savedTreatment = category.text("forecastTreatment")
     var treatment by remember { mutableStateOf(savedTreatment.takeIf { it == "everyday" || it == "setAside" } ?: "automatic") }
     // The amount its effects are worked out for: the keypad's, once it closes, not at each key.
-    var forecastAmount by remember { mutableStateOf(category.optLong("target")) }
+    var forecastAmount by remember { mutableStateOf(opening.target) }
     val need = behaviour == "set" || behaviour == "refill"
     val payment = category.text("paymentAccountId").isNotBlank()
+    // Snoozing is for the month shown, so only its own version has the switch.
+    val snoozable = home && month == YearMonth.now().toString() && !payment && saved
     val options = targetBehaviours + listOfNotNull(
         if (existingType == "MF") Triple("MF", R.string.target_kind_monthly_funding, R.string.target_behaviour_monthly_funding_hint) else null,
         if (existingType == "DEBT") Triple("DEBT", R.string.target_behaviour_debt, R.string.target_behaviour_debt_hint) else null,
     )
-    retainEditorDraft(vm, "target", openedBudget, JSONObject().put("categoryId", category.text("id")).put("behaviour", behaviour)
+    retainEditorDraft(vm, "target", openedBudget, JSONObject().put("categoryId", id).put("behaviour", behaviour)
         .put("amountExpression", pad.text).put("due", due).put("cadence", cadence).put("interval", interval).put("weekday", weekday)
-        .put("monthDay", monthDay).put("start", start).put("snoozed", snoozed))
-    /** The goal as it would be saved for [amount]. */
+        .put("monthDay", monthDay).put("start", start).put("snoozed", snoozed)
+        .apply { if (version != TargetVersion.Base) put("from", from) })
+    /** The goal as it would be saved for [amount]. A change's start is its month (the engine sets it too). */
     fun draftGoal(amount: Long): JSONObject {
         val type = if (need) "NEED" else behaviour
         val sameGoal = existingType == type
         val goal = (if (sameGoal) existing!!.copyJson() else JSONObject().put("goal_creation_month", "${YearMonth.now()}-01")).put("goal_type", type)
         goal.put("goal_target", Math.multiplyExact(amount, 10L))
-        if (type != "TB") goal.put("goal_creation_month", "${YearMonth.parse(start)}-01")
-        if (month == YearMonth.now().toString() && !payment) goal.put("goal_snoozed_at", if (snoozed) "$month-01" else JSONObject.NULL)
+        if (type != "TB") goal.put("goal_creation_month", "${YearMonth.parse(if (version == TargetVersion.Base) start else from)}-01")
+        if (snoozable) goal.put("goal_snoozed_at", if (snoozed) "$month-01" else JSONObject.NULL)
         if (type == "NEED") {
             val every = targetEvery(interval)
             require(every in 1..100) { Words[R.string.target_interval_range] }
@@ -554,58 +611,90 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
         } else if (type == "TBD") { LocalDate.parse(due); goal.put("goal_target_date", due) }
         return goal
     }
-    val draft = remember(forecastAmount, behaviour, due, cadence, interval, weekday, monthDay, start, snoozed, month) {
-        if (forecastAmount > 0) runCatching { draftGoal(forecastAmount) }.getOrNull() else null
-    }
-    // The engine's word on the treatment for the target as it would be saved, kept per draft.
-    val draftText = draft?.toString()
-    val forecast = rememberPage(vm, "target:forecastTreatment", Triple(category.text("id"), forecastAmount, draftText), budget) {
-        vm.await("forecastTreatment", forecastTreatmentParams(category.text("id"), LocalDate.now().toString(),
-            forecastAmount.takeIf { draftText != null }, draftText?.let(::JSONObject))).getOrThrow()
-    }.value
+    // The engine's word on the treatment, for the category's own target alone: a change doesn't say how the Forecast counts it.
+    val forecast = if (version == TargetVersion.Base) {
+        val draft = remember(forecastAmount, behaviour, due, cadence, interval, weekday, monthDay, start, snoozed, month) {
+            if (forecastAmount > 0) runCatching { draftGoal(forecastAmount) }.getOrNull() else null
+        }
+        // The engine's word on the treatment for the target as it would be saved, kept per draft.
+        val draftText = draft?.toString()
+        rememberPage(vm, "target:forecastTreatment", Triple(id, forecastAmount, draftText), budget) {
+            vm.await("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(),
+                forecastAmount.takeIf { draftText != null }, draftText?.let(::JSONObject))).getOrThrow()
+        }.value
+    } else null
+    // A new change's month, refused when it's this month or earlier, or one that already has a change.
+    val refusal = if (version == TargetVersion.New) remember(from, changes) { TargetChanges.refusal(category, month, from) } else null
     val save = {
         runCatching {
             requireCurrentBudget(openedBudget, vm)
             val amount = pad.cents ?: error(Words[R.string.transaction_finish_sum])
-            require(amount > 0) { Words[R.string.target_amount_required] }
+            require(amount > 0) { Words[if (version == TargetVersion.Base) R.string.target_amount_required else R.string.target_change_amount_required] }
+            refusal?.let { throw IllegalArgumentException(it) }
             val goal = draftGoal(amount)
-            val record = category.copyJson().put("target", amount).put("goal", goal)
-            val done = {
-                toast(Words[R.string.target_set_toast, category.text("name"), money(amount, currency)], true)
-                close()
-            }
-            // What the treatment becomes is worked out for the target as saved: a choice it can't keep
-            // goes with the old one. Without a choice, saved or made, it's the plain save.
-            if (treatment != "automatic" || savedTreatment.isNotEmpty()) {
-                vm.query("forecastTreatment", forecastTreatmentParams(category.text("id"), LocalDate.now().toString(), amount, goal), onError = { error = it }) { read ->
-                    val change = forecastTreatmentToSave(read, treatment)
-                    if (change != null) vm.saveTargetWithTreatment(record, change) else vm.upsert("categories", record)
-                    done()
+            when (version) {
+                TargetVersion.Base -> {
+                    val record = category.copyJson().put("target", amount).put("goal", goal)
+                    val done = {
+                        toast(Words[R.string.target_set_toast, category.text("name"), money(amount, currency)], true)
+                        close()
+                    }
+                    // What the treatment becomes is worked out for the target as saved: a choice it can't keep
+                    // goes with the old one. Without a choice, saved or made, it's the plain save.
+                    if (treatment != "automatic" || savedTreatment.isNotEmpty()) {
+                        vm.query("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(), amount, goal), onError = { error = it }) { read ->
+                            val change = forecastTreatmentToSave(read, treatment)
+                            if (change != null) vm.saveTargetWithTreatment(record, change) else vm.upsert("categories", record)
+                            done()
+                        }
+                    } else {
+                        vm.upsert("categories", record)
+                        done()
+                    }
                 }
-            } else {
-                vm.upsert("categories", record)
-                done()
+                // A change, new or not: the engine keeps the list in order and sets its start month.
+                is TargetVersion.Change, TargetVersion.New -> vm.saveTargetChange(id, from, amount, goal) {
+                    toast(Words[R.string.target_change_set_toast, category.text("name"), money(amount, currency), monthLabel(from)], true)
+                    close()
+                }
             }
         }.onFailure { error = it.message }
+    }
+    val removeChange: (String, Boolean) -> Unit = { at, closing ->
+        withCurrentBudget(openedBudget, vm) {
+            vm.removeTargetChange(id, at) {
+                toast(Words[R.string.target_change_removed_toast, category.text("name"), monthLabel(at)], true)
+                if (closing) close() else vm.state.value.budget?.let { openedBudget = it }
+            }
+        }
+    }
+    val removeTarget = {
+        withCurrentBudget(openedBudget, vm) { vm.saveTarget(id, null); toast(Words[R.string.target_removed_toast, category.text("name")], true); close() }
     }
     UrSheet(close, holdsTour = true) {
         // All of it in one scrolling column, so every field its tour points at is laid out, shown or scrolled away.
         val scroll = rememberScrollState()
         FormTourFrame(formTour, Modifier.fillMaxWidth(), scroll) {
             Column {
-                SheetHeader(if (existing != null || category.optLong("target") > 0) stringResource(R.string.target_edit) else stringResource(R.string.target_create), close, stringResource(R.string.common_save), { save() }, onBack = back,
-                    help = formTour)
+                SheetHeader(when {
+                    version == TargetVersion.New -> stringResource(R.string.target_change_later_title)
+                    saved -> stringResource(R.string.target_edit)
+                    else -> stringResource(R.string.target_create)
+                }, close, stringResource(R.string.common_save), { save() }, onBack = back, help = formTour)
                 Column(Modifier.fillMaxWidth().weight(1f, fill = false).tourTarget(FormTours.VIEW).verticalScroll(scroll).padding(start = 18.dp, end = 18.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    // Which version this is: a change says the month it applies from; a new one asks for it.
+                    if (version is TargetVersion.Change) TargetChangeFrom(version.from)
+                    if (version == TargetVersion.New) TargetChangeMonth(from, refusal) { from = it; error = null }
                     Column(Modifier.fillMaxWidth().tourTarget(formTarget(FormTours.TARGET, "amount")).clip(RoundedCornerShape(18.dp)).background(if (keypad) ur.accentSoft else ur.surface2).clickable { keypad = true; pad.fresh = true }.padding(vertical = 14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         PadAmount(pad, currency, color = if (keypad) ur.accent else ur.text)
                         Text(if (behaviour == "TB" || behaviour == "TBD") stringResource(R.string.target_balance_to_reach) else stringResource(R.string.target_amount_each_period), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                     }
                     ListCard(Modifier.tourTarget(formTarget(FormTours.TARGET, "behavior"))) {
-                        options.forEachIndexed { index, (id, label, hint) ->
-                            Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = id }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(behaviour == id, { behaviour = id }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
+                        options.forEachIndexed { index, (option, label, hint) ->
+                            Row(Modifier.fillMaxWidth().clickable(role = Role.RadioButton) { behaviour = option }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(behaviour == option, { behaviour = option }, colors = RadioButtonDefaults.colors(selectedColor = ur.accent))
                                 Column(Modifier.weight(1f).padding(start = 4.dp)) {
                                     Text(stringResource(label), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
                                     Text(stringResource(hint), style = MaterialTheme.typography.bodySmall, color = ur.muted)
@@ -642,19 +731,24 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, month: String
                             }
                         }
                         if (behaviour == "TBD") Box(Modifier.tourTarget(formTarget(FormTours.TARGET, "due"))) { DateField(due, { due = it }, stringResource(R.string.target_reach_by)) }
-                        if (behaviour != "TB") MonthField(start, { start = it }, stringResource(R.string.target_starts))
-                        if (month == YearMonth.now().toString() && !payment && (existing != null || category.optLong("target") > 0)) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
+                        if (behaviour != "TB" && version == TargetVersion.Base) MonthField(start, { start = it }, stringResource(R.string.target_starts))
+                        if (snoozable) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
                         forecast?.let { read -> ForecastTreatmentField(read, treatment, currency) { treatment = it } }
+                        // The month's own version lists what changes after it, and plans another (not for a target of no ordinary kind).
+                        if (home && saved && TargetChanges.ordinary(category)) TargetChangesAhead(changes.filter { it.from > month }, currency,
+                            open = { openVersion(TargetVersion.Change(it)) }, remove = { removeChange(it, false) }, add = { openVersion(TargetVersion.New) })
+                        if (version == TargetVersion.New) TargetChangesHelp()
                         FormError(error)
-                        if (existing != null || category.optLong("target") > 0) TextButton({
-                            withCurrentBudget(openedBudget, vm) { vm.saveTarget(category.text("id"), null); toast(Words[R.string.target_removed_toast, category.text("name")], true); close() }
-                        }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
+                        if (version is TargetVersion.Change) TextButton({ removeChange(version.from, true) }) { Text(stringResource(R.string.target_change_remove), color = ur.negative) }
+                        else if (saved) TextButton({ if (changes.isNotEmpty()) confirmRemove = true else removeTarget() }) { Text(stringResource(R.string.target_remove), color = ur.negative) }
                     }
                 }
                 if (keypad) AmountKeypad(pad, { keypad = false; pad.cents?.let { forecastAmount = it } })
             }
         }
     }
+    // Removing the whole target takes its changes ahead with it: how many is said first.
+    if (confirmRemove) RemoveTargetDialog(category.text("name"), changes.size, remove = { confirmRemove = false; removeTarget() }) { confirmRemove = false }
 }
 
 /**
