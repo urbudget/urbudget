@@ -93,9 +93,15 @@ internal object SubcategoryRows {
         return all.isNotEmpty() && (open || all.all { it.archived })
     }
 
-    /** The categories whose month is read ([needsRead]), in budget order: a hidden one only while hidden categories show. */
-    fun readIds(budget: JSONObject, index: SubcategoryIndex, showHidden: Boolean, isOpen: (String) -> Boolean): List<String> =
-        budget.rows("categories").filter { showHidden || !it.optBoolean("hidden") }.map { it.text("id") }.filter { needsRead(index, it, isOpen(it)) }
+    /**
+     * The categories whose month is read ([needsRead]), in budget order: a hidden one only while hidden
+     * categories show, and none in a group that's folded ([folded], by its key: GroupModel.key).
+     */
+    fun readIds(budget: JSONObject, index: SubcategoryIndex, showHidden: Boolean, folded: Collection<String> = emptyList(), isOpen: (String) -> Boolean): List<String> =
+        budget.rows("categories").filter { c ->
+            val hidden = c.optBoolean("hidden")
+            (showHidden || !hidden) && (if (hidden) HiddenGroup else "group:${c.text("group", "Everyday")}") !in folded
+        }.map { it.text("id") }.filter { needsRead(index, it, isOpen(it)) }
 
     /**
      * [id]'s chevron and rows, or null for none: it can't have subcategories (a card payment, a

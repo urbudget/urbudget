@@ -146,9 +146,13 @@ class SubcategoryBudgetRowsTest {
         assertEquals(listOf("food", "dining"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
         open -= "dining"
         assertEquals(listOf("food"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
+        // A folded group's categories show no rows, so none is read.
+        assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false, folded = listOf("group:Everyday")) { it in open })
         b.getJSONArray("categories").getJSONObject(0).put("hidden", true)
         assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = false) { it in open })
         assertEquals(listOf("food"), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = true) { it in open })
+        // Hidden categories start folded, as on the desktop.
+        assertEquals(emptyList<String>(), SubcategoryRows.readIds(b, SubcategoryIndex(b), showHidden = true, folded = listOf(HiddenGroup)) { it in open })
     }
 
     // ---------- Filters follow the parent ----------

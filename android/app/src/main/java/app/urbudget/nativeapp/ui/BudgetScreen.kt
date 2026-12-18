@@ -231,7 +231,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val index = remember(budget) { SubcategoryIndex.of(budget) }
     val folds = remember(budget) { prefs.subcategoryFolds(GuideMemory.budgetKey(vm.state.value.budgetIdentity)) }
     val reads = remember(budget) { vm.pages.derived(SubcategoryReadsPage, vm.state.value.budgetIdentity to vm.replacements) { SubcategoryReads() } }
-    val readIds = remember(budget, folds.closed, showHidden) { SubcategoryRows.readIds(budget, index, showHidden, folds::isOpen) }
+    val readIds = remember(budget, folds.closed, showHidden, collapsed) { SubcategoryRows.readIds(budget, index, showHidden, collapsed, folds::isOpen) }
     LaunchedEffect(budget, summary, month, readIds) {
         val totals = summary ?: return@LaunchedEffect
         val activity = totals.rows("categories").associate { it.text("id") to it.optLong("activity") }
