@@ -614,9 +614,14 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             val key = app.urbudget.nativeapp.GuideMemory.budgetKey(state.budgetIdentity)
             val scope = SavedViews.Scope(SavedViews.profileOf(NativeServices.syncStatus.value) ?: "local", key)
             SavedViews.load(SavedViews.PreferenceStore(context.applicationContext), scope).firstOrNull { it.id == next.savedView }?.let { view ->
-                val viewState = SavedViews.stateOf(view)
-                accountFilter = viewState.account
-                SavedViews.hand(key, viewState.account, view.id, viewState)
+                // One a newer UrBudget saved, or one with a problem, is never run: the register opens on
+                // what the views list says of it (update, or repair), and the view stays as it is.
+                if (!SavedViews.opensAsSaved(view, budgetNow)) SavedViews.handAsking(key, view.id)
+                else {
+                    val viewState = SavedViews.stateOf(view)
+                    accountFilter = viewState.account
+                    SavedViews.hand(key, viewState.account, view.id, viewState)
+                }
             }
             handoff = null
         } else handoff = next.takeIf { !it.plain }

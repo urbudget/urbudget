@@ -398,12 +398,14 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val savedViews = rememberSavedViews(SavedViews.profileOf(syncStatus)?.let { SavedViews.Scope(it, budgetKey) })
     val opening = remember { SavedViews.take(budgetKey, accountFilter) }
+    // A view search chose that can't open as saved: the views list opens on what it says of it.
+    val asking = remember { SavedViews.takeAsking(budgetKey) }
     // Search's handoff (Request 57): its text and chips as this register's filters, in memory only. A
     // temporary view is never restored or saved; one with ids lists only them.
     val handed = remember(handoff) { handoff?.takeIf { it.temporary }?.let { RegisterQueries.fromChips(it.chips, it.text, accountFilter) } }
     val opened = handed ?: opening?.second
     var currentView by rememberSaveable { mutableStateOf(opening?.first) }
-    var viewsOpen by remember { mutableStateOf(false) }
+    var viewsOpen by remember { mutableStateOf(asking != null) }
     var searching by rememberSaveable { mutableStateOf(initialSearch.isNotEmpty() || opened != null && !(handed != null && handed.search.isEmpty() && handed.terms.isEmpty() && handoff?.ids != null)) }
     // A schema 2 view's or search's chips the register has no filter of its own for, and an order it
     // doesn't sort by: sent with every query, written back as they were. Never saved state.
@@ -875,7 +877,7 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     // A list of ids from search isn't a rule to keep: Save view says why rather than saving it.
     val refusal = if (handoff?.ids != null) stringResource(R.string.search_register_not_savable) else null
     if (viewsOpen) SavedViewsSheet(savedViews, budget, viewState(), currentView, { currentView = it }, savable = refusal == null && (minimum.isBlank() || minimumAmount != null) && (maximum.isBlank() || maximumAmount != null),
-        apply = ::applyView, refusal = refusal, names = categories) { viewsOpen = false }
+        apply = ::applyView, refusal = refusal, names = categories, asking = asking) { viewsOpen = false }
     bulk?.let { operation -> BulkTransactionDialog(chosen(), accountFilter, budget, vm, operation, { bulk = null },
         reimburse = { id -> reimbursing = id; bulk = null; selected = emptySet() }) { bulk = null; selected = emptySet() } }
     reimbursing?.let { id -> ReimburseSheet(id, budget, summary, vm) { reimbursing = null } }

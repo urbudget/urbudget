@@ -39,14 +39,16 @@ internal fun SavedViewsPill(ui: SavedViewsUi, current: String?, open: () -> Unit
 
 @Composable
 internal fun SavedViewsSheet(ui: SavedViewsUi, budget: JSONObject, state: SavedViews.State, current: String?, setCurrent: (String?) -> Unit,
-                             savable: Boolean, apply: (String, SavedViews.State) -> Unit, refusal: String? = null, names: Map<String, String> = emptyMap(), close: () -> Unit) {
+                             savable: Boolean, apply: (String, SavedViews.State) -> Unit, refusal: String? = null, names: Map<String, String> = emptyMap(),
+                             asking: String? = null, close: () -> Unit) {
     val scope = ui.scope ?: return
     val views = remember(ui.revision) { ui.views() }
     val open = views.firstOrNull { it.id == current }
     val writable = remember(ui.revision) { SavedViews.writable(ui.store, scope) }
     var naming by remember { mutableStateOf<String?>(null) }
     var deleting by remember { mutableStateOf<SavedViews.View?>(null) }
-    var repairing by remember { mutableStateOf<Pair<SavedViews.View, List<SavedViews.Problem>>?>(null) }
+    // [asking]: a view search chose that can't open as saved, met with what choosing it here says.
+    var repairing by remember { mutableStateOf(views.firstOrNull { it.id == asking }?.let { it to SavedViews.problems(it, budget) }?.takeIf { it.second.isNotEmpty() }) }
     fun show(view: SavedViews.View) {
         setCurrent(view.id)
         apply(view.id, SavedViews.stateOf(view))
