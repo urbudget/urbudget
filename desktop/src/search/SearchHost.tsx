@@ -368,7 +368,8 @@ export function zeroRows(p: SearchHostProps, scope: Scope, helpPage?: SearchRequ
     });
   else if (p.page === "learn") out.push({ key: "searchLearn", title: t("Search Learn"), section: "suggested", search: { scope: "learn" } });
   const goTo = ["budget.month", "transactions.all", "transactions.add", "reports.overview", "transactions.needsCategory", "learn.home", "settings.shortcuts"];
-  for (const key of goTo) out.push(row(key, "goTo"));
+  // Needs a category through today, as the engine dates its own: the list is what Budget counts.
+  for (const key of goTo) out.push(row(key, "goTo", key === "transactions.needsCategory" ? { destination: { key, args: { to: p.today } } } : {}));
   return out.filter((r): r is ZeroRow => !!r);
 }
 const monthEnd = (month: string) => {

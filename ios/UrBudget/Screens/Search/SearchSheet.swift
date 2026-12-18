@@ -283,7 +283,7 @@ struct SearchSheet: View {
             }
             if group.more && session.expanded != group.kind {
                 Button { session.expand(group.kind) } label: {
-                    Text(group.opens(best: session.page?.best).map { String(localized: "Show all \($0)") } ?? String(localized: "Show more"))
+                    Text(group.total.map { String(localized: "Show all \($0)") } ?? String(localized: "Show more"))
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urAccent)
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }
@@ -299,7 +299,7 @@ struct SearchSheet: View {
             }
             if group.kind == .transactions, let all = group.seeAll {
                 Button { host.open(all) } label: {
-                    Text(group.opens(best: session.page?.best).map { String(localized: "See all \($0) matching transactions") } ?? String(localized: "See all matching transactions"))
+                    Text(group.total.map { String(localized: "See all \($0) matching transactions") } ?? String(localized: "See all matching transactions"))
                         .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urAccent)
                         .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
                 }

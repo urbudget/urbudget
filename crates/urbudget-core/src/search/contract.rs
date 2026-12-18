@@ -11,7 +11,8 @@
 //! - **Every reply is bound** to its session, context key, language epoch and request number. A
 //!   client drops any reply whose binding isn't its latest request's.
 //! - **Private rows need access.** With [`Access::UpdateRequired`] or [`Access::NoBudget`] a page
-//!   has no budget rows, calculations or answers: only app destinations and Learn.
+//!   has no budget rows, calculations or answers: only app destinations and Learn. With
+//!   `NoBudget` those are only the ones that open without a budget (`registry::WITHOUT_BUDGET`).
 use crate::calendar::CalculationContext;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -779,7 +780,8 @@ pub struct SearchHit {
 pub struct Group {
     pub kind: GroupKind,
     pub hits: Vec<SearchHit>,
-    /// All matches before paging, when known.
+    /// All matches before paging, when known, a best match lifted out of this group included:
+    /// what "Show all N" expands to and "See all N" opens. Show it as it is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<u32>,
     /// More rows than shown: offer expansion (or "See all matching transactions").

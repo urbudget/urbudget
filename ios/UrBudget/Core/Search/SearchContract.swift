@@ -202,31 +202,6 @@ enum SearchGroupKind: String, LenientEnum {
         case .learn, .unknown: return .learn
         }
     }
-
-    /// The group a row of `kind` is listed in (the engine's run.rs), for the rows the engine lists
-    /// in one group only; nil for the rest.
-    static func listing(_ kind: SearchHitKind) -> SearchGroupKind? {
-        switch kind {
-        case .transaction: .transactions
-        case .payee: .payees
-        case .savedView: .savedViews
-        case .category, .subcategory, .group: .categories
-        case .account: .accounts
-        case .loan: .loans
-        case .schedule: .bills
-        case .holding: .holdings
-        default: nil
-        }
-    }
-}
-
-extension SearchGroup {
-    /// How many rows "Show all" and "See all" open: the group's `total`, and the best match when
-    /// the engine took it from this group (its total then leaves it out, while the expanded group
-    /// and the register view both list it).
-    func opens(best: SearchHit?) -> Int? {
-        total.map { $0 + (best.flatMap { SearchGroupKind.listing($0.kind) } == kind ? 1 : 0) }
-    }
 }
 
 /// One filter chip (`FilterChip`, tagged by `kind`).
@@ -547,6 +522,8 @@ struct SearchHit: Codable, Hashable, Sendable, Identifiable {
 struct SearchGroup: Codable, Hashable, Sendable, Identifiable {
     var kind: SearchGroupKind
     var hits: [SearchHit]
+    /// Every match, a best match lifted out of this group included: what "Show all" and "See all"
+    /// open. Shown as the engine gives it.
     var total: Int?
     var more: Bool
     var state: SearchSourceState

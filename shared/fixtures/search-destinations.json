@@ -1171,7 +1171,8 @@
       "capabilities": [],
       "required": [],
       "optional": [
-        "accountId"
+        "accountId",
+        "to"
       ],
       "title": "Needs a category",
       "aliases": [
@@ -1858,6 +1859,10 @@
         "my account",
         "sign in",
         "sign out"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1882,6 +1887,10 @@
         "add device",
         "pair device",
         "several devices"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1904,6 +1913,10 @@
         "recovery",
         "recovery key",
         "lost device"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1925,6 +1938,10 @@
       "aliases": [
         "move to the new sync",
         "new sync"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1947,6 +1964,10 @@
         "sync",
         "syncing",
         "sync settings"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1971,6 +1992,10 @@
         "manage subscription",
         "subscription",
         "billing"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -1992,6 +2017,10 @@
       "aliases": [
         "delete account",
         "close my account"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "android"
       ]
     },
     {
@@ -2013,6 +2042,11 @@
         "switch budget",
         "budget library",
         "open budget"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2032,6 +2066,11 @@
       "aliases": [
         "new budget",
         "create budget"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2051,6 +2090,11 @@
       "aliases": [
         "practice",
         "practice budget"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2091,6 +2135,11 @@
         "trash",
         "restore budget",
         "deleted budgets"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2250,6 +2299,11 @@
         "dark mode",
         "light mode",
         "appearance"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2269,6 +2323,11 @@
       "aliases": [
         "language",
         "change language"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2345,6 +2404,11 @@
         "hide amounts",
         "privacy",
         "privacy and data"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2366,6 +2430,11 @@
         "send feedback",
         "contact support",
         "report a problem"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2541,6 +2610,11 @@
         "learn",
         "lessons",
         "tutorial"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2561,6 +2635,11 @@
         "start here",
         "getting started",
         "get started"
+      ],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
       ]
     },
     {
@@ -2580,7 +2659,12 @@
       ],
       "optional": [],
       "title": "Learn",
-      "aliases": []
+      "aliases": [],
+      "withoutBudget": [
+        "desktop",
+        "ios",
+        "android"
+      ]
     },
     {
       "id": "learn.milestones",

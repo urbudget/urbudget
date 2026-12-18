@@ -270,6 +270,9 @@ object SearchRoutes {
 
     private fun chipView(d: SearchDestination, chip: JSONObject): SearchRoute {
         val chips = JSONArray().put(chip)
+        // The day a count was counted through (Needs a category's `to`, the engine's): the list ends
+        // there, as Budget's notice opens it, so a later entry isn't listed under today's count.
+        d.text("to")?.let { chips.put(JSONObject().put("kind", "dateRange").put("from", d.text("from").orEmpty()).put("to", it)) }
         val given = d.filters
         for (i in 0 until given.length()) given.optJSONObject(i)?.let(chips::put)
         return SearchRoute.Register(RegisterHandoff(d.text("accountId").orEmpty(), chips = chips, ids = d.transactionIds, text = d.text("text").orEmpty()))

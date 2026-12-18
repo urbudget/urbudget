@@ -361,6 +361,39 @@ At `dc6be9c1`, before the fixes, the same core and services commands gave 187 pa
 - No translation catalogs were touched, and no English strings were added or changed. [The inventory](../inventory/engine-checks.md) notes that four destinations' English titles are no longer shown on the desktop.
 - `desktop/node_modules` in this worktree is a symbolic link to `lead-merge`'s (the same `package-lock.json`, so nothing was installed); it is ignored by git and removed before this report's commit.
 
+## Follow-ups after the app columns
+
+Three engine findings from the iPhone and Android columns, fixed in the engine with each client following. One wire change, additive (contract section 7). No English strings were added or changed, and no catalogs were touched.
+
+| Finding | Engine fix | Clients | Engine test |
+| --- | --- | --- | --- |
+| A group's `total` left out a best match lifted out of it, so "See all N" said one fewer than it opened; iPhone added it back itself (fix 4) | `run.rs`: the total counts the lifted match, and a scope's cursor counts it before its offset. Before, a scope's second page started one row early and repeated the last row of the first | iPhone shows `group.total` as it is (`SearchGroup.opens(best:)` and `SearchGroupKind.listing` removed). Desktop already showed `g.total` as it is ("Show all N"; its See all shows no count). Android shows no counts ("Show more", "See all matching transactions") | `a_best_match_lifted_out_of_its_group_is_in_the_groups_total`, `a_scopes_pages_after_a_lifted_best_match_list_every_receipt_once` |
+| `transactions.needsCategory` had no `to`, so its list could hold later entries the count left out; iPhone dated it through the day itself (fix 5) | The registry takes an optional `to`. The attention answer's link carries the read's `as_of_date`; Go to's carries the context's day | iPhone uses the engine's `to` (its own fallback removed). Desktop opens a dated one as Budget's notice does (`needsCategoryOn`: the chip through the day, entered only), and its empty-field Go to row sends today. Android turns `to` into a `dateRange` chip from the start through the day, as its Budget notice does | `needs_a_category_opens_through_the_day_it_counts` (the link's `to`, Go to's `to`, and the matcher through that day lists only what was counted) |
+| With no budget open, Go to offered what needs one ("add" on Welcome: Devices, New group, Add income, Add account) | `registry::WITHOUT_BUDGET` names what opens without a budget, by platform: library, Learn, the app's own settings, and the cloud account's pages on the desktop and Android. Under `Access::NoBudget` nothing else is offered. Exported as `withoutBudget` | Desktop already filtered its handlers by budget; `RegistrySpec` gains `withoutBudget`. Nothing to change in the phones' code. iPhone's `testS14HidingMidQueryPracticeAndEmptyLibrary` expected "add expense" to find something with no budget; its only match was Add transaction, so it now checks that Add transaction isn't offered and that "new budget" and "change language" are | `with_no_budget_go_to_offers_only_what_opens_without_one` (Go to on every platform, and on All "add expense" offers no Add transaction) |
+
+Also corrected: `register-contract.md` section 2 said Android filters search's focused receipt itself. Since Android `13068650` it narrows through the shared matcher, as every other register does.
+
+**Not changed (for the lead):**
+
+- **Unapproved and Flagged** are also counted through the as-of day (`attention.rs`), and their links carry no `to` either. A receipt entered later, unapproved or flagged, is listed but not counted. The same fix would apply. I left it out of scope.
+- **`UpdateRequired`** still offers every destination, as before. Only `NoBudget` is filtered.
+- **Scopes with no budget.** The engine lists no scopes, so the empty Transactions and Budget scope chips on iPhone's Welcome are the client's chip row.
+- **Desktop, unchanged:** the double (`double.ts`) still decides no-budget offers by area, and a transient register view (no ids) with the Needs-a-category chip can also show upcoming schedules. The engine's links now come dated, and those open entered receipts only.
+
+**Commands** (from `crates/` with `CARGO_INCREMENTAL=0` unless it says otherwise):
+
+| Command | Result |
+| --- | --- |
+| `UPDATE_FIXTURES=1 cargo test -p urbudget-core --lib search::registry::tests::the_exported_registry_matches_the_shared_fixture` | passed; the fixture gains `to` on `transactions.needsCategory` and `withoutBudget` on 18 destinations |
+| `cargo test -p urbudget-core search` | 77 passed, 1 failed (`search::intents::tests::every_locale_has_phrases_for_every_intent`, expected until translation); the four new tests pass |
+| `cargo test -p urbudget-services search` | 12 passed |
+| From `desktop/`: `npx vitest run src/search --testTimeout=60000` | 47 passed (6 files), two new: routes › Needs a category through the counted day, dialog › the empty field's Needs a category through today |
+| From `desktop/`: `npx tsc --noEmit -p tsconfig.json` | clean |
+| From `android/`: `gradlew :app:testDebugUnitTest --tests '*Search*' --offline -PandroidAbis=arm64-v8a` | BUILD SUCCESSFUL; 45 tests, 0 failed, 1 skipped (`SearchRoutesTest` 12 with the new one, `SearchSessionTest` 13, `SearchControllerTest` 12, `RegisterIndexTest`, `RegisterPickTest` and others) |
+| iOS | not run here; the iOS agent builds and runs `SearchReleaseChecksTests`, `SearchTests` and `SearchRoutesTests` |
+
+`desktop/node_modules` was a symbolic link to `lead-merge`'s while testing, and `crates/target` a clone of its target; both were removed before the commit.
+
 ## Appendix: December's iOS filter as a probe
 
 `base.swift`. It reads the workload and the candidate's output (for each line's resolved child name, which December's iOS took from the same resolver), and writes December's receipts per keystroke. Synthetic data only.

@@ -190,7 +190,9 @@ pub static SPECS: &[Spec] = &[
     spec("transactions.all", GoTo, "transactions", Page, ALL, NO_CAPS, NONE, NONE, "Transactions"),
     spec("transactions.focus", GTransactions, "transactions", Record, ALL, NO_CAPS, &[A::TransactionId], &[A::AccountId, A::LineKeys, A::Revision], "Transaction"),
     spec("transactions.query", GTransactions, "transactions", Record, ALL, NO_CAPS, NONE, &[A::Text, A::Filters, A::TransactionIds, A::LineKeys, A::AccountId, A::Revision], "Matching transactions"),
-    spec("transactions.needsCategory", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Needs a category"),
+    // `to`: the day the shared set counts through (`attention::needs_category`), so the list is
+    // what was counted; the register's own chip finds later entries too.
+    spec("transactions.needsCategory", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId, A::To], "Needs a category"),
     spec("transactions.unapproved", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Unapproved"),
     spec("transactions.flagged", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Flagged"),
     spec("transactions.splits", GoTo, "transactions", Filter, ALL, NO_CAPS, NONE, &[A::AccountId], "Split transactions"),
@@ -302,6 +304,37 @@ pub const NEEDS_ON: &[(&str, Platform, &[Arg])] = &[
     ("budget.forecastTreatment", Platform::Desktop, &[A::CategoryId]),
 ];
 
+const NOT_IOS: &[Platform] = &[Platform::Desktop, Platform::Android];
+
+/// What opens with no budget (Welcome, an empty library), on the platforms named: the library,
+/// Learn, the app's own settings and, where it's a page outside any budget, the cloud account.
+/// Every other destination is the open budget's (its records, pages, forms, reports, imports,
+/// exports, formats and flags) and needs one: with `Access::NoBudget` search never offers it in
+/// Go to (`Spec::needs_budget`; exported as `withoutBudget`, absent when it needs a budget
+/// everywhere). A client still sends only the handlers it can open (`HandlerInfo`).
+pub const WITHOUT_BUDGET: &[(&str, &[Platform])] = &[
+    ("library.open", ALL),
+    ("library.create", ALL),
+    ("library.practice", ALL),
+    ("library.trash", ALL),
+    ("learn.home", ALL),
+    ("learn.startHere", ALL),
+    ("learn.item", ALL),
+    ("settings.theme", ALL),
+    ("settings.language", ALL),
+    ("settings.hideAmounts", ALL),
+    ("settings.feedback", ALL),
+    // Account & sync is a page of its own before there's a budget on the desktop and Android; on
+    // iPhone and iPad it's under More, inside a budget.
+    ("account.settings", NOT_IOS),
+    ("account.devices", NOT_IOS),
+    ("account.recovery", NOT_IOS),
+    ("account.moveSync", NOT_IOS),
+    ("account.sync", NOT_IOS),
+    ("account.billing", NOT_IOS),
+    ("account.delete", NOT_IOS),
+];
+
 pub fn by_id() -> &'static HashMap<&'static str, &'static Spec> {
     static MAP: OnceLock<HashMap<&'static str, &'static Spec>> = OnceLock::new();
     MAP.get_or_init(|| SPECS.iter().map(|s| (s.id, s)).collect())
@@ -326,6 +359,10 @@ impl Spec {
     /// What it needs on `platform` beyond its own required arguments ([`NEEDS_ON`]).
     pub fn needs_on(&self, platform: Platform) -> &'static [Arg] {
         NEEDS_ON.iter().find(|(id, p, _)| *id == self.id && *p == platform).map_or(&[], |(_, _, args)| args)
+    }
+    /// Whether it needs an open budget on `platform` ([`WITHOUT_BUDGET`]).
+    pub fn needs_budget(&self, platform: Platform) -> bool {
+        !WITHOUT_BUDGET.iter().any(|(id, on)| *id == self.id && on.contains(&platform))
     }
     /// Whether `d` has what this platform needs to land on a control.
     pub fn complete_on(&self, platform: Platform, d: &SearchDestination) -> bool {
@@ -408,6 +445,10 @@ pub struct ExportedSpec {
     /// [`NEEDS_ON`]: by platform, what it needs there beyond `required`. Absent when nothing.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub required_on: std::collections::BTreeMap<Platform, &'static [Arg]>,
+    /// [`WITHOUT_BUDGET`]: the platforms where it opens with no budget. Absent: it needs one on
+    /// every platform, and isn't offered with `access: noBudget`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub without_budget: Vec<Platform>,
 }
 
 pub fn export() -> Export {
@@ -422,6 +463,7 @@ pub fn export() -> Export {
                 spec,
                 aliases: english.destinations.get(spec.id).cloned().unwrap_or_default(),
                 required_on: Platform::ALL.into_iter().filter(|p| !spec.needs_on(*p).is_empty()).map(|p| (p, spec.needs_on(p))).collect(),
+                without_budget: spec.platforms.iter().copied().filter(|p| !spec.needs_budget(*p)).collect(),
             })
             .collect(),
     }

@@ -274,6 +274,8 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
 
     // 5. Order, best match and groups.
     r.out.sort_by(|a, b| b.hit.score.cmp(&a.hit.score).then_with(|| b.date.cmp(&a.date)).then_with(|| a.hit.key.cmp(&b.hit.key)));
+    // The group a best match was lifted out of: it's still one of that group's matches.
+    let mut lifted: Option<GroupKind> = None;
     if best.is_none() && req.group.is_none() && offset == 0 {
         // Define, How to and Open: the intent's own top match is the best one.
         if let Some((intent, ..)) = &recognized {
@@ -285,6 +287,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
             let kind_ok = |h: &SearchHit| *intent != IntentKey::Define || h.kind == HitKind::Term;
             if let Some(pos) = r.out.iter().position(|x| Some(x.group) == group && kind_ok(&x.hit) && x.hit.reason != MatchReason::Words) {
                 let mut found = r.out.remove(pos);
+                lifted = Some(found.group);
                 found.hit.reason = MatchReason::Intent;
                 if *intent == IntentKey::Define {
                     if let Some(c) = ctx.page.category_id.clone().filter(|_| budget.is_some()) {
@@ -295,7 +298,9 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
             }
         } else if let Some(first) = r.out.first() {
             if first.hit.reason != MatchReason::Words || r.out.len() == 1 {
-                best = Some(r.out.remove(0).hit);
+                let first = r.out.remove(0);
+                lifted = Some(first.group);
+                best = Some(first.hit);
             }
         }
     }
@@ -312,12 +317,18 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
     let rows = if single { req.page_size.map_or(PAGE_SIZE, |n| (n.min(MAX_PAGE_SIZE)) as usize).max(1) } else if req.scope == Scope::All { ALL_GROUP_ROWS } else { PAGE_SIZE };
     for kind in order {
         let list = groups.remove(&kind).unwrap_or_default();
-        let total = list.len() + r.unbuilt.get(&kind).copied().unwrap_or(0);
+        // The total counts every match, a best match lifted out of the group included (contract
+        // section 3), so "Show all N" and "See all N" are what the expanded group and the register
+        // list. A cursor's offset counts the same way: the lifted match first (it's lifted only on
+        // a first page), so the next page starts after the last row shown, never on it.
+        let best_here = usize::from(lifted == Some(kind));
+        let total = best_here + list.len() + r.unbuilt.get(&kind).copied().unwrap_or(0);
         let start = if single { offset.min(total) } else { 0 };
         let shown: Vec<SearchHit> = list.into_iter().skip(start).take(rows).collect();
-        let more = start + shown.len() < total;
+        let next = best_here + start + shown.len();
+        let more = next < total;
         if single && more {
-            page.next_cursor = Some(cursor(binding, req, kind, start + shown.len()));
+            page.next_cursor = Some(cursor(binding, req, kind, next));
         }
         let state = if kind.private() { page.sources.iter().find(|s| s.source == SourceKind::Budget).map_or(SourceState::Complete, |s| s.state) } else { SourceState::Complete };
         let see_all = (kind == GroupKind::Transactions).then(|| {
@@ -580,8 +591,12 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Optio
     }
     let lang = ctx.language();
     let catalogs = intents::catalogs(lang);
-    // Never one this platform opens only with an argument (registry::NEEDS_ON).
-    for spec in registry::SPECS.iter().filter(|s| s.listed() && s.offered(ctx.platform, |c| ctx.has(c)) && s.needs_on(ctx.platform).is_empty()) {
+    // Never one this platform opens only with an argument (registry::NEEDS_ON), and with no budget
+    // open, never one that needs a budget (registry::WITHOUT_BUDGET).
+    let no_budget = ctx.access == Access::NoBudget;
+    for spec in registry::SPECS.iter().filter(|s| {
+        s.listed() && s.offered(ctx.platform, |c| ctx.has(c)) && s.needs_on(ctx.platform).is_empty() && !(no_budget && s.needs_budget(ctx.platform))
+    }) {
         let handler = ctx.handlers.iter().find(|h| h.key.as_str() == spec.id);
         if !ctx.handlers.is_empty() && handler.is_none() {
             continue;
@@ -606,7 +621,9 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Optio
         if let Some(handler) = handler {
             h.fields.path = handler.breadcrumb.clone();
         }
-        h.destination = Some(SearchDestination { key: DestinationKey::new(spec.id), args: DestinationArgs::default() });
+        // Needs a category is the shared set through the context's day: the list opens exactly that.
+        let args = if spec.id == crate::attention::destination::NEEDS_CATEGORY { DestinationArgs { to: Some(as_of_day(ctx)), ..Default::default() } } else { DestinationArgs::default() };
+        h.destination = Some(SearchDestination { key: DestinationKey::new(spec.id), args });
         let _ = intent;
         r.push(GroupKind::GoTo, h, title.chars().count(), "");
     }

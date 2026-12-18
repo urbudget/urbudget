@@ -905,3 +905,187 @@ fn s10_credits_defaults_and_missing_evidence() {
     assert_eq!((today.detail.as_deref(), today.subject.clone()), (Some("none"), None));
     assert!(kiosk.figures.iter().all(|f| f.role != "saved"), "{:?}", kiosk.figures);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Follow-ups after the app columns (reports/checks-ios.md, "Outside iOS, for the lead" 2–4).
+
+/// Every key a page shows: the best match and every group's rows.
+fn page_keys(page: &SearchPage) -> Vec<String> {
+    page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).map(|h| h.key.clone()).collect()
+}
+
+/// S01: a best match lifted out of its group is still one of that group's matches. The group's
+/// total counts it, in All and in a scope, and equals what the expanded group ("Show all N") and
+/// See all list, so a client shows the total as it is. Learn's and Go to's lifted rows too.
+#[test]
+fn a_best_match_lifted_out_of_its_group_is_in_the_groups_total() {
+    let env = Env::new(sample(), "2026-12", "2026-12-17");
+    let cases: [(&str, Vec<FilterChip>, GroupKind); 6] = [
+        ("<72.40", vec![], GroupKind::Transactions),
+        ("<=72.40", vec![], GroupKind::Transactions),
+        ("Checking", vec![], GroupKind::Transactions),
+        ("", vec![FilterChip::Category { category_id: "food".into(), subcategory_id: None, plain: false }], GroupKind::Transactions),
+        ("how do i split a transaction", vec![], GroupKind::Learn),
+        ("open reports", vec![], GroupKind::GoTo),
+    ];
+    let mut lifted = 0;
+    for (text, filters, kind) in cases {
+        let expanded = env.request(&SearchRequest { session: "s1".into(), request: 5, text: text.into(), filters: filters.clone(), group: Some(kind), page_size: Some(MAX_PAGE_SIZE), ..Default::default() });
+        let all_rows = expanded.groups.iter().find(|g| g.kind == kind).unwrap_or_else(|| panic!("{text}: no {kind:?} group"));
+        let every: Vec<String> = all_rows.hits.iter().map(|h| h.key.clone()).collect();
+        assert_eq!(all_rows.total, Some(every.len() as u32), "{text}: expanded");
+        for scope in [Scope::All, kind.scope()] {
+            let page = env.request(&SearchRequest { session: "s1".into(), request: 6, text: text.into(), filters: filters.clone(), scope, ..Default::default() });
+            let best = page.best.as_ref().filter(|b| every.contains(&b.key));
+            let group = page.groups.iter().find(|g| g.kind == kind);
+            let listed: Vec<String> = best.iter().map(|b| b.key.clone()).chain(group.iter().flat_map(|g| g.hits.iter().map(|h| h.key.clone()))).collect();
+            assert!(listed.iter().all(|k| every.contains(k)), "{text} {scope:?}: {listed:?} in {every:?}");
+            match group {
+                Some(g) => {
+                    assert_eq!(g.total, all_rows.total, "{text} {scope:?}: the total counts the best match too");
+                    assert_eq!(g.more, listed.len() < every.len(), "{text} {scope:?}: more");
+                    if let Some(see_all) = &g.see_all {
+                        assert_eq!(opened_by_register(&env, see_all, "2026-12-17").len(), every.len(), "{text} {scope:?}: See all");
+                    }
+                }
+                // The best match was the group's only match.
+                None => assert_eq!(listed.len(), every.len(), "{text} {scope:?}"),
+            }
+            lifted += usize::from(best.is_some());
+        }
+    }
+    assert!(lifted >= 8, "the cases lift a best match out of the group: {lifted}");
+}
+
+/// S01: a scope's first page lifts its best match out; the pages after it, by cursor, start after
+/// the last row shown, so every receipt is listed once and the count is the total.
+#[test]
+fn a_scopes_pages_after_a_lifted_best_match_list_every_receipt_once() {
+    let mut b = sample();
+    let template = b.transactions.iter().find(|t| t.id == "small").unwrap().clone();
+    for n in 0..120 {
+        let mut t = template.clone();
+        t.id = format!("bulk{n:03}");
+        t.date = format!("2026-{:02}-{:02}", 1 + n % 11, 1 + n % 28);
+        b.transactions.push(t);
+    }
+    crate::domain::validate(&b).unwrap();
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let groceries = vec![FilterChip::Category { category_id: "food".into(), subcategory_id: None, plain: false }];
+    let first = env.request(&SearchRequest { session: "s1".into(), request: 20, filters: groceries.clone(), scope: Scope::Transactions, page_size: Some(50), ..Default::default() });
+    let best = first.best.clone().expect("a best match");
+    let group = first.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap();
+    let total = group.total.unwrap() as usize;
+    assert_eq!((group.hits.len(), group.more), (50, true));
+    let mut seen: Vec<String> = std::iter::once(best.key.clone()).chain(group.hits.iter().map(|h| h.key.clone())).collect();
+    let mut cursor = first.next_cursor.clone();
+    for request in 21.. {
+        let Some(c) = cursor.clone() else { break };
+        let page = env.request(&SearchRequest { session: "s1".into(), request, filters: groceries.clone(), scope: Scope::Transactions, group: Some(GroupKind::Transactions),
+            page_size: Some(50), cursor: Some(c), ..Default::default() });
+        let group = page.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap();
+        assert_eq!(group.total, Some(total as u32));
+        seen.extend(group.hits.iter().map(|h| h.key.clone()));
+        cursor = page.next_cursor.clone();
+        assert_eq!(cursor.is_some(), group.more);
+    }
+    assert_eq!(seen.len(), total, "{seen:?}");
+    let mut once = seen.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), total, "each receipt once");
+}
+
+/// S04: every Needs-a-category destination the engine gives (the attention answer's group and Go
+/// to's "Needs a category") carries `to`, the day the shared set counts through, and the register
+/// reading the chip through that day lists exactly the set: never a later entry.
+#[test]
+fn needs_a_category_opens_through_the_day_it_counts() {
+    use super::matcher::RegisterIndex;
+    use super::query::{Dates, Needed, Query, ResolvedQuery, Term};
+    let mut b = sample();
+    for (id, date) in [("small", "2026-12-17"), ("credit", "2026-12-18")] {
+        let t = b.transactions.iter_mut().find(|t| t.id == id).unwrap();
+        t.date = date.into();
+        t.splits[0].category_id = None;
+    }
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let shared = crate::attention::needs_category(&env.index.budget, "2026-12-17").unwrap();
+    let counted: Vec<String> = shared.transactions.iter().map(|t| t.transaction_id.clone()).collect();
+    assert_eq!(counted, vec!["small".to_owned()], "the 18th's entry is tomorrow's");
+    let register = RegisterIndex::prepare(&env.index.budget);
+    let opens = |d: &SearchDestination| -> Vec<String> {
+        assert_eq!(d.key.as_str(), "transactions.needsCategory");
+        super::registry::check(d).unwrap();
+        let to = d.args.to.clone().unwrap_or_else(|| panic!("no `to`: {d:?}"));
+        let query = Query { text: String::new(), terms: vec![Term::Categorization { value: Needed::Needed }], dates: Some(Dates { preset: "custom".into(), from: None, to: Some(to) }) };
+        let q = ResolvedQuery::resolve(&query, "", "2026-12-17", register.format()).unwrap();
+        let mut ids: Vec<String> = register.query(&q).indices().map(|i| register.ids()[i].clone()).collect();
+        ids.sort();
+        ids
+    };
+    // The attention answer's group.
+    let page = env.ask("What needs attention?");
+    let link = page.best.as_ref().unwrap().related.iter().find(|r| r.role == "needsCategory").and_then(|r| r.destination.clone()).unwrap();
+    assert_eq!(link.args.to.as_deref(), Some("2026-12-17"));
+    assert_eq!(opens(&link), counted);
+    // Go to, by name.
+    let page = env.request(&SearchRequest { session: "s1".into(), request: 7, text: "uncategorized".into(), scope: Scope::GoTo, ..Default::default() });
+    let go = page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).find(|h| h.key == "destination:transactions.needsCategory")
+        .and_then(|h| h.destination.clone()).unwrap_or_else(|| panic!("{:?}", page_keys(&page)));
+    assert_eq!(go.args.to.as_deref(), Some("2026-12-17"));
+    assert_eq!(opens(&go), counted);
+}
+
+/// S06, S14: with no budget open, Go to offers only what opens without one (the registry's
+/// `WITHOUT_BUDGET`): typing "add" on Welcome offers no budget form and, on iPhone and iPad, no
+/// Devices, while the library, Learn and the app's settings still answer.
+#[test]
+fn with_no_budget_go_to_offers_only_what_opens_without_one() {
+    use super::registry::{self, get};
+    let mut env = Env::new(engine(), "2026-12", "2026-12-17");
+    env.ctx.capabilities = vec!["cloudAccount".into(), "billing".into()];
+    // Go to's whole list for the words, not only All's first rows.
+    let offered = |env: &Env, text: &str| -> Vec<String> {
+        let page = env.request(&SearchRequest { session: "s1".into(), request: 8, text: text.into(), scope: Scope::GoTo, page_size: Some(MAX_PAGE_SIZE), ..Default::default() });
+        page_keys(&page).into_iter().filter_map(|k| k.strip_prefix("destination:").map(str::to_owned)).collect()
+    };
+    let budget_forms = ["accounts.add", "transactions.addIncome", "budget.newGroup"];
+    env.ctx.platform = Platform::Ios;
+    let open = offered(&env, "add");
+    for key in budget_forms.iter().chain(["account.devices"].iter()) {
+        assert!(open.contains(&key.to_string()), "with a budget, \"add\" offers {key}: {open:?}");
+    }
+    env.ctx.access = Access::NoBudget;
+    env.ctx.budget = None;
+    for platform in Platform::ALL {
+        env.ctx.platform = platform;
+        for text in ["add", "devices", "new budget", "learn", "change language", "theme", "reports", "uncategorized", "budget", "account", "transactions"] {
+            for key in offered(&env, text) {
+                assert!(!get(&key).unwrap().needs_budget(platform), "{platform:?} \"{text}\" offers {key} with no budget");
+            }
+        }
+        let add = offered(&env, "add");
+        assert!(budget_forms.iter().all(|k| !add.contains(&k.to_string())), "{platform:?}: {add:?}");
+        assert_eq!(add.contains(&"account.devices".to_owned()), platform != Platform::Ios, "{platform:?}: {add:?}");
+        assert!(offered(&env, "new budget").contains(&"library.create".to_owned()), "{platform:?}");
+        assert!(offered(&env, "change language").contains(&"settings.language".to_owned()), "{platform:?}");
+        // On All too: a budget's form ("add expense" is Add transaction's) isn't offered, and what
+        // opens without a budget still is.
+        let keys = page_keys(&env.ask("add expense"));
+        assert!(!keys.iter().any(|k| k == "destination:transactions.add"), "{platform:?}: {keys:?}");
+        assert!(page_keys(&env.ask("new budget")).iter().any(|k| k == "destination:library.create"), "{platform:?}");
+    }
+    // An open budget offers them again.
+    env.ctx.access = Access::Open;
+    env.ctx.budget = Some(BudgetIdentity { id: "budget-1".into(), token: "token-1".into(), draft_generation: 0 });
+    env.ctx.platform = Platform::Ios;
+    assert_eq!(offered(&env, "add"), open);
+    // The export says where each opens without a budget; absent, nowhere.
+    let exported = serde_json::to_value(registry::export()).unwrap();
+    let entry = |id: &str| exported["destinations"].as_array().unwrap().iter().find(|d| d["id"] == id).unwrap().clone();
+    assert_eq!(entry("library.create")["withoutBudget"], serde_json::json!(["desktop", "ios", "android"]));
+    assert_eq!(entry("account.devices")["withoutBudget"], serde_json::json!(["desktop", "android"]));
+    assert!(entry("budget.newGroup").get("withoutBudget").is_none());
+    assert!(entry("transactions.needsCategory").get("withoutBudget").is_none());
+}

@@ -116,6 +116,26 @@ class SearchRoutesTest {
         assertTrue(SearchRoutes.route(SearchDestination("budget.overspent", JSONObject().put("month", "2026-12"))) is SearchRoute.Budget)
     }
 
+    // S04: the engine dates Needs a category through the day the shared set counts (`to`), from the
+    // attention answer and from Go to. The register opens on that: the chip, through the day, from
+    // the start, as Budget's notice opens it, so a later entry isn't listed under today's count.
+    @Test fun needsACategoryOpensThroughTheDayTheEngineCounted() {
+        val handoff = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject().put("to", "2026-12-17"))) as SearchRoute.Register).handoff
+        val state = app.urbudget.nativeapp.RegisterQueries.fromChips(handoff.chips, handoff.text, handoff.account)
+        assertEquals("__none", state.category)
+        assertEquals(Triple("custom", "", "2026-12-17"), Triple(state.preset, state.from, state.through))
+        assertEquals("", state.terms)
+        assertNull(handoff.ids)
+        // The query the register sends the shared matcher: the chip, ending on the day.
+        val live = app.urbudget.nativeapp.RegisterQueries.live(state)
+        val dates = live.getJSONObject("dates")
+        assertEquals(Triple("custom", false, "2026-12-17"), Triple(dates.getString("preset"), dates.has("from"), dates.getString("to")))
+        assertTrue(live.getJSONArray("terms").toString().contains("\"field\":\"categorization\""))
+        // With no day, the register's own chip: no dates.
+        val undated = (SearchRoutes.route(SearchDestination("transactions.needsCategory", JSONObject())) as SearchRoute.Register).handoff
+        assertEquals("all", app.urbudget.nativeapp.RegisterQueries.fromChips(undated.chips, undated.text, undated.account).preset)
+    }
+
     /**
      * Every handler has a title from the app's own strings (SearchTitles), none of which formats an
      * argument; a Go to row's title is said once, so two the registry lists apart never read alike.

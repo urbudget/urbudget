@@ -82,10 +82,10 @@ struct SearchResultPage: View {
             target.transient = true
             seeAll(text: args.text ?? "", chips: args.filters, into: &target)
         case .needsCategory:
-            // What the count counted: dated through the day (as Budget's notice opens it), so a
-            // later entry missing a category isn't listed under today's count.
+            // What the count counted: the engine dates it through the day the shared set counts
+            // through (`to`, as Budget's notice opens it), so a later entry missing a category
+            // isn't listed under today's count.
             target.category = NeedsCategory
-            target.through = RegisterTarget.needsCategory(on: target.through).through
         case .categoryActivity:
             target.category = args.categoryId ?? ""
             target.subcategory = args.subcategoryId ?? ""

@@ -176,7 +176,7 @@ final class SearchReleaseChecksTests: XCTestCase {
         for (text, chips, expected) in cases {
             let page = try ask(opened, environment, text, scope: .transactions, filters: chips)
             let group = page.groups.first { $0.kind == .transactions }
-            // The engine lifts the top receipt into Best match; the group's total then leaves it out.
+            // The engine lifts the top receipt into Best match; the group's total still counts it.
             let lifted = page.best.flatMap { $0.kind == .transaction ? [String($0.key.dropFirst("transaction:".count))] : nil } ?? []
             let listed = lifted + (group?.hits ?? []).map { String($0.key.dropFirst("transaction:".count)) }
             XCTAssertEqual(listed.count, expected, "\(text) \(chips): every match is listed, the best one included")
@@ -185,7 +185,7 @@ final class SearchReleaseChecksTests: XCTestCase {
                 XCTAssertLessThanOrEqual(expected, 1, "\(text): See all is offered whenever there's more than the best match")
                 continue
             }
-            XCTAssertEqual(group.opens(best: page.best), expected, "\(text) \(chips): what \"See all N\" says")
+            XCTAssertEqual(group.total, expected, "\(text) \(chips): what \"See all N\" says, the engine's total as it is")
             guard case .register(let opening)? = SearchRoutes.handler(seeAll.key)?.target else { return XCTFail("\(seeAll.key) isn't a register") }
             let target = SearchResultPage.register(opening, args: seeAll.args, budget: budget)
             let shown = try registerIds(target, budget: budget, revision: snapshot.revision)
@@ -549,6 +549,7 @@ final class SearchReleaseChecksTests: XCTestCase {
             // The group's list, as this app opens it, is the set the shared read counted.
             if expected > 0 {
                 let link = try XCTUnwrap(page.best?.related.first { $0.role == "needsCategory" }?.destination, name)
+                XCTAssertEqual(link.args.to, today, "\(name): the engine dates the list through the day it counted")
                 guard case .register(let opening)? = SearchRoutes.handler(link.key)?.target else { return XCTFail("\(name): \(link.key)") }
                 let target = SearchResultPage.register(opening, args: link.args, budget: snapshot.budget)
                 let listed = try registerIds(target, budget: try XCTUnwrap(snapshot.budget), revision: snapshot.revision, today: today)
@@ -952,9 +953,14 @@ final class SearchReleaseChecksTests: XCTestCase {
         defer { try? service.close(session: empty.session) }
         let start = try ask(empty, none, "")
         XCTAssertEqual(Set(start.groups.map(\.kind)).subtracting([.goTo, .learn]), [], "\(start.groups.map(\.kind))")
+        // A budget's own forms need a budget: with none, "add expense" offers no Add transaction
+        // (the engine's registry::WITHOUT_BUDGET); what opens without one is still found.
         let add = try ask(empty, none, "add expense")
-        XCTAssertTrue(add.best != nil || !add.groups.isEmpty, "the app's own ways still found")
         XCTAssertTrue(hits(add).allSatisfy { ![.transaction, .payee, .category, .account].contains($0.kind) }, "\(hits(add).map(\.key))")
+        XCTAssertFalse(hits(add).contains { $0.destination?.key == "transactions.add" }, "\(hits(add).map(\.key))")
+        for (text, key) in [("new budget", "library.create"), ("change language", "settings.language")] {
+            XCTAssertTrue(hits(try ask(empty, none, text)).contains { $0.destination?.key == key }, "the app's own ways still found: \(text)")
+        }
     }
 
     /// S14 and S06 on Welcome: with no budget open the engine marks the budget's sources
