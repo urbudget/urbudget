@@ -795,7 +795,7 @@ struct BudgetView: View {
                 .plainRow(vertical: 4)
                 .listRowBackground(Color.groupedBackground)
             }
-            Color.clear.frame(height: 64).listRowSeparator(.hidden).listRowBackground(Color.clear)
+            Color.clear.frame(height: AddTransactionButton.listClearance).listRowSeparator(.hidden).listRowBackground(Color.clear)
         }
         // "Show in the budget" on an assistant's card: its categories are marked, with whatever
         // hid them out of the way (a view, a search, a folded group, Hidden), and the first of
@@ -1301,6 +1301,10 @@ private struct GroupHeader: View, Equatable {
     var actions: Bool
     var asks: BudgetRowAsks
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// The menu's "···" box grows with its glyph, so the gap to the name stays as at the default
+    /// size: a fixed 24 points at large text left the glyph spilling out against the name.
+    @ScaledMetric(relativeTo: .footnote) private var menuWidth: CGFloat = 24
+    @ScaledMetric(relativeTo: .footnote) private var menuHeight: CGFloat = 28
 
     nonisolated static func == (a: GroupHeader, b: GroupHeader) -> Bool {
         a.name == b.name && a.open == b.open && a.rows == b.rows && a.currency == b.currency && a.assignedWidth == b.assignedWidth
@@ -1370,7 +1374,7 @@ private struct GroupHeader: View, Equatable {
                     Divider()
                     Button(role: .destructive) { action("delete") } label: { Label("Delete group…", systemImage: "trash") }
                 } label: {
-                    Image(systemName: "ellipsis").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary).frame(width: 24, height: 28)
+                    Image(systemName: "ellipsis").font(.footnote.weight(.bold)).foregroundStyle(Color.secondary).frame(width: menuWidth, height: menuHeight)
                 }
                 .accessibilityLabel("Actions for group \(name)")
             }
@@ -1473,9 +1477,11 @@ private struct CategoryLine: View, Equatable {
                             .accessibilityLabel("Note: \(row.note)")
                     }
                 }
-                // Settings can hide what targets still need; overspending always shows.
+                // Settings can hide what targets still need; overspending always shows. It wraps
+                // as far as it needs, as the desktop's does: a loan's "…, overdue since November
+                // 28th" never loses its date.
                 if let detail = row.needs && !showNeeded ? nil : row.detail {
-                    Text(amounts: detail).lineLimit(2).minimumScaleFactor(0.9)
+                    Text(amounts: detail).fixedSize(horizontal: false, vertical: true)
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(row.tone.color)
                 }

@@ -268229,7 +268229,7 @@
     },
     "Of which interest and fees": {},
     "Older UrBudget apps don't ask first.": {},
-    "Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Every debt is counted monthly from the 1st of next month.": {},
+    "Only a comparison: it changes no plan. Open a debt's plan to pay it that way. Until the 1st of next month, each debt gets only what's due, overdue payments included; the monthly amount starts then.": {},
     "Only available money %@": {},
     "Only the view goes. The budget and its transactions stay as they are.": {},
     "Only use available money": {},
@@ -269528,7 +269528,7 @@
       }
     },
     "Add as the scheduled transaction": {},
-    "Compared at the minimums together, %@ a month. Enter more to see what paying extra does.": {},
+    "Compared at the minimums together, %@ a month. When a debt is paid off, its payment moves to the next; enter more to see what paying extra does.": {},
     "Payments": {},
     "The %@ transfer on %@": {
       "localizations": {

@@ -16,6 +16,12 @@
 //! receipt's), flag and clearing: a leg must match them on its own. The side's amount is its net
 //! (a movement of 20 and 30 into Savings is 50 there).
 //!
+//! **An account named on All accounts.** All accounts reads each receipt on its own side, so a
+//! receiving leg's memo, flag and clearing don't match there. A query that names an account (an
+//! account chip, or `account:` typed) also reads a receipt on that account's side when its own
+//! side doesn't match: `account:Savings Reserve` finds the movement by its 30 leg's memo, with
+//! that leg as its matched line, as the Savings register does (check S02).
+//!
 //! **Lines.** Fields shared by a receipt (its payee, memo, date, account, receipt amount, flag,
 //! clearing, approval) count for every line; a line's own payee, memo, category, subcategory,
 //! amount and transfer account must hold on one line together. A receipt matches when some line
@@ -304,7 +310,8 @@ impl RegisterIndex {
             if let Some((side, lines)) = compiled.entry(entry) {
                 out.members[i / 64] |= 1 << (i % 64);
                 out.count += 1;
-                if side.per_leg {
+                // The register's own rows for legs: an account's register only.
+                if side.per_leg && compiled.account.is_some() {
                     out.receiving_rows += lines.as_ref().map_or(side.lines.len(), Vec::len);
                 }
                 if let Some(lines) = lines {
@@ -566,6 +573,9 @@ struct Compiled<'a> {
     to: Option<&'a str>,
     /// AND across groups, OR within one.
     groups: Vec<Vec<Cond>>,
+    /// On All accounts, the group naming accounts (an account chip or `account:`): a receipt that
+    /// doesn't match on its own side is also read on theirs.
+    named: Option<usize>,
 }
 
 impl<'a> Compiled<'a> {
@@ -613,7 +623,17 @@ impl<'a> Compiled<'a> {
             groups.push(vec![Cond::Literal(l.clone(), derived)]);
         }
         let account = (!q.account.is_empty()).then(|| index.account_at.get(&q.account).copied().unwrap_or(u32::MAX));
-        Compiled { index, account, from: q.from.as_deref(), to: q.to.as_deref(), groups }
+        let named = account.is_none().then(|| groups.iter().position(|g| g.iter().any(|c| matches!(c, Cond::Account(_) | Cond::AccountName(_))))).flatten();
+        Compiled { index, account, from: q.from.as_deref(), to: q.to.as_deref(), groups, named }
+    }
+
+    /// Whether the query names this account (All accounts only).
+    fn names(&self, account: u32) -> bool {
+        self.named.is_some_and(|g| self.groups[g].iter().any(|c| match c {
+            Cond::Account(a) => *a == account,
+            Cond::AccountName(f) => self.index.accounts.get(account as usize).is_some_and(|n| n.folded.contains(&**f)),
+            _ => false,
+        }))
     }
 
     /// The side `entry` matches on, with its matched lines (None: all of them).
@@ -625,6 +645,22 @@ impl<'a> Compiled<'a> {
             None => entry.sides.first()?,
             Some(a) => entry.sides.iter().find(|s| s.account == a)?,
         };
+        let found = self.on_side(entry, side);
+        if found.is_some() || self.named.is_none() {
+            return found;
+        }
+        // All accounts with an account named: the receipt on that account's side. Its matched
+        // lines are that side's (a whole match there is its lines, not every line of the receipt).
+        let own = side.lines.len();
+        entry.sides.iter().skip(1).filter(|s| self.names(s.account)).find_map(|s| {
+            let (side, lines) = self.on_side(entry, s)?;
+            let lines = lines.or_else(|| (side.lines.len() != own).then(|| side.lines.iter().map(|l| l.ordinal).collect()));
+            Some((side, lines))
+        })
+    }
+
+    /// The match on one side of `entry`, with its matched lines (None: all of them).
+    fn on_side<'e>(&self, entry: &'e Entry, side: &'e Side) -> Option<(&'e Side, Option<Vec<u32>>)> {
         // Groups a line still has to meet: those the receipt's own fields don't settle.
         let mut open: Vec<&Vec<Cond>> = vec![];
         for group in &self.groups {

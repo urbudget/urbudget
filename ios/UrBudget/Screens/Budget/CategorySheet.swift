@@ -1450,11 +1450,12 @@ private struct DeleteCategoryView: View {
         DeleteFigureRow(label: label, before: before, after: after, currency: currency)
     }
 
-    /// "3 transactions, 1 schedule, its assigned money", from the engine's usage.
+    /// "3 transactions, 1 schedule and its assigned money", from the engine's usage: a sentence's
+    /// list in the app's language (it read "2 transactions, its assigned money" with no "and").
     private func usageText(_ usage: JSON) -> String {
         let transactions = Int(usage.long("transactions")), schedules = Int(usage.long("schedules"))
         let payees = Int(usage.long("payees")), rules = Int(usage.long("rules")), loans = Int(usage.long("loans"))
-        return planningList([
+        return AppLanguage.list([
             transactions > 0 ? transactionCount(transactions) : nil,
             schedules > 0 ? String(localized: "\(schedules) schedules", locale: .app) : nil,
             payees > 0 ? String(localized: "\(payees) payee defaults", locale: .app) : nil,

@@ -528,8 +528,12 @@ export function Reports({
    * open in it and any dialog), to come back to with its scroll positions and focus.
    */
   away?: boolean;
-  /** Search's way in (Request 57): a report, its view and a period, applied each time `key` changes. */
-  open?: { key: number; place: string; view?: string; from?: string; to?: string; month?: string };
+  /**
+   * Search's way in (Request 57): a report, its view and a period, applied each time `key` changes.
+   * With a category (an answer's "spent on Groceries"), Spending by category opens on that
+   * category's group with its transactions listed, as choosing it there would.
+   */
+  open?: { key: number; place: string; view?: string; from?: string; to?: string; month?: string; categoryId?: string; subcategoryId?: string };
 }) {
   const toast = useToast();
   const language = useLanguage();
@@ -563,6 +567,8 @@ export function Reports({
   const main = () => root.current?.querySelector<HTMLElement>(".report-main") ?? null;
   // Each place keeps where it was scrolled to while Reports is open; one opened afresh starts at its top.
   const scrolled = useRef(new Map<Place, number>());
+  // The category search opened Spending by category on, until its figures are in (below).
+  const [opening, setOpening] = useState<{ categoryId: string; subcategoryId?: string } | null>(null);
   // A report opened from the overview's card goes back to the overview (Back), scrolled as it was.
   const [cameFrom, setCameFrom] = useState<Place | null>(null);
   const go = (place: Place, to?: ViewId, from?: Place) => {
@@ -590,6 +596,7 @@ export function Reports({
     go(to ? (to.id as Place) : "overview", to?.views.find((v) => v.id === open.view)?.id);
     if (open.from && open.to) setPeriod(customPeriod(open.from.slice(0, 7), open.to.slice(0, 7)));
     else if (open.month) setPeriod(customPeriod(open.month, open.month));
+    setOpening(open.categoryId ? { categoryId: open.categoryId, subcategoryId: open.subcategoryId } : null);
   }, [open?.key]);
 
   // What was in view when a page was opened from here (the scroll of the report, a dialog and a
@@ -698,6 +705,22 @@ export function Reports({
   const stripRoom = useKeptRoom<HTMLDivElement>(strips && !stripMonths);
   // Another view, or another budget, opens with no group.
   useEffect(() => setOpenGroup(null), [view?.id, budgetId]);
+  // A category search opened (after the reset above): its group, and its transactions' dialog for
+  // the period opened, once that period's figures are the ones shown. Another report drops it.
+  useEffect(() => {
+    if (!opening) return;
+    if (view?.id !== "categories") return setOpening(null);
+    if (!data) return;
+    setOpening(null);
+    const g = groupOf.get(opening.categoryId);
+    if (g) setOpenGroup(g);
+    setFigure({
+      title: nameOf.get(opening.categoryId) ?? opening.categoryId,
+      categoryId: opening.categoryId,
+      ...(opening.subcategoryId ? { subcategory: { mode: "id" as const, id: opening.subcategoryId } } : {}),
+    });
+    // The figure is for this key, the period just opened.
+  }, [opening, view?.id, key, data]);
   const group = view?.id === "categories" ? openGroup : null;
   const stripShown = group && stripMonths ? groupSpending(stripMonths, groupOf, group) : stripMonths;
 

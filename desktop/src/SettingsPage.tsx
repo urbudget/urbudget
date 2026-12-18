@@ -580,8 +580,8 @@ export function SettingsPage({
       {tab === "import" && (
         <>
           <BankSyncSettings budget={budget} edit={edit} onSync={onBankSync} />
-          {transform && <InvestmentsSettings budget={budget} transform={transform} />}
-          <YnabFileImport budget={budget} openBudget={openBudget} />
+          {transform && <div className="search-anchor" data-search-anchor="settings.ibkr"><InvestmentsSettings budget={budget} transform={transform} /></div>}
+          <div className="search-anchor" data-search-anchor="settings.ynab"><YnabFileImport budget={budget} openBudget={openBudget} /></div>
           <YnabImport
             budgetId={budgetId}
             onResolve={resolveYnab}

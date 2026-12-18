@@ -730,6 +730,26 @@ fn a_late_automatic_catch_up_is_answered_like_a_typed_late_entry() {
     assert_eq!(tl(&kept, "2027-02-05").owed(), t.owed());
 }
 
+/// A payment that covers an installment before its linked transfer's date: the transfer isn't
+/// missing yet, so Needs a look doesn't say it "hasn't been recorded" until its date comes (the
+/// phones' loan form listed January's transfer in December). From that date it's asked about,
+/// and automatic entry still holds it for the answer rather than paying the installment twice.
+#[test]
+fn a_linked_transfer_is_asked_about_only_from_its_date_and_held_for_the_answer_then() {
+    let mut b = linked("car-transfer", 35000);
+    b.transactions.push(transfer("early", "2027-01-10", 35000));
+    let before = tl(&b, "2027-01-12");
+    assert_eq!(before.reviews, vec![], "a transfer due on the 18th isn't missing on the 12th");
+    assert_eq!((before.installments[0].required_remaining(), before.installments[0].status), (0, loan_timeline::Status::Covered));
+    let open = loan_timeline::Review::OpenOccurrence {
+        due_date: "2027-01-20".into(), schedule_id: "car-transfer".into(), scheduled_date: "2027-01-18".into(),
+    };
+    assert_eq!(tl(&b, "2027-01-18").reviews, vec![open.clone()]);
+    assert_eq!(tl(&b, "2027-01-25").reviews, vec![open]);
+    let entered = run(&b, "applySchedules", json!({"through": "2027-01-18"})).unwrap();
+    assert!(!entered.transactions.iter().any(|t| t.id == "scheduled:car-transfer:2027-01-18"), "held for the question");
+}
+
 // ---------- Review area 3 (reviews/area3-loans.md) ----------
 
 mod review_area3;

@@ -177,7 +177,8 @@ pub static SPECS: &[Spec] = &[
     spec("accounts.add", GoTo, "accounts", Action, ALL, NO_CAPS, NONE, NONE, "Add account"),
     spec("accounts.closeReopen", GoTo, "accounts", Action, ALL, NO_CAPS, NONE, &[A::AccountId], "Close or reopen an account"),
     spec("accounts.edit", GoTo, "accounts", Setting, ALL, NO_CAPS, NONE, &[A::AccountId, A::Anchor], "Edit account"),
-    spec("accounts.reconciledConfirm", GoTo, "accounts", Setting, ALL, NO_CAPS, NONE, &[A::AccountId], "Confirm changes to reconciled entries"),
+    // Desktop has no setting for it (check S11).
+    spec("accounts.reconciledConfirm", GoTo, "accounts", Setting, PHONES, NO_CAPS, NONE, &[A::AccountId], "Confirm changes to reconciled entries"),
     spec("accounts.register", GAccounts, "accounts", Record, ALL, NO_CAPS, &[A::AccountId], NONE, "Account"),
     spec("accounts.note", GAccounts, "accounts", Record, ALL, NO_CAPS, &[A::AccountId], NONE, "Account note"),
     spec("accounts.cardPayment", GoTo, "accounts", Page, ALL, NO_CAPS, NONE, &[A::AccountId], "Card payment"),
@@ -214,10 +215,12 @@ pub static SPECS: &[Spec] = &[
     // Payees and investments.
     spec("payees.rules", GoTo, "payees", Page, ALL, NO_CAPS, NONE, &[A::Payee], "Payees & rules"),
     spec("payees.bankNames", GoTo, "payees", Page, NOT_ANDROID, NO_CAPS, NONE, &[A::Payee], "Bank names"),
-    spec("settings.flagNames", GoTo, "payees", Setting, ALL, NO_CAPS, NONE, NONE, "Flag names"),
+    // Desktop names flags only from a row's flag menu (check S11).
+    spec("settings.flagNames", GoTo, "payees", Setting, PHONES, NO_CAPS, NONE, NONE, "Flag names"),
     spec("investments.holding", GHoldings, "investments", Record, ALL, NO_CAPS, &[A::AccountId, A::Symbol], NONE, "Holding"),
     spec("investments.currencies", GHoldings, "investments", Record, ALL, NO_CAPS, &[A::AccountId], NONE, "Currency balances"),
-    spec("investments.pending", GHoldings, "investments", Record, ALL, NO_CAPS, &[A::AccountId], NONE, "Pending investment activity"),
+    // Desktop shows no pending investment activity (check S11).
+    spec("investments.pending", GHoldings, "investments", Record, PHONES, NO_CAPS, &[A::AccountId], NONE, "Pending investment activity"),
     // Imports and connections.
     spec("imports.bankFile", GoTo, "imports", Action, ALL, NO_CAPS, NONE, &[A::AccountId], "Import bank file"),
     spec("imports.bankSync", GoTo, "imports", Page, ALL, &["bankSync"], NONE, NONE, "Bank connections"),
@@ -267,7 +270,8 @@ pub static SPECS: &[Spec] = &[
     spec("learn.home", GLearn, "learn", Page, ALL, NO_CAPS, NONE, NONE, "Learn"),
     spec("learn.startHere", GLearn, "learn", Page, ALL, NO_CAPS, NONE, NONE, "Start here"),
     spec("learn.item", GLearn, "learn", Learn, ALL, NO_CAPS, &[A::LearnKind, A::LearnId], NONE, "Learn"),
-    spec("learn.milestones", GLearn, "learn", Page, ALL, NO_CAPS, NONE, NONE, "First month"),
+    // Desktop's Learn has no First month section (check S11).
+    spec("learn.milestones", GLearn, "learn", Page, PHONES, NO_CAPS, NONE, NONE, "First month"),
     spec("learn.checkin", GLearn, "learn", Page, ALL, NO_CAPS, NONE, NONE, "Weekly check-in"),
     spec("learn.checkinReminder", GLearn, "learn", Setting, PHONES, NO_CAPS, NONE, NONE, "Check-in reminder"),
     spec("help.contextual", GLearn, "learn", Page, ALL, NO_CAPS, NONE, &[A::Anchor], "Help"),
@@ -289,6 +293,15 @@ pub static SPECS: &[Spec] = &[
 ];
 
 /// The registry, by id.
+/// Arguments a destination needs on one platform though the others open it without them. The
+/// desktop has movement history, snoozing and forecast treatment only on a category (check S11),
+/// so it is never offered them by name alone; an answer that names the category still links them.
+pub const NEEDS_ON: &[(&str, Platform, &[Arg])] = &[
+    ("budget.moves", Platform::Desktop, &[A::CategoryId]),
+    ("budget.snooze", Platform::Desktop, &[A::CategoryId]),
+    ("budget.forecastTreatment", Platform::Desktop, &[A::CategoryId]),
+];
+
 pub fn by_id() -> &'static HashMap<&'static str, &'static Spec> {
     static MAP: OnceLock<HashMap<&'static str, &'static Spec>> = OnceLock::new();
     MAP.get_or_init(|| SPECS.iter().map(|s| (s.id, s)).collect())
@@ -309,6 +322,15 @@ impl Spec {
     /// Found by typing its name (not only from a record row).
     pub fn listed(&self) -> bool {
         !matches!(self.kind, Kind::Record | Kind::Learn)
+    }
+    /// What it needs on `platform` beyond its own required arguments ([`NEEDS_ON`]).
+    pub fn needs_on(&self, platform: Platform) -> &'static [Arg] {
+        NEEDS_ON.iter().find(|(id, p, _)| *id == self.id && *p == platform).map_or(&[], |(_, _, args)| args)
+    }
+    /// Whether `d` has what this platform needs to land on a control.
+    pub fn complete_on(&self, platform: Platform, d: &SearchDestination) -> bool {
+        let given = present(&d.args);
+        self.needs_on(platform).iter().all(|a| given.contains(a))
     }
 }
 
@@ -383,6 +405,9 @@ pub struct ExportedSpec {
     #[serde(flatten)]
     pub spec: &'static Spec,
     pub aliases: Vec<String>,
+    /// [`NEEDS_ON`]: by platform, what it needs there beyond `required`. Absent when nothing.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub required_on: std::collections::BTreeMap<Platform, &'static [Arg]>,
 }
 
 pub fn export() -> Export {
@@ -393,7 +418,11 @@ pub fn export() -> Export {
         capabilities: CAPABILITIES,
         destinations: SPECS
             .iter()
-            .map(|spec| ExportedSpec { spec, aliases: english.destinations.get(spec.id).cloned().unwrap_or_default() })
+            .map(|spec| ExportedSpec {
+                spec,
+                aliases: english.destinations.get(spec.id).cloned().unwrap_or_default(),
+                required_on: Platform::ALL.into_iter().filter(|p| !spec.needs_on(*p).is_empty()).map(|p| (p, spec.needs_on(p))).collect(),
+            })
             .collect(),
     }
 }

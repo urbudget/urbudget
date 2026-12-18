@@ -269,7 +269,7 @@ impl Sessions {
         let spec = registry::check(&d).map_err(|_| format!("{} Unknown destination.", errors::BAD_DESTINATION))?;
         let s = self.get(session)?;
         let invalid = |reason: &str| Ok(Resolved { valid: false, destination: d.clone(), reason: Some(reason.into()) });
-        if !spec.offered(context.platform, |c| context.has(c)) {
+        if !spec.offered(context.platform, |c| context.has(c)) || !spec.complete_on(context.platform, &d) {
             return invalid("capability");
         }
         let a = &d.args;

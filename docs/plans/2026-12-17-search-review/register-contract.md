@@ -66,6 +66,8 @@ Query { text: string, terms: Term[], dates?: { preset, from?, to? } }
 
 **Sides and lines.** A receipt is read on the register's account side: its own account's (and its own for All accounts), a whole transfer's receiving side (its `transferStatus`, `transferSource` memo and flag, the amount negated), or the side of split legs reaching that account (one line per leg, each leg with its own memo, flag and clearing; the side's amount is their net). Receipt fields (payee, memo, date, account, receipt amount, flag, clearing, approval) count for every line; a line's payee, memo, category, subcategory, amount and transfer account must match on one line together. Matched lines are `{transaction id}:{ordinal}`, as `spending::Line::line_key`.
 
+**An account named on All accounts.** A query on All accounts that names an account (an `account` term with or without an id, typed `account:` included) also reads a receipt on that account's side when its own side doesn't match, and its matched lines are that side's: `account:Savings Reserve` gives the movement with `legs:1`, its 30 leg. `receivingRows` stays 0 on All accounts. A word alone, with no account named, still reads only the receipt's own side.
+
 ## 3. Register reads
 
 One prepared index per budget revision; a query per keystroke reads it without copying the ledger.

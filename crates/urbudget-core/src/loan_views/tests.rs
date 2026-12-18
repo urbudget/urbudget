@@ -240,6 +240,115 @@ fn a_dated_rate_change_and_fees_count_in_a_comparison() {
     assert_eq!(c.debts[0].rate, 6000, "the rate at the start");
 }
 
+/// The release screenshots' three debts (scripts/screenshots/release-seed.mjs, variant `release`)
+/// with what each owes on 18 Dec 2026: an Auto Loan whose December 5 installment isn't entered, a
+/// Personal Loan that missed November 28's, and a Student Loan paying more than its minimum on
+/// the 20th, the last two funded from one category.
+fn three_debts() -> Budget {
+    use crate::domain::{Account, AccountKind};
+    let mut b = crate::test_support::sample();
+    for (id, name, owed) in [("auto", "Auto Loan", 808_345), ("student", "Student Loan", 1_240_000), ("personal", "Personal Loan", 420_000)] {
+        b.accounts.push(Account { extra: Default::default(), id: id.into(), name: name.into(), kind: AccountKind::Tracking, opening_balance: -owed, archived: false });
+    }
+    for (id, members) in [("car-payment", json!(["auto"])), ("other-loans", json!(["personal", "student"]))] {
+        let goal = json!({"goal": {"goal_type": "LOAN", "loanAccountIds": members}});
+        b.categories.push(Category { extra: goal.as_object().unwrap().clone(), id: id.into(), name: id.into(), group: "Bills".into(), target: 0 });
+    }
+    let plan = |first: &str, day: u32, mode: &str, monthly: i64| json!({"version": 1, "effectiveMonth": &first[..7], "firstDueDate": first,
+        "dueDay": day, "mode": mode, "acceptedMonthly": monthly, "fundFromCategory": true, "sourceAccountId": "cash"});
+    let loan = |id: &str, category: &str, rate: i64, minimum: i64, plan: Value| json!({"accountId": id, "categoryId": category,
+        "annualRateBasisPoints": rate, "monthlyPayment": minimum, "monthlyFees": 0, "rateHistory": [], "payoffPlan": plan});
+    b.extra.insert("loans".into(), json!([
+        loan("auto", "car-payment", 549, 32000, plan("2026-12-05", 5, "required", 32000)),
+        loan("student", "other-loans", 425, 18500, plan("2026-12-20", 20, "monthly", 25000)),
+        loan("personal", "other-loans", 790, 15000, plan("2026-11-28", 28, "required", 15000)),
+    ]));
+    b
+}
+
+const SEED_DAY: &str = "2026-12-18";
+
+/// A planned debt's own payoff at `monthly` (its plan's amount when `None`), as its plan reads it.
+fn plan_at(b: &Budget, id: &str, monthly: Option<i64>) -> loan_timeline::Estimate {
+    let scenario = monthly.map_or(Value::Null, |m| json!({"acceptedMonthly": m}));
+    loan_reads::summary(b, &json!({"accountId": id, "asOfDate": SEED_DAY, "scenario": scenario})).unwrap().estimate.unwrap()
+}
+
+#[test]
+fn alone_at_its_minimum_a_debt_is_paid_off_when_its_plan_says() {
+    let b = three_debts();
+    // The plans as the loan pages show them (the screenshots): Feb 2029 and Jun 2029.
+    let auto = plan_at(&b, "auto", None);
+    assert_eq!((auto.first_due_date.as_str(), auto.payoff_date.as_str(), auto.payments_left, auto.last_amount, auto.remaining_interest),
+        ("2026-12-05", "2029-02-05", 27, 28970, 52625));
+    let personal = plan_at(&b, "personal", None);
+    assert_eq!((personal.first_due_date.as_str(), personal.payoff_date.as_str(), personal.payments_left, personal.remaining_interest),
+        ("2026-11-28", "2029-06-28", 32, 45769));
+    // Compare used to start every debt on the 1st of next month and so dropped the overdue
+    // installments: Mar 2029 for the Auto Loan, Aug 2029 for the Personal Loan alone. Now each
+    // overdue one is paid now and the rest on the plan's due day, as the plan pays them.
+    for (id, minimum) in [("auto", 32000), ("personal", 15000), ("student", 18500)] {
+        let plan = plan_at(&b, id, Some(minimum));
+        let c = compare(&b, &json!({"asOfDate": SEED_DAY, "limit": minimum, "accountIds": [id]})).unwrap();
+        let (d, total) = (&c.debts[0], c.total.as_ref().unwrap());
+        assert_eq!((d.payoff_date.as_deref(), d.payments, d.interest), (Some(plan.payoff_date.as_str()), plan.payments_left, plan.remaining_interest), "{id}");
+        // Its time is its plan's payments left, an overdue installment counted as one.
+        assert_eq!((total.payoff_date.as_deref(), total.months), (Some(plan.payoff_date.as_str()), plan.payments_left), "{id}");
+    }
+}
+
+#[test]
+fn at_the_minimums_together_a_debt_is_never_paid_off_later_than_its_plan() {
+    let b = three_debts();
+    let c = compare(&b, &json!({"asOfDate": SEED_DAY, "limit": 65500, "strategy": "highestRate"})).unwrap();
+    let debt = |id: &str| c.debts.iter().find(|d| d.account_id == id).unwrap();
+    assert_eq!((c.required, c.start.as_str(), c.order.clone()), (65500, "2027-01-01", vec!["personal".to_owned(), "auto".into(), "student".into()]));
+    // The screenshots' Compare said Mar 2029 for the Auto Loan; its plan says Feb 2029.
+    let auto = debt("auto");
+    assert_eq!((auto.payoff_date.as_deref(), auto.payments, auto.interest), (Some("2029-02-05"), 27, 52625));
+    // The Personal Loan is first in the order: from February 2029 the Auto Loan's payment moves
+    // to it, so it's paid off sooner than its plan (June), never later.
+    let personal = debt("personal");
+    assert_eq!((personal.payoff_date.as_deref(), personal.payments, personal.interest), (Some("2029-03-28"), 29, 45440));
+    let total = c.total.as_ref().unwrap();
+    assert_eq!((total.payoff_date.as_deref(), total.months, total.interest), (Some("2030-04-20"), 41, 221831));
+    // Paying only the minimums, every debt is its own plan at its minimum.
+    let alone: i64 = [("auto", 32000), ("personal", 15000), ("student", 18500)].iter().map(|&(id, m)| plan_at(&b, id, Some(m)).remaining_interest).sum();
+    assert_eq!(c.minimums_only.as_ref().unwrap().interest, alone);
+    // At any amount and either strategy, more money never moves a payoff later than the debt's
+    // own plan at its minimum.
+    for strategy in ["highestRate", "smallestBalance"] {
+        for limit in [65500, 66000, 70000, 80000, 120000] {
+            let c = compare(&b, &json!({"asOfDate": SEED_DAY, "limit": limit, "strategy": strategy})).unwrap();
+            for d in &c.debts {
+                let plan = plan_at(&b, &d.account_id, Some(d.minimum));
+                assert!(d.payoff_date.as_deref().unwrap() <= plan.payoff_date.as_str(), "{strategy} {limit}: {} {:?} after {}", d.name, d.payoff_date, plan.payoff_date);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_part_paid_installment_counts_what_it_already_received() {
+    let mut p = plan();
+    p["mode"] = json!("required");
+    p["acceptedMonthly"] = json!(35000);
+    let mut b = planned(p);
+    // $100 of January 20's $350, so the period's interest is estimated with it (already charged).
+    b.transactions.push(transfer("part", "2027-01-20", 10000));
+    let quote = loan_reads::summary(&b, &json!({"accountId": "car", "asOfDate": "2027-01-25"})).unwrap();
+    let open = quote.first_open.as_ref().unwrap();
+    assert_eq!((open.due_date.as_str(), open.credited_required, open.overdue, open.charge_estimated > 0), ("2027-01-20", 10000, true, true));
+    let plan = quote.estimate.unwrap();
+    let c = compare(&b, &json!({"asOfDate": "2027-01-25", "limit": 35000, "accountIds": ["car"]})).unwrap();
+    let d = &c.debts[0];
+    assert_eq!((d.payoff_date.as_deref(), d.payments, d.interest), (Some(plan.payoff_date.as_str()), plan.payments_left, plan.remaining_interest));
+    // The monthly amount starts next month: more each month changes nothing before February.
+    let more = compare(&b, &json!({"asOfDate": "2027-01-25", "limit": 50000, "accountIds": ["car"]})).unwrap();
+    assert!(more.debts[0].payoff_date < d.payoff_date && more.debts[0].payments < d.payments);
+    assert_eq!(more.start, "2027-02-01");
+}
+
 // ---------- loanUncharged ----------
 
 #[test]

@@ -269,7 +269,7 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
 
     // 4. Suggestions: never applied without a choice.
     if recognized.is_none() && req.link.is_none() {
-        page.suggestions = suggestions(ctx, budget.map(|b| b.0), src.learn, &units, &r.out);
+        page.suggestions = suggestions(ctx, budget.map(|b| b.0), src.learn, &req.text, &units, &r.out);
     }
 
     // 5. Order, best match and groups.
@@ -512,6 +512,11 @@ fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], litera
             if has(own("memo"), l) {
                 return (MatchedField::Memo, Some(own("memo")));
             }
+            // A leg's memo where it arrives (matched when the query names that account).
+            let leg = s.extra.get("transferSource").and_then(|x| x.get("memo")).and_then(|v| v.as_str()).unwrap_or("");
+            if has(leg, l) {
+                return (MatchedField::Memo, Some(leg));
+            }
             let category = s.category_id.as_deref().and_then(|c| ix.category(c)).is_some_and(|c| has(&c.name, l));
             let child = child_of(t, s).and_then(|d| ix.definitions.get(&d).map(|c| has(&c.name, l))).unwrap_or(false);
             if category || child {
@@ -529,6 +534,10 @@ fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], litera
         }
         if has(&t.memo, l) {
             return (MatchedField::Memo, Some(&t.memo));
+        }
+        let arriving = t.extra.get("transferSource").and_then(|x| x.get("memo")).and_then(|v| v.as_str()).unwrap_or("");
+        if has(arriving, l) {
+            return (MatchedField::Memo, Some(arriving));
         }
         if account(&t.account_id, l) || t.transfer_account_id.as_deref().is_some_and(|a| account(a, l)) {
             return (MatchedField::Account, None);
@@ -571,7 +580,8 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], intent: Optio
     }
     let lang = ctx.language();
     let catalogs = intents::catalogs(lang);
-    for spec in registry::SPECS.iter().filter(|s| s.listed() && s.offered(ctx.platform, |c| ctx.has(c))) {
+    // Never one this platform opens only with an argument (registry::NEEDS_ON).
+    for spec in registry::SPECS.iter().filter(|s| s.listed() && s.offered(ctx.platform, |c| ctx.has(c)) && s.needs_on(ctx.platform).is_empty()) {
         let handler = ctx.handlers.iter().find(|h| h.key.as_str() == spec.id);
         if !ctx.handlers.is_empty() && handler.is_none() {
             continue;
@@ -793,8 +803,10 @@ fn records(r: &mut Ranker, ix: &BudgetIndex, caches: &Caches, ctx: &SearchContex
 }
 
 /// Typo corrections, a period chip, a date choice and filter chips, each offered beside the
-/// literal results.
-fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, units: &[String], found: &[Ranked]) -> Vec<Suggestion> {
+/// literal results. Corrections and chips come from the free words only: a field
+/// (`account:Savings`), a bound, an amount or a quoted phrase stays exactly as typed, and a
+/// correction changes one word of `typed` and keeps the rest.
+fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, typed: &str, units: &[String], found: &[Ranked]) -> Vec<Suggestion> {
     let mut out = vec![];
     let lang = ctx.language();
     if let Some((period, phrase, rest)) = intents::find_period(units, &ctx.calculation, lang) {
@@ -808,6 +820,19 @@ fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, un
             out.push(s);
         }
     }
+    // The free words, where each sits in what was typed, and their runs between the rest.
+    let format = ix.map_or_else(NumberFormat::default, |i| number_format(ctx, i));
+    let mut free: Vec<(std::ops::Range<usize>, Vec<String>)> = vec![];
+    let mut runs: Vec<Vec<String>> = vec![vec![]];
+    for w in super::query::typed_words(typed, &format) {
+        if w.free {
+            let word_units = text::units(&normalize::discovery(&typed[w.range.clone()]));
+            runs.last_mut().expect("a run").extend(word_units.iter().cloned());
+            free.push((w.range, word_units));
+        } else if runs.last().is_some_and(|r| !r.is_empty()) {
+            runs.push(vec![]);
+        }
+    }
     // Typos: only when nothing matched by name, only for longer words, never amounts or ids.
     let strong = found.iter().any(|x| x.hit.reason != MatchReason::Words);
     if !strong {
@@ -818,7 +843,8 @@ fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, un
             names.extend(ix.accounts.iter().map(|a| a.name.as_str()));
         }
         names.extend(l.entries.iter().map(|e| e.title));
-        for (i, u) in units.iter().enumerate() {
+        for (range, word_units) in &free {
+            let [u] = word_units.as_slice() else { continue };
             let limit = text::typo_limit(u);
             if limit == 0 {
                 continue;
@@ -837,26 +863,28 @@ fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, un
                 }
             }
             if let Some((_, word)) = best {
-                let mut words: Vec<String> = units.to_vec();
-                words[i] = word.to_owned();
-                out.push(Suggestion::Correction { text: words.join(" "), replaces: u.clone() });
+                let text = format!("{}{word}{}", &typed[..range.start], &typed[range.end..]);
+                out.push(Suggestion::Correction { text, replaces: u.clone() });
             }
         }
     }
-    // Filter chips for exact names inside a longer query ("Groceries Checking").
+    // Filter chips for exact names inside a longer query ("Groceries Checking"), within a run of
+    // free words.
     if let Some(ix) = ix.filter(|_| units.len() >= 2) {
-        for from in 0..units.len() {
-            for to in from + 1..=units.len() {
-                if to - from == units.len() {
-                    continue;
-                }
-                let span = &units[from..to];
-                let phrase = text::join(span);
-                for c in ix.categories.iter().filter(|c| text::units(&c.folded) == span) {
-                    out.push(Suggestion::Filter { chip: FilterChip::Category { category_id: c.id.clone(), subcategory_id: None, plain: false }, phrase: phrase.clone() });
-                }
-                for a in ix.accounts.iter().filter(|a| text::units(&a.folded) == span) {
-                    out.push(Suggestion::Filter { chip: FilterChip::Account { account_id: a.id.clone() }, phrase: phrase.clone() });
+        for run in &runs {
+            for from in 0..run.len() {
+                for to in from + 1..=run.len() {
+                    if to - from == units.len() {
+                        continue;
+                    }
+                    let span = &run[from..to];
+                    let phrase = text::join(span);
+                    for c in ix.categories.iter().filter(|c| text::units(&c.folded) == span) {
+                        out.push(Suggestion::Filter { chip: FilterChip::Category { category_id: c.id.clone(), subcategory_id: None, plain: false }, phrase: phrase.clone() });
+                    }
+                    for a in ix.accounts.iter().filter(|a| text::units(&a.folded) == span) {
+                        out.push(Suggestion::Filter { chip: FilterChip::Account { account_id: a.id.clone() }, phrase: phrase.clone() });
+                    }
                 }
             }
         }

@@ -284,7 +284,7 @@ struct AmountField: View {
                     .frame(minWidth: 96, maxWidth: 150)
             }
         } else {
-            // Split lines draw it with a border (`.roundedBorder`), which it keeps while masked.
+            // Split lines draw it in a box (`.filled`), which it keeps while masked.
             TextField(title, text: $text).decimalKeyboard().monospacedDigit()
                 .multilineTextAlignment(Self.startAlignment)
                 .privateAmount(text, title: title, alignment: Self.edge(Self.startAlignment), bordered: true)
@@ -298,6 +298,25 @@ struct AmountField: View {
     // the field is laid out left to right and its alignment swapped to stay at the row's end or start.
     private static var endAlignment: TextAlignment { AppLanguage.isRightToLeft ? .leading : .trailing }
     private static var startAlignment: TextAlignment { AppLanguage.isRightToLeft ? .trailing : .leading }
+}
+
+/// A split line's amount and memo: a box in the fields' colour, a step in from the card
+/// (`insetBackground`: grey on white in light, navy on navy in dark, as Android's fields).
+/// `.roundedBorder` drew iOS's own black in dark, a hole in the form's navy card.
+struct FilledFieldStyle: TextFieldStyle {
+    /// Where the text sits inside the box, which a masked amount's mask matches (`privateAmount`).
+    static let inset: CGFloat = 7
+
+    func _body(configuration: TextField<Self._Label>) -> some View {
+        configuration
+            .padding(.horizontal, Self.inset)
+            .padding(.vertical, 7)
+            .background(Color.insetBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
+extension TextFieldStyle where Self == FilledFieldStyle {
+    static var filled: FilledFieldStyle { FilledFieldStyle() }
 }
 
 extension View {

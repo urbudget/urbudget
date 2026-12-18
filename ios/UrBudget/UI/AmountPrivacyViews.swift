@@ -137,7 +137,7 @@ private struct PrivateAmountModifier: ViewModifier {
     var text: String
     var title: String
     var alignment: Alignment
-    /// A field drawn with a border (a split line's, `.roundedBorder`): it keeps its box while
+    /// A field drawn in a box (a split line's, `.filled`): it keeps its box while
     /// masked, so it still looks like a field to tap, and only its figure goes.
     var bordered = false
     @State private var reveal = AmountReveal()
@@ -159,8 +159,8 @@ private struct PrivateAmountModifier: ViewModifier {
                         focused = true
                     } label: {
                         Text(verbatim: AmountPrivacy.mask).monospacedDigit().frame(maxWidth: .infinity, alignment: alignment)
-                            // Where the figure sits inside the border (`.roundedBorder`'s inset).
-                            .padding(.horizontal, bordered ? 7 : 0)
+                            // Where the figure sits inside the box (`FilledFieldStyle`'s inset).
+                            .padding(.horizontal, bordered ? FilledFieldStyle.inset : 0)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
