@@ -334,3 +334,133 @@ fn s13_the_workloads_arabic_word_finds_marked_and_plain_spellings() {
     assert_eq!(found, marked);
     assert!(found.len() > plain && plain > 0, "found {}, unmarked spelling only {plain}", found.len());
 }
+
+/// The receipts, their matched lines and the receiving rows a register on `account` lists for
+/// `query` on 17 December 2026.
+fn listed(b: &Budget, account: &str, query: Query) -> (Vec<(String, Vec<String>)>, usize) {
+    let index = RegisterIndex::prepare(b);
+    let q = ResolvedQuery::resolve(&query, account, "2026-12-17", index.format()).unwrap();
+    let m = index.query(&q);
+    (index.hits(&q, &m).into_iter().map(|h| (h.id, h.lines)).collect(), m.receiving_rows)
+}
+
+/// S02, from the desktop column: on All accounts, a query that names an account reads a receipt on
+/// that account's side too, so `account:Savings Reserve` opens only the 30 leg and Vault only the
+/// 20 leg, typed or as a chip, in the register and in global search. A word alone still doesn't
+/// match a receiving leg's memo on All accounts (contract section 7, change 2).
+#[test]
+fn s02_an_account_named_on_all_accounts_reads_the_legs_where_they_arrive() {
+    let b = sample();
+    let text = |t: &str| listed(&b, "", Query { text: t.into(), ..Default::default() });
+    let leg = |n: u32| (vec![("legs".to_owned(), vec![format!("legs:{n}")])], 0);
+    assert_eq!(text("account:Savings Reserve"), leg(1));
+    assert_eq!(text("account:Savings Vault"), leg(0));
+    assert_eq!(text("acct:sav reserve"), leg(1), "a part of the name, any case");
+    let chip = |t: &str| listed(&b, "", Query { text: t.into(), terms: vec![Term::Account { value: "Savings".into(), id: Some("savings".into()) }], dates: None });
+    assert_eq!(chip("Reserve"), leg(1));
+    assert_eq!(chip("Vault"), leg(0));
+    // A leg's flag and clearing are its own there too: red is the uncleared 30, blue the cleared 20.
+    assert_eq!(text("account:Savings is:red"), leg(1));
+    assert_eq!(text("account:Savings is:blue is:uncleared"), (vec![], 0));
+    // Unchanged: the account alone (the receipt, on its own side), a word alone, another account.
+    assert_eq!(text("account:Savings"), (vec![("legs".to_owned(), vec!["legs:0".to_owned(), "legs:1".to_owned()])], 0));
+    assert_eq!(text("Reserve"), (vec![], 0));
+    assert_eq!(text("account:Checking Reserve"), (vec![], 0));
+    // The Savings register itself, as before.
+    assert_eq!(listed(&b, "savings", Query { text: "Reserve".into(), ..Default::default() }), (vec![("legs".to_owned(), vec!["legs:1".to_owned()])], 1));
+
+    // Global search: typed, and with the Savings chip; the row says it matched the leg's memo.
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let row = |page: &SearchPage| -> Option<(Vec<String>, Option<MatchedField>, Option<String>)> {
+        page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).find(|h| h.key == "transaction:legs").map(|h| {
+            (h.fields.lines.iter().map(|l| l.line_key.clone()).collect(), h.fields.matched.clone(), h.fields.excerpt.clone())
+        })
+    };
+    let reserve = Some((vec!["legs:1".to_owned()], Some(MatchedField::Memo), Some("Reserve".to_owned())));
+    assert_eq!(row(&env.ask("account:Savings Reserve")), reserve);
+    assert_eq!(row(&env.ask("account:Savings Vault")), Some((vec!["legs:0".to_owned()], Some(MatchedField::Memo), Some("Vault".to_owned()))));
+    let chipped = env.request(&SearchRequest {
+        session: "s1".into(), request: 1, text: "Reserve".into(), scope: Scope::Transactions,
+        filters: vec![FilterChip::Account { account_id: "savings".into() }], ..Default::default()
+    });
+    assert_eq!(row(&chipped), reserve);
+    assert_eq!(row(&env.ask("Reserve")), None, "All accounts without an account named");
+}
+
+/// S02, from the desktop column: "Did you mean" keeps a typed field as typed (`account:Savings`,
+/// the account's exact name) and corrects only a free word; with nothing else to correct it
+/// offers nothing, and it never offers the field's name back as a chip.
+#[test]
+fn s02_suggestions_keep_typed_fields_and_correct_only_free_words() {
+    let env = Env::new(sample(), "2026-12", "2026-12-17");
+    let corrections = |text: &str| -> Vec<String> {
+        env.ask(text).suggestions.into_iter().filter_map(|s| match s {
+            Suggestion::Correction { text, .. } => Some(text),
+            _ => None,
+        }).collect()
+    };
+    let chips = |text: &str| -> Vec<Suggestion> { env.ask(text).suggestions.into_iter().filter(|s| matches!(s, Suggestion::Filter { .. })).collect() };
+    for text in ["account:Savings Vault", "account:Savings Reserve", "account:Savings Vualt", "acct:Savings vault"] {
+        for c in corrections(text) {
+            let field = text.split_whitespace().next().unwrap();
+            assert!(c.starts_with(&format!("{field} ")), "{text}: {c}");
+        }
+        assert_eq!(chips(text), vec![], "{text}");
+    }
+    assert_eq!(corrections("account:Savings Vault"), Vec::<String>::new());
+    // A free word is corrected in place; the field and the rest stay as typed.
+    assert_eq!(corrections("Mapel"), vec!["Maple".to_owned()]);
+    assert_eq!(corrections("account:Checking Mapel"), vec!["account:Checking Maple".to_owned()]);
+    assert_eq!(corrections("payee:\"Maple Market\" Grocceries"), vec!["payee:\"Maple Market\" Groceries".to_owned()]);
+    // A name inside free words is still offered as a chip.
+    assert!(chips("groceries checking").iter().any(|s| matches!(s, Suggestion::Filter { chip: FilterChip::Account { account_id }, .. } if account_id == "checking")));
+}
+
+/// S11, from the desktop column: the desktop is never offered a place it has no control for.
+/// Four have none at all and are the phones' only; movement history, snoozing and forecast
+/// treatment exist on the desktop only on a category, so search offers them there only with one
+/// (as How it adds up links movement history), never by name alone, and refuses them bare.
+#[test]
+fn s11_the_desktop_is_offered_only_what_it_can_land_on() {
+    use super::registry::{self, get};
+    for id in ["accounts.reconciledConfirm", "settings.flagNames", "investments.pending", "learn.milestones"] {
+        assert_eq!(get(id).unwrap().platforms, &[Platform::Ios, Platform::Android], "{id}");
+    }
+    for id in ["budget.moves", "budget.snooze", "budget.forecastTreatment"] {
+        let spec = get(id).unwrap();
+        assert!(spec.on(Platform::Desktop), "{id}");
+        assert_eq!(spec.needs_on(Platform::Desktop), &[registry::Arg::CategoryId], "{id}");
+        assert!(spec.needs_on(Platform::Ios).is_empty() && spec.needs_on(Platform::Android).is_empty(), "{id}");
+        let bare = SearchDestination { key: DestinationKey::new(id), args: DestinationArgs::default() };
+        let on = SearchDestination { key: DestinationKey::new(id), args: DestinationArgs { category_id: Some("food".into()), ..Default::default() } };
+        assert!(!spec.complete_on(Platform::Desktop, &bare) && spec.complete_on(Platform::Desktop, &on) && spec.complete_on(Platform::Ios, &bare), "{id}");
+    }
+    let exported = serde_json::to_value(registry::export()).unwrap();
+    let entry = |id: &str| exported["destinations"].as_array().unwrap().iter().find(|d| d["id"] == id).unwrap().clone();
+    assert_eq!(entry("budget.moves")["requiredOn"], json!({"desktop": ["categoryId"]}));
+    assert!(entry("budget.month").get("requiredOn").is_none());
+
+    let mut env = Env::new(engine(), "2026-12", "2026-12-17");
+    let names = ["Movement history", "Snooze a target", "Forecast treatment", "Flag names", "First month", "Confirm changes to reconciled entries", "Pending investment activity"];
+    let keys = ["destination:budget.moves", "destination:budget.snooze", "destination:budget.forecastTreatment", "destination:settings.flagNames",
+        "destination:learn.milestones", "destination:accounts.reconciledConfirm", "destination:investments.pending"];
+    for platform in [Platform::Desktop, Platform::Ios] {
+        env.ctx.platform = platform;
+        let mut offered = vec![];
+        for name in names {
+            offered.extend(shown(&env.ask(name)).into_iter().filter(|k| keys.contains(&k.as_str())));
+        }
+        if platform == Platform::Desktop {
+            assert_eq!(offered, Vec::<String>::new());
+        } else {
+            for key in &keys[..6] {
+                assert!(offered.contains(&key.to_string()), "{platform:?} {key}: {offered:?}");
+            }
+        }
+    }
+    // With a category, the desktop still gets movement history.
+    env.ctx.platform = Platform::Desktop;
+    let page = env.ask("How does groceries add up?");
+    let moves: Vec<&SearchDestination> = page.best.iter().flat_map(|h| h.related.iter()).filter_map(|r| r.destination.as_ref()).filter(|d| d.key.as_str() == "budget.moves").collect();
+    assert!(!moves.is_empty() && moves.iter().all(|d| d.args.category_id.is_some()), "{moves:?}");
+}

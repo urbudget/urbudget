@@ -242,3 +242,20 @@ fn s12_a_switched_budget_with_the_same_ids_or_a_new_day_needs_a_refresh() {
     // The first budget's context is now the stale one.
     assert!(s.query(&ctx, &request(&id, 5, "apples")).unwrap_err().starts_with(errors::STALE_CONTEXT));
 }
+
+/// S11 (engine part): a destination the desktop has only on a category (movement history,
+/// snoozing, forecast treatment) is refused there at selection without one, and opens with one;
+/// the phones open it either way.
+#[test]
+fn s11_a_destination_the_desktop_has_only_on_a_category_is_refused_bare() {
+    let s = Sessions::default();
+    let ctx = SearchContext { platform: Platform::Desktop, ..context("t1") };
+    let id = ready(&s, &ctx, sample());
+    let d = |args: DestinationArgs| SearchDestination { key: DestinationKey::new("budget.moves"), args };
+    let bare = s.resolve(&id, &ctx, d(DestinationArgs::default())).unwrap();
+    assert_eq!((bare.valid, bare.reason.as_deref()), (false, Some("capability")));
+    let on = s.resolve(&id, &ctx, d(DestinationArgs { category_id: Some("food".into()), ..Default::default() })).unwrap();
+    assert!(on.valid, "{on:?}");
+    let phone = s.resolve(&id, &SearchContext { platform: Platform::Ios, ..ctx.clone() }, d(DestinationArgs::default())).unwrap();
+    assert!(phone.valid, "{phone:?}");
+}
