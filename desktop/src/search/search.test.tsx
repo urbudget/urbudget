@@ -431,8 +431,7 @@ describe("dialog", () => {
     const holding = (accountId: string, amount: number) =>
       ({ key: `holding:${accountId}:VTI`, kind: "holding", reason: "exact", title: "VTI", fields: { accountId, amount, labels: { symbol: "VTI" } }, destination: { key: "investments.holding", args: { accountId, symbol: "VTI" } } }) as SearchPage["groups"][number]["hits"][number];
     setSearchTransport({
-      open: (...a) => double.open(...a),
-      refresh: (...a) => double.refresh(...a),
+      ...double,
       query: async (context, request) => {
         const page = await double.query(context, request);
         return request.text === "VTI" ? { ...page, best: undefined, groups: [{ kind: "holdings", hits: [holding("brokerA", 300000), holding("brokerB", 50000)], more: false, state: "complete" }] } : page;
