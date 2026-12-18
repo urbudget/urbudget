@@ -1012,7 +1012,8 @@ final class SearchReleaseChecksTests: XCTestCase {
 
     /// S13 with a hardware keyboard (the Android column's item): Escape is Back in search. The
     /// sheet's controller has the key command, ahead of the field being typed in and of the
-    /// system, except while an input method composes there. Each press is one step: open Related
+    /// system, except while an input method composes there or something (a menu, a form) is shown
+    /// over search. Each press is one step: open Related
     /// links, then an expanded group, then Close, which gives back the screen it was opened over.
     func testS13EscapeFromAKeyboardIsBack() async throws {
         let controller = SearchSheetController(rootView: AnyView(EmptyView()))
@@ -1040,15 +1041,19 @@ final class SearchReleaseChecksTests: XCTestCase {
         }
         window.isHidden = true
         // Something shown over search (a menu, a form) keeps its Escape.
-        let shown = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let shown = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
         shown.rootViewController = controller
         shown.isHidden = false
-        controller.present(UIViewController(), animated: false)
-        if controller.presentedViewController != nil {
-            XCTAssertFalse(controller.canPerformAction(action, withSender: command), "not under something shown over search")
-            controller.dismiss(animated: false)
-        }
-        XCTAssertTrue(controller.canPerformAction(action, withSender: command))
+        let over = expectation(description: "shown over search")
+        controller.present(UIViewController(), animated: false) { over.fulfill() }
+        await fulfillment(of: [over], timeout: 10)
+        XCTAssertNotNil(controller.presentedViewController)
+        XCTAssertFalse(controller.canPerformAction(action, withSender: command), "not under something shown over search")
+        let gone = expectation(description: "gone")
+        controller.dismiss(animated: false) { gone.fulfill() }
+        await fulfillment(of: [gone], timeout: 10)
+        XCTAssertTrue(controller.canPerformAction(action, withSender: command), "again once it's gone")
         shown.isHidden = true
 
         let (environment, _, _) = try await open(Self.sample, scene: "s13-escape")
