@@ -821,9 +821,17 @@
     gap: 4px 8px;
     padding-inline-end: 12px;
   }
+  /* A long name takes a second line rather than being cut beside a long status ("Student &
+     Personal Loans" at 1360px with the inspector open). Two lines at most. */
   .category-name > .name {
     grid-area: 1 / 1;
     min-width: min(5em, 100%);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
   .category-name:has(> .target-bar.none) > .name {
     grid-column: 1;

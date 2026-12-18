@@ -1,6 +1,6 @@
 # Gemini handoff · December 2026 release (Requests 35, 36)
 
-**Lead:** at handoff, replace each `CANDIDATE` below with the candidate commit. If it is later than `c59403ff`, regenerate the inventory first (§5.1).
+**Candidate filled in by the lead on 18 Dec 2026:** `79a1dda9`. The inventory and every count below were regenerated at it.
 
 [Brief](gemini-localization.md) · [Consolidated inventory](inventory/consolidated.md) · [Language guide](../../LOCALIZATION.md) · [Glossary](../../LOCALIZATION-GLOSSARY.md) · [Post-localization checklist](post-localization-checklist.md) · [Tracker](tracker.md)
 
@@ -11,10 +11,10 @@ This document gives Gemini what it needs for the final English review and for al
 | | |
 | --- | --- |
 | Repository | `urbudget/urbudget`; the lead's checkout is `/Users/ahmedhoranieh/Documents/projects/urbudget` |
-| Candidate (work from this commit) | `CANDIDATE` |
+| Candidate (work from this commit) | `79a1dda9` (`79a1dda93690dbc6c8b9854ccea96961a39391a1`), on `lead/merge`. Later commits on `lead/merge` change only `docs/`, screenshots and `scripts/screenshots/`: `git diff --stat 79a1dda9 origin/lead/merge -- . ':!docs' ':!scripts/screenshots'` must print nothing. Start from the tip of `lead/merge` and report it |
 | Baseline | `6353eee2` (`6353eee2e5a1ec6d769b496c23375a335410e1e9`) |
-| Inventory and suite counts taken at | `c59403ff` (`c59403ff9d916e31ed031207fafd727a36479b53`), the tip of `lead/merge` |
-| Range to review | `git diff 6353eee2..CANDIDATE` |
+| Inventory and suite counts taken at | `79a1dda9`. The full suites ran at `4efd55bc`; `79a1dda9` changes one CSS rule after it (engineering report §4.1a) |
+| Range to review | `git diff 6353eee2..79a1dda9` |
 
 The work goes in two passes, in this order:
 
@@ -27,17 +27,17 @@ Preserve program behavior and financial meaning. Product decisions, publishing a
 
 ### 2.1 By platform
 
-"Rows" counts the strings this range added or changed that are still in use, from the [consolidated inventory](inventory/consolidated.md). "Untranslated" is what each platform's check reports at `c59403ff`.
+"Rows" counts the strings this range added or changed that are still in use, from the [consolidated inventory](inventory/consolidated.md). "Untranslated" is what each platform's check reports at `79a1dda9`.
 
-| Platform | Catalogs | Rows | Untranslated at `c59403ff` |
+| Platform | Catalogs | Rows | Untranslated at `79a1dda9` |
 | --- | --- | --- | --- |
-| Rust engine (also covers `desktop/src-tauri`) | `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs` | 77 | 187 keys in all 13 (engine and help together) |
-| Help (the guide and lessons, in the engine) | The same Rust catalogs. Sources: `crates/urbudget-core/src/guide/content.rs` (91), `explain.rs` (11), `journey.rs` (8) | 110 | Included in the 187 |
-| Desktop | `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts` | 473 | 432 keys in all 13. Also 2 entries of the wrong kind and 3 unused entries |
-| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 498 | 457 names in all 13 (at `05376cf9`) |
-| iOS, WidgetKit, Live Activity and shortcuts | `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` (one new key, `CFBundleName`), `AppShortcuts.xcstrings` (unchanged) | 501 | 453 keys: 441 missing in all 13, and 12 whose English now varies by count while their translations don't |
+| Rust engine (also covers `desktop/src-tauri`) | `crates/urbudget-core/src/i18n/{arabic,spanish,german,french,portuguese_br,japanese,korean,italian,turkish,polish,russian,chinese_hant,chinese_hans}.rs` | 77 | 190 keys in all 13 (engine and help together) |
+| Help (the guide and lessons, in the engine) | The same Rust catalogs. Sources: `crates/urbudget-core/src/guide/content.rs` (91), `explain.rs` (11), `journey.rs` (8) | 113 | Included in the 190 |
+| Desktop | `desktop/src/i18n/{ar,es,de,fr,pt-BR,ja,ko,it,tr,pl,ru,zh-Hant,zh-Hans}.ts` | 480 | 439 keys in all 13. Also 2 entries of the wrong kind and 3 unused entries |
+| Android and Glance | `android/app/src/main/res/values-{ar,es,de,fr,pt-rBR,ja,ko,it,tr,pl,ru,b+zh+Hant,b+zh+Hans}/strings.xml` | 502 | 464 names in all 13 |
+| iOS, WidgetKit, Live Activity and shortcuts | `ios/UrBudget/Localizable.xcstrings`, `InfoPlist.xcstrings` (one new key, `CFBundleName`), `AppShortcuts.xcstrings` (unchanged) | 507 | 459 keys: 447 missing in all 13, and 12 whose English now varies by count while their translations don't |
 
-Some rows arrived already translated: 41 on desktop, 38 on Android and 47 on iOS. These are mostly the reports work. The website's getting-started page (`web/public/getting-started/`) did not change in this range, so no guide asset needs rebuilding with `web/scripts/app-guide.mjs`.
+Some rows arrived already translated: 39 on desktop, 37 on Android and 47 on iOS. These are mostly the reports work. The website's getting-started page (`web/public/getting-started/`) did not change in this range, so no guide asset needs rebuilding with `web/scripts/app-guide.mjs`.
 
 ### 2.2 By brief
 
@@ -96,7 +96,7 @@ Both glossaries have gaps (§7.8):
   json.dumps(data, indent=2, ensure_ascii=False, separators=(',', ': ')) + '\n'
   ```
 
-  All three catalogs round-trip byte for byte this way at `c59403ff`: check that before your first edit.
+  All three catalogs round-trip byte for byte this way at `79a1dda9` (checked by the lead): check that before your first edit.
 - **Never open a catalog in Xcode, and never run `xcstringstool`** (sync, export or import). Either rewrites the whole file.
 - **Every translated unit is `"state": "translated"`.** Leave no `new` or `needs_review` on a shipped key.
 - **Plurals.** Where the English has plural forms, give each locale its CLDR categories:
@@ -171,10 +171,10 @@ The visual review fixed these in code. Translations must not add their own right
 - To regenerate at the candidate, from the repository root:
 
   ```sh
-  node docs/plans/2026-12-17-implementation/inventory/consolidate.mjs --base 6353eee2 --head CANDIDATE
+  node docs/plans/2026-12-17-implementation/inventory/consolidate.mjs --base 6353eee2 --head 79a1dda9
   ```
 
-- At `c59403ff` it lists 1,707 rows: rust 77, help 110, desktop 484, android 520, ios 516. These include the removed and unused rows.
+- At `79a1dda9` it lists 1,729 rows: rust 77, help 113, desktop 491, android 524, ios 524. These include the removed and unused rows.
 
 Each platform's table has one row per string. The columns are:
 
@@ -191,13 +191,13 @@ Each platform's table has one row per string. The columns are:
 
 The reconciliation at the top of `consolidated.md` sorts what needs a second look. Every item in (b) to (f) carries a lead verdict.
 
-| Bucket | At `c59403ff` | What it holds and what to do |
+| Bucket | At `79a1dda9` | What it holds and what to do |
 | --- | --- | --- |
 | (a) In the diff, in no owner inventory | 133 | Strings the lead documented: desktop 48, Android 38, iOS 47. Translate them like any other row; 124 of them arrived translated |
-| (b) Inventory rows with no diff entry | 103 | Inventory rows naming text that is no longer there, unchanged, or reused. Nothing to translate; read the verdict when a row seems missing |
-| (c) English changed under an unchanged key, or reworded | 22 | Existing translations that no longer match their English. See §7.4 |
-| (d) Removed, or no longer used | 64 | Keys to remove, or already removed. See §7.1 |
-| (e) The same English with different meanings | 52, plus a reuse check of 308 keys | Where one English string means two things, or an old translation now shows somewhere new. See §7.5 |
+| (b) Inventory rows with no diff entry | 117 | Inventory rows naming text that is no longer there, unchanged, or reused. Nothing to translate; read the verdict when a row seems missing |
+| (c) English changed under an unchanged key, or reworded | 21 | Existing translations that no longer match their English. See §7.4 |
+| (d) Removed, or no longer used | 61 | Keys to remove, or already removed. See §7.1 |
+| (e) The same English with different meanings | 53, plus a reuse check of 314 keys | Where one English string means two things, or an old translation now shows somewhere new. See §7.5 |
 | (f) Placeholder or plural differences between platforms | 9 | The same phrase with different arguments on two platforms. All are intended. See §7.6 |
 
 "English decisions needing context", at the end of `consolidated.md`, lists every open English question with its call site. §6 below explains the ones that need the most background.
@@ -206,16 +206,16 @@ The reconciliation at the top of `consolidated.md` sorts what needs a second loo
 
 Run from the repository root, except Gradle. All four must pass at the end, and none may be weakened.
 
-| Check | Command | At `c59403ff` |
+| Check | Command | At `79a1dda9` |
 | --- | --- | --- |
-| Rust | `cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core i18n::tests` | 6 passed, 1 failed: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`. Its message lists 250 lines for Arabic, one for each call site; they are 187 distinct keys. No unused entries |
+| Rust | `cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core i18n::tests` | 6 passed, 1 failed: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used`. Its message lists 253 lines for Arabic, one for each call site; they are 190 distinct keys. No unused entries |
 | Desktop | `npm --prefix desktop run test:ui -- src/i18n` | 3 files, 53 tests: 26 failed, 27 passed. All 26 are in `src/i18n/catalog.test.ts`, two for each language (details below the table) |
-| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 457 names missing in `values-ar` at `05376cf9` (the test stops at the first locale; the inventory finds the same 457 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
-| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3364 strings (126 with plural forms) across 13 languages: 5889 problems" at `05376cf9`. That is 5,707 "missing" (439 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
+| Android | From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest` (Windows: `.\gradlew.bat …`) | 6 tests, 1 failed: `everyStringIsTranslated`, 464 names missing in `values-ar` (the test stops at the first locale; the inventory finds the same 464 in each). The other five pass: `noTranslationIsEmpty`, `arabicReadsRightToLeft`, `argumentsAreNumberedTextSoTranslationsCanReorderThem`, `argumentsAreKept`, `pluralsCoverEveryQuantity` |
+| iOS | `node ios/scripts/check-translations.mjs` | Exit 1: "3 catalogs, 3372 strings (126 with plural forms) across 13 languages: 5993 problems". That is 5,811 "missing" (447 keys × 13) and 182 "English varies by count … needs plural forms" (12 keys; one of them counts three arguments). It prints the first 60 problems and at most 20 for each key |
 
 The 26 desktop failures are, for each of the 13 languages:
 
-- **"translates every string the code uses and has nothing unused":** 432 keys missing. The 3 unused entries are reported once the missing ones are fixed.
+- **"translates every string the code uses and has nothing unused":** 439 keys missing. The 3 unused entries are reported once the missing ones are fixed.
 - **"has plural forms exactly where the code counts":** 2 keys.
 
 Every key each check reports is a row in the inventory ("Against the test suites' missing-translation lists" in `consolidated.md`: not covered, none).
@@ -385,6 +385,13 @@ The lesson says it another way: "YNAB has no subcategories. Merging with YNAB ke
 - **The hide-amounts help.** No platform promises an eye beside every hidden amount any more. The desktop's was reworded in A6-F27; the lead reworded the phones' to match at `05376cf9` (iPhone's "Shows ••• in place of amounts on this device… An amount you can edit shows once you tap it, and a review before a change, such as Quick assign's, has an eye that shows its amounts until it closes. …", Android `settings_hide_amounts_help`). That is what the apps do: ordinary masked amounts (budget rows, the register) have no eye; amount fields show on a tap; reviews and sheets (Quick assign, the edit review, the category sheet, the assistant, the YNAB import) have an eye whose reveal ends when they close. Keep that meaning; the old sentence is unused (§7.1).
 - **`{day}` in "Your plan: {amount} a month, due on the {day} from {date}." (A6-F42)** is an English ordinal ("5th") only in English. In every other language it is the bare number ("5"): write the day of the month around a plain number.
 
+### 6.8a Subcategory rows on the budget (D-subcategory-rows, owner's choice of 18 Dec)
+
+A category's subcategories now show as rows under it on Budget, on all three apps. Each row shows only what it spent this month ("Spent $157.00"), muted, with no pill, meter or status. A closed category shows its count after its name ("Groceries · 4"). The strings are in the inventory under subcategory-rows-desktop, subcategory-rows-ios and Android's `subcategory_row_*` and `subcategory_add*`.
+
+- **"Spent {amount}"** is a figure label, not a sentence: keep it as short as the amount column allows. It can be negative when refunds were more than spending.
+- **The words for adding one differ between apps,** and the screenshots show both. On Android the category's long-press item is "Add subcategory" (`subcategory_add`, no ellipsis) and its sheet is titled "New subcategory" (`subcategory_new`). On iPhone and iPad the menu item is "Add subcategory…" and the sheet is titled "Add subcategory". Decide whether they should match, and say which. Each platform's convention for an ellipsis on a menu item that opens a sheet applies (iOS uses one, Material doesn't). The assistant's guide (`crates/urbudget-services/src/assistant/guide.md`) quotes each app's label in bold and a test keeps them in step, so change the guide with the label.
+
 ### 6.9 Arabic list and amount formatting
 
 Arabic lists, paths and amounts are now formatted in code (A6-F1's RLM, A6-F14's list formatters, A6-F15's no-break space; §4.5). Translations must not add their own marks.
@@ -538,7 +545,7 @@ Add every term you settle on, in the same change as the translations.
 ## 8. What Gemini returns
 
 1. **The exact model identifier,** as the API or CLI reports it. Name the model itself, not its family. If you can't run as Gemini, stop and say so. No other model may stand in.
-2. **Commits.** The candidate you worked from (it must equal `CANDIDATE`), and your commits on top of it.
+2. **Commits.** The `lead/merge` tip you started from (it must contain `79a1dda9`, with nothing after it outside `docs/` and `scripts/screenshots/`), and your commits on top of it.
 3. **English changes:** a table of platform, key or name, old English, new English, call sites changed, and why.
 4. **Key mappings,** per platform: every key renamed, split, merged or removed, old to new. Include the removals from §7.1 and any English change on desktop, Rust or iOS, where the key is the English.
 5. **English decisions:** an answer to every item in §6 and in "English decisions needing context".
@@ -549,7 +556,7 @@ Add every term you settle on, in the same change as the translations.
 
 ## 9. Prompt for Gemini
 
-> You are doing the final English review and localization of UrBudget's December 2026 release (Requests 35 and 36) for desktop, iPhone and iPad, and Android. Work in the repository at commit `CANDIDATE`, and compare it with the baseline `6353eee2`.
+> You are doing the final English review and localization of UrBudget's December 2026 release (Requests 35 and 36) for desktop, iPhone and iPad, and Android. Work in the repository at the tip of `lead/merge` (candidate `79a1dda9`), and compare it with the baseline `6353eee2`.
 >
 > Read `docs/plans/2026-12-17-implementation/gemini-handoff.md` first, then `gemini-localization.md` in the same folder, `docs/LOCALIZATION.md` and `docs/LOCALIZATION-GLOSSARY.md`. Your list of strings is `docs/plans/2026-12-17-implementation/inventory/consolidated.md`. Each row gives the key, every call site, the meaning, the placeholders and the length constraints. Check it against the full diff, and regenerate it with the command in the handoff if the candidate is newer than `c59403ff`.
 >

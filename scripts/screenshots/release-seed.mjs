@@ -22,6 +22,8 @@
  *   checking. Every existing figure stays as it is. Loan plans, statement charges and the
  *   reimbursement are written by the engine's own methods
  *   (crates/urbudget-core/examples/seed_apply.rs), so they are what the apps would write.
+ * - `subrows`: the release plus two Groceries lines this month, one with no subcategory and one
+ *   on the archived Warehouse club, for the budget's No subcategory and Archived rows.
  *
  * Saved views, the pinned report month, the Quick assign limit and hidden amounts are device
  * state, not budget records: the capture scripts set them per platform.
@@ -262,6 +264,12 @@ export function releaseJson(b, lang, cal, variant = 'release') {
   // `statement` (Android's Split into a statement… sheet): a lender's charge on the Auto Loan that says
   // no month, which Needs a look offers to split. Only that variant has it.
   if (variant === 'statement') b.transactions.push(tx('tx-rel-lender-fee', cal.day(-3), 'acc-loan', ref.lender, -1500, [{ categoryId: null, amount: -1500 }]));
+  // `subrows` (the budget's subcategory rows): this month, a Groceries line with no subcategory and
+  // one on the archived Warehouse club, so Groceries shows No subcategory and an Archived row.
+  if (variant === 'subrows') b.transactions.push(
+    tx('tx-rel-groc-own', cal.day(-2), 'acc-card', p.groceries1, -A(12.4), [{ categoryId: 'cat-groceries', amount: -A(12.4) }]),
+    tx('tx-rel-groc-bulk', cal.day(-5), 'acc-card', n.warehousePayee, -A(48), [{ categoryId: 'cat-groceries', subcategoryId: 'sc-bulk', amount: -A(48) }]),
+  );
 
   const steps = [
     // Auto Loan: a plan from October on the reference terms, funded by Car Payment, with its
@@ -348,7 +356,7 @@ export function buildJson(lang, variant, cal, workDir) {
   const { budget } = buildLocalizedIosSeed(lang, { today: cal.today });
   const b = referenceJson(budget, lang, cal);
   if (variant === 'reference') return b;
-  const { budget: rel, steps: first, after } = releaseJson(b, lang, cal);
+  const { budget: rel, steps: first, after } = releaseJson(b, lang, cal, variant);
   const steps = [...first, ...after];
   const input = path.join(workDir, `in-${lang}.json`);
   const stepsFile = path.join(workDir, `steps-${lang}.json`);
@@ -414,7 +422,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const lang = arg('--lang', 'en');
   const variant = arg('--variant', 'release');
   const cal = calendar(arg('--today'));
-  if (!['reference', 'release'].includes(variant)) throw new Error(`--variant reference|release, not ${variant}`);
+  if (!['reference', 'release', 'subrows'].includes(variant)) throw new Error(`--variant reference|release|subrows, not ${variant}`);
   if (mode === 'json') {
     const out = path.resolve(arg('--out', '.'));
     fs.mkdirSync(out, { recursive: true });

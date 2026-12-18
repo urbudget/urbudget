@@ -83,6 +83,23 @@ const release = [
   { name: 'subcategory-manager', route: groceries, steps: [{ scrollTo: 'Subcategories', scrollToAr: 'Subcategories', contains: true }, { tap: 'Subcategories', tapAr: 'Subcategories', contains: true, after: 1.5 }] },
   { name: 'subcategory-archived', route: groceries, steps: [{ scrollTo: 'Subcategories', scrollToAr: 'Subcategories', contains: true }, { tap: 'Subcategories', tapAr: 'Subcategories', contains: true, after: 1.5 }, { scrollTo: 'archived', contains: true }, { tap: 'archived', contains: true, after: 1.2 }], conditions: ['light', 'ar'] },
   { name: 'activity-by-child', route: groceries, conditions: WIDE },
+  // Subcategories as rows under their category on Budget (docs/plans/2026-12-17-implementation/subcategory-budget-rows.md,
+  // Request 35). A row reads "Produce, spent $… in December 2026, subcategory of Groceries"; in Arabic the words after
+  // the name are December text, still English.
+  // In Arabic a long swipe carried Pantry staples to the top: aim at Groceries' own row there (المقاضي), above the rows.
+  { name: 'budget-subcategory-rows', conditions: ['light', 'dark', 'ar', 'large', 'large2'], steps: [{ scrollTo: 'Pantry staples, spent', scrollToAr: 'المقاضي', contains: true, above: 0.55 }] },
+  { name: 'budget-subcategory-closed', conditions: ['light'], isolate: true,
+    steps: [{ scrollTo: 'Hide subcategories of Groceries', above: 0.45 }, { tap: 'Hide subcategories of Groceries', after: 1.5 }] },
+  // `subrows`: the release plus a Groceries line with no subcategory and one on the archived Warehouse club this month.
+  { name: 'budget-subcategory-no-subcategory', seed: 'subrows', conditions: ['light'], steps: [{ scrollTo: 'No subcategory, spent', contains: true, above: 0.6 }] },
+  { name: 'budget-subcategory-archived', seed: 'subrows', conditions: ['light'], steps: [{ scrollTo: 'Warehouse club, Archived', contains: true, above: 0.6 }] },
+  { name: 'budget-subcategory-menu', conditions: ['light'], steps: [{ scrollTo: 'Produce, spent', contains: true, above: 0.5 }, { press: 'Produce, spent', contains: true, after: 1.5 }] },
+  { name: 'budget-category-menu-add-subcategory', conditions: ['light'], steps: [{ scrollTo: 'Groceries', above: 0.45 }, { press: 'Groceries', after: 1.5 }] },
+  { name: 'budget-add-subcategory', conditions: ['light'], steps: [{ scrollTo: 'Add a subcategory to Groceries', above: 0.6 }, { tap: 'Add a subcategory to Groceries', after: 1.5 },
+    { tap: 'Subcategory name', optional: true, after: 0.8 }, { type: 'Bulk staples', after: 1 }] },
+  { name: 'budget-subcategory-register', conditions: ['light'], steps: [{ scrollTo: 'Produce, spent', contains: true, above: 0.6 }, { tap: 'Produce, spent', contains: true, after: 2.5 }] },
+  // Dark with amounts hidden (the `masked` condition): the rows' figures read "Spent •••".
+  { name: 'budget-subcategory-masked', conditions: ['masked'], steps: [{ scrollTo: 'Pantry staples, spent', contains: true, above: 0.55 }] },
   { name: 'register-child-filter', route: groceries, steps: [{ tap: 'Produce', after: 2 }] },
   { name: 'loan-category-section', route: link('category?id=cat-car-loan'), stable: false },
   { name: 'linked-target', route: link('category?id=cat-car-loan'), steps: [{ swipe: 'up' }], stable: false },

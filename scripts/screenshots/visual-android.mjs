@@ -222,6 +222,8 @@ const CONDITION = {
   large: { suffix: '-large', lang: 'en', font: 1.3 },
   large2: { suffix: '-large2', lang: 'en', font: 2.0 },
   hidden: { suffix: '-hidden', lang: 'en', hidden: true },
+  // Dark with amounts hidden, for a scene named for it (budget-subcategory-masked): no suffix of its own.
+  masked: { suffix: '', lang: 'en', night: true, hidden: true },
   wide: { suffix: '-wide', lang: 'en', wide: true },
 };
 function setCondition(c) {
