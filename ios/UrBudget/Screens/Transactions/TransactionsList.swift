@@ -317,13 +317,9 @@ private let datePresets: [(id: String, label: String)] = [
 ]
 
 
+/// The filter line's dates, as the bar's Dates chip says them.
 private func dateRangeLabel(_ from: String, _ through: String) -> String {
-    switch (from.isEmpty, through.isEmpty) {
-    case (false, false): return "\(Dates.shortDay(from)) – \(Dates.shortDay(through))"
-    case (false, true): return String(localized: "From \(Dates.shortDay(from))")
-    case (true, false): return String(localized: "Through \(Dates.shortDay(through))")
-    default: return String(localized: "Any date")
-    }
+    from.isEmpty && through.isEmpty ? String(localized: "Any date") : RegisterFilterWords.range(from, through)
 }
 
 private func bulkAction(_ ids: Set<String>, _ operation: String, _ value: String, _ account: String, subcategory: String? = nil) -> JSON {
@@ -1638,6 +1634,39 @@ private struct TransactionRow: View, Equatable {
         Color.clear.frame(width: Self.clearedColumn - 6, height: 1)
     }
 
+    /// The chips on one line. Each keeps its whole width (`fixedSize`): a line shares out what's
+    /// left evenly among what can shrink, so without it a long chip was cut to its share while
+    /// the row had room (`ViewThatFits` picks this only when the whole chips fit).
+    private var chipsInline: some View {
+        HStack(spacing: 6) {
+            ForEach(line.chips, id: \.self) { chip in
+                TagChip(text: chip.text, attention: chip.attention, positive: chip.positive).fixedSize()
+            }
+            Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 4)
+            trailing
+        }
+    }
+
+    /// One chip a line, then the account's name and the line's end under them.
+    private var chipsStacked: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(line.chips, id: \.self) { chip in
+                TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
+            }
+            if !line.accountName.isEmpty || (!line.approved && !selecting) {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 4)
+                    if !line.accountName.isEmpty {
+                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
+                    }
+                    trailing
+                }
+            }
+        }
+    }
+
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
             if selecting {
@@ -1668,32 +1697,17 @@ private struct TransactionRow: View, Equatable {
                             .accessibilityHint("Changes whether it has cleared")
                     }
                 }
-                // The chips in full on one line, the account's name giving way first; when they
-                // don't fit (a split's paths, large text), one chip a line, so each path reads.
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) {
-                        ForEach(line.chips, id: \.self) { chip in
-                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
-                        }
-                        Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                            .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .trailing)
-                            .padding(.leading, 4)
-                        trailing
+                // A split's lines one a line, each path whole, in every language, size and with
+                // amounts hidden (its masked figures are short enough to squeeze onto one line,
+                // where the paths were cut). Other chips in full on one line, the account's name
+                // giving way first; when they don't fit (large text), one chip a line.
+                if line.parts.isEmpty {
+                    ViewThatFits(in: .horizontal) {
+                        chipsInline
+                        chipsStacked
                     }
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(line.chips, id: \.self) { chip in
-                            TagChip(text: chip.text, attention: chip.attention, positive: chip.positive)
-                        }
-                        if !line.accountName.isEmpty || (!line.approved && !selecting) {
-                            HStack(spacing: 6) {
-                                Spacer(minLength: 4)
-                                if !line.accountName.isEmpty {
-                                    Text(line.accountName).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1)
-                                }
-                                trailing
-                            }
-                        }
-                    }
+                } else {
+                    chipsStacked
                 }
                 if !line.memo.isEmpty {
                     Text(line.memo).font(.subheadline).foregroundStyle(Color.secondary).lineLimit(1).padding(.trailing, Self.clearedColumn)
