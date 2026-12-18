@@ -293,25 +293,35 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let mut treatments = vec![];
     let mut bill_categories: Vec<&str> = vec![];
     let mut planned = vec![];
-    for c in b.categories.iter().filter(|_| whole) {
+    // A bill: a need with dates of its own, not spread over the month, counted on its due days.
+    let bill = |c: &Category| -> Option<serde_json::Map<String, Value>> {
+        if forecast_treatment::shape(c).is_some() || c.target <= 0 || c.payment_account().is_some() || hidden(c)
+            || schedules.covers(&c.id).is_some() {
+            return None;
+        }
+        // Savings builders and balances stay in the accounts; debt payments are for later.
+        c.extra.get("goal").and_then(Value::as_object).filter(|g| g.get("goal_type").and_then(Value::as_str).unwrap_or("MF") == "NEED").cloned()
+    };
+    for base in b.categories.iter().filter(|_| whole) {
+        // Each month reads the target in effect then: the base, or a change from a later month
+        // (target_changes.rs). The everyday figure is one a month, this month's.
+        let current = targets::for_month(base, &this_key);
         // A target spread over the month counts as its Forecast treatment says: by default a plain
         // one is spending unless its group is savings, and a need is spending.
-        if let Some(part) = forecast_treatment::contribution(c, &schedules, &one_off)? {
+        if let Some(part) = forecast_treatment::contribution(&current, &schedules, &one_off)? {
             target_spending = target_spending.saturating_add(part.amount);
             treatments.push(part);
-            continue;
         }
-        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || schedules.covers(&c.id).is_some() {
-            continue;
+        if bill(&current).is_some() {
+            bill_categories.push(&base.id);
         }
-        let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else { continue };
-        // Savings builders and balances stay in the accounts; debt payments are for later.
-        if goal["goal_type"].as_str().unwrap_or("MF") != "NEED" { continue; }
-        bill_categories.push(&c.id);
-        let created = goal["goal_creation_month"].as_str().and_then(|s| s.get(..7)).unwrap_or("");
         for month in &ahead_months {
             let key = month.format("%Y-%m").to_string();
-            if key.as_str() < created || goal["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(&key)) { continue; }
+            let version = targets::for_month(base, &key);
+            let c = &*version;
+            let Some(goal) = bill(c) else { continue };
+            let created = goal.get("goal_creation_month").and_then(Value::as_str).and_then(|s| s.get(..7)).unwrap_or("");
+            if key.as_str() < created || goal.get("goal_snoozed_at").and_then(Value::as_str).is_some_and(|d| d.starts_with(&key)) { continue; }
             let Some(due) = targets::target_due(c, &key) else { continue };
             let Ok(due) = NaiveDate::parse_from_str(&due.date, "%Y-%m-%d") else { continue };
             // A bill due today is still to come: counted tomorrow, so today stays the actual balance.

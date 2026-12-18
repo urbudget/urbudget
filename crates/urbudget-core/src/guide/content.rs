@@ -1199,6 +1199,8 @@ fn forms(platform: Platform) -> Vec<Tour> {
                 stop("amount", tr("How much each period, or the total to reach.")),
                 stop("repeat", tr("How often it comes round. For a yearly bill, each month asks for its share, so it's all there when the bill comes.")),
                 stop("due", tr("When it's due. What it still needs this month shows on the category, and Quick assign can fill it.")),
+                // Request 59: "Change from a later month…" and the changes ahead.
+                stop("changes", tr("A change from a later month gives the target a new amount from that month on; earlier months keep the target they had. An older UrBudget shows the earlier target in those months.")),
             ],
         },
     ]
@@ -1266,6 +1268,9 @@ mod tests {
             assert_eq!(ids.len(), form.stops.len(), "{} repeats a stop", form.page);
             assert!(!form.stops.is_empty() && form.stops.len() <= 6, "{} has {} stops", form.page, form.stops.len());
         }
+        // Request 59: the target form's tour explains a change from a later month.
+        let target = forms.iter().find(|f| f.page == "target").unwrap();
+        assert_eq!(target.stops.iter().map(|s| s.id).collect::<Vec<_>>(), ["behavior", "amount", "repeat", "due", "changes"]);
         let learn = learn(Platform::Iphone);
         assert_eq!(learn.forms, forms);
         assert!(learn.glossary.iter().any(|t| t.id == "payee") && learn.glossary.iter().any(|t| t.id == "memo"));
