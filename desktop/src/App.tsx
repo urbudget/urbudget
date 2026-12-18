@@ -54,7 +54,7 @@ import { EditReviewDialog, impactLines, protectsReconciled, ReviewDeclined, useN
 import { localeDefaults } from "./locale";
 import { AccountForm, CategoryForm, Modal, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, errorText, formatDate, money, monthName, shiftMonth } from "./format";
-import { groupNames } from "./categories";
+import { childPath, groupNames } from "./categories";
 import { HeaderSlotElements, Menu, MonthPicker, PageProgressSlot, SlowSpinner, backShortcut, keepPagesFor, useBack, useToast } from "./ui";
 import { useTheme } from "./theme";
 import { useLearnPayee } from "./useLearnPayee";
@@ -740,6 +740,7 @@ export default function App() {
   });
   const searchNames: Names = {
     category: (id) => budget?.categories.find((c) => c.id === id)?.name,
+    subcategory: (categoryId, id) => (budget ? childPath(budget, categoryId, id) : undefined),
     account: (id) => budget?.accounts.find((a) => a.id === id)?.name,
     crumb: (key) => HANDLERS[key]?.breadcrumb?.map((b) => t(b)).join(" › "),
   };

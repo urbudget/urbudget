@@ -111,6 +111,15 @@ const byCodePoints = (a: string, b: string) => {
   return x.length - y.length;
 };
 
+/** A category's child by id, as lists show it under its parent ("Groceries › Fruit"), or undefined
+ * when it isn't that category's. */
+export function childPath(b: IndexedBudget, categoryId: string, id: string): string | undefined {
+  const index = subcategoryIndex(b);
+  const child = index.children(categoryId).find((s) => s.id === id);
+  const parent = b.categories.find((c) => c.id === categoryId)?.name;
+  return child && parent !== undefined ? subcategoryPath(parent, subcategoryName(index, child)) : undefined;
+}
+
 /** The budget's subcategories, indexed once per revision (an edited budget is a new object). */
 export function subcategoryIndex(b: IndexedBudget): SubcategoryIndex {
   const cached = indexes.get(b);

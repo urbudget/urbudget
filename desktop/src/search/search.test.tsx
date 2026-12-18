@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fixture from "../../../shared/fixtures/search-destinations.json";
+import { childPath, type IndexedBudget } from "../categories";
 import { resetPrivacyForTests, setAmountsHidden } from "../privacy";
 import type { RegisterFilter } from "../Register";
 import { ToastProvider } from "../ui";
@@ -532,5 +533,19 @@ describe("dialog", () => {
     fireEvent.keyDown(field(), { key: "Escape" });
     expect(restore).toHaveBeenCalledWith("origin");
     expect(trips).toEqual([true, false]);
+  });
+});
+
+describe("names", () => {
+  it("names a subcategory subject by its child, which the engine sends resolved", () => {
+    const b = {
+      categories: [{ id: "food", name: "Groceries" }, { id: "home", name: "Household" }],
+      accounts: [],
+      subcategories: [{ id: "fruit", categoryId: "food", name: "Fruit" }],
+    } as unknown as IndexedBudget;
+    // As every list names a child: each name isolated for bidirectional text.
+    expect(childPath(b, "food", "fruit")).toBe("\u2068Groceries\u2069 › \u2068Fruit\u2069");
+    expect(childPath(b, "home", "fruit")).toBeUndefined();
+    expect(childPath(b, "food", "gone")).toBeUndefined();
   });
 });
