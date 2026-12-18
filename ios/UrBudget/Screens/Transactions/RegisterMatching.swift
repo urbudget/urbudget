@@ -15,7 +15,8 @@ enum RegisterMatchQuery {
         let state = SavedViews.State(account: filter.account, search: filter.search, status: filter.status, flag: filter.flag,
                                      category: filter.category, preset: dated ? "custom" : "all", from: filter.from, through: filter.through,
                                      minimum: filter.minimum, maximum: filter.maximum, order: filter.order, subcategory: filter.subcategory)
-        let query = SavedViews.query(of: state)
+        var query = SavedViews.query(of: state)
+        query.terms += filter.terms
         return query.isEmpty ? nil : query
     }
 }

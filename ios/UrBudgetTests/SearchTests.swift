@@ -82,6 +82,39 @@ final class SearchRoutesTests: XCTestCase {
         XCTAssertEqual(SearchResultPage.register(.account, args: gone, budget: budget).account, "")
     }
 
+    /// See all (Request 57): the engine sends words and chips, no ids. The words go to the search
+    /// field as typed, the chips the register has a control for become it, the rest go to the
+    /// matcher; Needs a category's See all arrives with a date chip ending on the day.
+    func testSeeAllOpensItsWordsAndChips() {
+        var args = SearchDestinationArgs()
+        args.text = "payee:maple >20"
+        args.filters = [.needsCategory, .dateRange(from: "2026-11-28", to: "2026-12-17"), .payeeIs(payee: "Maple"), .outflow]
+        let all = SearchResultPage.register(.query, args: args, budget: nil)
+        XCTAssertNil(all.scope, "words and chips, not ids")
+        XCTAssertTrue(all.transient)
+        XCTAssertEqual(all.search, "payee:maple >20")
+        XCTAssertEqual(all.category, NeedsCategory)
+        XCTAssertEqual(all.from, "2026-11-28")
+        XCTAssertEqual(all.through, "2026-12-17")
+        XCTAssertEqual(all.chips, [.payeeIs(payee: "Maple"), .outflow])
+        XCTAssertEqual(all.chips.compactMap(\.registerTerm), [.payee("Maple", exact: true), .kind("outflow", scope: nil)])
+        var filter = RegisterIndex.Filter(category: all.category, from: all.from, through: all.through, search: all.search)
+        filter.terms = all.chips.compactMap(\.registerTerm)
+        let query = RegisterMatchQuery.make(filter)
+        XCTAssertEqual(query?.text, "payee:maple >20")
+        XCTAssertEqual(query?.terms, [.categorization, .payee("Maple", exact: true), .kind("outflow", scope: nil)])
+        XCTAssertEqual(query?.dates, RegisterDates(preset: "custom", from: "2026-11-28", to: "2026-12-17"))
+        // A second category rides along; a child keeps its id, plain its own key.
+        args = SearchDestinationArgs()
+        args.filters = [.category(categoryId: "food", subcategoryId: "fruit", plain: false), .category(categoryId: "home", subcategoryId: nil, plain: true)]
+        let two = SearchResultPage.register(.query, args: args, budget: nil)
+        XCTAssertEqual(two.category, "food")
+        XCTAssertEqual(two.subcategory, "fruit")
+        XCTAssertEqual(two.chips.compactMap(\.registerTerm), [.category(value: "", id: "home", subcategory: RegisterTerm.Subcategory.none, detail: nil)])
+        // No ids, words or chips: an empty view, never the whole register.
+        XCTAssertEqual(SearchResultPage.register(.query, args: SearchDestinationArgs(), budget: nil).scope, [])
+    }
+
     /// A Needs-a-category count opens exactly what was counted: its ids, or the chip with a
     /// range ending on its day (the matcher's `categorization` term covers every date, ad962d95).
     func testNeedsCategoryCountOpensWhatWasCounted() {
@@ -118,9 +151,14 @@ final class SearchSessionTests: XCTestCase {
         return (session, service)
     }
 
-    /// Lets the replies hop back to the main actor.
+    /// Lets the replies hop back to the main actor. Yields alone don't: on the iOS 27 simulator the
+    /// session's `Task { @MainActor in … }` replies waited behind them, so a page never came; a
+    /// short sleep lets the main actor run them, and each reply's next hop.
     private func settle() async {
-        for _ in 0..<20 { await Task.yield() }
+        for _ in 0..<3 {
+            for _ in 0..<20 { await Task.yield() }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     private let origin = SearchOrigin(tab: .budget, page: "budget")
@@ -198,7 +236,7 @@ final class SearchSessionTests: XCTestCase {
     }
 
     /// Hiding amounts drops the page at once (memo excerpts can't stay) and asks again; reveals end.
-    func testHidingAmountsDropsThePageAndReveals() async {
+    func testHidingAmountsDropsThePageAndReveals() async throws {
         let (session, _) = make()
         session.start(origin: origin, environment: environment())
         await settle()
@@ -211,10 +249,10 @@ final class SearchSessionTests: XCTestCase {
         session.update(environment(hide: true))
         XCTAssertFalse(session.isRevealed("x"))
         await settle()
-        let hidden = session.page?.best
-        XCTAssertEqual(hidden?.fields.matched, .memo)
-        XCTAssertNil(hidden?.fields.excerpt, "no memo text while amounts are hidden")
-        XCTAssertEqual(SearchWords.detail(hidden!, budget: sample, hidden: true).contains(String(localized: "Matched memo")), true)
+        let hidden = try XCTUnwrap(session.page?.best, "a best match while amounts are hidden")
+        XCTAssertEqual(hidden.fields.matched, .memo)
+        XCTAssertNil(hidden.fields.excerpt, "no memo text while amounts are hidden")
+        XCTAssertEqual(SearchWords.detail(hidden, budget: sample, hidden: true).contains(String(localized: "Matched memo")), true)
     }
 
     /// Plan section 6: covered when the app leaves the front, reveals ended; back within the

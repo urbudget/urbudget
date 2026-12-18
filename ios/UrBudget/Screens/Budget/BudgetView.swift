@@ -30,6 +30,9 @@ struct RegisterTarget: Hashable {
     /// Search's saved view to repair (Request 57): the register opens with its Repair alert; empty
     /// for the first one this build can repair (the Saved views to repair count).
     var repair: String?
+    /// See all's chips this register has no control of its own for (an exact payee, a kind, an
+    /// account, a second category): only the shared matcher reads them (Request 57). Never saved.
+    var chips: [SearchChip] = []
 
     /// Exactly what a Needs-a-category count counts on `day` (the engine's set): the chip, dated
     /// through the day. Searching for it without a date still finds what's dated later.
@@ -902,7 +905,7 @@ struct BudgetView: View {
         let allCollapsed = !names.isEmpty && names.allSatisfy(collapsed.contains)
         return Menu {
             if phone {
-                Button { searching = true } label: { Label("Find a category", systemImage: "magnifyingglass") }
+                Button { searching = true } label: { Label("Find a category", systemImage: "doc.text.magnifyingglass") }
                 // The page's help, here where the bar has no room for its own ? (Request 57).
                 Button { pageHelp = true } label: { Label("Help with this page", systemImage: "questionmark.circle") }
                 Divider()

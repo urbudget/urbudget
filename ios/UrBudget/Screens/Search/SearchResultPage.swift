@@ -52,6 +52,7 @@ struct SearchResultPage: View {
         case .query:
             target.scope = args.transactionIds
             target.transient = true
+            seeAll(text: args.text ?? "", chips: args.filters, into: &target)
         case .needsCategory:
             target.category = NeedsCategory
         case .categoryActivity:
@@ -72,6 +73,30 @@ struct SearchResultPage: View {
         }
         if let ids = args.transactionIds, opening != .query { target.scope = ids; target.transient = true }
         return target
+    }
+
+    /// See all's words and chips as this register's own filters (Request 57; the engine resolves
+    /// them on All accounts): the ones it has a control for become that control, the rest ride along
+    /// for the matcher (`RegisterTarget.chips`). The words go to its search field as typed: the
+    /// matcher reads `payee:`, quotes and amounts in them. With no ids, words or chips it is an empty
+    /// view, never the whole register.
+    static func seeAll(text: String, chips: [SearchChip], into target: inout RegisterTarget) {
+        target.search = text
+        for chip in chips {
+            switch chip {
+            case .dateRange(let from, let to):
+                target.from = from
+                target.through = to
+            case .category(let id, let child, let plain) where target.category.isEmpty:
+                target.category = id
+                target.subcategory = plain ? SubcategoryChoice.plainKey : child ?? ""
+            case .needsCategory where target.category.isEmpty: target.category = NeedsCategory
+            case .unapproved where target.status.isEmpty: target.status = "approval"
+            case .flagged where target.flag.isEmpty: target.flag = "__any"
+            default: target.chips.append(chip)
+            }
+        }
+        if target.scope == nil, text.trimmingCharacters(in: .whitespaces).isEmpty, chips.isEmpty { target.scope = [] }
     }
 
     static func learnOpening(_ target: SearchTarget, args: SearchDestinationArgs) -> GuideLearnOpening? {
@@ -235,6 +260,27 @@ struct SearchFormView: View {
         case .page(.settings, _): return String(localized: "Open Settings & data")
         case .learn: return String(localized: "Open Learn")
         default: return String(localized: "Open")
+        }
+    }
+}
+
+extension SearchChip {
+    /// The chip as the matcher's term, for one the register has no control of its own for.
+    var registerTerm: RegisterTerm? {
+        switch self {
+        case .dateRange: nil
+        case .account(let id): .account(value: "", id: id)
+        case .category(let id, let child, let plain):
+            .category(value: "", id: id, subcategory: plain ? RegisterTerm.Subcategory.none : child.map { .child($0) }, detail: nil)
+        case .payeeIs(let payee): .payee(payee, exact: true)
+        case .inflow: .kind("inflow", scope: nil)
+        case .outflow: .kind("outflow", scope: nil)
+        case .split: .kind("split", scope: nil)
+        case .transfer: .kind("transfer", scope: nil)
+        case .needsCategory: .categorization
+        case .unapproved: .approval
+        case .flagged: .flag("any")
+        case .other: nil
         }
     }
 }

@@ -60,6 +60,8 @@ struct RegisterIndex: Sendable {
         /// The shared matcher's answer for the filters above (Request 57, RegisterMatching.swift):
         /// when set, it is what matches, and only the ids and the account narrow it here.
         var matched: RegisterMatched?
+        /// See all's chips the fields above can't say (`RegisterTarget.chips`): only the matcher reads them.
+        var terms: [RegisterTerm] = []
     }
 
     /// A line's category and subcategory as `Entry.pairs` keeps them.
@@ -118,6 +120,8 @@ struct RegisterIndex: Sendable {
     /// The register's own filter, where the shared matcher isn't asked (no filters, or an engine
     /// without it).
     private func ownMatches(_ filter: Filter) -> [Entry] {
+        // Search's chips only the matcher reads: without it, nothing rather than more.
+        if !filter.terms.isEmpty { return [] }
         let terms = filter.search.split(whereSeparator: \.isWhitespace).map { Self.folded(String($0)) }
         return entries.filter { row in
             if !filter.only.isEmpty && !filter.only.contains(row.id) { return false }

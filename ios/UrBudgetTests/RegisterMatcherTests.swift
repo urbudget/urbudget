@@ -54,6 +54,16 @@ final class RegisterMatcherTests: XCTestCase {
         }
     }
 
+    /// See all's chips only the matcher reads (an exact payee, a kind): without it they match
+    /// nothing rather than more.
+    func testSearchChipsWithoutTheMatcherMatchNothing() {
+        let index = RegisterIndex(budget: budget)
+        XCTAssertFalse(index.matching(RegisterIndex.Filter()).isEmpty)
+        var filter = RegisterIndex.Filter()
+        filter.terms = [.kind("outflow", scope: nil)]
+        XCTAssertTrue(index.matching(filter).isEmpty)
+    }
+
     func testReserveInSavingsShowsTheThirtyLegAlone() throws {
         let base = RegisterBase(index: RegisterIndex(budget: budget), account: "savings", budget: budget, today: "2026-12-17")
         // As the engine answers "Reserve" on Savings (the fixture's S02 case): the movement, its line 1.

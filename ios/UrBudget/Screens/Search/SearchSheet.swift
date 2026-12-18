@@ -68,14 +68,7 @@ struct SearchSheet: View {
                     .font(.body.weight(.semibold))
                     .frame(minWidth: 44, minHeight: 44)
             }
-            ScrollView(.horizontal) {
-                HStack(spacing: 8) {
-                    ForEach(SearchScope.allCases, id: \.self) { scope in
-                        SearchChipButton(title: Self.title(scope), selected: session.scope == scope) { session.scope = scope }
-                    }
-                }
-            }
-            .scrollIndicators(.hidden)
+            SearchScopeChips(selected: session.scope) { session.scope = $0 }
             if !session.chips.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -246,11 +239,7 @@ struct SearchSheet: View {
         if budget == .loading {
             Section { Notice(text: String(localized: "Searching your budget…"), tone: "info", icon: "hourglass") }.plainRow()
         } else if budget == .unavailable {
-            Section {
-                Notice(text: String(localized: "Your budget can't be searched right now. Other results are shown."), tone: "attention",
-                       icon: "exclamationmark.triangle.fill", action: String(localized: "Try again")) { session.ask() }
-            }
-            .plainRow()
+            Section { SearchBudgetUnavailable { session.ask() } }.plainRow()
         } else if budget == .partial || page.state(of: .attention) == .partial {
             Section { Notice(text: String(localized: "Some results may be missing."), tone: "info", icon: "info.circle.fill") }.plainRow()
         }
@@ -318,6 +307,52 @@ struct SearchSheet: View {
 }
 
 /// A scope or filter choice.
+/// The scope chips, the selected one scrolled into view when the sheet opens and when it changes.
+private struct SearchScopeChips: View {
+    var selected: SearchScope
+    var choose: (SearchScope) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(SearchScope.allCases, id: \.self) { scope in
+                        SearchChipButton(title: SearchSheet.title(scope), selected: selected == scope) { choose(scope) }.id(scope)
+                    }
+                }
+            }
+            .scrollIndicators(.hidden)
+            .onAppear { proxy.scrollTo(selected) }
+            .onChange(of: selected) { _, scope in withAnimation { proxy.scrollTo(scope) } }
+        }
+    }
+}
+
+/// The budget source didn't answer. A budget a newer UrBudget made (the library's `updateRequired`,
+/// as the engine reads it) says to update, as the library does: trying again won't help there.
+private struct SearchBudgetUnavailable: View {
+    var retry: () -> Void
+    @Environment(BudgetStore.self) private var store
+    @State private var newer = false
+
+    var body: some View {
+        Group {
+            if newer {
+                Notice(text: String(localized: "Update UrBudget on this device to search this budget. Other results are shown.",
+                                    comment: "Search UrBudget (Request 57): the budget couldn't be searched because a newer UrBudget made it; trying again won't help."),
+                       tone: "attention", icon: "exclamationmark.triangle.fill")
+            } else {
+                Notice(text: String(localized: "Your budget can't be searched right now. Other results are shown."), tone: "attention",
+                       icon: "exclamationmark.triangle.fill", action: String(localized: "Try again"), onAction: retry)
+            }
+        }
+        .task(id: store.budgetKey) {
+            guard let id = store.budgetKey else { return }
+            newer = (try? await store.listBudgets())?.contains { $0.text("id") == id && $0.flag("updateRequired") } ?? false
+        }
+    }
+}
+
 struct SearchChipButton: View {
     var title: String
     var selected: Bool
