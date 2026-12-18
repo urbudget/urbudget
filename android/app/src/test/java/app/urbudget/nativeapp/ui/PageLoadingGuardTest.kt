@@ -68,6 +68,7 @@ class PageLoadingGuardTest {
         "SearchViews.kt: delay(120)" to "Search UrBudget waits for typing to pause before asking the engine (Request 57).",
         "SearchViews.kt: delay(SearchBackground.LIMIT_MS + 1)" to "Search behind another app is kept a minute at most, then ends (Request 57).",
         "SearchViews.kt: delay(4000)" to "Search's \"no longer there\" notice folds away after a moment (Request 57).",
+        "SearchViews.kt: delay(java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay())" to "Search left open across local midnight moves to the new day's figures (Request 57).",
         "SearchViews.kt: delay(BUILD_WAIT_MS)" to "Search asks again while the engine is still building the budget's index; the page says it's loading meanwhile (Request 57).",
         "SmsImportScreen.kt: delay(1000)" to "A reading's elapsed time, counted each second.",
         "Toasts.kt: delay(6_000)" to "A fanned-out stack of toasts folds back once it's been left alone a while.",

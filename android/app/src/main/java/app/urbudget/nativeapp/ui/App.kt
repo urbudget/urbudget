@@ -103,7 +103,8 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
     val syncStatus by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val profile = SavedViews.profileOf(syncStatus) ?: "local"
     // The register reads its matches from the engine's prepared index (register_prepare/query/release).
-    remember { if (RegisterReadsHolder.native == null) RegisterReadsHolder.native = NativeSearch; Unit }
+    // Set once, before any page composes; a test's double, set first, is kept.
+    if (RegisterReadsHolder.native == null) RegisterReadsHolder.native = NativeSearch
     // The register's prepared indexes go with the budget, and after a minute behind another app.
     LaunchedEffect(state.budgetIdentity) { if (state.budgetIdentity == null) RegisterReadsHolder.close() }
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
