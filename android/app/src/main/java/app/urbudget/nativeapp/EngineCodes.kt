@@ -16,7 +16,7 @@ internal object EngineCodes {
     const val REDUCED = "CONFIRM_REDUCED_DETAIL:"
 
     /**
-     * Any code, known here or not (UPDATE_REQUIRED:, CONFLICT:, CONFIRM_UPGRADE:…), by the iPhone's
+     * Any code, known here or not (UPDATE_REQUIRED:, CONFLICT:, CONFIRM_RECONCILED:…), by the iPhone's
      * rule (BudgetStore.readable): capitals and underscores, then ": ". "Note: rent" isn't one.
      */
     private val coded = Regex("^[A-Z_]{3,}: ")

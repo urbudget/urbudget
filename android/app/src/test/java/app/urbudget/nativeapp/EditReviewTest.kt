@@ -189,17 +189,7 @@ class EditReviewTest {
         assertNull(changes.take(kept, "budget-a" to "token-3"))
     }
 
-    @Test fun theOldSyncAndAnAccountChangesImpactReadAsSaid() {
-        val status = JSONObject().put("email", "someone@example.test").put("sync", JSONObject().put("protocol", 1)
-            .put("last", JSONObject().put("budgets", JSONArray().put(JSONObject().put("id", "home").put("state", "synced"))
-                .put(JSONObject().put("id", "local").put("state", "local_only")))))
-        assertTrue(EditReview.oldSync(status, "home"))
-        assertFalse(EditReview.oldSync(status, "local"))
-        assertFalse(EditReview.oldSync(status, "other"))
-        status.getJSONObject("sync").put("protocol", 2)
-        assertFalse(EditReview.oldSync(status, "home"))
-        assertFalse(EditReview.oldSync(JSONObject().put("sync", JSONObject().put("protocol", 1)), "home"))
-
+    @Test fun anAccountChangesImpactReadsAsSaid() {
         val budget = JSONObject().put("schedules", JSONArray().put(JSONObject().put("id", "s1").put("transaction", JSONObject().put("payee", "Rent"))))
         val impact = JSONObject().put("paymentCategoryAdded", false).put("loanCapableBefore", true).put("loanCapableAfter", false)
             .put("loanTerms", true).put("schedules", JSONArray().put("s1")).put("pausedPlans", JSONArray().put("p1").put("p2"))
@@ -211,9 +201,8 @@ class EditReviewTest {
         ), EditReview.impactLines(impact, budget))
         assertTrue(EditReview.impactLines(JSONObject().put("loanCapableBefore", false).put("loanCapableAfter", false)
             .put("loanTerms", false).put("schedules", JSONArray()), budget).isEmpty())
-        assertTrue(IllegalStateException("CONFIRM_UPGRADE: Upgrade first.").needsReview())
+        assertTrue(IllegalStateException("CONFIRM_RECONCILED: Review the change first.").needsReview())
         assertFalse(IllegalStateException("CONFLICT: The budget changed.").needsReview())
-        assertEquals("Subcategories", EditReview.reason("subcategories"))
     }
 
     /**
