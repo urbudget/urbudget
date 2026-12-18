@@ -168,7 +168,7 @@ export function SubcategoryRows({
       <div
         key={r.kind === "none" ? "none" : r.id}
         role="row"
-        className={`budget-row subcategory-row${r.kind === "child" && r.archived ? " archived" : ""}`}
+        className={`budget-row budget-subrow${r.kind === "child" && r.archived ? " archived" : ""}`}
         data-subcategory={r.kind === "none" ? "none" : r.id}
         onClick={() => !renamingThis && onOpen(category, selector)}
         onContextMenu={(e: MouseEvent) => {
@@ -234,7 +234,7 @@ export function SubcategoryRows({
     <div className="subcategory-rows-group" aria-busy={(open && !spending.current) || undefined}>
       {rows.map(row)}
       {canAdd && (adding || settled) && (
-        <div role="row" className={`budget-row subcategory-row subcategory-add${adding ? " adding" : ""}`}>
+        <div role="row" className={`budget-row budget-subrow subcategory-add${adding ? " adding" : ""}`}>
           <div role="gridcell" className="row-gutter" />
           <div role="gridcell" className="category-cell">
             {adding ? (
