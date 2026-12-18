@@ -2293,13 +2293,20 @@ private struct ReportDrillView: View {
     private func choiceRow(_ name: String, amount: String?, about: String?, selected: Bool, negative: Bool = false, choose: @escaping () -> Void) -> some View {
         Button(action: choose) {
             HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name).fontWeight(selected ? .semibold : .regular).lineLimit(2)
-                    if let about, !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1) }
-                }
-                Spacer(minLength: 10)
-                if let amount {
-                    Text(amount).fontWeight(.semibold).monospacedDigit().lineLimit(1).foregroundStyle(negative ? Color.urPositive : Color.primary)
+                // The amount beside the name and count while each fits on its line; else under them at
+                // the end, as Delete category's figures go, the two wrapping whole words: neither the
+                // count nor the amount is ever cut.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        choiceNames(name, about: about, selected: selected)
+                        Spacer(minLength: 10)
+                        choiceAmount(amount, negative: negative)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        choiceNames(name, about: about, selected: selected).fixedSize(horizontal: false, vertical: true)
+                        if amount != nil { choiceAmount(amount, negative: negative).frame(maxWidth: .infinity, alignment: .trailing) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Image(systemName: "checkmark").fontWeight(.semibold).foregroundStyle(Color.accentColor).opacity(selected ? 1 : 0)
                     .accessibilityHidden(true)
@@ -2309,6 +2316,20 @@ private struct ReportDrillView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func choiceNames(_ name: String, about: String?, selected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).fontWeight(selected ? .semibold : .regular)
+            if let about, !about.isEmpty { Text(about).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+    }
+
+    @ViewBuilder private func choiceAmount(_ amount: String?, negative: Bool) -> some View {
+        if let amount {
+            Text(amount).fontWeight(.semibold).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(negative ? Color.urPositive : Color.primary)
+        }
     }
 
     private func loadRows() async throws -> [ReportSubcategoryRow] {

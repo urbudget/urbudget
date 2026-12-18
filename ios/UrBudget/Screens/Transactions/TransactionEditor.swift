@@ -711,7 +711,7 @@ struct TransactionEditor: View {
     /// subcategory isn't cut away at large text or in a longer language.
     private func formRow(_ icon: String, _ label: String, _ value: String?, placeholder: String, attention: Bool = false,
                          note: String? = nil, lines: Int = 1) -> some View {
-        Label {
+        EditorRowLabel {
             VStack(alignment: .leading, spacing: 1) {
                 if value != nil { Text(label).font(.caption).foregroundStyle(Color.secondary) }
                 Text(value ?? placeholder).foregroundStyle(value != nil ? .primary : attention ? Color.urWarning : .secondary).lineLimit(lines)
@@ -953,6 +953,29 @@ struct TransactionEditor: View {
         addedAnother += 1
         route = []
         keypad = true
+    }
+}
+
+/// A form row's symbol and its words, as a Label. At accessibility sizes a list's Label runs a
+/// title's later lines on under the symbol, at the row's edge ("Coffee & Cafés ›" beside it,
+/// "Espresso bar" under it); here the words keep their column, every line under the first, with
+/// the symbol beside the first line as the list puts it.
+private struct EditorRowLabel<Title: View, Icon: View>: View {
+    @ViewBuilder var title: Title
+    @ViewBuilder var icon: Icon
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// The symbol's column, about the width a list keeps for a Label's symbol.
+    @ScaledMetric(relativeTo: .body) private var iconWidth: CGFloat = 24
+
+    var body: some View {
+        if typeSize.isAccessibilitySize {
+            HStack(alignment: .firstTextBaseline, spacing: 16) {
+                icon.frame(width: iconWidth)
+                title.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            Label { title } icon: { icon }
+        }
     }
 }
 
