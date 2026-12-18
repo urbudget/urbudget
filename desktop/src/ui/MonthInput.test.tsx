@@ -92,6 +92,25 @@ describe("MonthInput", () => {
     expect(input.value).toBe("January 2027");
   });
 
+  it("selects the whole month when a click brings focus, so typing replaces it", () => {
+    // With real keys on a Mac, the click's release dropped focus's selection for a caret where it
+    // landed: "2027" typed into "December 2026" made "December 20202726".
+    const spy = vi.fn();
+    render(<Harness spy={spy} required />);
+    const input = screen.getByLabelText("Target start month") as HTMLInputElement;
+    fireEvent.mouseDown(input);
+    input.focus();
+    fireEvent.focus(input);
+    input.setSelectionRange(11, 11); // where the release would put the caret
+    fireEvent.mouseUp(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
+    // A second click in a field already being edited places the caret as usual.
+    input.setSelectionRange(3, 3);
+    fireEvent.mouseDown(input);
+    fireEvent.mouseUp(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 3]);
+  });
+
   it("takes a past month too", () => {
     const spy = vi.fn();
     render(<Harness spy={spy} required />);

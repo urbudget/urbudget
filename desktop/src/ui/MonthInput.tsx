@@ -72,6 +72,7 @@ export function MonthInput({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const selectOnUp = useRef(false);
   const shown = (month: string) => (month ? stripIsolates(monthName(month)) : "");
   const [text, setText] = useState(shown(value));
   const [editing, setEditing] = useState(false);
@@ -115,10 +116,28 @@ export function MonthInput({
         aria-invalid={invalid || undefined}
         required={required}
         placeholder={placeholder ?? "YYYY-MM"}
+        // A month isn't prose: the Mac corrected a typed "jan" to "Jan" with its dotted underline.
+        autoComplete="off"
+        autoCorrect="off"
+        autoCapitalize="off"
+        spellCheck={false}
         value={text}
         title={t("Type a month (e.g. 2027-01 or Jan 2027), use ↑/↓ to change it, or Alt+↓ to pick one")}
         onFocus={(e) => {
           setEditing(true);
+          e.currentTarget.select();
+        }}
+        // A click that brings focus selects the whole month too, so typing replaces it: the click's
+        // release would otherwise drop the selection for a caret where it landed, and "2027" typed
+        // into "December 2026" made "December 20202726" (Request 58, seen with real keys on a Mac).
+        // A click in a field already being edited places the caret as usual.
+        onMouseDown={() => {
+          selectOnUp.current = document.activeElement !== input.current;
+        }}
+        onMouseUp={(e) => {
+          if (!selectOnUp.current) return;
+          selectOnUp.current = false;
+          e.preventDefault();
           e.currentTarget.select();
         }}
         onChange={(e) => {
