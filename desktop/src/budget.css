@@ -937,6 +937,103 @@
   border-top: 1px solid var(--budget-line);
 }
 
+/* Subcategory rows (Request 35). A category with subcategories has a chevron before its name,
+   drawn like a group's. While any category has one, every name cell keeps its room (the header,
+   Uncategorized and Total too), so names, meters and statuses still line up, and the chevron sits
+   in that room rather than in the cell's content, so the name column measures the same on every
+   row. */
+.budget-table.has-subcategories {
+  --subcategory-slot: 20px;
+}
+.budget-table.has-subcategories :is(.budget-head, .budget-row, .budget-total) > .category-cell {
+  position: relative;
+  padding-inline-start: var(--subcategory-slot);
+}
+.subcategory-toggle {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.subcategory-toggle:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+/* "Dining Out · 2": a closed category's count, quieter than its name. */
+.subcategory-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* The rows themselves: one level deeper than categories, a little shorter and quieter. They have
+   a name and the month's Activity, and nothing in Assigned or Available. */
+.budget-row.subcategory-row {
+  --subcategory-indent: 22px;
+  grid-template-rows: minmax(29px, auto);
+  cursor: pointer;
+}
+.budget-table .budget-row.subcategory-row > .category-cell {
+  padding-inline-start: calc(var(--subcategory-slot, 20px) + var(--subcategory-indent));
+}
+.subcategory-row-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-block: 4px;
+  padding-inline: 4px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: start;
+}
+/* A long name wraps (large text included) and its row grows; the figure is never cut. */
+.subcategory-row-name .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.subcategory-row > .num {
+  overflow: visible;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+[dir="rtl"] .subcategory-row-name .name {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+.budget-row.subcategory-add {
+  cursor: default;
+}
+.budget-row.subcategory-add:not(.adding):hover {
+  background: none;
+}
+.subcategory-add > .category-cell {
+  flex-wrap: wrap;
+}
+.subcategory-add-button {
+  height: 100%;
+  font-size: 12.5px;
+}
+.subcategory-add > .category-cell > .name-input {
+  margin-block: 2px;
+}
+.subcategory-add-error {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  font-size: 12px;
+}
+
 /* A narrow table: slimmer gutters, and no grip (the name still drags). */
 @container (max-width: 700px) {
   .budget-table .row-gutter {
