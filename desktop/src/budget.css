@@ -659,7 +659,9 @@
 }
 
 /* Gutter: the grip and a selection box (categories) or the chevron (groups): 2px, the 8px grip,
-   2px, then the 14px box or 16px chevron, in 28px. */
+   3px, then the 14px box (or 2px and the 16px chevron), in 28px. The box and a group's chevron
+   share a centre, and the box sits midway between the grip's dots and a subcategory chevron
+   (about 4px each side). */
 .budget-table .row-gutter {
   padding-block: 0;
   padding-inline: 2px 0;
@@ -694,7 +696,7 @@
 .budget-table .row-select {
   width: 14px;
   height: 14px;
-  margin-inline-start: 2px;
+  margin-inline-start: 3px;
   opacity: 0;
   transition:
     opacity 0.12s var(--ease),
@@ -707,6 +709,10 @@
 }
 .budget-table .row-select:indeterminate::before {
   height: 2px;
+}
+/* Select all has no grip before it: the grip's 8px slot added, it lines up with the rows' boxes. */
+.budget-head .row-select {
+  margin-inline-start: 11px;
 }
 .budget-row:hover .row-select,
 .budget-row.selected .row-select,
@@ -975,7 +981,8 @@
 .subcategory-toggle {
   position: absolute;
   top: 50%;
-  inset-inline-start: 0;
+  /* 1px into the gutter, so the box sits midway between the grip and this chevron. */
+  inset-inline-start: -1px;
   display: grid;
   place-items: center;
   width: 18px;

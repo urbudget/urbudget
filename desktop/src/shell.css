@@ -483,8 +483,10 @@ nav > .nav-reveal {
 .loading-screen h1 {
   color: var(--text);
 }
-.loading-screen > svg {
-  margin: 0 auto;
+/* The spinner, under the words (a grid item stretches across the screen otherwise). */
+.loading-screen > svg,
+.loading-screen > .slow-spinner {
+  justify-self: center;
 }
 .loading-screen:has(.calculation-recovery) {
   padding: 20px;
