@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.Uncategorized
 import app.urbudget.nativeapp.RegisterQueries
 import app.urbudget.nativeapp.search.RegisterHandoff
+import app.urbudget.nativeapp.search.RegisterReads
 import app.urbudget.nativeapp.search.RegisterReadsHolder
 import app.urbudget.nativeapp.AccountTypes
 import app.urbudget.nativeapp.EditorCheckpoint
@@ -140,30 +141,48 @@ private const val RegisterPage = "register"
 /** How many registers' lines are kept: each is a whole register's formatted lines. */
 private const val RegisterScopes = 2
 
+/** Which receipts a register lists, with the lines to expand, before they're drawn ([registerPick]). */
+internal class RegisterPick(val entries: List<RegisterIndex.Entry>, val lines: Map<String, List<Int>> = emptyMap(), val missing: Boolean = false, val matcher: Boolean = false)
+
+/**
+ * Which receipts a register lists (Request 57). Whenever anything is chosen ([RegisterAsk.query]),
+ * membership and matched lines are the shared matcher's ([matches] asks it), search's focused
+ * receipt included: once a search or filter is chosen on it, the register lists what the matcher
+ * finds, as any other register does. The register's own index scopes the whole register to its
+ * account and orders it; its own filter answers only where the matcher can't be asked ([matches]
+ * gives null: an engine without register reads).
+ */
+internal suspend fun registerPick(index: RegisterIndex, filter: RegisterIndex.Filter, ask: RegisterAsk,
+                                  matches: suspend (String) -> RegisterReads.Matches?): RegisterPick {
+    if (ask.empty) return RegisterPick(emptyList(), matcher = true)
+    // A focused receipt gone (or not on this account's side): the missing state, never another row.
+    val focused = ask.focus?.let { focus ->
+        index.entry(focus)?.takeIf { filter.account.isEmpty() || filter.account in it.accountAmounts } ?: return RegisterPick(emptyList(), missing = true)
+    }
+    // With nothing chosen since, the whole register, scrolled to it, its matched lines expanded.
+    if (focused != null && ask.query == null) return RegisterPick(index.matching(filter), mapOf(focused.id to ask.lineKeys.mapNotNull { it.substringAfterLast(':').toIntOrNull() }))
+    // Membership and matched lines from the shared matcher; the account's side, the order and the drawing stay here.
+    val found = ask.query?.let { matches(it) }
+    val entries = when {
+        found != null -> index.select(ask.ids?.let { found.members intersect it } ?: found.members, filter.account, filter.order)
+        ask.ids != null && ask.query == null -> index.select(ask.ids, filter.account, filter.order)
+        ask.ids != null -> index.matching(filter).filter { it.id in ask.ids }
+        else -> index.matching(filter)
+    }
+    return RegisterPick(entries, found?.lines.orEmpty(), matcher = found != null)
+}
+
 /** The register's lines for [filter], from the snapshot's index (made once for each snapshot, whichever asks first). */
 private suspend fun registerContent(vm: BudgetViewModel, budget: JSONObject, filter: RegisterIndex.Filter, today: String, ask: RegisterAsk = RegisterAsk()): RegisterContent {
     val index = vm.pages.derived("registerIndex", budget) { traced("ui.registerIndex") { RegisterIndex.build(budget, reimbursementsOf(vm, budget)) } }
     val awaiting = index.awaitingApproval(filter.account)
     if (ask.empty) return RegisterContent(emptyList(), awaiting, matcher = true)
-    // A focused receipt: the whole register, scrolled to it; gone (or not on this account's side), the missing state, never another row.
-    if (ask.focus != null) {
-        val entry = index.entry(ask.focus)?.takeIf { filter.account.isEmpty() || filter.account in it.accountAmounts }
-            ?: return RegisterContent(emptyList(), awaiting, missing = true)
-        val lines = mapOf(entry.id to ask.lineKeys.mapNotNull { it.substringAfterLast(':').toIntOrNull() })
-        return RegisterContent(registerLines(index.matching(filter), filter.order, filter.account, budget, today, lines, ask.focus), awaiting)
-    }
-    // Membership and matched lines from the shared matcher; the account's side, the order and the drawing stay here.
-    val matches = ask.query?.let { query ->
+    val pick = registerPick(index, filter, ask) { query ->
         RegisterReadsHolder.of(ask.budgetKey)?.let { reads -> withContext(Dispatchers.IO) { reads.matches(ask.revision, JSONObject(query), filter.account, today) } }
     }
-    val entries = when {
-        matches != null -> index.select(ask.ids?.let { matches.members intersect it } ?: matches.members, filter.account, filter.order)
-        ask.ids != null && ask.query == null -> index.select(ask.ids, filter.account, filter.order)
-        ask.ids != null -> index.matching(filter).filter { it.id in ask.ids }
-        else -> index.matching(filter)
-    }
-    val lines = traced("ui.registerLines") { registerLines(entries, filter.order, filter.account, budget, today, matches?.lines.orEmpty()) }
-    return RegisterContent(lines, awaiting, matcher = matches != null)
+    if (pick.missing) return RegisterContent(emptyList(), awaiting, missing = true)
+    val lines = traced("ui.registerLines") { registerLines(pick.entries, filter.order, filter.account, budget, today, pick.lines, ask.focus) }
+    return RegisterContent(lines, awaiting, matcher = pick.matcher)
 }
 
 /** What Export asks the engine for, of what the list shows: an account's own transactions, and with a search or a filter on, the lines it leaves ([ids]). */
