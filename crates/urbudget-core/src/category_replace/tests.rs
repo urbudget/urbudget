@@ -331,11 +331,13 @@ fn a28_cancel_changes_nothing_and_undo_and_redo_move_the_whole_conversion() {
     // Confirmed: one edit.
     action["confirmedPreviewKey"] = shown["previewKey"].clone();
     let step: Step = serde_json::from_value(json!({"method": "workflow", "params": {"action": action}})).unwrap();
-    // The budget's first subcategory: the format upgrade is reviewed and approved with it.
+    // The budget's first subcategory: the review says it adopts the newer format, which needs no
+    // approval (the owner's decision of 19 December 2026).
     let review = store.preview_steps(&token, vec![step.clone()], None).unwrap();
-    assert_eq!(review.approvals, vec![crate::edit_review::Needs::Upgrade]);
-    let approval = Some(crate::edit_review::Approval { preview_key: review.preview_key });
-    let (edit, _) = store.approved(approval, |s| s.edit_steps(&token, vec![step], "2026-10", None)).unwrap();
+    assert!(review.approvals.is_empty());
+    assert_eq!(review.upgrade.as_ref().map(|u| u.to), Some(3));
+    let (edit, _) = store.edit_steps(&token, vec![step], "2026-10", None).unwrap();
+    assert_eq!(edit.patch.schema_version, Some(3));
     let converted = store.saved().unwrap().0;
     assert_eq!((child(&converted, "latte").as_deref(), row(&converted, "2026-10", "food")), (Some("sc-coffee"), (50000, 46000)));
     // Undo: Coffee and its $25 come back, the label goes.

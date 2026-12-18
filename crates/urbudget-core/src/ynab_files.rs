@@ -414,8 +414,9 @@ fn take<'a>(open: &mut HashMap<Key<'a>, VecDeque<usize>>, used: &mut [bool], key
     None
 }
 
-/// A new budget from YNAB's export files. `order` is "ymd", "dmy" or "mdy" when the user
-/// chose one; `fallback_currency` applies when the amounts carry no recognizable symbol.
+/// A new budget from YNAB's export files, at `NEW_BUDGET_SCHEMA` (Request 35). `order` is "ymd",
+/// "dmy" or "mdy" when the user chose one; `fallback_currency` applies when the amounts carry no
+/// recognizable symbol.
 pub fn import_files(files: &[ExportFile], order: Option<&str>, fallback_currency: &str) -> Result<Budget, String> {
     let tables = tables(files)?;
     let register = tables
@@ -766,7 +767,7 @@ pub fn import_files(files: &[ExportFile], order: Option<&str>, fallback_currency
         .or_else(|| plan_name(&register.name))
         .unwrap_or_else(|| t!("Imported from YNAB"));
     let mut b = Budget {
-        schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
+        schema_version: crate::domain::NEW_BUDGET_SCHEMA,
         name,
         currency,
         accounts,

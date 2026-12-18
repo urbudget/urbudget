@@ -100,8 +100,9 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
         return Err(t!("A fresh start must keep the source budget's currency."));
     }
     crate::accounts::preserve_imported_types(&mut next, source);
-    // A fresh start keeps the source's format floor (see `format`), as a copy or restore does.
-    next.schema_version = next.schema_version.max(source.schema_version);
+    // A fresh start is a new budget: it starts at the new budgets' schema, never below the
+    // source's floor (see `format`), whatever the snapshot says.
+    next.schema_version = next.schema_version.max(source.schema_version).max(crate::domain::NEW_BUDGET_SCHEMA);
     let mut history: History = serde_json::from_value(
         source.extra.get(KEY).cloned().unwrap_or(json!({})),
     ).map_err(|_| t!("The fresh-start history could not be read."))?;

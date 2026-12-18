@@ -225,9 +225,12 @@ fn cents(n: i64) -> String {
     format!("{}{}.{:02}", if n < 0 { "−" } else { "" }, n.abs() / 100, n.abs() % 100)
 }
 
-/// The budget a YNAB export describes, refused when an account's totals differ from YNAB's.
+/// The budget a YNAB export describes, refused when an account's totals differ from YNAB's. A new
+/// budget, so it starts at `NEW_BUDGET_SCHEMA` (Request 35). A refresh of an existing budget
+/// merges `import_unverified`'s instead, and keeps that budget's own schema.
 pub fn import_export(export: &Value) -> Result<Budget, String> {
-    let b = import_unverified(export)?;
+    let mut b = import_unverified(export)?;
+    b.schema_version = crate::domain::NEW_BUDGET_SCHEMA;
     // Never compensate for import mismatches by inventing adjustment entries.
     if let Some(diffs) = b.extra.get("importAudit").and_then(|a| a["accountDifferences"].as_array()).filter(|a| !a.is_empty()) {
         let each: Vec<String> = diffs.iter().map(|d| {

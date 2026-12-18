@@ -3,6 +3,10 @@
 //! `reconciled`) and which approvals it needs. Every user edit is checked against the same review
 //! at the store's commit, so an approval given for one proposal can't be used for another.
 //!
+//! Adopting the newer format needs no approval (the owner's decision of 19 December 2026): the
+//! edit commits with it, after a verified backup, in one transaction, and its review says so in
+//! `upgrade`. Only a change to protected reconciled entries asks.
+//!
 //! # Error codes
 //!
 //! Errors that a client handles by asking the person or reloading start with one of these codes,
@@ -10,7 +14,6 @@
 //!
 //! | Code | Meaning | What a client does |
 //! | --- | --- | --- |
-//! | `CONFIRM_UPGRADE:` | The edit adopts budget schema 3 / storage protocol 4 and has no approval. Nothing changed. | Ask `editPreview` and show the upgrade prompt; apply again with its `previewKey`. |
 //! | `CONFIRM_RECONCILED:` | The edit changes reconciled entries of a protected account and has no approval. Nothing changed. | Show the impact from `editPreview`; apply again with its `previewKey`. |
 //! | `STALE_PREVIEW:` | The approval was given for another revision or another proposal. Nothing changed. | Preview again and ask again. |
 //! | `CONFLICT:` | The budget changed since the client's token. Nothing changed. | Reload. |
@@ -32,7 +35,6 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
-pub const CONFIRM_UPGRADE: &str = "CONFIRM_UPGRADE:";
 pub const CONFIRM_RECONCILED: &str = "CONFIRM_RECONCILED:";
 pub const STALE_PREVIEW: &str = "STALE_PREVIEW:";
 pub const CONFLICT: &str = "CONFLICT:";
@@ -49,12 +51,10 @@ pub struct Upgrade {
     pub reasons: Vec<Reason>,
 }
 
-/// An approval an edit needs before it can commit.
+/// An approval an edit needs before it can commit. Adopting a newer format is never one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Needs {
-    /// Adopting budget schema 3 / storage protocol 4, with a verified backup.
-    Upgrade,
     /// Changing reconciled entries of a protected account (F05).
     Reconciled,
 }
@@ -88,6 +88,7 @@ pub struct Review {
     /// The saved revision the edit applies to.
     pub revision: i64,
     pub summary: Summary,
+    /// The newer format the edit adopts as it commits, without asking.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upgrade: Option<Upgrade>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -129,15 +130,10 @@ pub struct Checked {
     pub reconciled: Option<reconciled::Impact>,
 }
 impl Checked {
+    /// What the person approves before it commits: only a change to protected reconciled entries.
+    /// An upgrade commits as it is.
     pub fn approvals(&self) -> Vec<Needs> {
-        let mut needs = vec![];
-        if self.upgrade.is_some() {
-            needs.push(Needs::Upgrade);
-        }
-        if self.reconciled.is_some() {
-            needs.push(Needs::Reconciled);
-        }
-        needs
+        self.reconciled.iter().map(|_| Needs::Reconciled).collect()
     }
 }
 
@@ -201,14 +197,15 @@ fn envelope(basis: &Basis, patch: &Patch, checked: Checked, as_of: Option<&str>)
 }
 
 /// Commits only with the approvals the edit needs: returns the schema to save it at, or the
-/// error that says what is missing. Nothing is computed beyond `check` for an ordinary edit.
+/// error that says what is missing. Nothing is computed beyond `check` for an edit that needs
+/// none, an upgrade included.
 pub fn enforce(basis: &Basis, patch: &Patch, incoming: u32, as_of: Option<&str>, approval: Option<&Approval>) -> Result<Checked, String> {
     let checked = check(basis, patch, incoming)?;
-    if checked.upgrade.is_none() && checked.reconciled.is_none() {
+    if checked.approvals().is_empty() {
         return Ok(checked);
     }
     let Some(approval) = approval else {
-        return Err(if checked.upgrade.is_some() { confirm_upgrade() } else { confirm_reconciled() });
+        return Err(confirm_reconciled());
     };
     let expected = key(basis.revision, patch, checked.upgrade.as_ref(), checked.reconciled.as_ref(), &sections(basis.before, patch), as_of);
     if approval.preview_key != expected {
@@ -239,9 +236,6 @@ pub fn preview(budget: &Budget, p: &Value) -> Result<Review, String> {
     review(&basis, &Patch::diff(budget, &after), after.schema_version, p["asOfMonth"].as_str())
 }
 
-pub fn confirm_upgrade() -> String {
-    format!("{CONFIRM_UPGRADE} {}", t!("This change needs the newer budget format. Older UrBudget apps can't change this budget after it's upgraded. Confirm the upgrade to save it."))
-}
 pub fn confirm_reconciled() -> String {
     format!("{CONFIRM_RECONCILED} {}", t!("This change affects reconciled entries in an account that asks before they change. Review and confirm it to save it."))
 }
@@ -346,32 +340,32 @@ mod tests {
         assert!(review.approvals.is_empty());
     }
 
+    /// The owner's decision of 19 December 2026: adopting the newer format never asks. The review
+    /// still says what it adopts and why, and its key binds the upgrade as before.
     #[test]
-    fn an_upgrade_needs_the_key_of_its_own_review() {
+    fn an_upgrade_needs_no_approval_and_its_review_says_what_it_adopts() {
         let before = sample();
         let content = format::required(&before);
         let mut after = before.clone();
         crate::reconciled::set(&mut after.accounts[0], true);
         let patch = Patch::diff(&before, &after);
         let b = basis(&before, &content);
-        let missing = enforce(&b, &patch, 2, None, None).unwrap_err();
-        assert!(missing.starts_with(CONFIRM_UPGRADE), "{missing}");
+        let checked = enforce(&b, &patch, 2, None, None).unwrap();
+        assert_eq!(checked.schema, 3);
+        assert!(checked.approvals().is_empty());
         let review = review(&b, &patch, 2, None).unwrap();
-        assert_eq!(review.approvals, vec![Needs::Upgrade]);
+        assert!(review.approvals.is_empty());
         let upgrade = review.upgrade.as_ref().unwrap();
         assert_eq!((upgrade.from, upgrade.to, upgrade.storage_from, upgrade.storage_to), (2, 3, 3, 4));
         assert_eq!(upgrade.reasons, vec![Reason::ReconciledProtection]);
-        let approval = Approval { preview_key: review.preview_key.clone() };
-        assert_eq!(enforce(&b, &patch, 2, None, Some(&approval)).unwrap().schema, 3);
-        // Another revision, another proposal or another day is another review.
-        let later = Basis { revision: 8, ..basis(&before, &content) };
-        assert!(enforce(&later, &patch, 2, None, Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
-        let mut other = after.clone();
-        other.name = "Renamed".into();
-        assert!(enforce(&b, &Patch::diff(&before, &other), 2, None, Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
-        assert!(enforce(&b, &patch, 2, Some("2026-12-17"), Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
-        // A schema this build doesn't know is refused, however approved.
-        assert!(format::is_update_required(&enforce(&b, &patch, 4, None, Some(&approval)).unwrap_err()));
+        assert_eq!(review.preview_key, key(7, &patch, Some(upgrade), None, &BTreeMap::new(), None));
+        assert!(!serde_json::to_string(&review).unwrap().contains("\"approvals\":[\"upgrade\"]"));
+        // A key given anyway, even another review's, changes nothing: there is nothing to approve.
+        let other = Approval { preview_key: "another review".into() };
+        assert_eq!(enforce(&b, &patch, 2, None, Some(&other)).unwrap().schema, 3);
+        // A schema this build doesn't know is refused, approved or not.
+        assert!(format::is_update_required(&enforce(&b, &patch, 4, None, None).unwrap_err()));
+        assert!(format::is_update_required(&enforce(&b, &patch, 4, None, Some(&other)).unwrap_err()));
     }
 
     #[test]
@@ -409,5 +403,12 @@ mod tests {
         assert!(review.upgrade.is_none(), "an older incoming schema never lowers or raises it");
         let approval = Approval { preview_key: review.preview_key };
         assert_eq!(enforce(&b, &patch, 2, None, Some(&approval)).unwrap().schema, 3);
+        // Another revision, another proposal or another day is another review.
+        let later = Basis { revision: 8, ..basis(&before, &content) };
+        assert!(enforce(&later, &patch, 2, None, Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
+        let mut other = after.clone();
+        other.name = "Renamed".into();
+        assert!(enforce(&b, &Patch::diff(&before, &other), 2, None, Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
+        assert!(enforce(&b, &patch, 2, Some("2026-12-17"), Some(&approval)).unwrap_err().starts_with(STALE_PREVIEW));
     }
 }

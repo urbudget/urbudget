@@ -182,7 +182,7 @@ const requireOld = (row) => { if (old.length) return true; notRun(row, "needs --
 
 // ---------- the checks ----------
 async function runAll() {
-  await check("X01", { proves: "per-budget format floor: F11 alone stays 2/3; one upgrade and one verified backup on the first label, plan or F05, in three orders; refusal and a failed backup leave 2/3; Undo keeps the format; sync, reopen, restore and Fresh Start keep floor and data" }, async () => {
+  await check("X01", { proves: "per-budget format floor: F11 alone stays 2/3; one upgrade, without asking, and one verified backup on the first label, plan or F05, in three orders; a failed backup leaves 2/3; Undo keeps the format; sync, reopen, restore and Fresh Start keep floor and data" }, async () => {
     const [a, b] = await fleet("X01", [["desktop"], ["phone"]]);
     const plainId = await share(a, [a, b], budget("X01 F11 only"));
     await steps(a, [action({ type: "setForecastTreatment", categoryId: "vacation", treatment: "setAside" })]);
@@ -203,16 +203,14 @@ async function runAll() {
       const apply = (what, approve) => change[what].save ? save(a, change[what].save, { approve }) : steps(a, change[what].steps, { approve });
       if (first === "f11") { await apply("f11", false); assert.deepEqual(await format(a), { storage: 3, schema: 2 }, order); }
       const upgrade = first === "f11" ? then[0] : first;
-      // Declined: refused, nothing changes.
-      await assert.rejects(apply(upgrade, false), /CONFIRM_UPGRADE/);
-      assert.deepEqual(await format(a), { storage: 3, schema: 2 }, `${order}: Later leaves the format`);
       // A backup that can't be written: the upgrade fails and the format stays.
       const folder = resolve((await load(a)).databasePath, "..", "backups"); await mkdir(folder, { recursive: true });
       await chmod(folder, 0o500);
-      try { await assert.rejects(apply(upgrade, true)); } finally { await chmod(folder, 0o700); }
+      try { await assert.rejects(apply(upgrade, false)); } finally { await chmod(folder, 0o700); }
       assert.deepEqual(await format(a), { storage: 3, schema: 2 }, `${order}: a failed backup leaves the format`);
       assert.equal((await backups(a)).length, 0);
-      await apply(upgrade, true);
+      // The upgrade asks nothing (the owner's decision of 19 December 2026).
+      await apply(upgrade, false);
       assert.deepEqual(await format(a), { storage: 4, schema: 3 }, order);
       assert.equal((await backups(a)).length, 1, `${order}: one verified backup`);
       for (const what of then.filter((w) => w !== upgrade)) await apply(what, false);
@@ -264,7 +262,7 @@ async function runAll() {
     row.notRun.push("Keep as a subcategory (opt-in conversion) is brief 03b's and not in this build");
   });
 
-  await check("X23", { versions: "current + old", proves: "a budget with F11 alone stays editable by an older build without migration and keeps F11 through its edits; Later on F05 for another budget changes nothing; confirmed F05 adopts 3/4 and the older build no longer writes that budget" }, async (row) => {
+  await check("X23", { versions: "current + old", proves: "a budget with F11 alone stays editable by an older build without migration and keeps F11 through its edits; F05 on another budget adopts 3/4 without asking and the older build no longer writes that budget" }, async (row) => {
     if (!requireOld(row)) return;
     const [a, o] = await fleet("X23", [["desktop"], ["older", older("android")]]);
     const f11 = await share(a, [a, o], budget("X23 F11 only"));
@@ -274,10 +272,8 @@ async function runAll() {
     const both = await converged([a, o], f11);
     assert.ok(find(both, "older-edit")); assert.equal(category(both, "vacation").forecastTreatment, "setAside", "F11 survives the older build's edit");
     const f05 = await share(a, [a, o], budget("X23 F05"));
-    const was = (await load(a)).budget;
-    await assert.rejects(steps(a, [action({ type: "setReconciledProtection", accountId: "checking", enabled: true })]), /CONFIRM_UPGRADE/);
-    assert.deepEqual((await load(a)).budget, was, "Later leaves the budget as it was"); assert.deepEqual(await format(a), { storage: 3, schema: 2 });
-    await steps(a, [action({ type: "setReconciledProtection", accountId: "checking", enabled: true })], { approve: true });
+    assert.deepEqual(await format(a), { storage: 3, schema: 2 });
+    await steps(a, [action({ type: "setReconciledProtection", accountId: "checking", enabled: true })]);
     assert.deepEqual(await format(a), { storage: 4, schema: 3 });
     await settle([a, o]);
     const told = await wake(o); row.olderReport = told.budgets?.map((e) => ({ state: e.state, message: e.message })) ?? told;

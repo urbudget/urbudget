@@ -2,6 +2,9 @@ import type { DateFormat, NumberFormat } from "./format";
 import { id, today, type Budget, type BudgetTemplate, type Summary, type Transaction } from "./types";
 import { t } from "./i18n";
 
+/** The budget schema every budget the app makes from nothing starts at (Request 35). */
+export const NEW_BUDGET_SCHEMA = 3;
+
 export type BudgetStart = "template" | "blank" | "copy";
 export type NewBudgetOptions = {
   name: string;
@@ -37,7 +40,8 @@ const fresh = <T extends { source?: unknown }>(item: T): T => {
  */
 export function newBudget(o: NewBudgetOptions, current?: { budget: Budget; summary: Summary }, asOf = today()): Budget {
   const base: Budget = {
-    schemaVersion: 2,
+    // A new budget starts in the newer format (Request 35): schema 3, storage protocol 4.
+    schemaVersion: NEW_BUDGET_SCHEMA,
     name: o.name.trim(),
     currency: o.currency,
     numberFormat: o.numberFormat,

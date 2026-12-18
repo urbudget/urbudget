@@ -36,7 +36,8 @@ test("the plain control opens as budget schema 2 and the labeled variant as sche
 
     const out = run(process.execPath, [generator, join(dir, "labeled"), "--labeled"]);
     const made = lastJson(out);
-    assert.equal(made.refusedWithoutApproval, "CONFIRM_UPGRADE:");
+    // The upgrade commits without asking (the owner's decision of 19 December 2026).
+    assert.deepEqual(made.approvals, []);
     assert.deepEqual([made.upgrade.from, made.upgrade.to, made.upgrade.storageTo], [2, 3, 4]);
     const labeled = facts(join(dir, "labeled", "budget.sqlite3"));
     assert.deepEqual(labeled, made.after);

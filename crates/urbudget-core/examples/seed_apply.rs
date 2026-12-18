@@ -16,14 +16,13 @@
 //!   stderr as `read <method>: <json>` (to check what a screen will show).
 //! - `--out`: writes the result as portable JSON, its `schemaVersion` raised to what the content
 //!   needs (`format::raise_to_floor`).
-//! - `--save`: saves the result into the `--in` SQLite file as one edit, approving the upgrade
-//!   review the way the app's prompt does when the content needs budget schema 3.
+//! - `--save`: saves the result into the `--in` SQLite file as one edit, which adopts budget
+//!   schema 3 without asking when the content needs it, as an edit in the app does.
 //!
 //! Synthetic data only.
 use serde_json::{json, Value};
 use std::path::Path;
 use urbudget_core::domain::{validate, Budget};
-use urbudget_core::edit_review::{Approval, CONFIRM_UPGRADE};
 use urbudget_core::store::Store;
 use urbudget_core::{commands, format};
 
@@ -75,15 +74,7 @@ fn run(input: Option<String>, content: Option<String>, steps: Option<String>, ou
     if save {
         let mut store = Store::open(Path::new(&input))?;
         let snapshot = store.load()?;
-        match store.edit_whole(&snapshot.token, budget.clone()) {
-            Ok(_) => {}
-            Err(e) if e.starts_with(CONFIRM_UPGRADE) => {
-                let review = store.preview_budget(&snapshot.token, budget.clone())?;
-                let approval = Approval { preview_key: review.preview_key.clone() };
-                store.approved(Some(approval), |s| s.edit_whole(&snapshot.token, budget))?;
-            }
-            Err(e) => return Err(e),
-        }
+        store.edit_whole(&snapshot.token, budget)?;
         let after = Store::read_only(Path::new(&input), "", false)?;
         eprintln!("saved {input}: storage {} schema {}", after.storage, after.schema);
     }

@@ -10,6 +10,7 @@ import { demoBudget } from "./demo";
 import { dateFormats, errorText } from "./format";
 import { HowItWorksLink } from "./Guide";
 import { localeDefaults } from "./locale";
+import { NEW_BUDGET_SCHEMA } from "./newBudget";
 import { newDraft, readDraft, readMark, writeDraft } from "./setup";
 import { useToast } from "./ui";
 import { AppMark } from "./WindowControls";
@@ -258,7 +259,7 @@ export function FirstRunWelcome({
   const [way, setWay] = useState<Way | null>(null);
   const [busy, setBusy] = useState(false);
   const backup = useRef<HTMLInputElement>(null);
-  const blank: Budget = { schemaVersion: 2, name: t("My budget"), ...format, accounts: [], categories: [], transactions: [], assignments: [] };
+  const blank: Budget = { schemaVersion: NEW_BUDGET_SCHEMA, name: t("My budget"), ...format, accounts: [], categories: [], transactions: [], assignments: [] };
   const currency = useMemo(() => {
     try {
       return new Intl.DisplayNames([language], { type: "currency" }).of(format.currency) ?? format.currency;

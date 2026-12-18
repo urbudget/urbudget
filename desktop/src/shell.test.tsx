@@ -111,10 +111,13 @@ it("new budgets start empty, from a template, or by starting over", () => {
   const options = { name: " Travel ", currency: "EUR", numberFormat: defaultNumberFormat, dateFormat: "dmy" as const };
   const blank = newBudget({ ...options, start: "blank" });
   expect(blank).toMatchObject({ name: "Travel", currency: "EUR", dateFormat: "dmy", accounts: [], categories: [] });
+  // Every new budget starts in the newer format (Request 35), a fresh start too.
+  expect(blank.schemaVersion).toBe(3);
   const [everyday, student, empty] = templatesFixture();
   const starter = newBudget({ ...options, start: "template", template: everyday });
   expect(starter.groupOrder).toEqual(["Bills", "Needs", "Wants", "Savings"]);
   expect(starter.categories).toHaveLength(16);
+  expect(starter.schemaVersion).toBe(3);
   expect(newBudget({ ...options, start: "template", template: student }).groupOrder).toEqual(["School", "Living", "Fun", "Savings"]);
   expect(newBudget({ ...options, start: "template", template: empty })).toMatchObject({ categories: [] });
 
@@ -132,4 +135,5 @@ it("new budgets start empty, from a template, or by starting over", () => {
   expect(copy.accounts.map((a) => a.openingBalance)).toEqual(old.accounts.map((a, i) => a.openingBalance + (i === 0 ? 500 : 0)));
   expect(copy.accounts[0].source).toBeUndefined();
   expect(copy.categories.map((c) => c.id)).toEqual(old.categories.map((c) => c.id));
+  expect(copy.schemaVersion).toBe(3);
 });

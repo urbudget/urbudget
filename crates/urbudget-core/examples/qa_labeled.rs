@@ -1,14 +1,14 @@
 //! The labeled QA budget (Requests 35 and 36): turns the plain QA budget that
 //! `desktop/scripts/qa/make-qa-budget.mjs` writes into one that uses this release's records, through
-//! the real store and the same upgrade a person approves in the app.
+//! the real store and the same upgrade an edit in the app makes.
 //!
 //!   cargo run -p urbudget-core --example qa_labeled -- label <budget.sqlite3>
 //!   cargo run -p urbudget-core --example qa_labeled -- check <budget.sqlite3>
 //!
 //! `label` opens the file with `Store`, makes one edit on the saved budget and commits it with
-//! `edit_whole`, the native save. Without approval the store refuses it with `CONFIRM_UPGRADE:`;
-//! the approval is the key of `preview_budget`'s review, as the upgrade prompt sends it. The store
-//! then adopts budget schema 3 and storage protocol 4 after its verified backup. The edit adds:
+//! `edit_whole`, the native save. `preview_budget`'s review says the upgrade it adopts and asks for
+//! no approval (the owner's decision of 19 December 2026), so the edit commits as it is: the store
+//! adopts budget schema 3 and storage protocol 4 after its verified backup. The edit adds:
 //! the A4 subcategory setup (a Food & Drinks category with Groceries, Coffee and an archived Old
 //! label, and Lunch under Dining out) with A4's receipt, cash purchase and refund; children of
 //! Groceries and Household on this year's split receipts and two refunds; payee defaults and payee
@@ -22,7 +22,6 @@
 use serde_json::{json, Value};
 use std::path::Path;
 use urbudget_core::domain::{validate, Budget, Category};
-use urbudget_core::edit_review::{Approval, CONFIRM_UPGRADE};
 use urbudget_core::store::Store;
 use urbudget_core::subcategories::{KEY, REFERENCE};
 use urbudget_core::{commands, spending, workflows};
@@ -184,18 +183,15 @@ fn label(path: &Path) -> Result<String, String> {
     let mut store = Store::open(path)?;
     let snapshot = store.load()?;
     let budget = labeled(&snapshot.budget)?;
-    // As the app does: the edit is refused until the person approves the upgrade it shows.
-    let refused = match store.edit_whole(&snapshot.token, budget.clone()) {
-        Err(e) if e.starts_with(CONFIRM_UPGRADE) => e,
-        Err(e) => return Err(format!("expected {CONFIRM_UPGRADE}, got {e}")),
-        Ok(_) => return Err("the upgrade was saved without approval".into()),
-    };
+    // As the app does: the review says what the edit adopts, and the edit commits without asking.
     let review = store.preview_budget(&snapshot.token, budget.clone())?;
+    if !review.approvals.is_empty() {
+        return Err(format!("expected no approval, the review asks for {:?}", review.approvals));
+    }
     let upgrade = serde_json::to_value(&review.upgrade).map_err(|e| e.to_string())?;
-    let approval = Approval { preview_key: review.preview_key.clone() };
-    store.approved(Some(approval), |s| s.edit_whole(&snapshot.token, budget))?;
+    store.edit_whole(&snapshot.token, budget)?;
     drop(store);
-    Ok(json!({"refusedWithoutApproval": refused.split_whitespace().next(), "upgrade": upgrade, "after": facts(path)?}).to_string())
+    Ok(json!({"approvals": review.approvals, "upgrade": upgrade, "after": facts(path)?}).to_string())
 }
 
 fn check(path: &Path) -> Result<String, String> {
