@@ -359,12 +359,15 @@ pub fn setup(b: &Budget, p: &Value) -> Result<Setup, String> {
             id: s.id,
         })
         .collect();
+    // A category's target as of the planner's day: the base, or a change from a later month in
+    // effect then (target_changes.rs). Linking a loan replaces it, changes and all.
     let category = b.categories.iter().find(|c| !category_id.is_empty() && c.id == category_id)
-        .map(|c| CategoryView {
+        .map(|c| (c, crate::targets::for_month(c, as_of)))
+        .map(|(c, now)| CategoryView {
             id: c.id.clone(),
             name: c.name.clone(),
-            target: c.target,
-            goal_type: c.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned),
+            target: now.target,
+            goal_type: now.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned),
             members: members(b, goal_members(c).unwrap_or_default()),
         });
     // What a draft changes: every category whose confirmed set would differ from what it funds.
@@ -380,15 +383,16 @@ pub fn setup(b: &Budget, p: &Value) -> Result<Setup, String> {
             if have == want {
                 continue;
             }
-            let ordinary = goal_members(c).is_none() && (c.target > 0 || c.extra.contains_key("goal"));
+            let now = crate::targets::for_month(c, as_of);
+            let ordinary = goal_members(c).is_none() && (now.target > 0 || now.extra.contains_key("goal"));
             funding.push(FundingChange {
                 category_id: c.id.clone(),
                 category_name: c.name.clone(),
                 before: have.into_iter().collect(),
                 members: members(b, want.iter().cloned()),
                 after: want.into_iter().collect(),
-                replaces_target: ordinary.then_some(c.target),
-                replaces_goal: if ordinary { c.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned) } else { None },
+                replaces_target: ordinary.then_some(now.target),
+                replaces_goal: if ordinary { now.extra.get("goal").and_then(|g| g["goal_type"].as_str()).map(str::to_owned) } else { None },
             });
         }
     }

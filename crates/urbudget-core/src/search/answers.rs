@@ -557,7 +557,12 @@ fn available(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, Strin
         related("howItAddsUp", to("budget.explain", DestinationArgs { category_id: Some(category.clone()), month: month.clone(), ..Default::default() })),
         related("activity", to("budget.categoryActivity", DestinationArgs { category_id: Some(category.clone()), month: month.clone(), ..Default::default() })),
     ];
-    if child.is_none() && (r.effective_target.is_some() || ask.index.budget.categories.iter().any(|c| &c.id == category && (c.target != 0 || c.extra.contains_key("goal")))) {
+    // The month's target: the base, or a change from a later month (target_changes.rs).
+    let has_target = |c: &crate::domain::Category| {
+        let c = crate::targets::for_month(c, &ctx.view_month);
+        c.target != 0 || c.extra.contains_key("goal")
+    };
+    if child.is_none() && (r.effective_target.is_some() || ask.index.budget.categories.iter().any(|c| &c.id == category && has_target(c))) {
         rel.push(related("target", to("budget.target", DestinationArgs { category_id: Some(category.clone()), month, ..Default::default() })));
         if let Some(t) = &r.effective_target {
             a.figures.push(amount("target", t.amount));

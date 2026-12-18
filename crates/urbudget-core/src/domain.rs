@@ -8,7 +8,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use crate::t;
 
-const MAX_AMOUNT: i64 = 1_000_000_000_000;
+pub(crate) const MAX_AMOUNT: i64 = 1_000_000_000_000;
 pub(crate) const MAX_SAFE_TOTAL: i64 = 9_000_000_000_000_000;
 pub(crate) const MAX_LEDGER_ENTRIES: usize = 500_000;
 pub(crate) const MAX_TRANSACTION_SPLITS: usize = 1_000_000;
@@ -392,6 +392,10 @@ pub struct CategorySummary {
     /// The target when the stored amount can't say it: a linked loan goal (funding.rs).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effective_target: Option<crate::funding::EffectiveTarget>,
+    /// The change from a later month this month's target comes from, when it does (Request 59,
+    /// `target_changes.rs`): its month, amount and goal, so the apps show this month's target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_change: Option<crate::targets::TargetChange>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetPeriod {

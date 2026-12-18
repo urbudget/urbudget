@@ -519,7 +519,9 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
             .then(|| running_out(day, days_in_month, available, spent_month, bought))
             .flatten();
         let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
-        let saving = c.extra.get("goal").and_then(|g| g.get("goal_type")).and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
+        // This month's target: the base, or a change from a later month (target_changes.rs).
+        let saving = crate::targets::for_month(c, &month).extra.get("goal").and_then(|g| g.get("goal_type"))
+            .and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
         let loan = funding::is_linked(c);
         let everyday = !hidden
             && !payment.contains(c.id.as_str())

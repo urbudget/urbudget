@@ -157,16 +157,22 @@ fn setup_suggests_a_first_due_date_from_what_the_loan_shows() {
 #[test]
 fn setup_names_the_target_a_loan_goal_would_replace_and_every_member() {
     let mut b = car_budget();
-    b.categories.iter_mut().find(|c| c.id == "auto").unwrap().target = 40000;
+    let auto = b.categories.iter_mut().find(|c| c.id == "auto").unwrap();
+    auto.target = 40000;
+    // Request 59: December's target is a change from a later month (42,000), and another follows.
+    auto.extra.insert(crate::target_changes::KEY.into(), json!([{"from": "2026-12", "target": 42000}, {"from": "2027-03", "target": 45000}]));
     let p = json!({"accountId": "car", "asOfDate": "2026-12-17", "plan": plan()});
     let read = setup(&b, &p).unwrap();
     let change = &read.funding[0];
     assert_eq!((change.category_id.as_str(), change.before.clone(), change.after.clone(), change.replaces_target),
-        ("auto", vec![], vec!["car".to_owned()], Some(40000)));
-    // The same save, confirmed as the setup says, is accepted.
+        ("auto", vec![], vec!["car".to_owned()], Some(42000)));
+    assert_eq!(read.category.as_ref().map(|c| c.target), Some(42000));
+    // The same save, confirmed as the setup says, is accepted. The loans' goal replaces the whole
+    // target, its changes too.
     let funding: Vec<Value> = read.funding.iter().map(|f| json!({"categoryId": f.category_id, "loanAccountIds": f.after})).collect();
     let saved = run_method(b.clone(), "loanSavePlan", &json!({"accountId": "car", "plan": plan(), "funding": funding})).unwrap().budget;
-    assert_eq!(saved.categories.iter().find(|c| c.id == "auto").unwrap().target, 0);
+    let auto = saved.categories.iter().find(|c| c.id == "auto").unwrap();
+    assert_eq!((auto.target, auto.extra.get(crate::target_changes::KEY)), (0, None));
     // Not funding from the category: nothing to confirm.
     let mut own = plan();
     own["fundFromCategory"] = json!(false);

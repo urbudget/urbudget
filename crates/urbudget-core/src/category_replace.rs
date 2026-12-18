@@ -345,6 +345,8 @@ fn perform(b: &mut Budget, r: &Request) -> Result<Counts, String> {
             } else {
                 dest.extra.insert("goal".into(), json!({"goal_type": "LOAN", "loanAccountIds": all}));
                 dest.target = 0;
+                // The loans' goal replaces the whole target, its changes from later months too.
+                dest.extra.remove(crate::target_changes::KEY);
             }
         }
     }
