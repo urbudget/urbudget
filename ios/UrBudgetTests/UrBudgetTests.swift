@@ -1,4 +1,6 @@
 import CoreText
+import SwiftUI
+import UIKit
 import XCTest
 @testable import UrBudget
 
@@ -964,5 +966,42 @@ final class VisualReviewFixesTests: XCTestCase {
         XCTAssertTrue(LoanCompareView.atMinimums("  "))
         XCTAssertFalse(LoanCompareView.atMinimums("500"))
         XCTAssertEqual(LoanMath.plannerAmount(""), 0)
+    }
+
+    /// A6-F53: the Scheduled band's figures wrap at the largest text only between them, never
+    /// inside one: not after a sign, nor between a mask and its "in" or "out".
+    @MainActor
+    func testTheScheduledBandWrapsBetweenItsFiguresOnly() {
+        let font = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: UITraitCollection(preferredContentSizeCategory: .accessibilityExtraLarge))
+        AmountPrivacy.shared.setHidden(false)
+        let shown = TransactionsList.bandFigures(incoming: 540_000, outgoing: -271_708, currency: "USD")
+        AmountPrivacy.shared.setHidden(true)
+        let masked = TransactionsList.bandFigures(incoming: 540_000, outgoing: -271_708, currency: "USD")
+        AmountPrivacy.shared.setHidden(false)
+        for figures in [shown, masked] {
+            let line = "30 days: " + TransactionsList.bandLine(figures)
+            let widest = figures.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+            // From a column just wide enough for the widest figure to the whole line.
+            for width in stride(from: widest + 12, through: widest * 3, by: 9) {
+                let lines = Self.wrapped(line, width: width, font: font)
+                for figure in figures {
+                    let kept = TransactionsList.bandLine([figure])
+                    XCTAssertTrue(lines.contains { $0.contains(kept) }, "\(figure) broken at \(width): \(lines)")
+                }
+            }
+        }
+    }
+
+    /// The lines `text` wraps into at `width`, as Core Text breaks them.
+    private static func wrapped(_ text: String, width: CGFloat, font: UIFont) -> [String] {
+        let typesetter = CTTypesetterCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let string = text as NSString
+        var lines: [String] = [], start = 0
+        while start < string.length {
+            let count = max(1, CTTypesetterSuggestLineBreak(typesetter, start, Double(width)))
+            lines.append(string.substring(with: NSRange(location: start, length: count)))
+            start += count
+        }
+        return lines
     }
 }
