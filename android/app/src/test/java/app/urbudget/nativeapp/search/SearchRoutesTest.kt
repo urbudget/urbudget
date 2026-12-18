@@ -136,6 +136,31 @@ class SearchRoutesTest {
         assertEquals("all", app.urbudget.nativeapp.RegisterQueries.fromChips(undated.chips, undated.text, undated.account).preset)
     }
 
+    // Window follow-up 4: Unapproved and Flagged are dated through the day the shared read counts
+    // them (`to`), from the attention answer and Go to, as Needs a category is: the register opens
+    // on the chip through that day, so a later entry isn't listed under today's count.
+    @Test fun unapprovedAndFlaggedOpenThroughTheDayTheEngineCounted() {
+        for ((key, chip) in listOf("transactions.unapproved" to "unapproved", "transactions.flagged" to "flagged")) {
+            val handoff = (SearchRoutes.route(SearchDestination(key, JSONObject().put("to", "2026-12-17"))) as SearchRoute.Register).handoff
+            assertTrue(key, handoff.chips.toString().contains("\"kind\":\"$chip\""))
+            val state = app.urbudget.nativeapp.RegisterQueries.fromChips(handoff.chips, handoff.text, handoff.account)
+            assertEquals(key, Triple("custom", "", "2026-12-17"), Triple(state.preset, state.from, state.through))
+            val undated = (SearchRoutes.route(SearchDestination(key, JSONObject())) as SearchRoute.Register).handoff
+            assertEquals(key, "all", app.urbudget.nativeapp.RegisterQueries.fromChips(undated.chips, undated.text, undated.account).preset)
+        }
+    }
+
+    // Window follow-up 1: a category row's snoozing and forecast treatment links read as Go to
+    // titles those places, never the role's raw name.
+    @Test fun aCategorysSnoozeAndForecastTreatmentLinksHaveTheirPlacesWords() {
+        val ui = app.urbudget.nativeapp.ui.RelatedTitles
+        assertEquals(SearchTitles.PARTS.getValue("budget.snooze").last(), ui["snooze"])
+        assertEquals(SearchTitles.PARTS.getValue("budget.forecastTreatment").last(), ui["forecastTreatment"])
+        // With a category, they open its target and the treatment, as before.
+        assertEquals(SearchRoute.Budget("category", "rent", "2026-12", "target"), SearchRoutes.route(SearchDestination("budget.snooze", JSONObject().put("categoryId", "rent").put("month", "2026-12"))))
+        assertTrue(SearchRoutes.route(SearchDestination("budget.forecastTreatment", JSONObject().put("categoryId", "rent"))) is SearchRoute.Budget)
+    }
+
     /**
      * Every handler has a title from the app's own strings (SearchTitles), none of which formats an
      * argument; a Go to row's title is said once, so two the registry lists apart never read alike.

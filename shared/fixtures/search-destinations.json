@@ -1195,7 +1195,8 @@
       "capabilities": [],
       "required": [],
       "optional": [
-        "accountId"
+        "accountId",
+        "to"
       ],
       "title": "Unapproved",
       "aliases": [
@@ -1216,7 +1217,8 @@
       "capabilities": [],
       "required": [],
       "optional": [
-        "accountId"
+        "accountId",
+        "to"
       ],
       "title": "Flagged",
       "aliases": [

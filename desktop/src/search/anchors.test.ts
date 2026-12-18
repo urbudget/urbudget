@@ -79,3 +79,16 @@ it("points ANCHORS only at classes and attributes the pages set", () => {
     for (const attr of selector.match(/\[([\w-]+)/g) ?? []) if (attr !== "[role") expect(sources, `${anchor}: ${attr}`).toContain(`${attr.slice(1)}=`);
   }
 });
+
+it("lands snoozing and forecast treatment on their own fields in the category's target editor (window follow-up 1)", () => {
+  // Their handlers open the target editor (an action) and name the field to bring into view.
+  for (const key of ["budget.snooze", "budget.forecastTreatment"]) {
+    let anchor: string | undefined;
+    const nav = new Proxy({} as Record<string, unknown>, {
+      get: (_t, name: string) => (name === "budget" ? (o: { anchor?: string }) => void (anchor = o.anchor) : () => undefined),
+    }) as unknown as SearchNav;
+    route({ key, args: { categoryId: "rent", month: "2026-12" } } as never, nav);
+    expect(anchor, key).toBeTruthy();
+    expect(sources, `${key} -> ${anchor}`).toContain(`data-search-anchor="${anchor}"`);
+  }
+});

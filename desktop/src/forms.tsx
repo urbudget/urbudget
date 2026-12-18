@@ -206,6 +206,7 @@ export function AccountForm({
   balance: current,
   budget,
   focusLoan,
+  focusNote,
   guided = false,
   close,
   save,
@@ -218,6 +219,8 @@ export function AccountForm({
   budget?: Budget;
   /** Opened from "Edit loan details": start in them. */
   focusLoan?: boolean;
+  /** Opened from search's account note: start in the notes. */
+  focusNote?: boolean;
   /** Opened from the guide (Add an account): its tour starts by itself the first time. */
   guided?: boolean;
   close: () => void;
@@ -462,6 +465,7 @@ export function AccountForm({
           {t("Account notes")}
           <textarea
             value={accountNote}
+            data-autofocus={focusNote || undefined}
             onChange={(e) => setAccountNote(e.target.value)}
           />
         </label>

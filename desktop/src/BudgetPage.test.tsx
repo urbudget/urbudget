@@ -15,7 +15,7 @@ vi.mock("./bridge", () => ({
 import { BudgetPage } from "./BudgetPage";
 import { api, read } from "./bridge";
 import { checkinReturn, guideList, onGuideOpen, practice, type Journey } from "./guideState";
-import { requestBudgetAction } from "./Guide";
+import { requestBudgetAction, type BudgetPageState } from "./Guide";
 import { categoryActivity } from "./ActivityPopover";
 import { demoBudget } from "./demo";
 import { getPref, setPref } from "./prefs";
@@ -625,4 +625,46 @@ it("shows exactly an attention group's categories when search opens one, until a
   await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
   fireEvent.click(screen.getByRole("tab", { name: /Underfunded/ }));
   await vi.waitFor(() => expect(rows()).toEqual(["groceries"]));
+});
+
+it("comes back from a trip through search with its view and selection (Request 57, window follow-up 6)", async () => {
+  // App keeps what the page last told it and asks for it back when search's Back closes.
+  const states: BudgetPageState[] = [];
+  const page = () => (
+    <ToastProvider>
+      <BudgetPage
+        budget={demoBudget()}
+        summary={{
+          readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [],
+          categories: demoBudget().categories.map((c) => ({ id: c.id, assigned: 0, activity: 0, available: c.id === "rent" ? -500 : 0, carried: 0, needed: c.id === "groceries" ? 1200 : 0 })),
+        }}
+        month={month}
+        edit={vi.fn()}
+        transform={vi.fn()}
+        onEditorChange={vi.fn()}
+        onEditCategory={vi.fn()}
+        onState={(s) => states.push(s)}
+      />
+    </ToastProvider>
+  );
+  const rows = () => [...document.querySelectorAll<HTMLElement>(".budget-row[data-category]")].map((r) => r.dataset.category);
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  render(page());
+  fireEvent.click(tab(/Underfunded/));
+  await vi.waitFor(() => expect(rows()).toEqual(["groceries"]));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Groceries" }));
+  await vi.waitFor(() => expect(states.at(-1)).toMatchObject({ view: "underfunded", selected: ["groceries"] }));
+  const was = states.at(-1)!;
+  // Search opened a result on another page: Budget is left, and comes back as new.
+  cleanup();
+  render(page());
+  expect(tab(/All/).getAttribute("aria-selected")).toBe("true");
+  act(() => requestBudgetAction({ kind: "restore", state: was }));
+  await vi.waitFor(() => expect(tab(/Underfunded/).getAttribute("aria-selected")).toBe("true"));
+  expect(rows()).toEqual(["groceries"]);
+  expect(document.querySelector(".budget-row[data-category=groceries]")?.getAttribute("aria-selected")).toBe("true");
+  // A category deleted meanwhile isn't selected; an attention group's exact members come back too.
+  act(() => requestBudgetAction({ kind: "restore", state: { view: "underfunded", members: { view: "underfunded", month, ids: ["rent"] }, selected: ["gone", "rent"] } }));
+  await vi.waitFor(() => expect(rows()).toEqual(["rent"]));
+  expect(states.at(-1)?.selected).toEqual(["rent"]);
 });

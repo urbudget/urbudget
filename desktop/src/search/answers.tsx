@@ -63,6 +63,8 @@ const RELATED_LABELS: Record<string, string> = {
   moves: msg("Movement history"),
   payCard: msg("Pay a card"),
   shortBills: msg("Bills to fund"),
+  snooze: msg("Snooze a target"),
+  forecastTreatment: msg("Forecast treatment"),
 };
 const ATTENTION_LABELS: Record<AttentionKind, string> = {
   overspent: msg("Overspent"),
