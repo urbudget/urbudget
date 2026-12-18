@@ -24,6 +24,8 @@ vi.mock("./cloud", async (original) => {
 import { api } from "./bridge";
 import { cloud } from "./cloud";
 import { FirstRunWelcome, SampleBanner, Welcome, isBlank, isUntouched, openSample } from "./Welcome";
+import { subcategoryIndex } from "./categories";
+import { demoBudget, sampleBudget } from "./demo";
 import { localeDefaults } from "./locale";
 import { readDraft, writeMark } from "./setup";
 import { ToastProvider } from "./ui";
@@ -127,6 +129,39 @@ it("opens the sample as its own budget in this budget's currency", async () => {
   const sample = vi.mocked(api.createBudget).mock.calls[0][0];
   expect(sample).toMatchObject({ name: "Sample budget", currency: "CAD", sample: { from: "b1" } });
   expect(sample.accounts.length).toBeGreaterThan(0);
+  // Request 35: made at schema 3 with its subcategories, so there's nothing to upgrade.
+  expect(sample.schemaVersion).toBe(3);
+  expect(sample.subcategories?.length).toBe(4);
+});
+
+it("gives the sample subcategories on two categories and leaves the rest of it as the demo has it", () => {
+  const sample = sampleBudget();
+  const demo = demoBudget();
+  expect(sample.schemaVersion).toBe(3);
+  expect(demo.schemaVersion).toBe(2);
+  const index = subcategoryIndex(sample);
+  expect(index.children("groceries").map((s) => s.name)).toEqual(["Fresh food", "Pantry"]);
+  expect(index.children("dining").map((s) => s.name)).toEqual(["Dinners", "Lunches"]);
+  expect(index.list.every((s) => !s.archived && s.id.startsWith("sc-"))).toBe(true);
+  // Every label holds; one market trip stays without one (No subcategory).
+  const child = (id: string) => {
+    const t = sample.transactions.find((x) => x.id === id)!;
+    const r = index.resolve(t, t.splits[0]);
+    return r.kind === "valid" ? r.subcategory.name : r.kind;
+  };
+  expect(["t2", "t7", "t8", "t5", "t9"].map(child)).toEqual(["Fresh food", "plain", "Pantry", "Dinners", "Lunches"]);
+  // The two added purchases are from the Everyday account; nothing else changes.
+  const added = sample.transactions.slice(demo.transactions.length);
+  expect(added.map((t) => [t.accountId, t.splits[0].categoryId, t.amount])).toEqual([
+    ["checking", "groceries", -12400],
+    ["checking", "dining", -4500],
+  ]);
+  const plain = sample.transactions.slice(0, demo.transactions.length).map((t) => ({
+    ...t,
+    splits: t.splits.map(({ subcategoryId: _, ...s }) => s),
+  }));
+  expect(plain).toEqual(demo.transactions);
+  expect([sample.accounts, sample.categories, sample.assignments]).toEqual([demo.accounts, demo.categories, demo.assignments]);
 });
 
 it("leaves the sample for the budget it came from, deleting it if asked", async () => {

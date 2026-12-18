@@ -187,10 +187,11 @@ fn dispatch(request: Request) -> Result<Value, String> {
     }
 }
 
-/// A new budget to look around in, the one the desktop makes (desktop/src/demo.ts): two cash
-/// accounts and a credit card with its payment category, three groups with targets (the last is
-/// "Saving for later" here: the engine already says "Looking ahead" for something else), a handful of
-/// purchases, and one category overspent (Gifts) to try covering. Its names become the person's
+/// A new budget to look around in, the one the desktop makes (desktop/src/demo.ts `sampleBudget`):
+/// two cash accounts and a credit card with its payment category, three groups with targets (the
+/// last is "Saving for later" here: the engine already says "Looking ahead" for something else), a
+/// handful of purchases, subcategories under Groceries and Dining out (so it's made at schema 3),
+/// and one category overspent (Gifts) to try covering. Its names become the person's
 /// data, so they're written in the language in use when it's made; the ids stay the same in every
 /// language, and the apps know an older sample by `sample-checking` and `sample-market`.
 fn sample_budget(params: &Value) -> Result<domain::Budget, String> {

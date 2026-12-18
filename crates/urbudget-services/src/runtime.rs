@@ -637,6 +637,33 @@ mod tests {
         assert_eq!((depth(), file()), ((0, 0), (4, Some(3))));
     }
 
+    /// Request 35: the phones make their sample (and Learn's practice budget) with `create_budget`,
+    /// and it has subcategories. It's written at schema 3 and storage protocol 4 at once, with no
+    /// review, and the next subcategory needs none either.
+    #[test]
+    fn the_phones_sample_is_created_at_schema_3_with_no_review() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut sample = serde_json::to_value(urbudget_core::guide::practice::sample_budget("2026-10", Some("2026-10-20"), Some("Sample".into()), None).unwrap()).unwrap();
+        sample["sample"] = json!({});
+        let practice = urbudget_core::guide::practice::practice_budget("2026-10", "2026-10-20", None).unwrap();
+        for (name, budget) in [("sample", sample), ("practice", serde_json::to_value(practice).unwrap())] {
+            let id = call(&runtime, "create_budget", json!({"budget":budget,"localOnly":true})).unwrap();
+            let opened = call(&runtime, "library_open", json!({"id":id})).unwrap();
+            assert_eq!(opened["budget"]["schemaVersion"], 3, "{name}");
+            assert_eq!(opened["budget"]["subcategories"].as_array().map(Vec::len), Some(4), "{name}");
+            let path = runtime.db.store().unwrap().status().unwrap().database_path;
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            assert_eq!((storage, schema), (4, Some(3)), "{name}");
+            let add = json!({"steps":[{"method":"workflow","params":{"action":{"type":"createSubcategory","id":"sc-treats","categoryId":"sample-coffee","name":"Treats"}}}],
+                "expectedToken":opened["token"],"month":"2026-10","asOfMonth":"2026-10"});
+            call(&runtime, "edit_budget", add).unwrap();
+            assert_eq!(saved_budget(&runtime)["subcategories"].as_array().map(Vec::len), Some(5), "{name}");
+        }
+    }
+
     fn memo_edit(memo: &str, token: &Value) -> Value {
         json!({"steps":[{"method":"workflow","params":{"action":{"type":"bulk","ids":["tx"],"operation":"memo","value":memo}}}],
             "expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"})

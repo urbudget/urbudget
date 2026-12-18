@@ -250,6 +250,10 @@ final class RepositoryTests: XCTestCase {
         XCTAssertEqual(model.groups.map(\.name), ["Credit Card Payments", "Essentials", "Everyday joys", "Saving for later"])
         XCTAssertEqual(model.groups[0].rows.map(\.payment), [true])
         XCTAssertEqual(model.groups.flatMap(\.rows).filter { $0.available < 0 }.map(\.name), ["Gifts"], "One category is overspent, to try covering")
+        // Request 35: Groceries and Dining out have subcategories, so it's made at schema 3, with no
+        // upgrade to ask about.
+        XCTAssertEqual(budget.long("schemaVersion"), 3)
+        XCTAssertEqual(budget.rows("subcategories").map { $0.text("name") }, ["Fresh food", "Pantry", "Dinners", "Lunches"])
         let groceries = try XCTUnwrap(model.groups[1].rows.first { $0.name == "Groceries" })
 
         snapshot = try await repository.command("workflow", ["action": ["type": "assignAmount", "month": .string(snapshot.month),

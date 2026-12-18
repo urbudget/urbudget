@@ -17,6 +17,23 @@ enum TestLibrary {
         _ = try await repository.start()
         return repository
     }
+
+    /// The sample as it was before it had subcategories (Request 35): schema 2, no subcategories and
+    /// no labels, for the tests of what a budget's first newer-format change asks. Today's sample is
+    /// made at schema 3.
+    static let olderSample: @Sendable (inout JSON) -> Void = { budget in
+        budget["schemaVersion"] = 2
+        budget.remove("subcategories")
+        budget["transactions"] = .array(budget.rows("transactions").map { transaction in
+            var transaction = transaction
+            transaction["splits"] = .array(transaction.rows("splits").map { split in
+                var split = split
+                split.remove("subcategoryId")
+                return split
+            })
+            return transaction
+        })
+    }
 }
 
 /// What sync does to the open budget behind the app's back: a commit the repository hasn't seen.
@@ -559,7 +576,7 @@ final class EditReviewStoreTests: XCTestCase {
     func testProtectedChangesAreReviewedFirstAndDeclinedOnesSaveNothing() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Reviewed", currency: "SAR", sample: true)
+        store.createBudget(name: "Reviewed", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
         await settled(store)
         var asked: [JSON] = []
         var answer = EditReviewAnswer.later

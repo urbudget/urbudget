@@ -1,4 +1,4 @@
-import { type Budget, today } from "./types";
+import { type Budget, type Subcategory, type Transaction, today } from "./types";
 export function demoBudget(): Budget {
   const month = today().slice(0, 7);
   return {
@@ -138,4 +138,46 @@ export function demoBudget(): Budget {
       transferStatus: null,
     })),
   };
+}
+
+/**
+ * The sample Welcome opens to look around (`openSample`): `demoBudget()` with subcategories under
+ * Groceries and Dining out (Request 35), as the phones' sample has them (guide/practice.rs). Most
+ * of those categories' purchases are labelled, one market trip stays plain (No subcategory), and
+ * the two purchases added for them are from the Everyday account, so the card, its payment category
+ * and every other category's figures are as `demoBudget()` has them. Subcategories need budget
+ * schema 3, so it's made at 3. Tests that want a plain budget keep using `demoBudget()`.
+ */
+export function sampleBudget(): Budget {
+  const demo = demoBudget();
+  const month = today().slice(0, 7);
+  const subcategories: Subcategory[] = [
+    { id: "sc-sample-fresh-food", categoryId: "groceries", name: "Fresh food" },
+    { id: "sc-sample-pantry", categoryId: "groceries", name: "Pantry" },
+    { id: "sc-sample-dinners", categoryId: "dining", name: "Dinners" },
+    { id: "sc-sample-lunches", categoryId: "dining", name: "Lunches" },
+  ];
+  // The weekly shop and the dinner; the second market trip (t7) is left without one.
+  const labels: Record<string, string> = { t2: "sc-sample-fresh-food", t5: "sc-sample-dinners" };
+  const labelled = demo.transactions.map((t) =>
+    labels[t.id] ? { ...t, splits: t.splits.map((s) => ({ ...s, subcategoryId: labels[t.id] })) } : t,
+  );
+  const added: Transaction[] = (
+    [
+      ["t8", "07", "Spice market", -12400, "groceries", "sc-sample-pantry"],
+      ["t9", "09", "Lunch near work", -4500, "dining", "sc-sample-lunches"],
+    ] as const
+  ).map(([id, day, payee, amount, categoryId, subcategoryId]) => ({
+    id,
+    date: `${month}-${day}`,
+    accountId: "checking",
+    payee,
+    memo: "",
+    amount,
+    status: "cleared" as const,
+    splits: [{ categoryId, subcategoryId, amount }],
+    transferAccountId: null,
+    transferStatus: null,
+  }));
+  return { ...demo, schemaVersion: 3, subcategories, transactions: [...labelled, ...added] };
 }
