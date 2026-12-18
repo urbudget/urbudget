@@ -150,19 +150,24 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "balanceOf":
         return t("{name}: {amount}", { name, amount: amount(fig("balance")) });
       case "payeeChoice": {
-        const detail = answer.figures.find((f) => f.detail)?.detail;
-        const saved = answer.figures.filter((f) => f.subject?.kind === "category").map((f) => subjectName(f.subject, names, ""));
-        const today = saved[0] ?? "";
+        // `today` is what it gets now and why; each `saved` is a category its receipts were saved in.
+        const now = fig("today");
+        const detail = now?.detail ?? answer.figures.find((f) => f.detail)?.detail;
+        const today = now?.subject ? subjectName(now.subject, names, "") : "";
+        const receipts = [...new Set(answer.figures.filter((f) => f.role === "saved" && f.subject).map((f) => subjectName(f.subject, names, "")))].filter(Boolean);
+        // Said only when it adds something: receipts in more than the one category it gets today.
+        const saved = receipts.some((n) => n !== today) ? receipts : [];
         const first =
           detail === "savedDefault"
             ? t("Today {payee} gets {category} (its saved default).", { payee: name, category: today })
             : detail === "history"
               ? t("Today {payee} gets {category} (from its receipts).", { payee: name, category: today })
               : t("{payee} has no category yet.", { payee: name });
-        return saved.length > 1 ? `${first} ${t("Its receipts were saved in {categories}.", { categories: list(saved) })}` : first;
+        return saved.length > 0 ? `${first} ${t("Its receipts were saved in {categories}.", { categories: list(saved) })}` : first;
       }
       case "refunds": {
-        const count = answer.figures.filter((f) => f.amount !== undefined).length;
+        // The engine counts credits by transaction; a split credit has a `refund` row per line.
+        const count = fig("count")?.count ?? answer.figures.filter((f) => f.role === "refund").length;
         return tn(count, "{count} refund in {period}", "{count} refunds in {period}", { period: answer.period ? periodText(answer.period) : "" });
       }
       case "billsDue": {

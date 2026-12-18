@@ -426,6 +426,26 @@ describe("dialog", () => {
     expect(screen.getAllByText(/Memos can hold personal text/).length).toBeGreaterThan(0);
   });
 
+  it("tells two holdings of one symbol apart by their accounts", async () => {
+    // Window check S10: VTI in Brokerage A and in Brokerage B read "VTI · Holding" twice.
+    const holding = (accountId: string, amount: number) =>
+      ({ key: `holding:${accountId}:VTI`, kind: "holding", reason: "exact", title: "VTI", fields: { accountId, amount, labels: { symbol: "VTI" } }, destination: { key: "investments.holding", args: { accountId, symbol: "VTI" } } }) as SearchPage["groups"][number]["hits"][number];
+    setSearchTransport({
+      open: (...a) => double.open(...a),
+      refresh: (...a) => double.refresh(...a),
+      query: async (context, request) => {
+        const page = await double.query(context, request);
+        return request.text === "VTI" ? { ...page, best: undefined, groups: [{ kind: "holdings", hits: [holding("brokerA", 300000), holding("brokerB", 50000)], more: false, state: "complete" }] } : page;
+      },
+    });
+    const budget = await budgetOpen();
+    render(<Harness budget={budget} names={{ category: () => undefined, account: (id) => ({ brokerA: "Brokerage A", brokerB: "Brokerage B" })[id] }} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "VTI" } });
+    await waitFor(() => expect(screen.getByText(/Brokerage A/)).toBeTruthy());
+    expect(screen.getByText(/Brokerage B/)).toBeTruthy();
+  });
+
   it("offers destinations and a suggestion before anything is typed, and only setup and guidance without a budget", async () => {
     const budget = await budgetOpen();
     const { unmount } = render(<Harness budget={budget} page="transactions" accountId="checking" />);

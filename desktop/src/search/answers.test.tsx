@@ -82,3 +82,51 @@ describe("related links say where they go", () => {
     expect(relatedLabel({ role: "somethingNew" })).toBe("Open");
   });
 });
+
+describe("refunds", () => {
+  it("counts a split credit once, as the engine does", () => {
+    const text = sentence(
+      hit({
+        intent: "refunds",
+        summary: "refunds",
+        period: { from: "2026-12-01", to: "2026-12-31", rule: "viewedMonth", wholeMonths: true },
+        figures: [
+          { role: "count", count: 3 },
+          { role: "refund", amount: 1200, date: "2026-12-05", subject: { kind: "category", categoryId: "food" } },
+          { role: "refund", amount: 4500, date: "2026-12-12", subject: { kind: "category", categoryId: "food" } },
+          { role: "refund", amount: 2000, date: "2026-12-14", subject: { kind: "category", categoryId: "food" } },
+          { role: "refund", amount: 1000, date: "2026-12-14", subject: { kind: "category", categoryId: "home" } },
+        ],
+      } as Partial<Answer> & Pick<Answer, "summary" | "figures">),
+    );
+    expect(text).toMatch(/^3 refunds in /);
+  });
+});
+
+describe("a payee's category", () => {
+  const ask = (figures: Answer["figures"], payee = "Maple Market") =>
+    sentence(hit({ intent: "payeeCategory", summary: "payeeChoice", subject: { kind: "payee", payee }, figures } as Partial<Answer> & Pick<Answer, "summary" | "figures">, payee));
+  const byName: Names = { ...names, category: (id) => ({ food: "Groceries", home: "Household" })[id] };
+  const say = (figures: Answer["figures"]) => render(<AnswerSentence hit={hit({ intent: "payeeCategory", summary: "payeeChoice", subject: { kind: "payee", payee: "Maple Market" }, figures } as Partial<Answer> & Pick<Answer, "summary" | "figures">, "Maple Market")} names={byName} />).container.textContent;
+
+  it("says the category once when its receipts are all there", () => {
+    // Window check S10: "Its receipts were saved in Groceries, Groceries."
+    expect(
+      say([
+        { role: "today", subject: { kind: "category", categoryId: "food" }, detail: "history" },
+        { role: "saved", count: 1, date: "2026-12-02", subject: { kind: "category", categoryId: "food" } },
+      ]),
+    ).toBe("Today Maple Market gets Groceries (from its receipts).");
+  });
+
+  it("lists every category its receipts were saved in when there are others", () => {
+    expect(
+      say([
+        { role: "today", subject: { kind: "category", categoryId: "food" }, detail: "savedDefault" },
+        { role: "saved", count: 3, date: "2026-12-02", subject: { kind: "category", categoryId: "food" } },
+        { role: "saved", count: 1, date: "2026-11-02", subject: { kind: "category", categoryId: "home" } },
+      ]),
+    ).toMatch(/^Today Maple Market gets Groceries \(its saved default\)\. Its receipts were saved in Groceries(,| and) Household\.$/);
+    expect(ask([{ role: "today", detail: "none" }], "Corner kiosk")).toBe("Corner kiosk has no category yet.");
+  });
+});
