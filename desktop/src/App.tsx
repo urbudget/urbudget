@@ -311,10 +311,6 @@ export default function App() {
   const flushImport = useEditorCheckpoint(budgetId, importing ? "bankImport" : null, {revision: metadata?.token, account: importing?.account},
     error => toast({ message: errorText(error), tone: "error" }), importing ? {...importing, content: undefined, file: importing.file ? {name: importing.file.name, size: importing.file.size} : undefined} : undefined,
     ".import-page input, .import-page textarea, .import-page select");
-  // Brief 01: the open budget is synced by the old sync (protocol 1), so the newer budget format
-  // waits for the account's move to the new sync (EditReview.tsx).
-  const oldSync = !!cloud.status?.email && cloud.status.sync.protocol !== 2 &&
-    !!cloud.status.sync.last?.budgets.some((s) => s.id === budgetId && s.state !== "local_only" && s.state !== "cloud_only");
   model.setExitDrain(async () => { await flushEditor(); await flushImport(); await flushAllEditorDrafts(); await cloud.syncNow(); });
   const updates = useUpdates();
   useUsageCounts();
@@ -1646,8 +1642,7 @@ export default function App() {
               // A loan's details, by account (null removes them).
               if (loan !== undefined && (loan || next.loans?.some((l) => l.accountId === account.id)))
                 next = { ...next, loans: [...(next.loans ?? []).filter((l) => l.accountId !== account.id), ...(loan ? [loan] : [])] };
-              // F05: asking before its reconciled entries change. Turned on in a budget of the older
-              // format, saving it asks to upgrade the budget first (EditReview.tsx).
+              // F05: asking before its reconciled entries change.
               const protect = account.confirmReconciledChanges === true;
               if (existing && protect !== (existing.confirmReconciledChanges === true))
                 next = await api.action(next, { type: "setReconciledProtection", accountId: account.id, enabled: protect });
@@ -1876,16 +1871,7 @@ export default function App() {
         </Modal>
       )}
       {model.reviewing && (
-        <EditReviewDialog
-          review={model.reviewing.review}
-          budgetName={budget?.name ?? ""}
-          oldSync={oldSync}
-          answer={(answer) => {
-            model.reviewing?.answer(answer);
-            // The account's move to the new sync is in Sync settings, with its own consent.
-            if (answer === "move") openSettings("sync");
-          }}
-        />
+        <EditReviewDialog review={model.reviewing.review} answer={(answer) => model.reviewing?.answer(answer)} />
       )}
       {dialog?.type === "confirm" && (
         <Modal title={dialog.title} close={close}>

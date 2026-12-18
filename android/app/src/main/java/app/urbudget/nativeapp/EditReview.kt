@@ -5,27 +5,27 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 // Brief 01 (Requests 35, 36, 50): the review of an edit that needs the person's approval before
-// it's saved (edit_review.rs), as the desktop and iPhone show it: the first use of the newer budget
-// format, and changes to reconciled entries of an account that asks first (F05). The engine refuses
-// such an edit with CONFIRM_UPGRADE: or CONFIRM_RECONCILED:; the repository asks for its review
-// (`edit_preview`, or `history_peek` for Undo and Redo) and makes it again with the review's key
-// once approved. STALE_PREVIEW: means it changed since: it's reviewed and asked again.
+// it's saved (edit_review.rs), as the desktop and iPhone show it: changes to reconciled entries of
+// an account that asks first (F05). The engine refuses such an edit with CONFIRM_RECONCILED:; the
+// repository asks for its review (`edit_preview`, or `history_peek` for Undo and Redo) and makes it
+// again with the review's key once approved. STALE_PREVIEW: means it changed since: it's reviewed
+// and asked again. A budget's move to the newer format asks nothing (the owner's decision of
+// 19 Dec 2026): the engine makes it with the change.
 
-/** What the person chose: save with the review's key, keep things as they are, or (a budget the old sync keeps) go to the account's move to the new sync. */
-enum class ReviewAnswer { APPROVE, LATER, MOVE }
+/** What the person chose: save with the review's key, or keep things as they are. */
+enum class ReviewAnswer { APPROVE, LATER }
 
 /** A change waiting on its review, shown over everything (ui/EditReviewDialog.kt) until [answer] is given. */
-class PendingReview(val review: JSONObject, val budgetName: String, val currency: String, val monthFirst: Boolean, val oldSync: Boolean,
-                    internal val answer: CompletableDeferred<ReviewAnswer>)
+class PendingReview(val review: JSONObject, val currency: String, val monthFirst: Boolean, internal val answer: CompletableDeferred<ReviewAnswer>)
 
 /** The person chose not to save a change that needed approval: nothing was saved, and nothing moved. */
 class ReviewDeclined(val answer: ReviewAnswer) : RuntimeException(Words[R.string.review_not_saved])
 
 /**
- * Brief 01 wave 3: the change Later (or Cancel, or the move to the new sync) at its review left
- * unsaved, kept for its message's Try again, as the desktop keeps one in Redo and the iPhone's
- * sheet stays open with it. Each declined change gets a number; Try again sends the newest once
- * and is reviewed again. Another budget, or this one's content replaced, forgets it.
+ * Brief 01 wave 3: the change Cancel at its review left unsaved, kept for its message's Try again,
+ * as the desktop keeps one in Redo and the iPhone's sheet stays open with it. Each declined change
+ * gets a number; Try again sends the newest once and is reviewed again. Another budget, or this
+ * one's content replaced, forgets it.
  */
 internal class DeclinedChanges {
     private var kept: (suspend () -> Unit)? = null
@@ -67,30 +67,6 @@ object EditReview {
             request.put("approval", JSONObject().put("previewKey", review.optString("previewKey")))
             reply = send(request)
         }
-    }
-
-    /**
-     * The open budget is synced by the old sync (protocol 1), so the newer format waits for the
-     * account's move to the new sync: signed in, not on the new sync, and this budget in the last
-     * sync's report as one that syncs.
-     */
-    fun oldSync(status: JSONObject, budget: String): Boolean {
-        if (status.optString("email").isBlank()) return false
-        val sync = status.optJSONObject("sync") ?: return false
-        if (sync.optInt("protocol") == 2) return false
-        val budgets = sync.optJSONObject("last")?.optJSONArray("budgets") ?: return false
-        return (0 until budgets.length()).map { budgets.getJSONObject(it) }
-            .any { it.optString("id") == budget && it.optString("state") !in setOf("local_only", "cloud_only") }
-    }
-
-    fun reason(key: String): String = when (key) {
-        "subcategories" -> Words[R.string.review_reason_subcategories]
-        "loanPlans" -> Words[R.string.review_reason_loan_plans]
-        "loanPayments" -> Words[R.string.review_reason_loan_payments]
-        "loanHistory" -> Words[R.string.review_reason_loan_history]
-        "loanPauses" -> Words[R.string.review_reason_loan_pauses]
-        "reconciledProtection" -> Words[R.string.review_reason_reconciled]
-        else -> genericLine(key, true) ?: key
     }
 
     /** A short line for what this build doesn't know yet (an impact field brief 05 adds, a review section of another owner): its name in words, and a count or nothing. */

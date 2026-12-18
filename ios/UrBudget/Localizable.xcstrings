@@ -267528,7 +267528,6 @@
         }
       }
     },
-    "%@ is synced with the old sync. Before it can use the newer format, your sync account needs to move to the new sync. The move is for your whole account: devices too old for the new sync stop syncing until they're updated.": {},
     "%@ more was paid than owed: a credit on this loan.": {},
     "%@ of Unassigned is held for what later months already have assigned, so %@ can be assigned safely now.": {
       "localizations": {
@@ -267901,7 +267900,6 @@
         }
       }
     },
-    "A backup is made first. If one of your devices can't update yet, choose Later: the budget stays as it is and your change isn't saved, so you can make it again.": {},
     "A category it uses was deleted or merged.": {},
     "A charge on this loan doesn't say which month it's for.": {},
     "A minimum payment is past due.": {},
@@ -267950,7 +267948,6 @@
     },
     "Added the estimated charges.": {},
     "After": {},
-    "After the upgrade, %@ can be edited only with this release of UrBudget or a later one.": {},
     "All paid off": {},
     "Already matched to another bank row: choose it again, or add it as new": {},
     "Amount hidden": {},
@@ -267966,7 +267963,6 @@
     "Archived": {},
     "Archived %@.": {},
     "Ask before reconciled entries change": {},
-    "Asking before reconciled entries change": {},
     "Assigns what each category still needs for its %@ target, and moves money to what's overspent. Overspent categories go first, then the targets due soonest.": {},
     "At this amount a debt never goes down: its interest is more than it's paid.": {},
     "Automatic": {},
@@ -268148,14 +268144,10 @@
         }
       }
     },
-    "Later": {},
     "Less detail": {},
     "Loan details will be offered for this account type.": {},
     "Loan details won't be offered for this account type.": {},
-    "Loan history": {},
-    "Loan payment details": {},
     "Loan payoff plan": {},
-    "Loan payoff plans": {},
     "Loan plan": {},
     "Loans paid from this category": {},
     "Matching would make the transaction a transfer: choose, or add it as new": {},
@@ -268165,8 +268157,6 @@
     "More each month": {},
     "More than one payment covers the transfer due %@.": {},
     "Move to its installment…": {},
-    "Move to the new sync first": {},
-    "Move to the new sync…": {},
     "Needed now %@": {},
     "Needs a look": {},
     "Needs a look: open Loan details & payoff.": {},
@@ -268299,7 +268289,6 @@
     },
     "Paid off.": {},
     "Pause transfers": {},
-    "Paused loan payments": {},
     "Paused the transfers to %@.": {},
     "Pay extra to": {},
     "Paying it": {},
@@ -268450,7 +268439,6 @@
     "The required payment (%@)": {},
     "The transfer due %@ hasn't been recorded yet.": {},
     "This category's target comes from its loan payment plan. Change the plan to change what it asks for.": {},
-    "This change uses features that need a newer budget format: %@.": {},
     "This changes reconciled entries in an account that asks before they change.": {},
     "This deposit can only take 100 lines, so each category's share goes on one line without its subcategories.": {},
     "This is the transfer": {},
@@ -268461,15 +268449,10 @@
     "Time": {
       "comment": "The weekly check-in reminder's time of day, beside the picker that chooses it."
     },
-    "Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.": {},
     "Unpaid from earlier months": {},
     "Unsaved changes. The plan and the planner below use the saved details until you save.": {},
-    "Until then, %@ stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Account & sync, then Move to the new sync), then make your change again.": {},
     "Update UrBudget on this device to open this budget. Your other budgets stay available.": {},
-    "Update UrBudget on your other devices to keep syncing this budget. Undoing this change will not undo the format update.": {},
     "Update “%@”": {},
-    "Upgrade %@?": {},
-    "Upgrade this budget": {},
     "Use as my plan": {},
     "Uses %@'s subcategory %@.": {
       "localizations": {

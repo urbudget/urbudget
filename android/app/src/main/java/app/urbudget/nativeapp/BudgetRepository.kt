@@ -125,13 +125,13 @@ internal class StaleBudget(message: String) : IllegalArgumentException(message)
 
 private fun Throwable.isConflict() = this is IllegalStateException && message?.startsWith("CONFLICT:") == true
 /**
- * Brief 01: refused until the person approves it (the newer budget format, protected reconciled
- * entries), or, for an edit sent with a review's key ([keySent]), that review went stale. Without
+ * Brief 01: refused until the person approves it (protected reconciled entries), or, for an edit
+ * sent with a review's key ([keySent]), that review went stale. Without
  * a key, `STALE_PREVIEW:` is a sheet's own preview gone stale (brief 03b: money back, a category's
  * delete, a payee rule's apply): never a review, the sheet reads again and asks (brief 03 wave 3).
  */
 internal fun Throwable.needsReview(keySent: Boolean = false) = this is IllegalStateException &&
-    (listOf("CONFIRM_UPGRADE:", "CONFIRM_RECONCILED:").any { message?.startsWith(it) == true } || keySent && message?.startsWith("STALE_PREVIEW:") == true)
+    (message?.startsWith("CONFIRM_RECONCILED:") == true || keySent && message?.startsWith("STALE_PREVIEW:") == true)
 
 internal fun commandStep(method: String, params: JSONObject) = JSONObject().put("method", method).put("params", params)
 internal fun patchStep(patch: JSONObject) = JSONObject().put("patch", patch)

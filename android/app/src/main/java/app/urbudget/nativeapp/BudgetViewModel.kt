@@ -200,15 +200,11 @@ class BudgetViewModel internal constructor(application: Application, private val
         }
     }
 
-    /** Shows a review and waits for the answer. A budget the old sync keeps waits for the account's move before the newer format. */
+    /** Shows a review and waits for the answer. */
     private suspend fun ask(review: JSONObject): ReviewAnswer {
-        val shown = state.value
-        val oldSync = withContext(Dispatchers.IO) {
-            runCatching { EditReview.oldSync(NativeServices.call("cloud_status") as JSONObject, GuideMemory.budgetKey(shown.budgetIdentity)) }.getOrDefault(false)
-        }
-        val budget = shown.budget
-        val pending = PendingReview(review, budget?.optString("name").orEmpty(), budget?.optString("currency")?.ifBlank { null } ?: "SAR",
-            budget?.optString("dateFormat") == "mdy", oldSync, CompletableDeferred())
+        val budget = state.value.budget
+        val pending = PendingReview(review, budget?.optString("currency")?.ifBlank { null } ?: "SAR", budget?.optString("dateFormat") == "mdy",
+            CompletableDeferred())
         mutableReview.value = pending
         return try { pending.answer.await() } finally { mutableReview.compareAndSet(pending, null) }
     }

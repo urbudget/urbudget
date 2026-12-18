@@ -296,15 +296,6 @@ struct RootView: View {
         following
         .sheet(isPresented: $showingLibrary) { NavigationStack { LibraryView() } }
         .sheet(isPresented: $showingSyncLink) { NavigationStack { AccountSyncView() } }
-        // Brief 01: a review's "Move to the new sync" opens Account & sync over whatever is up,
-        // where the move asks for its own consent (EditReview.swift).
-        .onAppear {
-            EditReviewPresenter.syncScreen = { [store, sync, appStore] in
-                AnyView(NavigationStack { AccountSyncView() }
-                    .environment(store).environment(sync).environment(appStore)
-                    .environment(\.locale, .app).environment(\.calendar, .app).tint(.urAccent))
-            }
-        }
         .sheet(isPresented: $welcomePreview) { WelcomeView() }
         // The quick action and the Add a transaction shortcut, once a budget is open.
         .onChange(of: AppActions.shared.pending, initial: true) { _, _ in takeAction() }

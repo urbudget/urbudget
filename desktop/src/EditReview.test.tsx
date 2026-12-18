@@ -8,13 +8,6 @@ import type { Budget } from "./types";
 
 afterEach(cleanup);
 
-const upgrade: Review = {
-  revision: 4,
-  summary: {},
-  upgrade: { from: 2, to: 3, storageFrom: 3, storageTo: 4, reasons: ["subcategories", "somethingNew"] },
-  approvals: ["upgrade"],
-  previewKey: "k-upgrade",
-};
 // F05's worked example: 300 SAR opening cash with a reconciled 90 outflow, edited to 112.
 const reconciled: Review = {
   revision: 5,
@@ -32,31 +25,9 @@ const reconciled: Review = {
   previewKey: "k-reconciled",
 };
 
-it("names the budget, the features and what other devices need before the first upgrade", () => {
-  const answer = vi.fn();
-  render(<EditReviewDialog review={upgrade} budgetName="Household" oldSync={false} answer={answer} />);
-  expect(screen.getByRole("dialog", { name: "Upgrade Household?" })).toBeTruthy();
-  expect(screen.getByText(/Subcategories, Something new/)).toBeTruthy();
-  expect(screen.getByText("Update UrBudget on your other devices to keep syncing this budget. Undoing this change will not undo the format update.")).toBeTruthy();
-  expect(screen.getByText(/this release of UrBudget or a later one/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Later" }));
-  expect(answer).toHaveBeenLastCalledWith("later");
-  fireEvent.click(screen.getByRole("button", { name: "Upgrade this budget" }));
-  expect(answer).toHaveBeenLastCalledWith("approve");
-});
-
-it("offers the account's move to the new sync, not the upgrade, for a budget on the old sync", () => {
-  const answer = vi.fn();
-  render(<EditReviewDialog review={upgrade} budgetName="Household" oldSync answer={answer} />);
-  expect(screen.queryByRole("button", { name: "Upgrade this budget" })).toBeNull();
-  expect(screen.getByText(/stays in its current format and you can keep editing it/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Move to the new sync…" }));
-  expect(answer).toHaveBeenLastCalledWith("move");
-});
-
 it("shows changed reconciled entries with balances and cleared balances before and after", () => {
   const answer = vi.fn();
-  render(<EditReviewDialog review={reconciled} budgetName="Household" oldSync={false} answer={answer} />);
+  render(<EditReviewDialog review={reconciled} answer={answer} />);
   expect(screen.getByRole("dialog", { name: "Change reconciled entries?" })).toBeTruthy();
   expect(screen.getByText("Market")).toBeTruthy();
   expect(screen.getByText(/Before: .*-90\.00 SAR/)).toBeTruthy();
@@ -69,7 +40,7 @@ it("shows changed reconciled entries with balances and cleared balances before a
 });
 
 it("recognizes the engine's review codes, and which budgets protect reconciled entries", () => {
-  expect(needsReview(new Error("CONFIRM_UPGRADE: x"))).toBe(true);
+  expect(needsReview(new Error("CONFIRM_RECONCILED: x"))).toBe(true);
   expect(needsReview("CONFIRM_RECONCILED: x")).toBe(true);
   expect(needsReview("Error: STALE_PREVIEW: x")).toBe(true);
   expect(needsReview("CONFLICT: x")).toBe(false);
@@ -138,8 +109,8 @@ it("turns on asking before reconciled entries change in the account's settings (
   const toggle = screen.getByLabelText("Ask before reconciled entries change") as HTMLInputElement;
   expect(toggle.checked).toBe(false);
   fireEvent.click(toggle);
-  // On a budget of the older format, turning it on says the budget's upgrade is asked first.
-  expect(screen.getByText(/You'll be asked before the budget is upgraded/)).toBeTruthy();
+  // On a budget of the older format too, nothing says the budget's format changes: it does so silently.
+  expect(screen.queryByText(/budget format/)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save.mock.calls[0][0].confirmReconciledChanges).toBe(true);
 });

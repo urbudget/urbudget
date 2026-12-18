@@ -312,9 +312,9 @@
   overflow-wrap: anywhere;
 }
 
-/* Brief 01: the review of an edit before it's saved (EditReview.tsx): the budget format update,
-   and reconciled entries with their accounts' balances before and after. Cards as the sync
-   conflicts' are; logical properties keep it right in Arabic. */
+/* Brief 01: the review of an edit before it's saved (EditReview.tsx): reconciled entries with
+   their accounts' balances before and after. Cards as the sync conflicts' are; logical
+   properties keep it right in Arabic. */
 .edit-review {
   display: flex;
   flex-direction: column;
@@ -324,12 +324,6 @@
 }
 .edit-review p {
   margin: 0 0 8px;
-}
-.edit-review-warning {
-  padding: 8px 12px;
-  border-inline-start: 3px solid var(--accent);
-  border-radius: var(--radius);
-  background: var(--accent-soft);
 }
 .edit-review-changes,
 .edit-review-other {

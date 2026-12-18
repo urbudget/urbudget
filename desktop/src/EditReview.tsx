@@ -1,9 +1,9 @@
 // Brief 01 (Requests 35, 36, 50): the review of an edit that needs the person's approval before it
-// is saved (edit_review.rs): the first use of the newer budget format, and changes to reconciled
-// entries of an account that asks first (F05). The engine refuses such an edit with a
-// CONFIRM_UPGRADE: or CONFIRM_RECONCILED: message; the window asks for its review, shows it here,
-// and saves again with the review's key. STALE_PREVIEW: means the edit or budget changed since the
-// review was shown: it is reviewed and asked again.
+// is saved (edit_review.rs): changes to reconciled entries of an account that asks first (F05). The
+// engine refuses such an edit with a CONFIRM_RECONCILED: message; the window asks for its review,
+// shows it here, and saves again with the review's key. STALE_PREVIEW: means the edit or budget
+// changed since the review was shown: it is reviewed and asked again. A budget's move to the newer
+// format asks nothing (the owner's decision of 19 Dec 2026): the engine makes it with the edit.
 import { useEffect, useRef } from "react";
 import { Modal } from "./forms";
 import { formatDate, money } from "./format";
@@ -32,22 +32,19 @@ export type ReconciledAccount = {
   clearedBefore: number;
   clearedAfter: number;
 };
-export type Upgrade = { from: number; to: number; storageFrom: number; storageTo: number; reasons: string[] };
 export type Review = {
   revision: number;
   summary: unknown;
-  upgrade?: Upgrade;
   reconciled?: { transactions: number; changes: ReconciledChange[]; accounts: ReconciledAccount[] };
   sections?: Record<string, unknown>;
-  approvals: ("upgrade" | "reconciled")[];
+  approvals: "reconciled"[];
   asOf?: string;
   previewKey: string;
 };
-/** What the person chose: save with the review's key, keep things as they are, or (a budget synced
- * by the old sync) open the account's move to the new sync. */
-export type ReviewAnswer = "approve" | "later" | "move";
+/** What the person chose: save with the review's key, or keep things as they are. */
+export type ReviewAnswer = "approve" | "later";
 
-const CODES = ["CONFIRM_UPGRADE:", "CONFIRM_RECONCILED:", "STALE_PREVIEW:"];
+const CODES = ["CONFIRM_RECONCILED:", "STALE_PREVIEW:"];
 /** A refusal the person can answer by reviewing the edit. */
 export const needsReview = (error: unknown) => {
   const message = String(error).replace(/^Error: /, "");
@@ -81,14 +78,6 @@ export function useNotSavedMessage(notSaved: number, tryAgain: (id: number) => u
 export const protectsReconciled = (...budgets: (Budget | null | undefined)[]) =>
   budgets.some((b) => b?.accounts.some((a: Account) => a.confirmReconciledChanges === true));
 
-const REASONS: Record<string, string> = {
-  subcategories: msg("Subcategories"),
-  loanPlans: msg("Loan payoff plans"),
-  loanPayments: msg("Loan payment details"),
-  loanHistory: msg("Loan history"),
-  loanPauses: msg("Paused loan payments"),
-  reconciledProtection: msg("Asking before reconciled entries change"),
-};
 const STATUS: Record<Posting["status"], string> = {
   cleared: msg("Cleared"),
   uncleared: msg("Uncleared"),
@@ -111,24 +100,16 @@ export function genericLine(key: string, value: unknown): string | null {
   return null;
 }
 
-/** The review of an edit before it's saved: the format update and its reasons, and reconciled
- * entries with their accounts' balances before and after. A protocol-1 synced budget is offered
- * the account's move to the new sync instead of the update. */
+/** The review of an edit before it's saved: reconciled entries with their accounts' balances
+ * before and after. */
 export function EditReviewDialog({
   review,
-  budgetName,
-  oldSync,
   answer,
 }: {
   review: Review;
-  budgetName: string;
-  /** The budget is synced by the old sync: the update waits for the account's move. */
-  oldSync: boolean;
   answer: (answer: ReviewAnswer) => void;
 }) {
-  const upgrade = review.approvals.includes("upgrade") ? review.upgrade : undefined;
   const reconciled = review.approvals.includes("reconciled") ? review.reconciled : undefined;
-  const reasons = (upgrade?.reasons ?? []).map((r) => (REASONS[r] ? t(REASONS[r]) : genericLine(r, true) ?? r));
   const names = new Map((reconciled?.accounts ?? []).map((a) => [a.accountId, a.name]));
   // A transfer with both sides changed shows which side each line is.
   const sides = new Map<string, number>();
@@ -139,41 +120,9 @@ export function EditReviewDialog({
   const masked = useMasked();
   const reveal = useReveal();
   const exact = !masked || reveal.revealed;
-  const title = upgrade
-    ? oldSync ? t("Move to the new sync first") : t("Upgrade {budget}?", { budget: budgetName })
-    : t("Change reconciled entries?");
   return (
-    <Modal title={title} close={() => answer("later")} wide={!!reconciled}>
+    <Modal title={t("Change reconciled entries?")} close={() => answer("later")} wide={!!reconciled}>
       <div className="edit-review">
-        {upgrade && (
-          <section className="edit-review-upgrade">
-            <p>
-              {t("This change uses features that need a newer budget format: {features}.", { features: list(reasons) })}
-            </p>
-            {oldSync ? (
-              <>
-                <p>
-                  {t("{budget} is synced with the old sync. Before it can use the newer format, your sync account needs to move to the new sync. The move is for your whole account: devices too old for the new sync stop syncing until they're updated.", { budget: budgetName })}
-                </p>
-                <p className="muted">
-                  {t("Until then, {budget} stays in its current format and you can keep editing it. To finish, choose Move to the new sync (or Account & sync, then Move to the new sync), then make your change again.", { budget: budgetName })}
-                </p>
-              </>
-            ) : (
-              <>
-                <p>
-                  {t("After the upgrade, {budget} can be edited only with this release of UrBudget or a later one.", { budget: budgetName })}
-                </p>
-                <p className="edit-review-warning">
-                  <strong>{t("Update UrBudget on your other devices to keep syncing this budget. Undoing this change will not undo the format update.")}</strong>
-                </p>
-                <p className="muted">
-                  {t("A backup is made first. If one of your devices can't update yet, choose Later: the budget stays as it is and your change isn't saved, so you can make it again.")}
-                </p>
-              </>
-            )}
-          </section>
-        )}
         {reconciled && (
           <section className="edit-review-reconciled">
             <p>{t("This changes reconciled entries in an account that asks before they change.")}</p>
@@ -228,17 +177,11 @@ export function EditReviewDialog({
       </div>
       <div className="modal-actions">
         <button className="secondary" onClick={() => answer("later")}>
-          {upgrade ? t("Later") : t("Cancel")}
+          {t("Cancel")}
         </button>
-        {upgrade && oldSync ? (
-          <button className="primary" data-autofocus onClick={() => answer("move")}>
-            {t("Move to the new sync…")}
-          </button>
-        ) : (
-          <button className="primary" onClick={() => answer("approve")}>
-            {upgrade ? t("Upgrade this budget") : t("Save the change")}
-          </button>
-        )}
+        <button className="primary" onClick={() => answer("approve")}>
+          {t("Save the change")}
+        </button>
       </div>
     </Modal>
   );

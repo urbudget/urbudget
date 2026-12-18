@@ -261,8 +261,8 @@ export function SubcategoryRows({
 /**
  * Add subcategory's name field: Enter adds it with the Subcategories section's own action and
  * rules (an empty name adds nothing; the engine refuses a name the category already has, and the
- * field says why), Escape cancels, and leaving it empty closes it. The first subcategory goes
- * through the newer format's review: declined, nothing is saved and the name stays to try again.
+ * field says why), Escape cancels, and leaving it empty closes it. A change declined at a review
+ * saves nothing, and the name stays to try again.
  */
 export function AddSubcategoryField({
   category,

@@ -29,7 +29,7 @@ it("masks a change to reconciled entries, its balances too, and its eye shows th
       accounts: [{ accountId: "cash", name: "Cash", changes: 1, balanceBefore: BIG, balanceAfter: SMALL, clearedBefore: BIG, clearedAfter: SMALL }],
     },
   };
-  render(<Window>{() => <EditReviewDialog review={review} budgetName="Household" oldSync={false} answer={vi.fn()} />}</Window>);
+  render(<Window>{() => <EditReviewDialog review={review} answer={vi.fn()} />}</Window>);
   const dialog = screen.getByRole("dialog", { name: "Change reconciled entries?" });
   // The payee and the account are the person's words.
   expect(within(dialog).getByText("Market")).toBeTruthy();

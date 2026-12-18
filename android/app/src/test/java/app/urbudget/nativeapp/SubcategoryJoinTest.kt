@@ -12,8 +12,9 @@ import org.junit.Test
 
 /**
  * Brief 03 wave 3 (Requests 35 and 51): the pieces joined on Android. The save-time hint for a
- * category cleared on purpose (03b's `keepCategory`), the first subcategory reaching 01's upgrade
- * review, 03b's previews gone stale answered by their sheets and never by a review, A2 and A3 through
+ * category cleared on purpose (03b's `keepCategory`), the first subcategory saved with no review
+ * (the newer format asks nothing), 03b's previews gone stale answered by their sheets and never by a
+ * review, A2 and A3 through
  * the budget's UI model, A10's clear, change parent and hide, A21's register scope and a
  * definition-only rename, and a category's Spending by subcategory beside its Activity.
  */
@@ -28,8 +29,9 @@ class SubcategoryJoinTest {
     /**
      * The store's side: every step sent is kept. A step named in [refuse] is refused with that message
      * until it's sent with the review's key ([key]); the review is read only through [reviewEdit].
+     * [made] is what a step changes, as the engine's patch (by default the name, unchanged).
      */
-    private class Store(var stored: JSONObject, val refuse: Map<String, String> = emptyMap()) : BudgetStorage {
+    private class Store(var stored: JSONObject, val refuse: Map<String, String> = emptyMap(), val made: ((JSONObject) -> JSONObject)? = null) : BudgetStorage {
         override val identity = "budget-1"
         override val managesHistory = true
         override val editsInStore = true
@@ -60,21 +62,21 @@ class SubcategoryJoinTest {
             this.steps += step
             approvals += approval
             refuse[name(step)]?.let { refusal -> if (approval != key) throw IllegalStateException(refusal) }
+            val patch = made?.invoke(step) ?: JSONObject().put("name", stored.optString("name"))
+            stored = applyBudgetPatch(stored, patch)
             token++; seen = token
-            return BudgetEdit(JSONObject().put("name", stored.optString("name")), null)
+            return BudgetEdit(patch, null)
         }
         override fun historyEdit(redo: Boolean, month: String, asOfMonth: String, approval: String?) = error("No history here")
         override fun reviewEdit(steps: JSONArray, asOfMonth: String): JSONObject {
             reviews += steps
-            return JSONObject().put("approvals", JSONArray().put("upgrade")).put("previewKey", key)
+            return JSONObject().put("approvals", JSONArray()).put("previewKey", key)
         }
         override fun reviewHistory(redo: Boolean): JSONObject = error("No history here")
         override fun query(method: String, params: JSONObject, revision: String?): Any? = JSONObject()
     }
 
     private val engine = BudgetEngine { JSONObject().put("ok", true).put("value", JSONObject()).toString() }
-    private suspend fun reviewOf(work: suspend () -> Unit): JSONObject =
-        try { work(); throw AssertionError("Needs approval") } catch (needed: BudgetRepository.ReviewNeeded) { needed.review }
     private fun workflow(action: JSONObject) = JSONObject().put("action", action)
 
     // ---------- Item 1: brief 03b's keepCategory ----------
@@ -101,36 +103,44 @@ class SubcategoryJoinTest {
 
     // ---------- Item 6: the review and the sheets' own refusals ----------
 
-    @Test fun theFirstSubcategoryFromTheManagerReachesTheUpgradeReview() = runTest {
-        val store = Store(budget().put("subcategories", JSONArray()), mapOf("createSubcategory" to "CONFIRM_UPGRADE: Subcategories need the newer budget format."))
-        val repository = BudgetRepository(store, engine, "2026-10")
-        repository.load()
-        // What SubcategoriesEditor sends (vm.runCommand("workflow", …), reviewed in BudgetViewModel.change).
-        val add = workflow(JSONObject().put("type", "createSubcategory").put("id", "sc-new").put("categoryId", "food").put("name", "Coffee"))
-        val review = reviewOf { repository.command("workflow", add) }
-        assertEquals("upgrade", review.getJSONArray("approvals").getString(0))
-        assertEquals(1, store.reviews.size)
-        // Approved with its key, it's made once.
-        repository.approve(review.getString("previewKey"))
-        assertEquals(listOf(null, "key-1"), store.approvals)
+    /**
+     * The engine's answer to a budget's first subcategory since the owner's decision of 19 Dec 2026:
+     * no refusal, the budget at schema 3 with the subcategory in it (a review would need no approval).
+     */
+    private fun firstSubcategory(step: JSONObject): JSONObject {
+        val action = step.getJSONObject("params").getJSONObject("action")
+        val made = JSONObject().put("id", action.getString("id")).put("categoryId", action.getString("categoryId"))
+            .put("name", action.getString("name")).put("archived", false)
+        return JSONObject().put("schemaVersion", 3).put("extras", JSONObject().put("set", JSONObject().put("subcategories", JSONArray().put(made))))
     }
 
-    @Test fun theFirstSubcategoryFromTheBudgetReachesTheSameReview() = runTest {
+    @Test fun theFirstSubcategoryFromTheManagerMovesTheBudgetToTheNewerFormatWithNoReview() = runTest {
+        val store = Store(budget().put("subcategories", JSONArray()), made = ::firstSubcategory)
+        val repository = BudgetRepository(store, engine, "2026-10")
+        assertEquals(2, repository.load().budget!!.getInt("schemaVersion"))
+        // What SubcategoriesEditor sends (vm.runCommand("workflow", …), reviewed in BudgetViewModel.change).
+        val add = workflow(JSONObject().put("type", "createSubcategory").put("id", "sc-new").put("categoryId", "food").put("name", "Coffee"))
+        val saved = repository.command("workflow", add)
+        // Saved at once: sent once, with no key, and no review read.
+        assertTrue(store.reviews.isEmpty())
+        assertEquals(listOf<String?>(null), store.approvals)
+        assertEquals(3, saved.budget!!.getInt("schemaVersion"))
+        assertEquals(listOf("Coffee"), saved.budget!!.records("subcategories").map { it.getString("name") })
+    }
+
+    @Test fun theFirstSubcategoryFromTheBudgetIsSavedTheSameWay() = runTest {
         // Request 35's budget rows: "+ Add subcategory" and a category's Add subcategory send Settings'
-        // own action (AddSubcategoryDialog, vm.runCommand("workflow", …)), so a budget's first goes
-        // through the newer format's review, and is never written without it.
-        val store = Store(budget().put("subcategories", JSONArray()), mapOf("createSubcategory" to "CONFIRM_UPGRADE: Subcategories need the newer budget format."))
+        // own action (AddSubcategoryDialog, vm.runCommand("workflow", …)): a budget's first is saved at
+        // once, with no review.
+        val store = Store(budget().put("subcategories", JSONArray()), made = ::firstSubcategory)
         val repository = BudgetRepository(store, engine, "2026-10")
         repository.load()
         val add = workflow(app.urbudget.nativeapp.ui.createSubcategoryAction("sc-bakery", "food", "Bakery"))
-        val review = reviewOf { repository.command("workflow", add) }
-        assertEquals("upgrade", review.getJSONArray("approvals").getString(0))
-        assertEquals("createSubcategory", store.reviews.single().getJSONObject(0).getJSONObject("params").getJSONObject("action").getString("type"))
-        // Refused once without approval; approved with its key, it's made once.
+        val saved = repository.command("workflow", add)
+        assertTrue(store.reviews.isEmpty())
         assertEquals(listOf<String?>(null), store.approvals)
-        repository.approve(review.getString("previewKey"))
-        assertEquals(listOf(null, "key-1"), store.approvals)
-        assertEquals("sc-bakery", store.steps.last().getJSONObject("params").getJSONObject("action").getString("id"))
+        assertEquals("sc-bakery", store.steps.single().getJSONObject("params").getJSONObject("action").getString("id"))
+        assertEquals(3, saved.budget!!.getInt("schemaVersion"))
     }
 
     @Test fun aSheetsPreviewGoneStaleIsTheSheetsToAnswerNeverAReview() = runTest {
@@ -159,7 +169,7 @@ class SubcategoryJoinTest {
         // Sent with a review's key, the same code is that review gone stale: reviewed again.
         assertTrue(IllegalStateException("STALE_PREVIEW: x").needsReview(keySent = true))
         assertFalse(IllegalStateException("STALE_PREVIEW: x").needsReview())
-        assertTrue(IllegalStateException("CONFIRM_UPGRADE: x").needsReview())
+        assertTrue(IllegalStateException("CONFIRM_RECONCILED: x").needsReview())
     }
 
     // ---------- Item 7: A2, A3, A10, A14's hiding and A21 ----------

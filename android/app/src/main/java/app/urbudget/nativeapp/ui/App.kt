@@ -56,7 +56,6 @@ import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CardDone
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.NativeServices
-import app.urbudget.nativeapp.ReviewAnswer
 import app.urbudget.nativeapp.PageRequests
 import app.urbudget.nativeapp.ProposalCards
 import app.urbudget.nativeapp.BudgetUiState
@@ -1229,15 +1228,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             confirmButton = { TextButton({ afterForm = null; paneForm.discard(); editor = null; then() }) { Text(stringResource(R.string.transaction_unsaved_discard), color = ur.negative) } },
             dismissButton = { TextButton({ afterForm = null }) { Text(stringResource(R.string.transaction_unsaved_keep)) } }, containerColor = ur.surface)
     }
-    // Brief 01: a change that needs the person's approval, over everything; "Move to the new sync"
-    // opens Account & sync, where the move asks for its own consent.
+    // Brief 01: a change that needs the person's approval, over everything.
     val review by vm.review.collectAsStateWithLifecycle()
-    review?.let { pending ->
-        EditReviewDialog(pending) { answer ->
-            vm.answerReview(answer)
-            if (answer == ReviewAnswer.MOVE) openPage("Account & sync")
-        }
-    }
+    review?.let { pending -> EditReviewDialog(pending) { answer -> vm.answerReview(answer) } }
     // Later at a review saved nothing: said so, with the change kept for Try again (brief 01 wave 3).
     LaunchedEffect(vm, toasts) {
         vm.notSaved.collect { number ->

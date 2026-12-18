@@ -499,8 +499,7 @@ export function BudgetPage({
   );
   const showMoves = useCallback((c: Category, el: HTMLElement) => setMoves({ category: c, anchor: { current: el } }), []);
   // Subcategory rows (Request 35): Add, Rename and Archive or Restore are the Subcategories
-  // section's own actions (SubcategoryManager), each one Undo step through `transform`, which asks
-  // with the newer format's review before the first subcategory is saved.
+  // section's own actions (SubcategoryManager), each one Undo step through `transform`.
   const transformRef = useRef(transform);
   transformRef.current = transform;
   const savedToast = useCallback(

@@ -501,8 +501,7 @@ struct SubcategoryLine: View, Equatable {
 }
 
 /// Add subcategory from the budget: a name, and the Subcategories settings' own create action with
-/// its rules (an empty name can't be added, a name in use is refused, the first subcategory asks
-/// for the newer budget format first). Nothing is saved without that review's approval.
+/// its rules (an empty name can't be added, a name in use is refused).
 struct AddSubcategoryForm: View {
     @Environment(BudgetStore.self) private var store
     var categoryId: String

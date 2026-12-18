@@ -750,9 +750,9 @@ class AssistantController(
     fun apply(proposal: String, changed: () -> Unit) = onCard(proposal) { thread ->
         settle(thread, proposal, whole = true)
         var outcome = call("assistant_apply_commit", proposalParams(thread, proposal)) as JSONObject
-        // One that needs the person's approval (the newer budget format, a protected reconciled
-        // entry) comes back as its review with nothing saved: approved, it's applied with its key;
-        // declined, the card stays as it was, to apply later.
+        // One that needs the person's approval (a protected reconciled entry) comes back as its
+        // review with nothing saved: approved, it's applied with its key; declined, the card stays
+        // as it was, to apply later.
         while (true) {
             val review = outcome.optJSONObject("review") ?: break
             val key = reviewer?.invoke(review) ?: break

@@ -17,8 +17,16 @@ enum NativeCore {
         _ = try decode(call(urbudget_initialize, directory.path))
     }
 
+    #if DEBUG
+    /// Tests answer a service request themselves, as a mocked engine would: nil sends it on.
+    nonisolated(unsafe) static var answering: ((String, JSON) throws -> JSON?)?
+    #endif
+
     /// Storage, account, sync, bank and assistant services. Blocks until done: call off the main thread.
     static func service(_ method: String, _ params: JSON = [:]) throws -> JSON {
+        #if DEBUG
+        if let answering, let reply = try answering(method, params) { return reply }
+        #endif
         let request: JSON = ["version": version, "method": .string(method), "params": params]
         return try decode(call(urbudget_service, request.serialized()))
     }

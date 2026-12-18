@@ -28,52 +28,26 @@ import org.json.JSONObject
 /**
  * Brief 01 (Requests 35, 36, 50): the review of a change that needs the person's approval
  * (EditReview.kt), as a sheet over everything, laid out as the sync conflict viewer is
- * (CloudScreen.kt SyncConflictDialog): the format update with its reasons (or the move to the new
- * sync first, for a budget the old sync keeps), and changed reconciled entries, each side of a
- * transfer, with their accounts' balance and cleared balance before and after. Closing it is Later.
+ * (CloudScreen.kt SyncConflictDialog): changed reconciled entries, each side of a transfer, with
+ * their accounts' balance and cleared balance before and after. Closing it is Cancel.
  */
 @Composable
 internal fun EditReviewDialog(pending: PendingReview, answer: (ReviewAnswer) -> Unit) {
     val review = pending.review
     val approvals = remember(review) { review.optJSONArray("approvals")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty() }
-    val upgrade = "upgrade" in approvals
     val reconciled = "reconciled" in approvals
-    val name = pending.budgetName
-    val title = when {
-        upgrade && pending.oldSync -> stringResource(R.string.review_title_move)
-        upgrade -> stringResource(R.string.review_title_upgrade, name)
-        else -> stringResource(R.string.review_title_reconciled)
-    }
     UrSheet({ answer(ReviewAnswer.LATER) }) {
-        SheetHeader(title, null, null, null)
+        SheetHeader(stringResource(R.string.review_title_reconciled), null, null, null)
         Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (upgrade) {
-                val reasons = review.optJSONObject("upgrade")?.optJSONArray("reasons")
-                val features = (0 until (reasons?.length() ?: 0)).joinToString(", ") { EditReview.reason(reasons!!.optString(it)) }
-                Text(stringResource(R.string.review_upgrade_features, features))
-                if (pending.oldSync) {
-                    Text(stringResource(R.string.review_old_sync, name))
-                    Text(stringResource(R.string.review_old_sync_until, name), color = ur.muted)
-                } else {
-                    Text(stringResource(R.string.review_upgrade_after, name))
-                    Notice(stringResource(R.string.review_upgrade_advice))
-                    Text(stringResource(R.string.review_upgrade_later), color = ur.muted)
-                }
-            }
             if (reconciled) ReconciledChanges(review.optJSONObject("reconciled") ?: JSONObject(), pending.currency)
             // Sections this build doesn't know (another brief's), shown plainly.
             val sections = review.optJSONObject("sections")
             sections?.keys()?.asSequence()?.sorted()?.forEach { key ->
                 EditReview.genericLine(key, sections.opt(key))?.let { Text(it, color = ur.muted) }
             }
-            val primary = when {
-                upgrade && pending.oldSync -> stringResource(R.string.review_move) to ReviewAnswer.MOVE
-                upgrade -> stringResource(R.string.review_upgrade) to ReviewAnswer.APPROVE
-                else -> stringResource(R.string.review_save) to ReviewAnswer.APPROVE
-            }
-            PrimaryButton(primary.first, { answer(primary.second) }, Modifier.fillMaxWidth())
-            SecondaryButton(if (upgrade) stringResource(R.string.review_later) else stringResource(R.string.common_cancel), { answer(ReviewAnswer.LATER) }, Modifier.fillMaxWidth())
+            PrimaryButton(stringResource(R.string.review_save), { answer(ReviewAnswer.APPROVE) }, Modifier.fillMaxWidth())
+            SecondaryButton(stringResource(R.string.common_cancel), { answer(ReviewAnswer.LATER) }, Modifier.fillMaxWidth())
         }
     }
 }

@@ -3,8 +3,8 @@ import XCTest
 
 /// Brief 03 wave 3 (Requests 35 and 51): the pieces joined on the iPhone, on the shared budget
 /// (shared/fixtures/subcategories.json) and on a store over the real engine. The save-time hint for a
-/// category cleared on purpose (03b's `keepCategory`), the first subcategory reaching 01's upgrade
-/// review, 03b's previews gone stale answered by their sheets and never by a review, A2 and A3 as the
+/// category cleared on purpose (03b's `keepCategory`), the first subcategory saved with no review,
+/// 03b's previews gone stale answered by their sheets and never by a review, A2 and A3 as the
 /// budget shows them, A10's clear, change parent and hide, A21's register scope and a definition-only
 /// rename, Spending by subcategory beside a category's Activity, Over time's pinned month, and the
 /// sync conflict viewer's paths.
@@ -36,27 +36,22 @@ final class SubcategoryJoinTests: XCTestCase {
 
     // MARK: Item 6: the review, and the sheets' own refusals
 
-    func testTheFirstSubcategoryIsReviewedAndStalePreviewsAreTheSheetsToAnswer() async throws {
+    func testTheFirstSubcategoryIsSavedWithNoReviewAndStalePreviewsAreTheSheetsToAnswer() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
         store.createBudget(name: "Joined", currency: "SAR", sample: true, adjust: TestLibrary.olderSample)
         await settled(store)
         var asked: [JSON] = []
-        var answer = EditReviewAnswer.later
-        store.answerReview = { review in asked.append(review); return answer }
+        store.answerReview = { review in asked.append(review); return .later }
         let categories = try XCTUnwrap(store.budget?.rows("categories"))
         func id(_ name: String) throws -> String { try XCTUnwrap(categories.first { $0.text("name") == name }).text("id") }
         let groceries = try id("Groceries"), dining = try id("Dining out"), gifts = try id("Gifts")
 
-        // (a) The manager's first subcategory needs the newer format: Later saves nothing; approved, it's added once.
+        // (a) The manager's first subcategory is added at once, with no review.
         let add: JSON = ["type": "createSubcategory", "id": "sc-join", "categoryId": .string(groceries), "name": "Market"]
-        let before = store.revision
-        do { try await store.committingWorkflow(add); XCTFail("Declined") } catch is ReviewDeclined {}
-        XCTAssertEqual(asked.last?["approvals"], ["upgrade"])
-        XCTAssertEqual(store.revision, before)
         XCTAssertTrue(store.budget?.rows("subcategories").isEmpty ?? true)
-        answer = .approve
         try await store.committingWorkflow(add)
+        XCTAssertTrue(asked.isEmpty)
         XCTAssertEqual(store.subcategories.activeChildren(groceries).map(\.id), ["sc-join"])
 
         // (b) A preview gone stale is refused with its code, for the sheet to read again: no review is asked.

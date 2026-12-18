@@ -21,8 +21,9 @@ const newId = () => `sc-${id()}`;
 /**
  * The Subcategories section's Add, for every place that adds one (this section, and the budget's
  * "Add subcategory" field and menu, Request 35): the engine's createSubcategory as one Undo step,
- * with its name checks. The first subcategory needs the newer budget format, so `transform` asks
- * with its review first (EditReview.tsx); declined, it throws ReviewDeclined and nothing is saved.
+ * with its name checks. The first subcategory moves the budget to the newer format with no question
+ * (the engine does it with the change). A change that's reviewed (EditReview.tsx) and declined
+ * throws ReviewDeclined, and nothing is saved.
  * The same name again for the same category (after a failure) keeps its id, so the engine sees one
  * subcategory. Resolves once added; a failure throws.
  */

@@ -875,15 +875,16 @@ it("saves the active draft before reviewing a deletion and adopts the reviewed r
   expect(result.current.budget?.name).toBe("Newer remote version");
   expect(result.current.metadata?.token).toBe("reviewed:7:1");
 });
-// Brief 01 (Request 50, F05; Requests 35 and 36, first adoption): an edit that needs approval is
-// reviewed before it's saved; Undo and Redo of a protected change are reviewed before either stack
-// moves; ordinary Undo stays immediate (checks X18, X23).
+// Brief 01 (Request 50, F05): an edit that needs approval is reviewed before it's saved; Undo and
+// Redo of a protected change are reviewed before either stack moves; ordinary Undo stays immediate
+// (checks X18, X23). Requests 35 and 36: a budget's first use of the newer format asks nothing (the
+// owner's decision of 19 Dec 2026).
 describe("edits and history that need approval", () => {
   const protectedBudget: Budget = {
     ...budget,
     accounts: [{ id: "cash", name: "Cash", kind: "cash", openingBalance: 30000, archived: false, confirmReconciledChanges: true }],
   };
-  const review = (key: string, approvals: ("upgrade" | "reconciled")[] = ["reconciled"]) => ({
+  const review = (key: string, approvals: "reconciled"[] = ["reconciled"]) => ({
     revision: 1, summary: {}, approvals, previewKey: key,
     reconciled: { transactions: 1, changes: [], accounts: [{ accountId: "cash", name: "Cash", changes: 1, balanceBefore: 21000, balanceAfter: 18800, clearedBefore: 21000, clearedAfter: 18800 }] },
   });
@@ -923,10 +924,10 @@ describe("edits and history that need approval", () => {
   });
 
   it("Later saves nothing and keeps the edit to make again with Redo", async () => {
-    mocked.commit.mockImplementation(() => refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    mocked.commit.mockImplementation(() => refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
     const { result } = await start();
-    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    act(() => result.current.edit((b) => { b.name = "Needs its review"; }));
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     await act(async () => { result.current.reviewing!.answer("later"); });
     expect(result.current.budget?.name).toBe("Original");
@@ -942,11 +943,11 @@ describe("edits and history that need approval", () => {
   // message's Try again, which makes it again and reviews it again, once.
   it("Later's message offers Try again, which reviews the kept edit again and saves it once approved", async () => {
     mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
-      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
     const { result } = await start();
     expect(result.current.notSaved).toBe(0);
-    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    act(() => result.current.edit((b) => { b.name = "Needs its review"; }));
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     await act(async () => { result.current.reviewing!.answer("later"); });
     const first = result.current.notSaved;
@@ -961,7 +962,7 @@ describe("edits and history that need approval", () => {
     await act(async () => { result.current.reviewing!.answer("approve"); });
     await settle();
     expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "k1" }, true);
-    expect(result.current.budget?.name).toBe("Needs the newer format");
+    expect(result.current.budget?.name).toBe("Needs its review");
     expect(result.current.canRedo).toBe(false);
     expect(result.current.notSaved).toBe(first);
     // Once: the same message's Try again does nothing more.
@@ -971,10 +972,10 @@ describe("edits and history that need approval", () => {
 
   it("Try again does nothing once the history has moved since the change was declined", async () => {
     mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
-      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+      approval?.previewKey === "k1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
     const { result } = await start();
-    act(() => result.current.edit((b) => { b.name = "Needs the newer format"; }));
+    act(() => result.current.edit((b) => { b.name = "Needs its review"; }));
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     await act(async () => { result.current.reviewing!.answer("later"); });
     const declined = result.current.notSaved;
@@ -991,17 +992,18 @@ describe("edits and history that need approval", () => {
     expect(result.current.budget?.name).toBe("Original");
   });
 
-  // Brief 03 wave 3: the pieces joined. The first subcategory, added from a category's manager,
-  // reaches the newer format's review; Later keeps what was typed and saves nothing.
-  it("the first subcategory added from a category's manager is reviewed first (the newer format)", async () => {
+  // Brief 03 wave 3 and Request 35 (the owner's decision of 19 Dec 2026): the first subcategory,
+  // added from a category's manager, moves the budget to the newer format. The engine does that
+  // with the change and asks nothing: the save isn't refused, and a review would need no approval.
+  // It's saved at once, with no review.
+  it("the first subcategory added from a category's manager moves the budget to the newer format with no review", async () => {
     const food = { id: "food", name: "Food", group: "Living", target: 0 };
-    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), categories: [food] } });
+    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), schemaVersion: 2, categories: [food] } });
     mocked.action.mockImplementation(async (b: Budget, a: { id: string; categoryId: string; name: string }) => ({
-      ...b, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
+      ...b, schemaVersion: 3, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
     }));
-    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
-      approval?.previewKey === "up1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("up1", ["upgrade"]));
+    mocked.commit.mockResolvedValue({ ...status, token: "1:1" });
+    mocked.editPreview.mockResolvedValue(review("up1", []));
     const { result } = await start();
     const onSaved = vi.fn();
     render(<SubcategoryManager budget={result.current.budget!} category={food} transform={(fn) => result.current.transform(fn)} onSaved={onSaved} />);
@@ -1009,34 +1011,26 @@ describe("edits and history that need approval", () => {
     fireEvent.change(field, { target: { value: "Coffee" } });
     await act(async () => { fireEvent.submit(field.closest("form")!); });
     await settle();
-    expect(result.current.reviewing?.review.approvals).toEqual(["upgrade"]);
-    await act(async () => { result.current.reviewing!.answer("later"); });
-    await settle();
-    expect(onSaved).not.toHaveBeenCalled();
-    expect(result.current.budget?.subcategories ?? []).toEqual([]);
-    expect((field as HTMLInputElement).value).toBe("Coffee");
-    // Approved: made once, with the review's key.
-    await act(async () => { fireEvent.submit(field.closest("form")!); });
-    await settle();
-    await act(async () => { result.current.reviewing!.answer("approve"); });
-    await settle();
-    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "up1" }, false);
+    expect(result.current.reviewing).toBeNull();
+    expect(mocked.editPreview).not.toHaveBeenCalled();
+    expect(mocked.commit).toHaveBeenCalledTimes(1);
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1");
+    expect(result.current.budget?.schemaVersion).toBe(3);
     expect(result.current.budget?.subcategories?.map((s) => s.name)).toEqual(["Coffee"]);
+    expect(result.current.sync).toBe("saved");
     expect(onSaved).toHaveBeenCalledWith("Added Coffee to Food.");
   });
 
   // Request 35: the budget's Add subcategory field (SubcategoryRows) is the same path: the first
-  // subcategory reaches the newer format's review; Later keeps the name and saves nothing, and
-  // approving saves it once, with the review's key.
-  it("the first subcategory added from the budget's field is reviewed first (the newer format)", async () => {
+  // subcategory is saved at once, with no review, and the field is done.
+  it("the first subcategory added from the budget's field is saved with no review", async () => {
     const food = { id: "food", name: "Food", group: "Living", target: 0 };
-    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), categories: [food] } });
+    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), schemaVersion: 2, categories: [food] } });
     mocked.action.mockImplementation(async (b: Budget, a: { id: string; categoryId: string; name: string }) => ({
-      ...b, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
+      ...b, schemaVersion: 3, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
     }));
-    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
-      approval?.previewKey === "up1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("up1", ["upgrade"]));
+    mocked.commit.mockResolvedValue({ ...status, token: "1:1" });
+    mocked.editPreview.mockResolvedValue(review("up1", []));
     const { result } = await start();
     const onSaved = vi.fn();
     const onDone = vi.fn();
@@ -1049,23 +1043,12 @@ describe("edits and history that need approval", () => {
     fireEvent.change(field, { target: { value: "Coffee" } });
     await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
     await settle();
-    expect(result.current.reviewing?.review.approvals).toEqual(["upgrade"]);
-    await act(async () => { result.current.reviewing!.answer("later"); });
-    await settle();
-    expect(onSaved).not.toHaveBeenCalled();
-    expect(onDone).not.toHaveBeenCalled();
+    expect(result.current.reviewing).toBeNull();
+    expect(mocked.editPreview).not.toHaveBeenCalled();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(result.current.budget?.subcategories ?? []).toEqual([]);
-    expect((field as HTMLInputElement).value).toBe("Coffee");
-    await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
-    await settle();
-    await act(async () => { result.current.reviewing!.answer("approve"); });
-    await settle();
-    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "up1" }, false);
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1");
     expect(result.current.budget?.subcategories?.map((s) => s.name)).toEqual(["Coffee"]);
-    // One subcategory: both tries sent the same id.
-    const ids = mocked.action.mock.calls.map(([, a]) => (a as { id: string }).id);
-    expect(new Set(ids).size).toBe(1);
+    expect(mocked.action).toHaveBeenCalledTimes(1);
     expect(onSaved).toHaveBeenCalledWith("Added Coffee to Food.");
     expect(onDone).toHaveBeenCalledWith(true);
   });
@@ -1090,8 +1073,8 @@ describe("edits and history that need approval", () => {
   });
 
   it("a declined change made through transform throws ReviewDeclined, not an applied-change error", async () => {
-    mocked.commit.mockImplementation(() => refuse("CONFIRM_UPGRADE:"));
-    mocked.editPreview.mockResolvedValue(review("k1", ["upgrade"]));
+    mocked.commit.mockImplementation(() => refuse("CONFIRM_RECONCILED:"));
+    mocked.editPreview.mockResolvedValue(review("k1"));
     const { result } = await start();
     let failure: unknown;
     let done!: Promise<void>;

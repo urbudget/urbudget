@@ -418,12 +418,9 @@ internal fun AccountDialog(original: JSONObject?, budget: JSONObject, vm: Budget
             if (original != null) SwitchRow(stringResource(R.string.account_closed), archived, { archived = it }, subtitle = stringResource(R.string.account_closed_detail))
         }
         if (original != null) ListCard {
-            // Turned on in a budget of the older format, saving it asks to upgrade the budget first.
-            val upgrade = protect && !protecting && budget.optInt("schemaVersion", 2) < 3
             SwitchRow(stringResource(R.string.account_protect_reconciled), protect, { protect = it },
-                subtitle = listOfNotNull(stringResource(R.string.account_protect_reconciled_help), stringResource(R.string.account_protect_reconciled_older),
-                    if (upgrade) stringResource(R.string.account_protect_reconciled_upgrade) else null).joinToString(" "),
-                // Every sentence: what older apps do and what turning it on needs are read whole.
+                subtitle = listOf(stringResource(R.string.account_protect_reconciled_help), stringResource(R.string.account_protect_reconciled_older)).joinToString(" "),
+                // Every sentence: what it does and what older apps do are read whole.
                 subtitleLines = Int.MAX_VALUE)
         }
         FormError(error)
