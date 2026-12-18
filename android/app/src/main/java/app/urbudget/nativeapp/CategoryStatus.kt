@@ -27,7 +27,8 @@ object CategoryStatuses {
 
     fun of(category: JSONObject, summary: JSONObject?, month: String): CategoryStatus {
         val s = summary ?: JSONObject()
-        val goal = category.optJSONObject("goal")
+        // The month's version of the target (Request 59): a change's, when one is in effect.
+        val goal = TargetChanges.inMonth(category, s).optJSONObject("goal")
         val snoozed = EffectiveTargets.snoozed(category, s, month)
         val balanceTarget = goal?.optString("goal_type") == "TB"
         val available = s.long("available")
@@ -122,6 +123,7 @@ object CategoryStatuses {
  * desktop/src/effectiveTarget.ts). A linked loan goal stores no amount (`target` is 0): its plan
  * says what the month costs, and it is edited in the planner. Use these instead of the stored
  * amount to decide whether there's a target, whether it's snoozed and whether it's overfunded.
+ * Each reads the month's version of the target ([TargetChanges.inMonth], Request 59) from the row.
  */
 object EffectiveTargets {
     private fun JSONObject.long(key: String) = if (isNull(key)) 0L else optLong(key)
@@ -132,20 +134,25 @@ object EffectiveTargets {
     fun linked(category: JSONObject, summary: JSONObject? = null): Boolean =
         category.optJSONObject("goal")?.optString("goal_type") == "LOAN" || of(summary) != null
 
-    fun has(category: JSONObject, summary: JSONObject? = null): Boolean = category.long("target") > 0 || linked(category, summary)
+    fun has(category: JSONObject, summary: JSONObject? = null): Boolean = monthly(category, summary) > 0 || linked(category, summary)
 
-    /** What it asks for this month: the installments for a linked goal, else the stored amount. */
-    fun amount(category: JSONObject, summary: JSONObject?): Long = of(summary)?.long("amount") ?: category.long("target")
+    /** What it asks for this month: the installments for a linked goal, else the month's amount. */
+    fun amount(category: JSONObject, summary: JSONObject?): Long = of(summary)?.long("amount") ?: monthly(category, summary)
 
-    /** A linked goal's snooze drops only its voluntary extra: an uncovered minimum stays visible. */
+    /** A linked goal's snooze drops only its voluntary extra: an uncovered minimum stays visible. A change is snoozed on its own goal. */
     fun snoozed(category: JSONObject, summary: JSONObject?, month: String): Boolean {
         of(summary)?.let { return it.optBoolean("snoozed") && it.long("unmetRequired") == 0L }
-        return category.long("target") > 0 && category.optJSONObject("goal")?.optString("goal_snoozed_at")?.startsWith(month) == true
+        val shown = TargetChanges.inMonth(category, summary)
+        return shown.long("target") > 0 && shown.optJSONObject("goal")?.optString("goal_snoozed_at")?.startsWith(month) == true
     }
 
-    /** Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the target. */
+    /** Reduce Overfunding has something to take: a linked goal's removable surplus, else Available beyond the month's target. */
     fun overfunded(category: JSONObject, summary: JSONObject): Boolean =
-        of(summary)?.let { it.long("removableSurplus") > 0 } ?: (category.long("target") > 0 && summary.long("available") > category.long("target"))
+        of(summary)?.let { it.long("removableSurplus") > 0 } ?: monthly(category, summary).let { target -> target > 0 && summary.long("available") > target }
+
+    /** The stored amount of the month's version of the target: a change's when its row says one is in effect, else the category's. */
+    private fun monthly(category: JSONObject, summary: JSONObject?): Long =
+        TargetChanges.inRow(summary)?.target ?: category.long("target")
 
     /**
      * A6-F74: what this month's plan is made of, in order (paid, minimums, scheduled extra, extra):

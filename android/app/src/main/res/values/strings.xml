@@ -4009,6 +4009,38 @@
     <string name="subcategory_row_spent_in">spent %1$s in %2$s</string>
     <!-- Spoken last for a subcategory row: "subcategory of Groceries". %1$s is the category. -->
     <string name="subcategory_of">subcategory of %1$s</string>
+    <!-- Request 59: a category's target changing from a later month, in the target editor. A "change" is a new version of the target that applies from a month on; months before it keep the target they had. -->
+    <!-- Over the target editor's fields when what it edits is a change, and the title of each line under "Changes ahead": the month the change applies from. %1$s is the month and year ("January 2027"). -->
+    <string name="target_change_from">From %1$s</string>
+    <!-- The label of the month field on a new change: the month the new target applies from. One word, like a form field's name. -->
+    <string name="target_change_from_label">From</string>
+    <!-- The heading over the list of the target's changes after the month shown. -->
+    <string name="target_changes_ahead">Changes ahead</string>
+    <!-- A row under the target's fields that opens a form to plan a new target from a later month. The ellipsis says it opens a form. -->
+    <string name="target_change_later">Change from a later month…</string>
+    <!-- The title of that form, in the sheet's header (short: it shares the header with Back and Save). -->
+    <string name="target_change_later_title">Change from a later month</string>
+    <!-- A red button at the end of a change's form: removes only this change; the target before it and other changes stay. -->
+    <string name="target_change_remove">Remove this change</string>
+    <!-- Spoken only (TalkBack), for the remove button on a line under "Changes ahead". %1$s is the month and year the change applies from. -->
+    <string name="target_change_remove_named">Remove the change from %1$s</string>
+    <!-- A message after saving a change, with Undo. %1$s is the category's name, %2$s the amount, %3$s the month and year it applies from. -->
+    <string name="target_change_set_toast">The %1$s target changes to %2$s from %3$s.</string>
+    <!-- A message after removing a change, with Undo. %1$s is the category's name, %2$s the month and year the change applied from. -->
+    <string name="target_change_removed_toast">The %1$s target no longer changes from %2$s.</string>
+    <!-- Under the From field when the month picked is too early: a change starts after the month the editor was opened on. %1$s is that month, with its year. -->
+    <string name="target_change_from_after">Choose a month after %1$s.</string>
+    <!-- Under the From field when another change already starts in the month picked. %1$s is that month and year. -->
+    <string name="target_change_from_taken">There\'s already a change from %1$s.</string>
+    <!-- Why a change's form can't be saved yet: its amount is empty or zero. -->
+    <string name="target_change_amount_required">Enter a target amount above zero.</string>
+    <!-- The title of the confirmation before removing a whole target that has changes planned for later months. %1$s is the category's name. -->
+    <string name="target_remove_title">Remove the target for %1$s?</string>
+    <!-- The confirmation's text: how many changes planned for later months are removed with the target. %1$s is the count. -->
+    <plurals name="target_remove_changes">
+        <item quantity="one">Its %1$s change ahead is removed too.</item>
+        <item quantity="other">Its %1$s changes ahead are removed too.</item>
+    </plurals>
     <!-- Brief 06: the payoff experience (Request 36). Every figure is the engine's quote for today. -->
     <!-- Why a loan has no payoff estimate. -->
     <string name="payoff_unavailable_no_loan">Add the loan\'s details to see when it\'s paid off.</string>

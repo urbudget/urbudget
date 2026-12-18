@@ -705,15 +705,35 @@ class BudgetViewModel internal constructor(application: Application, private val
 
     fun assign(category: String, amount: Long) = runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "assignAmount").put("month", state.value.month).put("categoryId", category).put("amount", amount)))
 
-    /** A category's target saved with how the Forecast counts it, as one change: one Undo takes both back (F11). */
-    fun saveTargetWithTreatment(record: JSONObject, treatment: String) {
+    /**
+     * A category's target saved with how the Forecast counts it, as one change: one Undo takes both back (F11).
+     * [whole]: the record replaces the stored one rather than merging into it (replaceCategory).
+     */
+    fun saveTargetWithTreatment(record: JSONObject, treatment: String, whole: Boolean = false) {
         val frozen = record.toString()
         val id = record.optString("id")
         val guard = recordGuard("categories", id)
         val action = JSONObject().put("action", JSONObject().put("type", "setForecastTreatment").put("categoryId", id).put("treatment", treatment))
-        change { publish(repository.editThenCommands(guard, { it.upsertRecord("categories", JSONObject(frozen)) }, listOf("workflow" to action))) }
+        change { publish(repository.editThenCommands(guard, { if (whole) it.putWholeCategory(JSONObject(frozen)) else it.upsertRecord("categories", JSONObject(frozen)) }, listOf("workflow" to action))) }
     }
 
+    /**
+     * A category's record put in place whole, not merged as `upsert` does, so a key it no longer has
+     * goes: a new target's leftover changes from one an older UrBudget removed (Request 59).
+     */
+    fun replaceCategory(record: JSONObject) {
+        val frozen = record.toString()
+        val guard = recordGuard("categories", record.optString("id"))
+        change { publish(repository.edit(guard) { it.putWholeCategory(JSONObject(frozen)) }) }
+    }
+
+    private fun JSONObject.putWholeCategory(record: JSONObject) {
+        val id = record.optString("id")
+        require(records("categories").any { it.optString("id") == id }) { Words[R.string.model_category_not_found] }
+        put("categories", JSONArray(records("categories").map { if (it.optString("id") == id) record else it }))
+    }
+
+    /** A category's goal, or with null its whole target taken away: its changes from later months go with it (Request 59). */
     fun saveTarget(category: String, target: JSONObject?) {
         val guard = recordGuard("categories", category)
         val frozen = target?.toString()
@@ -721,11 +741,23 @@ class BudgetViewModel internal constructor(application: Application, private val
             val record = budget.records("categories").firstOrNull { it.optString("id") == category } ?: error(Words[R.string.model_category_not_found])
             // A copy, and not `upsertRecord`: that merges, and so can't remove `goal`.
             val next = JSONObject(record.toString())
-            if (frozen == null) { next.remove("goal"); next.put("target", 0) }
+            if (frozen == null) TargetChanges.withoutTarget(next)
             else { val goal = JSONObject(frozen); next.put("goal", goal); goal.opt("goal_amount")?.let { next.put("target", it) } }
             budget.put("categories", JSONArray(budget.records("categories").map { if (it === record) next else it }))
         }) }
     }
+
+    /**
+     * Request 59: a target change from a later month, added at [from] or replacing the one there
+     * (the engine's `setTargetChange`, which sets the goal's start month and keeps the list in order).
+     * [onSuccess] once it's saved; a refusal shows as any failed change does.
+     */
+    fun saveTargetChange(category: String, from: String, target: Long, goal: JSONObject?, onSuccess: () -> Unit = {}) =
+        runCommand("workflow", TargetChanges.setAction(category, from, target, goal), onSuccess = onSuccess)
+
+    /** Request 59: the change at [from] taken away, the base and the other changes kept (`removeTargetChange`). */
+    fun removeTargetChange(category: String, from: String, onSuccess: () -> Unit = {}) =
+        runCommand("workflow", TargetChanges.removeAction(category, from), onSuccess = onSuccess)
 
     fun saveTransaction(record: JSONObject, editorGuard: BudgetEditGuard? = null, onSuccess: () -> Unit = {}) {
         val patch = transactionToSave(record)
