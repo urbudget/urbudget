@@ -1,7 +1,6 @@
 import {
   cloneElement,
   useCallback,
-  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -707,26 +706,26 @@ export function Register({
       return range.from === f.range.from && range.to === f.range.to ? f : { ...f, range };
     });
   }, [day]);
-  const query = useDeferredValue(filters.text.trim().toLowerCase());
-  const typed = useDeferredValue(filters.text);
   const { from, to } = filterRange(filters);
   // Which receipts and lines the text, chips and days match: the shared matcher's answer
-  // (useRegisterMatch.ts), the same as the phones' and global search's.
+  // (useRegisterMatch.ts), the same as the phones' and global search's. The field's text is asked
+  // as it changes; the list changes once the answer is in (the hook keeps the last one till then).
   const matcherQuery = useMemo(
     (): RegisterQuery | null =>
-      !typed.trim() && !filters.terms.length && !from && !to
+      !filters.text.trim() && !filters.terms.length && !from && !to
         ? null
-        : { text: typed, terms: filters.terms, ...(from || to ? { dates: { preset: "custom", ...(from ? { from } : {}), ...(to ? { to } : {}) } } : {}) },
-    [typed, filters.terms, from, to],
+        : { text: filters.text, terms: filters.terms, ...(from || to ? { dates: { preset: "custom", ...(from ? { from } : {}), ...(to ? { to } : {}) } } : {}) },
+    [filters.text, filters.terms, from, to],
   );
   // Today as of this render, so spending posted after midnight needs a category straight away.
   const match = useRegisterMatch(budget, accountId, matcherQuery, today());
   const stale = match.state === "stale";
+  // Another list of rows (another query's matches) starts at the top with nothing selected.
   useLayoutEffect(() => {
-    setSelected(new Set());
+    setSelected((s) => (s.size ? new Set() : s));
     scroller.current?.scrollTo?.({ top: 0 });
     setScrollTop(0);
-  }, [query, filters.terms, from, to, accountId, sort]);
+  }, [match.key, accountId, sort]);
   useEffect(() => {
     onEditorChange?.(adding || !!editing || !!scheduleEditor || namingFlags || !!reimbursing);
   }, [adding, !!editing, !!scheduleEditor, namingFlags, !!reimbursing, onEditorChange]);
@@ -842,7 +841,8 @@ export function Register({
         const lines = places ? match.receipts.at(places[i]) : undefined;
         return lines !== undefined && (r.part === undefined || lines === null || lines.includes(r.part));
       }),
-    [indexed, from, to, match, places, reportIds, scope],
+    // The matches' parts, not the object: it changes when they stop being current, and the rows don't.
+    [indexed, from, to, match.state, match.receipts, places, reportIds, scope],
   );
   const sorted = useMemo(() => {
     if (sort.key === "date") return sort.desc ? rows : [...rows].reverse();
@@ -955,7 +955,7 @@ export function Register({
     return upcoming.filter(
       (u) => (!to || u.date <= to) && (!from || u.date >= from) && (match.state === "off" || match.schedules.has(u.s.id)),
     );
-  }, [upcoming, sort, from, to, match, filters.reportQuery, filters.entered, scope]);
+  }, [upcoming, sort, from, to, match.state, match.schedules, filters.reportQuery, filters.entered, scope]);
   // They're listed under a heading that folds them away (Settings › Transactions sets whether they
   // start open).
   const visibleUpcoming = showUpcoming ? matchingUpcoming : [];
@@ -1211,8 +1211,8 @@ export function Register({
   // A transfer's link from the other account opens this register on its transaction, selected and
   // mid-screen; an assistant's card opens it on the transactions it names, all selected, the
   // first of them mid-screen. The account change resets the filters and scroll a render or two
-  // later (the search is deferred), so they're shown again each time until those have settled.
-  const settled = filters === reset.current && query === filters.text.trim().toLowerCase();
+  // later (the matches come from the engine), so they're shown again each time until those have settled.
+  const settled = filters === reset.current && match.current;
   useEffect(() => {
     const ids = focus.current;
     const el = scroller.current;
@@ -1629,7 +1629,7 @@ export function Register({
           earliest={earliest}
           count={ids.length}
           receivingRows={receivingRows}
-          pending={stale || match.state === "loading"}
+          pending={stale || match.state === "loading" || !match.current}
           scope={scope ? { onClear: () => setScope(null) } : undefined}
           exportable={!stale && match.state !== "loading"}
           canAdd={canAdd}
