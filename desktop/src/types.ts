@@ -74,8 +74,15 @@ export type Category = {
   goal?: Record<string, unknown> | null;
   /** How the Forecast counts the target (forecastTreatment.ts); absent is Automatic. */
   forecastTreatment?: "everyday" | "setAside";
+  /** The target from later months (Request 59), sorted by `from`; read with targetChanges.ts. */
+  targetChanges?: TargetChange[];
   source?: Record<string, unknown>;
 };
+/**
+ * A category's target from a later month (Request 59): `target` and `goal` mean what the
+ * category's own do, and apply from `from` ("YYYY-MM") until the next change.
+ */
+export type TargetChange = { from: string; target: number; goal: Record<string, unknown> };
 export type Split = {
   transferAccountId?: string | null;
   transferStatus?: Status;
@@ -676,6 +683,8 @@ export type Summary = {
     upcoming?: number;
     /** A linked loan goal's target, which its stored amount (0) can't say (funding.rs). */
     effectiveTarget?: EffectiveTarget;
+    /** The month's target when it comes from a change (Request 59): read it with effectiveTarget.ts's forMonth. */
+    targetChange?: TargetChange;
   }[];
 };
 /** Part of a linked goal's queue: an earlier unpaid minimum, this month's minimum, a scheduled extra or the plan's unscheduled extra. */

@@ -7,7 +7,7 @@ import { HIDDEN_GROUP } from "./categories";
 import { formatCount, getLanguage, msg, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
-import { hasTarget, snoozedIn, targetAmount } from "./effectiveTarget";
+import { forMonth, hasTarget, snoozedIn, targetAmount } from "./effectiveTarget";
 import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 
 export type CategorySummary = Summary["categories"][number];
@@ -21,7 +21,9 @@ export type Dnd = {
 };
 
 /** Colour follows this month's commitments. The sector follows the entire target. */
-export function categoryState(c: Category, s: CategorySummary, month: string) {
+export function categoryState(category: Category, s: CategorySummary, month: string) {
+  // The month's version of the target, when a change from an earlier month applies (Request 59).
+  const c = forMonth(category, s);
   const snoozed = snoozedIn(c, s, month);
   const balanceTarget = c.goal?.goal_type === "TB";
   const commitments = Math.max(0, -s.available, (s.upcoming ?? 0) - s.available);
@@ -90,7 +92,8 @@ export function progressAmounts(period: NonNullable<CategorySummary["targetPerio
   return t("{done} of {total}", { done: money(period.funded), total: money(period.total) });
 }
 
-export function progressLabel(c: Category, s: CategorySummary, progress: number) {
+export function progressLabel(category: Category, s: CategorySummary, progress: number) {
+  const c = forMonth(category, s);
   if (c.goal?.goal_type === "TB" || (c.goal?.goal_type === "TBD" && s.targetProgress !== undefined))
     return progress >= 100 ? t("Target balance reached") : t("{percent}% of target balance", { percent: progress });
   if (s.targetProgress !== undefined) return t("Target {percent}% funded", { percent: progress });

@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useState } from "react";
 import { msg } from "./i18n";
 import type { Budget } from "./types";
+import { CHANGE_HELP } from "./targetChanges";
 
 /** A line of a lesson card's example, in cents. */
 export type ExampleRow = { label: string; amount: number; before?: number; tone?: "positive" | "negative" | "attention" };
@@ -390,16 +391,23 @@ export function presentStops(root: ParentNode = document, stops: TourStop[] = TO
  * The engine's form stops desktop has a field for. Each form marks the field with
  * `data-form-stop`; "transfer" is the Transfer button at the top of the transaction form, and
  * "due" is the target's due date, or its day of the week or month for a weekly or monthly one.
+ * "changes" is the target's changes from later months (Request 59): the list and its button, or
+ * a new change's From month.
  */
 const FORM_FIELDS: Record<FormTour, string[]> = {
   transaction: ["amount", "payee", "category", "transfer", "split", "cleared"],
   account: ["type", "balance", "netWorth"],
-  target: ["behavior", "amount", "repeat", "due"],
+  target: ["behavior", "amount", "repeat", "due", "changes"],
 };
-/** A form's stops: the engine's, each pointing at the field marked with its id. */
+/** Stops desktop words itself while the engine's tour has none for them: a target's changes (Request 59). */
+const OWN_STOPS: Partial<Record<FormTour, { id: string; text: string }[]>> = {
+  target: [{ id: "changes", text: CHANGE_HELP }],
+};
+/** A form's stops: the engine's, then desktop's own, each pointing at the field marked with its id. */
 export function formStops(form: FormTour, forms: EngineFormTour[] = []): TourStop[] {
   const tour = forms.find((f) => f.page === form);
-  return (tour?.stops ?? []).flatMap((s) =>
+  const own = tour ? (OWN_STOPS[form] ?? []).filter((s) => !tour.stops.some((x) => x.id === s.id)) : [];
+  return [...(tour?.stops ?? []), ...own].flatMap((s) =>
     FORM_FIELDS[form].includes(s.id) ? [{ id: s.id, target: `[data-form-stop="${s.id}"]`, text: s.text }] : [],
   );
 }
