@@ -84,23 +84,54 @@ An earlier run before the merge (`TargetChangesTests`, `TargetChangesStoreTests`
 
 ## Captures
 
-None taken. The simulator panel needs the user's permission for each simulator, and the
-request for mine went unanswered three times (the last at 19:36); the tool's rule is not to capture
-a simulator another way when access isn't granted, so I didn't. For the same reason Arabic and
-large text were checked only in code (the rows are the app's `ValueRow`, `MonthRow` and `Label`,
-which already wrap and mirror), not on screen.
+In [`../captures/target-changes-ios/`](../captures/target-changes-ios/), taken 18 December 2026
+on branch `worktree-agent-a882aaf6a1900839a` (after `lead/merge` at `91b9a35b`). The simulators
+were my own iPhone 17 and iPad Pro 11-inch (M5) on iOS 27.0. An XCUITest runner drove the app
+and the host took each shot with `xcrun simctl io <udid> screenshot`, with no simulator panel.
+The files are PNGs at half size (iPhone 603 × 1311, iPad 834 × 1210), 4.3 MB in all.
 
-To take them (English and Arabic, iPhone 17 and iPad Pro 11-inch (M5)):
+**Data.** The release seed (`release-seed.mjs json --variant release`, English and Arabic), with
+Rent (`cat-rent`, $1,650.00 / 6,187.50 SAR each month) given two changes: from January 2027 at
+$1,750.00 / 6,562.50 SAR, and from July 2027 at $1,800.00 / 6,750.00 SAR (`175000`/`180000`,
+`656250`/`675000`). The launch was as `visual-ios.mjs` does it (light, `-guide.tips off`), with
+`-AppleLanguages (ar) -AppleLocale ar_SA` for Arabic, and
+`-UIPreferredContentSizeCategoryName UICTContentSizeCategoryAccessibilityXXXL` for the largest
+text.
 
-1. `node scripts/screenshots/release-seed.mjs json --lang en --variant release --out <dir>` (and
-   `--lang ar`).
-2. In the seed, give Rent (`cat-rent`) two changes, for example
-   `"targetChanges": [{"from": "2027-01", "target": 175000}, {"from": "2027-07", "target": 180000}]`
-   in English (Arabic: 656250 and 675000).
-3. Launch as `scripts/screenshots/visual-ios.mjs` does: `-seed release-<lang>.json -theme light
-   -guide.tips off -usageCounts NO -automaticSchedules <false/>`, with `-AppleLanguages (ar)
-   -AppleLocale ar_SA` for Arabic.
-4. Budget → Rent → Target: Changes ahead is under the fields (scroll on iPhone).
+| File | What it shows |
+| --- | --- |
+| `iphone-{en,ar}-1-december-changes-ahead` | December's editor: Changes ahead (January, July), Change from a later month…, Remove target |
+| `iphone-{en,ar}-2-january-top` | January's editor: "From January 2027" over the amount |
+| `iphone-{en,ar}-3-january-remove` | January's editor further down: only July ahead, Remove this change |
+| `iphone-{en,ar}-4-new-change` | The Change from a later month… form: From February 2027, the month's amount prefilled |
+| `ipad-{en,ar}-1-december-changes-ahead` | The same as iPhone's 1, docked beside the budget |
+| `ipad-{en,ar}-2-january` | January's editor; all of it fits, so this covers iPhone's 2 and 3 |
+| `ipad-{en,ar}-4-new-change` | The new change's form, with its title on two lines |
+| `iphone-en-large-1a-…`, `-1-…`, `-2-…`, `-3-…`, `-4-…` | iPhone English at the largest accessibility size, the same pages |
+| `iphone-en-large-1-december-changes-ahead-before-fix` | The change rows before the fix below |
+
+**Looked at, and fixed:**
+
+- **iPad, the new change's title.** "Change from a later month" was cut to "Change from a later
+  m…" in the iPad's narrow column, in English and Arabic. It is now a two-line title, as Edit
+  Review's is (`f74ac2ac`); the inventory's title row says so.
+- **Largest text, the rows under Changes ahead.** The figure kept its full width and the title
+  was squeezed to a column broken mid-word ("Fr / o / m / Ju / ly / 20 / 27", "Set / asi / de"):
+  see the `before-fix` capture. `ValueRow` (`ios/UrBudget/UI/Components.swift`) now puts the
+  figure under the title at accessibility sizes, as the category picker's rows already stack, so
+  the title wraps by word. That row is shared: the category sheet's Target, Activity and Upcoming
+  rows, the loan payoff and the YNAB import's summaries stack the same way at those sizes, and
+  are unchanged below them.
+
+**Looked at, nothing to fix:** Arabic reads right to left throughout: the rows' titles on the
+right, amounts and chevrons on the left, and the From row mirrored. Changes ahead, Change from a
+later month…, Remove this change and the new change's title are in English on the Arabic screens,
+as expected (new keys are English only). "From January 2027" and the month names are Arabic
+because they're built from the existing "From %@" key and the system's month names.
+
+**Left as it is:** at the largest size the Due day picker shows "Last d…month". That's the
+system's menu picker cutting its value, on a row from an earlier request (Request 3's due day),
+and not part of this change.
 
 ## What I interpreted
 

@@ -113,7 +113,8 @@ final class SearchHost {
             coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.present() }
             return
         }
-        let sheet = UIHostingController(rootView: wrap(AnyView(SearchSheet(host: self))))
+        let sheet = SearchSheetController(rootView: wrap(AnyView(SearchSheet(host: self))))
+        sheet.onEscape = { [weak self] in self?.escape() }
         let wide = top.traitCollection.horizontalSizeClass == .regular && top.view.window.map { $0.bounds.width >= 700 } == true
         if wide, let window = top.view.window {
             // iPad and wide windows: a bounded panel over the pane in use, clear of the assistant.
@@ -149,6 +150,14 @@ final class SearchHost {
         let area = !measured.isNull && measured.width >= 320 && measured.height >= 320 ? measured : window
         let size = CGSize(width: min(620, area.width - 48), height: min(720, window.height - 120))
         return (size, CGRect(x: area.midX, y: area.midY, width: 1, height: 1))
+    }
+
+    /// Escape from a hardware keyboard: Back, one step at a time (Related links close first, then
+    /// an expanded group goes back to every group), and then Close, which restores the screen
+    /// search was opened over.
+    func escape() {
+        guard !session.stepBack() else { return }
+        close()
     }
 
     /// Swiped down or tapped outside: the same as Close.
@@ -335,6 +344,34 @@ final class SearchHost {
         static let shared = DismissWatcher()
         var onDismiss: (() -> Void)?
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { onDismiss?() }
+    }
+}
+
+/// The search sheet's (or iPad panel's) controller. Escape from a hardware keyboard is Back
+/// (`SearchHost.escape`: Related, then an expanded group, then Close), whatever has focus, asked
+/// ahead of the field's own handling of the key; it was a hidden button's shortcut that only
+/// closed. Escape that ends a composition in the field (Japanese, Chinese) stays the field's.
+final class SearchSheetController: UIHostingController<AnyView> {
+    var onEscape: () -> Void = {}
+
+    override var keyCommands: [UIKeyCommand]? {
+        let escape = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))
+        escape.wantsPriorityOverSystemBehavior = true
+        return (super.keyCommands ?? []) + [escape]
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        // Not for something shown over search (a menu, a form): Escape is theirs.
+        if action == #selector(escapePressed) { return presentedViewController == nil && !Self.composing(in: view) }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    @objc func escapePressed() { onEscape() }
+
+    /// Whether the field being typed in holds marked text an input method is still composing.
+    static func composing(in view: UIView) -> Bool {
+        if let field = view as? UITextField, field.isFirstResponder { return field.markedTextRange != nil }
+        return view.subviews.contains { composing(in: $0) }
     }
 }
 

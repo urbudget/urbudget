@@ -176,6 +176,72 @@ UI runs use the capture driver with the seeded sample budget (`-seed`, English, 
 - **Unexecuted:** bank matching (S02); refreshing a local notice while opening it (S04); S05 and S15 on iPad, and S05's UI input-to-render; a filtered report drill-down in the UI, and Budget's drill-down on iPad, where the plan's tap on Uncategorized opened nothing (S12); the register's own jump (a transfer's other side) from a pushed register, which declares its destination on the register as fix 18's did, but with a state binding (S12); screen readers and both Tab directions (S13); offline and update-required files (S14).
 - **Open failures:** Arabic digits not drawn in search's field or the register's (S06, S13; not search's own); the accessibility audit's findings (S06); no one-action launch from the assistant's sheet on a narrow window (S06, a design question).
 
+## Follow-ups
+
+After the engine's follow-ups and the Android column, on `lead/merge` at `79212495`, then merged with `91b9a35b` (the window follow-ups) before the last run. Branch `worktree-agent-a882aaf6a1900839a`. Two new simulators of mine, iPhone 17 and iPad Pro 11-inch (M5), iOS 27.0, deleted after; the machine loaded throughout (load averages up to about 700).
+
+### The engine's Swift changes
+
+The engine agent's edits (no `SearchGroupKind.listing` or `SearchGroup.opens(best:)`; "Show all" and "See all" on `group.total`; `.needsCategory` dated through `args.to`; three tests in `SearchReleaseChecksTests`) built at once and needed no change. First run, before anything of mine, on both simulators: `SearchReleaseChecksTests` 23 passed and 1 skipped (S15, opt-in), `SearchRoutesTests` 7, `SearchEngineTests` 7, `SearchLearnTests` 3. No failures.
+
+### The Android column's items
+
+| # | Item | iPhone and iPad | Result | Test |
+| --- | --- | --- | --- | --- |
+| 1 | Midnight | Already handled (fix 6): the open session refreshes on `NSCalendarDayChanged` and `significantTimeChange`, and asks with the new day. Writing the test found a related defect, fixed: see below. | Passed; one defect fixed | `testS12MidnightMovesTheDaysItCountsAndRefusesTheDayBeforesReply` |
+| 2 | "Due within" | Not reproduced. The result opens Widgets with the Due within row on screen, on both. | Passed | `SearchAnchorTests.testDueWithinIsTheWidgetsSetting` (existing); UI on both |
+| 3 | Typing after coming back | Not reproduced. Back from the Widgets result: the field holds "due within" with focus; typing "x" gives "due withinx", on both, before and after the changes here. The field is SwiftUI's, bound to a string: nothing in the app sets the cursor. | Passed | UI on both (no unit test: the cursor is UIKit's) |
+| 4 | Escape | Escape was a hidden button's shortcut that closed search at once, whatever was open. It is now Back one step at a time, as Android's: Related links close first, then an expanded group, then search. Not while an input method composes in the field, and not while something (a menu, a form) is shown over search. | Fixed in code; the key itself not verified on a simulator (below) | `testS13EscapeFromAKeyboardIsBack` |
+| 5 | Empty scope chips on Welcome | Reproduced on both: with no budget open, the chips were All, Transactions, Budget, Go to and Learn. Now All, Go to and Learn (`SearchSheet.scopes(budgetOpen:)`). | Fixed; checked in the UI on both | `testS06WelcomeOffersOnlyTheScopesThatCanHoldSomething` |
+
+**Item 1, the test.** With the day injected: "What's due in the next 7 days?" counts the 17th to the 24th, and the 18th to the 25th after `dayChanged` on the 18th. The day changing twice refreshes once. "What's due today?" says the 18th. Back from the background on the 19th and Back from a result on the 20th each move to that day. The day before's reply, run after the new day's question, is never shown.
+
+**Item 1, the defect found.** `SearchSession.resume` (Back from a result) and `uncover` (the app coming back within the minute) compared the scene's environment with the session's. The scene's carries no page; the session's has the one search was opened on. So the two never matched: every Back and every return refreshed the engine, and the page context went (rows on the account or category search was opened from lost their lift), which fix 7 had stopped for `update` only. Both now keep the page as `update` does. The test checks that Back with nothing changed refreshes nothing, and that the page stays Budget after Back and after the background.
+
+**Item 4, what couldn't be checked.** On a simulator, the capture driver's Escape (`XCUIElement.typeKey`) never reaches the app. Logging in a diagnostic build showed no press, key command or key-press handler for it, focused or not. Letters, Tab, ⌘K and a test-only ⌘J command did reach it, and ⌘J ran from the sheet's controller as Escape's command now does. The earlier "Escape did nothing" on screen was therefore no evidence either way. Escape with a real keyboard (an iPad with one, or the Simulator app's hardware keyboard) is still to be checked.
+
+**Item 5.** The engine with no budget lists nothing under the Transactions and Budget scopes ("", "maple", "groceries", "add"), so the two chips could only ever show an empty page.
+
+### The privacy test
+
+`AmountPrivacyTests.testSearchAndWhatsSentKeepTheFigures` (item 1 of "Outside iOS, for the lead"): the guess was right. Printed scalar by scalar:
+
+- The export (`AssistantExport.conversationMarkdown`) writes `- Dining out:  240.00 $`, with U+0020 between number and symbol.
+- `exactMoney(24_000, "USD")` is `240.00` U+00A0 `$`: the screen's no-break space.
+- The figure is kept, and the mask (U+2022 ×3) is nowhere in the file.
+
+`CurrencyText.plain` turns the no-break space into an ordinary one for the file, as intended, so the export was right and the test wasn't. The test now compares with `CurrencyText.plain(exactMoney(…))` and also checks that the mask is absent. It passes on both simulators. (Not changed: the line has two spaces after the colon when the row has no detail.)
+
+### Tests, last run
+
+On the branch's last build (after the merge with `91b9a35b` and Request 59's row fix), both simulators, `test-without-building`:
+
+| Class | Tests | iPhone 17 | iPad Pro 11-inch (M5) |
+| --- | --- | --- | --- |
+| `SearchReleaseChecksTests` | 27 (S15 skipped, opt-in) | passed | passed |
+| `SearchRoutesTests` | 7 | passed | passed |
+| `SearchRegisterTests` | 5 | passed | passed |
+| `SearchWordsTests` | 4 | passed | passed |
+| `SearchEngineTests` | 7 | passed | passed |
+| `SearchLearnTests` | 3 | passed | passed |
+| `SearchSessionTests` | 10 | passed | passed |
+| `SearchAnchorTests` | 4 | passed | passed |
+| `SearchPanelTests` | 5 | passed | passed |
+| `SearchClientSourcesTests` | 7 | passed | passed |
+| `AmountPrivacyTests` | 8 | passed | passed |
+| `TargetChangesTests`, `TargetChangesStoreTests`, `TargetChangesEngineTests`, `GuideTests` (for Request 59's title) | 7, 3, 3, 32 | passed | passed |
+
+132 tests on each, 1 skipped, no failures. Before the merge, the same run on both had one failure, in the new Escape test's check under something shown over search: it dismissed without waiting for the presentation. The test now waits for both; nothing in the app changed.
+
+### Commits
+
+- `05dea31b`: Back keeps the page, Escape is Back, Welcome's scopes, the privacy test, and the three new tests.
+- `07f2dc05`: the merge with `lead/merge` at `91b9a35b`.
+- The Escape test's wait, and this section: the commit that adds it.
+- Request 59's commits for the same branch are in [target-changes-ios.md](../../2026-12-17-implementation/reports/target-changes-ios.md#captures).
+
+No new English strings, so `inventory/ios-followups.md` wasn't needed.
+
 ## Commands
 
 Build (Debug, for tests and the app), from the worktree:

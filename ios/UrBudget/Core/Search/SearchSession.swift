@@ -181,7 +181,7 @@ final class SearchSession {
     func resume(_ environment: SearchEnvironment? = nil) {
         guard phase == .showingResult else { return }
         phase = .open
-        if let environment, let current = self.environment, environment != current {
+        if let current = self.environment, let environment = environment.map({ keepingPage($0, of: current) }), environment != current {
             // The budget moved on (an edit, the day): refresh against the current revision before showing it.
             self.environment = environment
             refresh()
@@ -339,10 +339,7 @@ final class SearchSession {
     func update(_ environment: SearchEnvironment) {
         guard phase != .closed, let current = self.environment else { return }
         guard environment.sameIdentity(as: current) else { close(); return }
-        // The page search was opened on stays its context: the scene's environment doesn't carry
-        // it, and without it rows on that account or category would drop in rank mid-search.
-        var environment = environment
-        environment.page = current.page
+        let environment = keepingPage(environment, of: current)
         guard environment != current else { return }
         // Hiding amounts changes what a page may carry (no memo excerpts): the old page goes now.
         if environment.hideAmounts && !current.hideAmounts { page = nil }
@@ -463,6 +460,15 @@ final class SearchSession {
         ask()
     }
 
+    /// One step of Back inside the results (Escape from a keyboard): open Related links close
+    /// first, then an expanded group goes back to every group. Whether there was a step to take;
+    /// when there wasn't, Back closes search.
+    func stepBack() -> Bool {
+        if !relatedOpen.isEmpty { relatedOpen = []; return true }
+        if expanded != nil { expand(nil); return true }
+        return false
+    }
+
     func toggleRelated(_ key: String) {
         if relatedOpen.contains(key) { relatedOpen.remove(key) } else { relatedOpen.insert(key) }
     }
@@ -492,7 +498,8 @@ final class SearchSession {
         let since = backgroundSince
         backgroundSince = nil
         guard let since, now.timeIntervalSince(since) <= Self.backgroundLimit,
-              let environment, let current = self.environment, environment.sameIdentity(as: current) else {
+              let current = self.environment, let environment = environment.map({ keepingPage($0, of: current) }),
+              environment.sameIdentity(as: current) else {
             close()
             return false
         }
@@ -511,6 +518,15 @@ final class SearchSession {
     }
 
     // MARK: Helpers
+
+    /// The scene as it is now, on the page search was opened on: the scene's environment doesn't
+    /// carry the page, and without it rows on that account or category would drop in rank, and
+    /// every comparison would see a change where there was none (Back, the app coming back).
+    private func keepingPage(_ environment: SearchEnvironment, of current: SearchEnvironment) -> SearchEnvironment {
+        var environment = environment
+        environment.page = current.page
+        return environment
+    }
 
     @ObservationIgnored private var suppressed = false
     private func withoutAsking(_ change: () -> Void) {
