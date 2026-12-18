@@ -354,3 +354,35 @@ it("shows a stale default subcategory as chosen, says Subcategory in a rule, and
   const field = within(form).getByRole("combobox", { name: "Rule subcategory" });
   expect(field.closest("label")!.querySelector("span")!.textContent).toBe("Subcategory");
 });
+
+// Requests 35, 36 (the visual re-takes): in a narrow table, a rule edited in place puts its fields
+// under the table's own columns (pages.css). Its cell carries those columns' widths, a resized one
+// as the person left it, and the editor's parts are the cell's grid items the stylesheet places.
+it("gives a rule edited in the table the table's column widths, a resized one too", async () => {
+  localStorage.setItem("lb:columns:rules", JSON.stringify({ match: 300 }));
+  try {
+    const b = demoBudget();
+    b.subcategories = [{ id: "sc-fruit", categoryId: "groceries", name: "Fruit" }];
+    b.payeeRules = [{ id: "a", match: "market", payee: "", categoryId: "groceries", subcategoryId: "sc-fruit" }];
+    harness(b, (p) => <Payees {...p} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Import rules/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit rule 1" }));
+    const form = screen.getByRole("form", { name: "Edit rule" });
+    const cell = form.closest("td")!;
+    expect(cell.classList.contains("rule-editing")).toBe(true);
+    expect(cell.colSpan).toBe(6);
+    expect(cell.style.getPropertyValue("--rule-number")).toBe("48px");
+    expect(cell.style.getPropertyValue("--rule-match")).toBe("300px");
+    expect(cell.style.getPropertyValue("--rule-payee")).toBe("240px");
+    // The match first (under Bank payee contains), then the name and the category; the
+    // subcategory and the buttons are the form's own children, which the narrow layout moves.
+    const parts = [...form.children];
+    expect(parts[0]).toBe(within(form).getByRole("textbox", { name: /When the bank payee contains/ }).closest("label"));
+    expect(parts.some((part) => part.classList.contains("child-select"))).toBe(true);
+    expect(parts.some((part) => part.classList.contains("rule-editor-actions"))).toBe(true);
+    // The New rule form above the table isn't in a cell: it keeps its own layout.
+    expect(screen.getByRole("form", { name: "New rule" }).closest("td")).toBeNull();
+  } finally {
+    localStorage.removeItem("lb:columns:rules");
+  }
+});
