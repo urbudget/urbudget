@@ -18,7 +18,7 @@ import type { Page } from "../Sidebar";
 import type { DestinationArgs, HandlerInfo, SearchDestination } from "./contract";
 
 /** What Reports opens on: a report and view, and a period (inclusive days or months). */
-export type ReportOpen = { place: string; view?: string; from?: string; to?: string; month?: string };
+export type ReportOpen = { place: string; view?: string; from?: string; to?: string; month?: string; categoryId?: string; subcategoryId?: string };
 /** Which accounts an action without an account offers to choose from. */
 export type AccountNeed = "any" | "budget" | "loan" | "card" | "investment";
 /** App's own dialogs search may open, each a reviewable form. */
@@ -150,7 +150,15 @@ const ATTENTION = msg("What needs attention");
 const report =
   (place: string, view?: string): Open =>
   (a, nav) =>
-    nav.report({ place, view, from: a.from, to: a.to, month: a.month });
+    nav.report({
+      place,
+      view,
+      from: a.from,
+      to: a.to,
+      month: a.month,
+      // Spending by category opens on the answer's category, so it shows the same figure.
+      ...(a.categoryId && place === "spending" && view === "categories" ? { categoryId: a.categoryId, ...(a.subcategoryId ? { subcategoryId: a.subcategoryId } : {}) } : {}),
+    });
 const settings =
   (tab: SettingsTab, anchor?: string): Open =>
   (_a, nav) =>
