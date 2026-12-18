@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -380,21 +381,34 @@ private fun ExpenseCard(expense: JSONObject, budget: JSONObject, accountNames: M
             else -> uncategorized
         }
     }
+    // The payee and its date and account keep every word beside the amount, or the amount goes under
+    // them (at 2.0 text the detail read "12/14/2026 · Rewar…" beside -$96.00).
+    val measurer = rememberTextMeasurer()
+    val payeeStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+    val detailStyle = MaterialTheme.typography.bodySmall
+    val payee = Money.own(expense.text("payee").ifBlank { stringResource(R.string.payee_none) })
+    val detail = Money.joined(listOf(Money.date(expense.text("date")), accountNames[expense.text("accountId")].orEmpty()).filter { it.isNotBlank() })
+    val amount = Money.signed(expense.optLong("amount"), currency)
     ListCard(Modifier.testTag("reimburse-expense")) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(Money.own(expense.text("payee").ifBlank { stringResource(R.string.payee_none) }), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold,
-                    color = ur.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(Money.joined(listOf(Money.date(expense.text("date")), accountNames[expense.text("accountId")].orEmpty()).filter { it.isNotBlank() }),
-                    style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BesideOrUnder(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), fits = { room ->
+            measurer.keepsWords(payee, payeeStyle, room, ExpensePayeeLines) && measurer.keepsWords(detail, detailStyle, room, ExpenseDetailLines)
+        }, start = {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(payee, style = payeeStyle, color = ur.text, maxLines = ExpensePayeeLines, overflow = TextOverflow.Ellipsis)
+                // Under the amount's line it has the card's width, and wraps between words if it must.
+                Text(detail, style = detailStyle, color = ur.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 category?.let { TagChip(it) }
             }
-            val amount = Money.signed(expense.optLong("amount"), currency)
-            Text(amount, Modifier.padding(start = 10.dp).spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
+        }) {
+            Text(amount, Modifier.spokenAmounts(amount), style = MaterialTheme.typography.bodyLarge.merge(Tabular),
                 fontWeight = FontWeight.SemiBold, color = ur.text, maxLines = 1)
         }
     }
 }
+
+/** The lines the expense's payee may take beside its amount, and its date and account: past them, the amount goes under. */
+internal const val ExpensePayeeLines = 2
+internal const val ExpenseDetailLines = 1
 
 /** Where the money back goes: the expense's one category, or the categories it was spent from. */
 @Composable

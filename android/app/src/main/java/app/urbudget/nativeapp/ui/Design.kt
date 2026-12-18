@@ -418,8 +418,11 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
  */
 internal fun androidx.compose.ui.text.TextMeasurer.keepsWords(text: String, style: TextStyle, width: Int, lines: Int): Boolean {
     val layout = measure(text, style, constraints = androidx.compose.ui.unit.Constraints(maxWidth = width.coerceAtLeast(0)))
-    return layout.lineCount <= lines && wholeWords(text, (0 until layout.lineCount - 1).map { layout.getLineEnd(it) })
+    return fitsWhole(text, (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }, lines)
 }
+
+/** Whether [text], its lines ending at [ends] (each line's but the last), takes at most [lines] lines with no word broken. */
+internal fun fitsWhole(text: String, ends: List<Int>, lines: Int): Boolean = ends.size < lines && wholeWords(text, ends)
 
 /**
  * Whether lines ending at [ends] (where each line but the last ends in [text]) break it only where

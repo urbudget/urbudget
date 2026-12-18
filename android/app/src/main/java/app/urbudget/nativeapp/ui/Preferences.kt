@@ -117,6 +117,10 @@ internal class UiPreferences(private val store: NativePreferences?) {
     private val journeys = HashMap<String, JourneyMemory>()
     fun journey(budget: String): JourneyMemory = journeys.getOrPut(budget) { JourneyMemory(budget, store) }
 
+    /** Each budget's folded subcategory rows on the budget, by its key (GuideMemory.budgetKey): read from the store the first time it's asked for. */
+    private val folds = HashMap<String, SubcategoryFolds>()
+    fun subcategoryFolds(budget: String): SubcategoryFolds = folds.getOrPut(budget) { SubcategoryFolds(budget, store) }
+
     /** The weekly check-in's reminder (WeeklyReminder.kt): off unless turned on. */
     val guideReminder get() = reminder
     fun setGuideReminder(value: Boolean) { reminder = value; store?.guideReminder = value }
@@ -160,4 +164,33 @@ internal class JourneyMemory(private val budget: String, private val store: Nati
         store?.setGuideTicks(budget, ticks)
     }
     fun hide() { hidden = true; store?.setGuideJourneyHidden(budget, true) }
+}
+
+/**
+ * Request 35: which of one budget's categories have their subcategory rows folded on the budget, kept
+ * on this device only (NativePreferences), never in the budget file, so folding one never asks for
+ * the newer format. Every category is open until it's folded. Read while composing, the list follows it.
+ */
+@Stable
+internal class SubcategoryFolds(private val budget: String, private val store: NativePreferences?) {
+    var closed by mutableStateOf(parse(store?.subcategoriesClosed(budget)))
+        private set
+
+    fun isOpen(category: String): Boolean = category !in closed
+    fun setOpen(category: String, open: Boolean) {
+        val next = if (open) closed - category else closed + category
+        if (next == closed) return
+        closed = next
+        store?.setSubcategoriesClosed(budget, format(next))
+    }
+    fun toggle(category: String) = setOpen(category, !isOpen(category))
+
+    companion object {
+        /** The ids as kept: a JSON list, so any id survives (commas and all). Anything else reads as none folded. */
+        fun parse(value: String?): Set<String> = runCatching {
+            val list = org.json.JSONArray(value ?: return emptySet())
+            (0 until list.length()).mapNotNull { list.optString(it).takeIf(String::isNotEmpty) }.toCollection(LinkedHashSet())
+        }.getOrDefault(emptySet())
+        fun format(ids: Set<String>): String = org.json.JSONArray(ids.filter { it.isNotEmpty() }.sorted()).toString()
+    }
 }

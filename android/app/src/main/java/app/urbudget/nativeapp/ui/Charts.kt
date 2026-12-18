@@ -1178,14 +1178,17 @@ private fun between(from: List<Arc>, to: List<Arc>, t: Float): List<Arc> {
 /**
  * What the ring's middle says: the total, or the picked slice. Each line is kept to the width of
  * the hole at its own height (the circle narrows above and below its middle), so nothing reaches
- * the ring: the figure shrinks to fit, a name is cut short. A picked slice's share sits beside its
- * name to save a line; a small ring, too small for an amount, says the picked slice's share instead.
+ * the ring: the figure shrinks to fit. A picked slice's share sits beside its name to save a line
+ * while both fit there; when they don't, the share takes a line of its own under the name, and a
+ * name too long for its line wraps onto a second ([MiddleName]), so a group's name is never cut
+ * ("Grocer… · 70.7%"). A small ring, too small for an amount, says the picked slice's share instead.
  * With [opens], the picked slice's link is the last line; Donut leaves it out ([opens] false) when
  * it wouldn't fit whole, and puts it under the ring.
  */
 @Composable
 private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: String, size: Dp, opens: Boolean, openLabel: String) {
     val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
     val small = size < 160.dp
     val figure = when {
         slice == null -> centerValue
@@ -1194,26 +1197,71 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
     }
     val share = if (slice != null && !small) slice.share else ""
     val link = slice != null && opens && slice.key != "__other"
+    val label = slice?.let { Money.own(it.label) } ?: centerLabel
     // Each line's height at the reader's text size. The hole doesn't grow with the text, so the words
     // in it stop growing at 1.3 times: past that the figure would shrink back below its floor and be
     // cut ("$358."). The legend under the ring keeps the reader's size.
     val cap = middleCap(density.fontScale)
-    val widths = holeWidths(size, middleLines(density, link))
+    // The first way of setting the name out whose words all fit their lines at the middle's smallest
+    // size, the link's too: measured once for each name, figure and size.
+    val layout = remember(label, share, figure, size, density, link, openLabel) {
+        val px = { d: Dp -> with(density) { d.roundToPx() } }
+        val least = 9.sp * cap
+        fun width(text: String, style: TextStyle) = measurer.measure(text, style, maxLines = 1, softWrap = false, density = density).size.width
+        val nameStyle = TextStyle(fontSize = least)
+        val shareStyle = Tabular.merge(TextStyle(fontSize = 12.sp * cap))
+        val figureFits = { w: Dp -> width(figure, Tabular.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = least))) <= px(w) }
+        val linkFits = { w: Dp -> width(openLabel, TextStyle(fontWeight = FontWeight.SemiBold, fontSize = least)) <= px(w) }
+        pickMiddle(size, share.isNotEmpty(), middleLine(density, 22.sp), middleLine(density, 16.sp), if (link) middleLine(density, 16.sp) + 2.dp else null) { way, widths ->
+            figureFits(widths[0]) && (!link || linkFits(widths.last())) && when (way) {
+                MiddleName.Inline -> width(label, nameStyle) + (if (share.isEmpty()) 0 else width(" · $share", shareStyle)) <= px(widths[1])
+                MiddleName.ShareUnder -> width(label, nameStyle) <= px(widths[1]) && width(share, shareStyle) <= px(widths[2])
+                MiddleName.TwoLines -> measurer.keepsWords(label, nameStyle, px(minOf(widths[1], widths[2])), 2) && width(share, shareStyle) <= px(widths[3])
+                MiddleName.TwoLinesNoShare -> measurer.keepsWords(label, nameStyle, px(minOf(widths[1], widths[2])), 2)
+            }
+        }
+    }
+    val widths = holeWidths(size, middleHeights(layout, middleLine(density, 22.sp), middleLine(density, 16.sp), if (link) middleLine(density, 16.sp) + 2.dp else null))
+    val nameWidth = if (layout.nameLines == 2) minOf(widths[1], widths[2]) else widths[1]
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(figure, Modifier.widthIn(max = widths[0]).spokenAmounts(figure), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
             maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 17.sp * cap, stepSize = 0.5.sp))
-        Row(Modifier.widthIn(max = widths[1]), verticalAlignment = Alignment.CenterVertically) {
-            // A long name gets smaller to fit the hole before it's cut short.
-            BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
-                style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Row(Modifier.widthIn(max = nameWidth), verticalAlignment = Alignment.CenterVertically) {
+            // A long name gets smaller to fit the hole before it takes another line.
+            BasicText(label, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
+                style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = layout.nameLines, overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
-            if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
+            if (share.isNotEmpty() && layout == MiddleName.Inline) Text(" · $share", color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
         }
-        if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths[2]),
+        if (share.isNotEmpty() && layout.shareLine) Text(share, Modifier.widthIn(max = widths[1 + layout.nameLines]), color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
+        if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths.last()),
             style = TextStyle(color = ur.accent, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
             autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
     }
 }
+
+/**
+ * How the ring's middle sets out its name and a picked slice's share, from the most compact: the
+ * share beside the name on one line; the share on its own line under the name; the name on two lines
+ * over the share; the name on two lines with no share (the legend under the ring has it).
+ */
+internal enum class MiddleName(val nameLines: Int, val shareLine: Boolean) {
+    Inline(1, false), ShareUnder(1, true), TwoLines(2, true), TwoLinesNoShare(2, false)
+}
+
+/** The heights of the middle's lines set out [way]: the figure ([figure] tall), the name's and the share's ([line] each), and the link's ([link]), if any. */
+internal fun middleHeights(way: MiddleName, figure: Dp, line: Dp, link: Dp?): List<Dp> =
+    listOf(figure) + List(way.nameLines) { line } + listOfNotNull(line.takeIf { way.shareLine }, link)
+
+/**
+ * The first way of setting the middle out ([MiddleName], a share or none: [share]) whose words [fit]
+ * the hole's lines at that layout ([holeWidths]); none fitting, the name stays on one line, cut short.
+ */
+internal fun pickMiddle(size: Dp, share: Boolean, figure: Dp, line: Dp, link: Dp?, fit: (MiddleName, List<Dp>) -> Boolean): MiddleName =
+    MiddleName.entries.filter { share || !it.shareLine }.firstOrNull { fit(it, holeWidths(size, middleHeights(it, figure, line, link))) } ?: MiddleName.Inline
+
+/** A line of the middle, [size] at the reader's text size up to [MiddleTextScale], as tall as it's drawn. */
+private fun middleLine(density: Density, size: androidx.compose.ui.unit.TextUnit): Dp = with(density) { (size * middleCap(fontScale)).toDp() }
 
 /** The most the words in the ring's middle grow with the reader's text size: the hole doesn't grow. */
 private const val MiddleTextScale = 1.3f
