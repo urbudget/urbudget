@@ -101,4 +101,17 @@ class LargeTextFitTest {
         assertEquals(listOf(22.dp, 16.dp, 16.dp, 16.dp), middleHeights(MiddleName.TwoLines, 22.dp, 16.dp, null))
         assertEquals(listOf(22.dp, 16.dp, 16.dp, 18.dp), middleHeights(MiddleName.TwoLinesNoShare, 22.dp, 16.dp, 18.dp))
     }
+
+    @Test fun theReimburseHeadersDetailKeepsItsWordsOrItsFigureGoesUnder() {
+        // Font scale 2.0: beside -$96.00 the date and card took two lines, the second cut ("12/14/2026 · Rewar…").
+        val detail = "12/14/2026 · Rewards Card"
+        assertFalse(fitsWhole(detail, listOf(13), ExpenseDetailLines))
+        assertFalse(fitsWhole(detail, listOf(18), 2))
+        // On one line it stays beside the figure; the payee may take two, between its words.
+        assertTrue(fitsWhole(detail, emptyList(), ExpenseDetailLines))
+        assertTrue(fitsWhole("Greenleaf Grocers", listOf(10), ExpensePayeeLines))
+        assertFalse(fitsWhole("Greenleaf Grocers", listOf(7), ExpensePayeeLines))
+        // Under the figure's line it has the card's width, and may wrap between words.
+        assertTrue(fitsWhole(detail, listOf(13), 2))
+    }
 }
