@@ -409,6 +409,11 @@ describe("dialog", () => {
     expect((field() as HTMLInputElement).value).toBe("spent on groceries");
     fireEvent.click(within(dialog).getByRole("button", { name: "Show amounts in this answer" }));
     expect(dialog.textContent).toMatch(/64\.20/);
+    // Showing the amounts doesn't open the answer (window check S14: it opened Reports).
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(screen.queryByRole("dialog")).toBe(dialog);
+    expect(double.calls.filter((c) => c.call === "resolve")).toEqual([]);
+    expect(dialog.textContent).toMatch(/64\.20/);
     act(() => void window.dispatchEvent(new Event("blur")));
     expect(dialog.textContent).not.toMatch(/64\.20/);
     // The window in the background: a neutral cover over search.

@@ -670,7 +670,10 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
           <AnswerSentence hit={hit} names={names} />
           {hit.answer?.period && <span className="search-detail">{periodText(hit.answer.period)}</span>}
         </span>
-        <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts in this answer")} />
+        {/* Inside the row's cell: showing the amounts mustn't also open the result. */}
+        <span className="search-reveal" onClick={(e) => e.stopPropagation()}>
+          <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts in this answer")} />
+        </span>
       </RevealScope>
     );
   const detail: ReactNode[] = [];

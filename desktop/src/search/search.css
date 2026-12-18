@@ -238,7 +238,8 @@
   font-size: 15px;
   font-weight: 600;
 }
-.search-answer + .icon-button {
+.search-answer + .search-reveal {
+  display: flex;
   align-self: center;
 }
 .search-partial,
