@@ -248,4 +248,28 @@ final class PolishTests: XCTestCase {
         XCTAssertEqual(AppTypeScale.step(.extraSmall, in: sizes), .extraSmall)
         XCTAssertEqual(AppTypeScale.step(.unspecified, in: sizes), .unspecified)
     }
+
+    /// A list's navigation is made anew for a split only under the iPad's floating tab bar (A6-F52).
+    func testOnlyAnIPadSplitUnderTheTopTabsMakesItsBarAnew() {
+        XCTAssertTrue(WideLayout.besideTopTabs(split: true, pad: true), "iOS 18 and later float an iPad's tabs over the top")
+        XCTAssertFalse(WideLayout.besideTopTabs(split: false, pad: true))
+        XCTAssertFalse(WideLayout.besideTopTabs(split: true, pad: false), "A phone's tabs are at its foot or its side")
+    }
+
+    /// A list made anew starts at the top: when the one it replaces had been scrolled, the row last
+    /// opened beside it comes back into view, once.
+    @MainActor func testAListMadeAnewBringsBackTheRowOpenedBesideIt() {
+        let kept = KeptScroll()
+        kept.row = "groceries"
+        kept.note(0, beside: false)
+        XCTAssertNil(kept.start(beside: true), "Not scrolled: the new list stays at the top")
+        kept.note(234, beside: false)
+        XCTAssertEqual(kept.start(beside: true), "groceries")
+        XCTAssertNil(kept.start(beside: true), "Once: the same list appearing again (a register popped) stays put")
+        kept.note(0, beside: true)
+        kept.note(480, beside: true)
+        kept.row = "summer"
+        XCTAssertNil(kept.start(beside: true), "A list made for the same bar isn't one made anew")
+        XCTAssertEqual(kept.start(beside: false), "summer", "Closed: the category last shown beside it")
+    }
 }

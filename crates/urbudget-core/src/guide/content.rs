@@ -862,6 +862,16 @@ fn app(platform: Platform) -> Vec<Lesson> {
                     vec![row(tr("Assigned"), 50_000), row(tr("Activity"), -5_500)],
                     Some(toned(tr("Available"), 44_500, "positive")),
                 ),
+                // Request 35 (owner's decision, 18 Dec 2026): the budget shows them as rows.
+                words(
+                    "budget",
+                    tr("On the budget, under their category"),
+                    if platform == Platform::Desktop {
+                        tr("On Budget, a category's subcategories are rows under it, each with what it spent this month, then No subcategory for the rest. The arrow before the category's name shows or hides them. To add one, click Add subcategory under them, or right-click the category and choose Add subcategory….")
+                    } else {
+                        tr("On Budget, a category's subcategories are rows under it, each with what it spent this month, then No subcategory for the rest. The arrow before the category's name shows or hides them. To add one, tap Add subcategory under them, or long-press the category and choose Add subcategory….")
+                    },
+                ),
                 card(
                     "receipt",
                     tr("One receipt, two subcategories"),
@@ -1331,6 +1341,10 @@ mod tests {
         let suggest = |p| all(p).into_iter().find(|l| l.id == "subcategoriesMore").unwrap().cards.into_iter().find(|c| c.id == "suggest").unwrap().text;
         assert!(suggest(Platform::Android).contains("Bank texts"));
         assert!(!suggest(Platform::Iphone).contains("Bank texts") && !suggest(Platform::Desktop).contains("Bank texts"));
+        // Request 35: the budget's subcategory rows, added by a click on desktop and a tap on phones.
+        let budget = |p| all(p).into_iter().find(|l| l.id == "subcategories").unwrap().cards.into_iter().find(|c| c.id == "budget").unwrap().text;
+        assert!(budget(Platform::Desktop).contains("right-click"));
+        assert!(budget(Platform::Iphone).contains("long-press") && budget(Platform::Android).contains("long-press"));
     }
 
     #[test]

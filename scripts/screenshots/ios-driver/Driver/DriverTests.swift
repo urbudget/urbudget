@@ -91,15 +91,19 @@ final class DriverTests: XCTestCase {
                 let found = app.descendants(matching: .any).matching(predicate).allElementsBoundByIndex.first { $0.isHittable }
                 if let found {
                     // `center`: the list may still be coasting, and a row that stops near the top can sit
-                    // under a pinned group header, where a tap lands on the header. Let it stop, then drag
-                    // it slowly (no momentum) back toward the middle.
+                    // under a pinned group header, where a tap lands on the header; one near the bottom can
+                    // sit under the add button. Let it stop, then drag it slowly (no momentum) back toward
+                    // the middle, in its own column (on iPad the middle of the window is another pane).
                     if step["center"] as? Bool == true {
                         Thread.sleep(forTimeInterval: 1.5)
                         let window = app.windows.firstMatch.frame
+                        let x = (found.frame.midX - window.minX) / window.width
                         let y = (found.frame.midY - window.minY) / window.height
-                        if y < 0.3 {
-                            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
-                            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: min(0.9, 0.35 + 0.45 - y)))
+                        let drag: (CGFloat, CGFloat)? = y < 0.3 ? (0.35, min(0.9, 0.35 + 0.45 - y))
+                            : y > 0.72 ? (0.65, max(0.1, 0.65 - (y - 0.5))) : nil
+                        if let (from, to) = drag {
+                            let start = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: from))
+                            let end = app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: to))
                             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
                             Thread.sleep(forTimeInterval: 1.0)
                         }

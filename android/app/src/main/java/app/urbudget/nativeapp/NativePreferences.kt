@@ -3,6 +3,7 @@ package app.urbudget.nativeapp
 import android.content.Context
 
 class NativePreferences(context: Context) {
+    private companion object { const val SUBCATEGORIES_CLOSED = "budget.subcategoriesClosed" }
     private val preferences = context.getSharedPreferences("native-preferences", Context.MODE_PRIVATE)
     var automaticSync: Boolean
         get() = preferences.getBoolean("automaticSync", true)
@@ -112,6 +113,15 @@ class NativePreferences(context: Context) {
     var guideForms: Set<String>
         get() = ids(GuideMemory.FORMS)
         set(value) = setIds(GuideMemory.FORMS, value)
+
+    /**
+     * Request 35: the categories whose subcategory rows a budget has folded on the budget, on this
+     * device only (ui/Preferences.kt's SubcategoryFolds reads it), by the budget's key. Never in the budget file.
+     */
+    fun subcategoriesClosed(budget: String): String? = preferences.getString(GuideMemory.forBudget(SUBCATEGORIES_CLOSED, budget), null)
+    fun setSubcategoriesClosed(budget: String, value: String) {
+        preferences.edit().putString(GuideMemory.forBudget(SUBCATEGORIES_CLOSED, budget), value).apply()
+    }
 
     private fun ids(key: String) = GuideMemory.parseIds(preferences.getString(key, null))
     private fun number(key: String): Int? = if (preferences.contains(key)) runCatching { preferences.getInt(key, 0) }.getOrNull() else null

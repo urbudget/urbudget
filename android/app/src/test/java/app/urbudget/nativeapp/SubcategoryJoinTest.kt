@@ -115,6 +115,24 @@ class SubcategoryJoinTest {
         assertEquals(listOf(null, "key-1"), store.approvals)
     }
 
+    @Test fun theFirstSubcategoryFromTheBudgetReachesTheSameReview() = runTest {
+        // Request 35's budget rows: "+ Add subcategory" and a category's Add subcategory send Settings'
+        // own action (AddSubcategoryDialog, vm.runCommand("workflow", …)), so a budget's first goes
+        // through the newer format's review, and is never written without it.
+        val store = Store(budget().put("subcategories", JSONArray()), mapOf("createSubcategory" to "CONFIRM_UPGRADE: Subcategories need the newer budget format."))
+        val repository = BudgetRepository(store, engine, "2026-10")
+        repository.load()
+        val add = workflow(app.urbudget.nativeapp.ui.createSubcategoryAction("sc-bakery", "food", "Bakery"))
+        val review = reviewOf { repository.command("workflow", add) }
+        assertEquals("upgrade", review.getJSONArray("approvals").getString(0))
+        assertEquals("createSubcategory", store.reviews.single().getJSONObject(0).getJSONObject("params").getJSONObject("action").getString("type"))
+        // Refused once without approval; approved with its key, it's made once.
+        assertEquals(listOf<String?>(null), store.approvals)
+        repository.approve(review.getString("previewKey"))
+        assertEquals(listOf(null, "key-1"), store.approvals)
+        assertEquals("sc-bakery", store.steps.last().getJSONObject("params").getJSONObject("action").getString("id"))
+    }
+
     @Test fun aSheetsPreviewGoneStaleIsTheSheetsToAnswerNeverAReview() = runTest {
         val refusals = mapOf(
             "reimburse" to "STALE_PREVIEW: The expense, the deposit or what came back has changed since you checked.",

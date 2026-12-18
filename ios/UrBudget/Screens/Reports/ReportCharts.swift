@@ -941,15 +941,22 @@ struct ReportBarRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                if let color = row.color { ReportLegendKey(color: ReportPalette.tinted(color, tint)) }
-                // The name has what the figures leave, on two lines if it must: they're never cut.
-                Text(row.label).lineLimit(2).layoutPriority(1)
-                Spacer(minLength: 4)
-                Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize().layoutPriority(2)
-                if let detail = row.detail {
-                    Text(detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1).fixedSize()
-                        .frame(minWidth: 40, alignment: .trailing).layoutPriority(2)
+            // The name beside its figures while it fits there on one line; else the name takes the
+            // width, wrapping whole words, and the figures go under it at the end, whole (A6-F10, as
+            // Android's legend): beside them at the largest text it shrank to a letter or two.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    key
+                    Text(row.label).lineLimit(1)
+                    Spacer(minLength: 4)
+                    figures
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        key
+                        Text(row.label).fixedSize(horizontal: false, vertical: true)
+                    }
+                    figures.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
             .font(.subheadline)
@@ -969,6 +976,21 @@ struct ReportBarRowView: View {
         .accessibilityLabel(row.label)
         .accessibilityValue([row.valueText, row.note, row.detail].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(picked == true ? .isSelected : [])
+    }
+
+    @ViewBuilder private var key: some View {
+        if let color = row.color { ReportLegendKey(color: ReportPalette.tinted(color, tint)) }
+    }
+
+    /// The amount and its share, each on one line and never cut.
+    private var figures: some View {
+        HStack(spacing: 6) {
+            Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1).fixedSize()
+            if let detail = row.detail {
+                Text(detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1).fixedSize()
+                    .frame(minWidth: 40, alignment: .trailing)
+            }
+        }
     }
 }
 

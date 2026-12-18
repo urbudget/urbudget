@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
+  Archive,
+  ArchiveRestore,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -8,6 +10,7 @@ import {
   FolderPlus,
   History,
   Info,
+  ListPlus,
   Pencil,
   Plus,
   Rows2,
@@ -18,7 +21,7 @@ import {
 } from "lucide-react";
 import { api } from "./bridge";
 import { CommitInput, Modal } from "./forms";
-import { HIDDEN_GROUP, groupNames, orderedGroups, type SubcategorySelector } from "./categories";
+import { HIDDEN_GROUP, groupNames, orderedGroups, subcategoryIndex, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName, shiftMonth, tone } from "./format";
 import { useNeedsCategory } from "./needsCategory";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
@@ -30,7 +33,10 @@ import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideSta
 import type { KeepRoute } from "./setup";
 import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
-import { ActivityPopover } from "./ActivityPopover";
+import { ActivityPopover, monthDetail } from "./ActivityPopover";
+import { SubcategoryRows } from "./SubcategoryRows";
+import { archiveSubcategory, renameSubcategory, useAddSubcategory } from "./SubcategoryManager";
+import { ReviewDeclined } from "./EditReview";
 import { MovesPopover } from "./MovesPopover";
 import { DeleteCategory } from "./CategoryReplacement";
 import { monthMoveStats } from "./moves";
@@ -62,7 +68,7 @@ import {
   type Anchor,
   type MenuItem,
 } from "./ui";
-import type { Budget, Category, Summary } from "./types";
+import type { Budget, Category, Subcategory, Summary } from "./types";
 import { hasTarget, isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
 import { useAmountsHidden } from "./ui/privacy";
@@ -187,6 +193,13 @@ export function BudgetPage({
 }) {
   const toast = useToast();
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
+  // Categories whose subcategory rows are closed (Request 35): open by default, remembered per
+  // category on this device, like the groups. A local preference, never part of the budget.
+  const closedSubcategoriesKey = `lb:budget:subcategories-closed:${budgetId}`;
+  const [closedSubcategories, setClosedSubcategories] = useState<Set<string>>(() => new Set(store.get(closedSubcategoriesKey) ?? []));
+  /** The category whose Add subcategory field is open, and the subcategory renamed in its row. */
+  const [addingSubcategory, setAddingSubcategory] = useState<string | null>(null);
+  const [renamingSubcategory, setRenamingSubcategory] = useState<string | null>(null);
   const [view, setView] = useState<View>("all");
   /** Search's (Request 57): exactly an attention group's categories, in the view and month it opened. */
   const [members, setMembers] = useState<{ view: View; month: string; ids: Set<string> } | null>(null);
@@ -221,13 +234,35 @@ export function BudgetPage({
   const [drop, setDrop] = useState<{ kind: "category" | "group"; id: string; where: Drop } | null>(null);
 
   useEffect(() => setCollapsed(new Set(store.get(collapsedKey) ?? [HIDDEN_GROUP])), [collapsedKey]);
-  const editing = !!(renaming || adding || addingGroup || mover || deleting || targetFor);
+  useEffect(() => setClosedSubcategories(new Set(store.get(closedSubcategoriesKey) ?? [])), [closedSubcategoriesKey]);
+  const editing = !!(renaming || adding || addingGroup || mover || deleting || targetFor || addingSubcategory || renamingSubcategory);
   useEffect(() => {
     onEditorChange(editing);
     return () => onEditorChange(false);
   }, [editing, onEditorChange]);
 
   const summaries = useMemo(() => new Map(summary.categories.map((c) => [c.id, c])), [summary.categories]);
+  // Subcategory rows (Request 35). The month's lines once per revision, and nothing for a budget
+  // without subcategories: each category's Activity as they add it up, and the archived children
+  // spent in this month. Not assignments: typing an amount works nothing out again.
+  const detail = useMemo(
+    () => monthDetail(budget, month),
+    [budget.transactions, budget.accounts, budget.categories, budget.subcategories, budget.investments, month],
+  );
+  const subcategories = subcategoryIndex(budget);
+  /** The categories with subcategory rows to show, and how many: active children, and archived ones
+   * spent in this month. A hidden category shows none (it hides its rows). */
+  const withRows = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!detail) return counts;
+    for (const c of budget.categories) {
+      if (c.hidden) continue;
+      const spent = detail.archivedSpent.get(c.id);
+      const count = subcategories.children(c.id).filter((s) => !s.archived || spent?.has(s.id)).length;
+      if (count) counts.set(c.id, count);
+    }
+    return counts;
+  }, [detail, budget.categories, subcategories]);
   const moveStats = useMemo(() => monthMoveStats(budget, month), [budget.moneyMoves, month]);
   const moveStatsRef = useRef(moveStats);
   moveStatsRef.current = moveStats;
@@ -337,6 +372,19 @@ export function BudgetPage({
     if (!next.delete(group)) next.add(group);
     persistCollapsed(next);
   };
+  const closedSubcategoriesKeyRef = useRef(closedSubcategoriesKey);
+  closedSubcategoriesKeyRef.current = closedSubcategoriesKey;
+  /** Opens or closes a category's subcategory rows (`open` to say which), kept on this device. */
+  const toggleSubcategories = useCallback((categoryId: string, open?: boolean) => {
+    setClosedSubcategories((current) => {
+      const next = new Set(current);
+      if (open === undefined ? !next.delete(categoryId) : !open) next.add(categoryId);
+      else next.delete(categoryId);
+      if (next.size === current.size && [...next].every((id) => current.has(id))) return current;
+      store.set(closedSubcategoriesKeyRef.current, [...next]);
+      return next;
+    });
+  }, []);
   const undoToast = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
 
@@ -402,6 +450,10 @@ export function BudgetPage({
             setTargetFor(c.id);
           },
         },
+        // Request 35: how a category gets its first subcategory from the budget, and more after it.
+        ...(!c.hidden && subcategoryIndex(budgetRef.current).canHaveChildren(c.id)
+          ? [{ label: t("Add subcategory…"), icon: <ListPlus size={14} />, onSelect: () => startAddingSubcategory(c.id) }]
+          : []),
         ...(moveStatsRef.current.get(c.id)?.count
           ? [{ label: t("Show moves"), icon: <History size={14} />, onSelect: () => setMoves({ category: c, anchor: { x, y } }) }]
           : []),
@@ -442,6 +494,60 @@ export function BudgetPage({
     [],
   );
   const showMoves = useCallback((c: Category, el: HTMLElement) => setMoves({ category: c, anchor: { current: el } }), []);
+  // Subcategory rows (Request 35): Add, Rename and Archive or Restore are the Subcategories
+  // section's own actions (SubcategoryManager), each one Undo step through `transform`, which asks
+  // with the newer format's review before the first subcategory is saved.
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const savedToast = useCallback(
+    (message: string) => toast({ message, action: undoRef.current ? { label: t("Undo"), onClick: undoRef.current } : undefined }),
+    [toast],
+  );
+  const addSubcategory = useAddSubcategory(
+    useCallback((work: (b: Budget) => Promise<Budget>) => transformRef.current(work), []),
+    savedToast,
+  );
+  const changeSubcategory = useCallback(
+    (change: { action: Record<string, unknown>; message: string }) =>
+      void transformRef.current((b) => api.action(b, change.action)).then(
+        () => savedToast(change.message),
+        // Declined at its review: the window says it wasn't saved.
+        (e: unknown) => {
+          if (!(e instanceof ReviewDeclined)) toast({ message: errorText(e), tone: "error" });
+        },
+      ),
+    [savedToast, toast],
+  );
+  const startAddingSubcategory = useCallback(
+    (categoryId: string) => {
+      toggleSubcategories(categoryId, true);
+      setAddingSubcategory(categoryId);
+    },
+    [toggleSubcategories],
+  );
+  const renameSubcategoryTo = useCallback(
+    (s: Subcategory, name: string | null) => {
+      setRenamingSubcategory(null);
+      if (name) changeSubcategory(renameSubcategory(s, name));
+    },
+    [changeSubcategory],
+  );
+  const subcategoryMenu = useCallback(
+    (_c: Category, s: Subcategory, x: number, y: number) => {
+      const items: MenuItem[] = s.archived
+        ? [{ label: t("Restore"), icon: <ArchiveRestore size={14} />, onSelect: () => changeSubcategory(archiveSubcategory(s, false)) }]
+        : [
+            { label: t("Rename"), icon: <Pencil size={14} />, hint: "F2", onSelect: () => setRenamingSubcategory(s.id) },
+            { label: t("Archive"), icon: <Archive size={14} />, onSelect: () => changeSubcategory(archiveSubcategory(s, true)) },
+          ];
+      setMenu({ x, y, items, label: t("Actions for {name}", { name: s.name }) });
+    },
+    [changeSubcategory],
+  );
+  const openSubcategory = useCallback((c: Category, subcategory: SubcategorySelector) => {
+    const m = monthRef.current;
+    openRegisterRef.current?.({ accountId: "all", category: c.id, subcategory, from: `${m}-01`, to: monthEnd(m) });
+  }, []);
   // The guide's buttons that act on Budget (a tip, the first-month card, the check-in, "How it
   // adds up"): the popover opens beside the category, brought into view first.
   const guideAction = (action: BudgetAction) => {
@@ -841,7 +947,14 @@ export function BudgetPage({
             </span>
           </div>
         </div>
-        <div className="budget-table" style={amountColumns} role="grid" aria-label={t("Monthly plan")} aria-multiselectable>
+        {/* With subcategory rows anywhere, every category keeps a chevron's room before its name. */}
+        <div
+          className={`budget-table${withRows.size || addingSubcategory ? " has-subcategories" : ""}`}
+          style={amountColumns}
+          role="grid"
+          aria-label={t("Monthly plan")}
+          aria-multiselectable
+        >
           <div className="budget-head" role="row">
             <span role="columnheader" className="row-gutter">
               {/* Selects every category on screen; a dash when only some are selected. */}
@@ -928,33 +1041,59 @@ export function BudgetPage({
                   onMenu={(x, y) => setMenu({ x, y, label: t("Actions for group {name}", { name }), items: groupMenu(name, categories) })}
                 />
                 {!closed &&
-                  categories.map((c) => (
-                    <div key={c.id} data-category={c.id}>
-                      <CategoryRow
-                        category={c}
-                        showTargetBars={showTargetBars}
-                        showNeeded={showNeeded}
-                        summary={summaries.get(c.id) ?? blank(c)}
-                        month={month}
-                        selected={selected.includes(c.id)}
-                        renaming={renaming?.kind === "category" && renaming.id === c.id}
-                        drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
-                        dragging={dragging === c.id}
-                        dnd={view === "all" && real ? dnd : null}
-                        onSelect={select}
-                        onAssign={assign}
-                        onRename={rename}
-                        onStartRename={startRename}
-                        onMenu={categoryMenu}
-                        onMoveMoney={openMover}
-                        onActivity={showActivity}
-                        moveCount={moveStats.get(c.id)?.count ?? 0}
-                        movedMoney={moveStats.get(c.id)?.moved ?? false}
-                        onMoves={showMoves}
-                        onStep={step}
-                      />
-                    </div>
-                  ))}
+                  categories.map((c) => {
+                    const count = withRows.get(c.id) ?? 0;
+                    const open = count > 0 && !closedSubcategories.has(c.id);
+                    const addingHere = addingSubcategory === c.id;
+                    return (
+                      <div key={c.id} data-category={c.id}>
+                        <CategoryRow
+                          category={c}
+                          showTargetBars={showTargetBars}
+                          showNeeded={showNeeded}
+                          summary={summaries.get(c.id) ?? blank(c)}
+                          month={month}
+                          selected={selected.includes(c.id)}
+                          renaming={renaming?.kind === "category" && renaming.id === c.id}
+                          drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
+                          dragging={dragging === c.id}
+                          dnd={view === "all" && real ? dnd : null}
+                          onSelect={select}
+                          onAssign={assign}
+                          onRename={rename}
+                          onStartRename={startRename}
+                          onMenu={categoryMenu}
+                          onMoveMoney={openMover}
+                          onActivity={showActivity}
+                          moveCount={moveStats.get(c.id)?.count ?? 0}
+                          movedMoney={moveStats.get(c.id)?.moved ?? false}
+                          onMoves={showMoves}
+                          onStep={step}
+                          subcategories={count ? (open ? "open" : "closed") : undefined}
+                          subcategoryCount={count}
+                          onToggleSubcategories={toggleSubcategories}
+                        />
+                        {(open || addingHere) && (
+                          <SubcategoryRows
+                            budget={budget}
+                            category={c}
+                            month={month}
+                            open={open}
+                            activity={detail?.activity.get(c.id) ?? 0}
+                            canAdd={subcategories.canHaveChildren(c.id)}
+                            adding={addingHere}
+                            onAdding={setAddingSubcategory}
+                            add={addSubcategory}
+                            renaming={renamingSubcategory}
+                            onStartRename={(s) => setRenamingSubcategory(s.id)}
+                            onRename={renameSubcategoryTo}
+                            onOpen={openSubcategory}
+                            onMenu={subcategoryMenu}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 {adding === name && (
                   <div className="budget-row adding" role="row">
                     <span className="row-gutter" />

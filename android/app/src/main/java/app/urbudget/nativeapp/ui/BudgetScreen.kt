@@ -10,6 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -54,6 +55,11 @@ import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.Subcategory
+import app.urbudget.nativeapp.SubcategoryChoice
+import app.urbudget.nativeapp.SubcategoryIndex
+import app.urbudget.nativeapp.activitySpending
+import app.urbudget.nativeapp.activitySpendingRequest
 import app.urbudget.nativeapp.traced
 import app.urbudget.nativeapp.Fresh
 import app.urbudget.nativeapp.Words
@@ -166,6 +172,9 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var renaming by remember { mutableStateOf<String?>(null) }
     var deletingGroup by remember { mutableStateOf<String?>(null) }
     var arranging by remember { mutableStateOf<ArrangeStart?>(null) }
+    // Request 35: adding a subcategory to a category (its id), and renaming one, from the budget's rows.
+    var addingChild by remember { mutableStateOf<String?>(null) }
+    var renamingChild by remember { mutableStateOf<Subcategory?>(null) }
     val toast = LocalToast.current
     // Learning the method (GuideViews.kt): the tip this budget is at, How budgeting works opened from it, and the tour.
     val prefs = LocalPreferences.current
@@ -232,6 +241,29 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val visibleGroups = remember(model, filter, showHidden) {
         model?.groups.orEmpty().filter { showHidden || !it.hidden }.map { g -> g to g.rows.filter { it.inView(filter) } }
             .filter { (g, rows) -> rows.isNotEmpty() || filter == "all" && !g.hidden }
+    }
+    // Request 35: subcategories as rows under their category. Whether a category's are open is this
+    // device's (SubcategoryFolds); what each spent is read for the month once per revision, only for
+    // the open categories that have some, and kept with the view model's pages (SubcategoryReads).
+    val index = remember(budget) { SubcategoryIndex.of(budget) }
+    val folds = remember(budget) { prefs.subcategoryFolds(GuideMemory.budgetKey(vm.state.value.budgetIdentity)) }
+    val reads = remember(budget) { vm.pages.derived(SubcategoryReadsPage, vm.state.value.budgetIdentity to vm.replacements) { SubcategoryReads() } }
+    val readIds = remember(budget, folds.closed, showHidden, collapsed) { SubcategoryRows.readIds(budget, index, showHidden, collapsed, folds::isOpen) }
+    LaunchedEffect(budget, summary, month, readIds) {
+        val totals = summary ?: return@LaunchedEffect
+        val activity = totals.rows("categories").associate { it.text("id") to it.optLong("activity") }
+        readIds.filterNot { reads.isCurrent(it, month, budget) }.forEach { id ->
+            launch {
+                val answer = vm.await("subcategoryBreakdown", activitySpendingRequest(id, month))
+                // Asked of a later revision meanwhile, it's read again for that one.
+                if (vm.state.value.budget !== budget) return@launch
+                reads.put(id, month, budget, answer.fold({ SubcategoryRead.Done(activitySpending(it, activity[id] ?: 0L)) }, { SubcategoryRead.Failed }))
+            }
+        }
+    }
+    // Each group's items as the list draws them: its categories in view, each with its rows while open.
+    val tables = visibleGroups.associate { (group, rows) ->
+        group.key to tableLines(rows) { row -> SubcategoryRows.fold(index, row.id, folds.isOpen(row.id), reads.read(row.id, shownMonth)) }
     }
     val counts = remember(model, showHidden) {
         val rows = model?.groups.orEmpty().filter { showHidden || !it.hidden }.flatMap { it.rows }
@@ -471,7 +503,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             visibleGroups.forEach { (group, rows) ->
                 add(group.key)
                 if (group.key !in collapsed) {
-                    rows.forEach { add(it.id) }
+                    tables[group.key].orEmpty().forEach { add(it.key) }
                     if (rows.isEmpty() && !group.hidden) add("add:${group.name}")
                 }
             }
@@ -612,13 +644,38 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         })) }
                 }
                 if (open) {
-                    items(rows, key = { it.id }, contentType = { "category" }) { row ->
-                        Box(pageItem().then(edge(row.id)).heldBack(page)) {
-                            CategoryLine(row, assignedWidth, availableWidth,
-                                open = { showCategory(row.id) },
-                                assign = { showCategory(row.id, assign = true) },
-                                move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
-                                last = row === rows.last(), chosen = docked && row.id == openCategory || row.id in marked)
+                    tables[group.key].orEmpty().forEach { line ->
+                        when (line) {
+                            is TableLine.Category -> item(key = line.key, contentType = "category") {
+                                val row = line.row
+                                Box(pageItem().then(edge(row.id)).heldBack(page)) {
+                                    CategoryLine(row, assignedWidth, availableWidth,
+                                        open = { showCategory(row.id) },
+                                        assign = { showCategory(row.id, assign = true) },
+                                        move = { moving = MoveRequest(row.id, if (row.available < 0) "from" else "to") },
+                                        last = line.last, chosen = docked && row.id == openCategory || row.id in marked,
+                                        fold = line.fold, toggleFold = { folds.toggle(row.id) },
+                                        addSubcategory = if (index.canHaveChildren(row.id)) ({ addingChild = row.id }) else null)
+                                }
+                            }
+                            is TableLine.Child -> item(key = line.key, contentType = if (line.row.kind == SubcategoryBudgetRow.Kind.Add) "subcategory-add" else "subcategory") {
+                                val child = line.row
+                                Box(pageItem().then(edge(line.key)).heldBack(page)) {
+                                    if (child.kind == SubcategoryBudgetRow.Kind.Add) AddSubcategoryLine(line.parent.name, line.last) { addingChild = child.categoryId }
+                                    else {
+                                        val s = child.subcategory
+                                        SubcategoryBudgetLine(child, line.parent.name, shownMonth, currency, line.last,
+                                            // Its transactions for the month, as the category's sheet opens them (No subcategory: the category's own).
+                                            open = {
+                                                val (from, through) = monthBounds(shownMonth)
+                                                onTransactions(RegisterTarget(category = child.categoryId, from = from, through = through, subcategory = child.choice))
+                                            },
+                                            rename = s?.takeIf { !it.archived }?.let { { renamingChild = it } },
+                                            archive = s?.takeIf { !it.archived }?.let { { setSubcategoryArchived(it, true, budget, vm, toast) } },
+                                            restore = s?.takeIf { it.archived }?.let { { setSubcategoryArchived(it, false, budget, vm, toast) } })
+                                    }
+                                }
+                            }
                         }
                     }
                     if (rows.isEmpty() && !group.hidden) item(key = "add:${group.name}", contentType = "add") {
@@ -650,6 +707,11 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         editIncome = { assigning = false; planning = true })
     if (planning) BudgetPlanningDialog(budget, month, vm) { planning = false }
     adding?.let { group -> NewCategoryDialog(budget, vm, group.ifBlank { null }) { adding = null } }
+    addingChild?.let { id ->
+        budget.row("categories", id)?.let { category -> key(id) { AddSubcategoryDialog(category, budget, vm, close = { addingChild = null }, added = { folds.setOpen(id, true) }) } }
+            ?: run { addingChild = null }
+    }
+    renamingChild?.let { s -> key(s.id) { RenameSubcategoryDialog(s, budget, vm) { renamingChild = null } } }
     if (addingGroup) NewGroupDialog(budget, vm) { addingGroup = false }
     renaming?.let { group -> RenameGroupDialog(group, budget, vm) { renaming = null } }
     deletingGroup?.let { group -> DeleteGroupDialog(group, budget, vm) { deletingGroup = null } }
@@ -678,6 +740,9 @@ private fun sameLanguage(from: Any?, to: Any?): Boolean = from is Pair<*, *> && 
 
 /** Where the Budget page keeps its models, one for each month it shows. */
 private const val BudgetPage = "budget"
+
+/** Where the Budget page keeps its reads of spending by subcategory (SubcategoryReads), one store for the budget open. */
+private const val SubcategoryReadsPage = "budget:subcategories"
 
 /**
  * What the Budget page's model is worked out from: the snapshot (the month's totals are worked out with
@@ -974,19 +1039,35 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
     }
 }
 
-/** A category: its name over what it needs (only when there's something to do), Assigned, and the pill. */
+/**
+ * A category: its name over what it needs (only when there's something to do), Assigned, and the pill.
+ * With subcategories to show (Request 35), a chevron before its name opens and folds their rows, and
+ * folded, the name says how many ("Dining Out · 2"). A long press offers Add subcategory, for a
+ * category that can have them.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidth: Dp, open: () -> Unit, assign: () -> Unit, move: () -> Unit, last: Boolean,
-                         chosen: Boolean = false) {
+                         chosen: Boolean = false, fold: SubcategoryFold? = null, toggleFold: () -> Unit = {}, addSubcategory: (() -> Unit)? = null) {
     // Settings can hide what targets still need; overspending always shows.
     val detail = if (row.needs && !LocalPreferences.current.showNeeded) null else row.detail
+    var menu by remember { mutableStateOf(false) }
+    val addLabel = stringResource(R.string.subcategory_add)
     // The category docked beside the budget is tinted, as the open transaction is beside the register.
     Column(Modifier.chosenWash(chosen, ur.accentSoft, ur.surface)) {
-        BudgetColumns(Modifier.fillMaxWidth().testTag("category:${row.id}").clickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open)
-            .heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 9.dp), assignedWidth, availableWidth) {
+        Box {
+        BudgetColumns(Modifier.fillMaxWidth().testTag("category:${row.id}")
+            .combinedClickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open,
+                onLongClickLabel = if (addSubcategory != null) addLabel else null, onLongClick = addSubcategory?.let { { menu = true } })
+            // A chevron takes the room of the start's gutter, so the name lines up with a group's.
+            .heightIn(min = 58.dp).padding(start = if (fold != null) Gutter - 10.dp else Gutter, end = Gutter, top = 9.dp, bottom = 9.dp), assignedWidth, availableWidth) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (fold != null) SubcategoryChevron(fold.open, row.name, fold.count, toggleFold)
             // What it needs comes and goes from month to month: the row eases to its new height.
             Column(Modifier.padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(Money.own(row.name), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                val name = Money.own(row.name)
+                Text(if (fold != null && !fold.open) Money.joined(listOf(row.name, Money.count(fold.count.toLong()))) else name,
+                    fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (detail != null) {
                     Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
                         color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
@@ -994,6 +1075,7 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
                 if (row.progress != null && LocalPreferences.current.showTargetBars) {
                     TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp), row.optionalBalance)
                 }
+            }
             }
             Row(Modifier.tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -1003,6 +1085,10 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             Box(contentAlignment = Alignment.CenterEnd) {
                 PillText(row, move, Modifier.tourTarget(TourStops.available(row.id)))
             }
+        }
+        if (addSubcategory != null) UrMenu(menu, { menu = false }) {
+            UrMenuItem(text = { Text(addLabel) }, leadingIcon = { Icon(Icons.Outlined.AccountTree, null) }, onClick = { menu = false; addSubcategory() })
+        }
         }
         if (!last) Hairline(start = Gutter)
     }

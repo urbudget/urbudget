@@ -234,7 +234,7 @@ internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: B
             if (active.isNotEmpty()) item {
                 ListCard {
                     active.forEachIndexed { i, s -> SubcategoryLine(index.displayName(s), s, divider = i < active.lastIndex, rename = { renaming = s }) {
-                        run(JSONObject().put("type", "setSubcategoryArchived").put("id", s.id).put("archived", true), Words[R.string.subcategory_archived_done, s.name])
+                        run(archiveSubcategoryAction(s.id, true), Words[R.string.subcategory_archived_done, s.name])
                     } }
                 }
             }
@@ -246,7 +246,7 @@ internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: B
                         val trimmed = name.trim()
                         if (trimmed.isNotEmpty()) {
                             if (pending.first != trimmed) pending = trimmed to newSubcategoryId()
-                            run(JSONObject().put("type", "createSubcategory").put("id", pending.second).put("categoryId", id).put("name", trimmed),
+                            run(createSubcategoryAction(pending.second, id, trimmed),
                                 Words[R.string.subcategory_added, trimmed, category.text("name")]) { name = ""; pending = "" to newSubcategoryId() }
                         }
                     }, enabled = name.isNotBlank(), icon = Icons.Outlined.Add)
@@ -263,26 +263,57 @@ internal fun SubcategoriesEditor(category: JSONObject, budget: JSONObject, vm: B
                 if (showArchived) item {
                     ListCard {
                         archived.forEachIndexed { i, s -> SubcategoryLine(index.displayName(s), s, divider = i < archived.lastIndex, rename = null) {
-                            run(JSONObject().put("type", "setSubcategoryArchived").put("id", s.id).put("archived", false), Words[R.string.subcategory_restored_done, s.name])
+                            run(archiveSubcategoryAction(s.id, false), Words[R.string.subcategory_restored_done, s.name])
                         } }
                     }
                 }
             }
         }
     }
-    renaming?.let { s ->
-        var text by remember(s.id) { mutableStateOf(s.name) }
-        FormDialog(stringResource(R.string.subcategory_rename_title), { renaming = null }, onConfirm = {
-            val trimmed = text.trim()
-            if (trimmed.isEmpty() || trimmed == s.name) renaming = null
-            else run(JSONObject().put("type", "renameSubcategory").put("id", s.id).put("name", trimmed), Words[R.string.subcategory_renamed, trimmed]) { renaming = null }
-        }, enabled = text.isNotBlank()) {
-            Field(text, { text = it }, stringResource(R.string.subcategory_name), modifier = Modifier.testTag("subcategory-rename"))
-        }
-    }
+    renaming?.let { s -> RenameSubcategoryDialog(s, budget, vm) { renaming = null } }
 }
 
-private fun newSubcategoryId() = "sc-${UUID.randomUUID()}"
+/** A new subcategory's id. */
+internal fun newSubcategoryId() = "sc-${UUID.randomUUID()}"
+
+/** The engine's action that adds [name] under [categoryId] as subcategory [id]: Settings' and the budget's alike. */
+internal fun createSubcategoryAction(id: String, categoryId: String, name: String): JSONObject =
+    JSONObject().put("type", "createSubcategory").put("id", id).put("categoryId", categoryId).put("name", name)
+
+/** The engine's action that archives subcategory [id] ([archived]) or restores it. */
+internal fun archiveSubcategoryAction(id: String, archived: Boolean): JSONObject =
+    JSONObject().put("type", "setSubcategoryArchived").put("id", id).put("archived", archived)
+
+/** The engine's action that renames subcategory [id]. */
+internal fun renameSubcategoryAction(id: String, name: String): JSONObject =
+    JSONObject().put("type", "renameSubcategory").put("id", id).put("name", name)
+
+/**
+ * Archives or restores [s] from outside its category's settings (a budget row's menu), with Settings'
+ * rule and message: archived, it stays on past lines and drops out of the entry pickers.
+ */
+internal fun setSubcategoryArchived(s: Subcategory, archived: Boolean, budget: JSONObject, vm: BudgetViewModel, toast: (String, Boolean) -> Unit) =
+    withCurrentBudget(budget, vm) {
+        vm.runCommand("workflow", JSONObject().put("action", archiveSubcategoryAction(s.id, archived))) {
+            toast(Words[if (archived) R.string.subcategory_archived_done else R.string.subcategory_restored_done, s.name], false)
+        }
+    }
+
+/** Renaming a subcategory, from its settings or its budget row's menu: the engine checks the name, and a refusal keeps what was typed. */
+@Composable
+internal fun RenameSubcategoryDialog(s: Subcategory, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
+    val toast = LocalToast.current
+    var text by remember(s.id) { mutableStateOf(s.name) }
+    FormDialog(stringResource(R.string.subcategory_rename_title), close, onConfirm = {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty() || trimmed == s.name) close()
+        else withCurrentBudget(budget, vm) {
+            vm.runCommand("workflow", JSONObject().put("action", renameSubcategoryAction(s.id, trimmed))) { toast(Words[R.string.subcategory_renamed, trimmed], false); close() }
+        }
+    }, enabled = text.isNotBlank()) {
+        Field(text, { text = it }, stringResource(R.string.subcategory_name), modifier = Modifier.testTag("subcategory-rename"))
+    }
+}
 
 @Composable
 private fun SubcategoryLine(name: String, s: Subcategory, divider: Boolean, rename: (() -> Unit)?, archive: () -> Unit) {

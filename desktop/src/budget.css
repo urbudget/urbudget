@@ -205,16 +205,24 @@
 /* One grid for the header, groups, categories and Total: a gutter for the grip and the selection
    box, the name (with its target meter and status on the same line), the three money columns, and
    the row's menu. Every amount ends 14px from its column's right edge, fields and pills included,
-   so no column lines are needed. */
+   so no column lines are needed. The gutter and the menu column are as narrow as what they hold
+   (the owner found the room before names and after the pills too wide, 18 Dec 2026), and the name
+   column gives way before the table spills: with the inspector open, wider amounts (large text,
+   long currencies) pushed the menu past the table's edge just above the narrow layout's width. */
 .budget-table {
   /* The register shares --row, so the budget's rows get their own height. */
   --budget-row: 36px;
   --budget-line: color-mix(in srgb, var(--border) 70%, transparent);
-  --budget-gutter: 36px;
-  --budget-columns: var(--budget-gutter) minmax(260px, 1fr) max(124px, var(--assigned-width, 0px)) max(112px, var(--activity-width, 0px)) max(128px, var(--available-width, 0px)) 36px;
-  /* Never narrower than its columns: if the page is too narrow even so, the whole table scrolls
-     sideways instead of its last column spilling past the border. */
-  min-width: min-content;
+  --budget-gutter: 28px;
+  --assigned-min: 124px;
+  --activity-min: 112px;
+  --available-min: 128px;
+  --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(var(--assigned-min), var(--assigned-width, 0px)) max(var(--activity-min), var(--activity-width, 0px)) max(var(--available-min), var(--available-width, 0px)) 28px;
+  /* Never narrower than its columns' least widths (and its 1px sides): if the page is too narrow
+     even so, the whole table scrolls sideways instead of its last column spilling past the border.
+     Not min-content, which sizes the name column to its longest line unwrapped ("$45.00 more
+     needed by the 31st" and all), so the table spilled while names could still wrap. */
+  min-width: calc(var(--budget-gutter) + 180px + max(var(--assigned-min), var(--assigned-width, 0px)) + max(var(--activity-min), var(--activity-width, 0px)) + max(var(--available-min), var(--available-width, 0px)) + 28px + 2px);
   background: var(--surface);
   border: 1px solid var(--border);
   /* The sticky header and total draw the top and bottom edges, so they stay put while the rows
@@ -227,8 +235,9 @@
    the width where the inspector starts to float) gets slimmer ones. */
 @container (max-width: 700px) {
   .budget-table {
-    --budget-gutter: 28px;
-    --budget-columns: var(--budget-gutter) minmax(180px, 1fr) max(108px, var(--assigned-width, 0px)) max(100px, var(--activity-width, 0px)) max(112px, var(--available-width, 0px)) 28px;
+    --assigned-min: 108px;
+    --activity-min: 100px;
+    --available-min: 112px;
   }
 }
 .budget-head,
@@ -277,8 +286,12 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* The header keeps its height: its Target heading stays on one line. */
 .budget-head .row-status {
+  overflow: hidden;
   font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .group-row {
   height: 34px;
@@ -301,8 +314,11 @@
   font-size: 12.5px;
   font-weight: 500;
 }
+/* Every row is this tall, except one whose status needs more than its line (.row-status): that
+   row grows to show it whole (A6-F12). Its one track has the height (less the line above it),
+   so its cells fill it. */
 .budget-row {
-  height: var(--budget-row);
+  grid-template-rows: minmax(calc(var(--budget-row) - 1px), auto);
   border-top: 1px solid var(--budget-line);
 }
 .budget-row:hover {
@@ -642,10 +658,11 @@
   gap: 6px;
 }
 
-/* Gutter: the grip and a selection box (categories) or the chevron (groups). */
+/* Gutter: the grip and a selection box (categories) or the chevron (groups): 2px, the 8px grip,
+   2px, then the 14px box or 16px chevron, in 28px. */
 .budget-table .row-gutter {
   padding-block: 0;
-  padding-inline: 4px 0;
+  padding-inline: 2px 0;
 }
 .row-gutter[draggable="true"],
 .category-cell[draggable="true"],
@@ -656,7 +673,7 @@
   display: grid;
   flex: none;
   place-items: center;
-  width: 10px;
+  width: 8px;
   height: 24px;
   color: var(--muted);
   opacity: 0;
@@ -672,7 +689,7 @@
 .budget-table .row-select {
   width: 14px;
   height: 14px;
-  margin-inline-start: 4px;
+  margin-inline-start: 2px;
   opacity: 0;
   transition:
     opacity 0.12s var(--ease),
@@ -699,7 +716,7 @@
   place-items: center;
   width: 16px;
   height: 16px;
-  margin-inline-start: 3px;
+  margin-inline-start: 2px;
   color: var(--text-2);
   cursor: pointer;
 }
@@ -721,13 +738,15 @@
   display: grid;
   flex: 1;
   /* The status grows to fit a deadline ("1,093.00 more needed by the 31st") as the name does, and
-     the meter takes the rest. Neither depends on the row's text, so meters line up. */
+     the meter takes the rest. Neither depends on the row's text, so meters line up; a longer
+     status wraps in its column. */
   grid-template-columns: minmax(96px, 200px) minmax(48px, 1fr) minmax(112px, 200px);
   column-gap: 14px;
   align-items: center;
   min-width: 0;
   height: 100%;
-  padding-block: 0;
+  /* Keeps a wrapped status off the row's lines; one line stays well inside the row. */
+  padding-block: 4px;
   padding-inline: 4px 14px;
   border: none;
   background: transparent;
@@ -754,16 +773,18 @@
   }
 }
 /* What's left to do sits beside the Assigned amount it's about, right-aligned: the amount in
-   colour, the word quiet. */
+   colour, the word quiet. It reads whole, date and all: one too long for its column wraps onto
+   another line (lines of even length) and its row grows, rather than cutting it off with "…"
+   ("$230.00 more needed, past due since November 28th", A6-F12). */
 .row-status {
   min-width: 0;
-  overflow: hidden;
   color: var(--muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+  line-height: 1.3;
   text-align: end;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-wrap: balance;
+  overflow-wrap: break-word;
 }
 .row-status b {
   color: var(--warning);
@@ -792,8 +813,8 @@
 /* A narrow name column: the meter goes under the name, and the status stays on the name's line.
    (A 1440px window with the inspector beside the table keeps one line: 418px.) */
 @container (max-width: 400px) {
-  /* The name takes what it needs, up to 55%, and the status the rest: a long one cuts off, and its
-     tooltip says it all. */
+  /* The name takes what it needs, up to 55%, and the status the rest: a long one wraps there, as
+     at any width. */
   .category-name {
     grid-template-columns: fit-content(55%) minmax(0, 1fr);
     align-content: center;
@@ -924,6 +945,105 @@
   padding-block: 6px;
   padding-inline: calc(var(--budget-gutter) + 4px) 12px;
   border-top: 1px solid var(--budget-line);
+}
+
+/* Subcategory rows (Request 35). A category with subcategories has a chevron before its name,
+   drawn like a group's. While any category has one, every name cell keeps its room (the header,
+   Uncategorized and Total too), so names, meters and statuses still line up, and the chevron sits
+   in that room rather than in the cell's content, so the name column measures the same on every
+   row. */
+.budget-table.has-subcategories {
+  --subcategory-slot: 18px;
+}
+.budget-table.has-subcategories :is(.budget-head, .budget-row, .budget-total) > .category-cell {
+  position: relative;
+  padding-inline-start: var(--subcategory-slot);
+}
+.subcategory-toggle {
+  position: absolute;
+  top: 50%;
+  inset-inline-start: 0;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  margin-top: -10px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.subcategory-toggle:hover {
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+}
+/* "Dining Out · 2": a closed category's count, quieter than its name. */
+.subcategory-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+/* The rows themselves: one level deeper than categories, a little shorter and quieter. They have
+   a name and the month's Activity, and nothing in Assigned or Available. Their own class, not
+   Reports' .subcategory-row: that one's gap (12px between every cell) made these rows 60px wider
+   than the table, so their menu stuck out past its edge in a narrow window. */
+.budget-row.budget-subrow {
+  --subcategory-indent: 22px;
+  grid-template-rows: minmax(29px, auto);
+  cursor: pointer;
+}
+.budget-table .budget-row.budget-subrow > .category-cell {
+  padding-inline-start: calc(var(--subcategory-slot, 18px) + var(--subcategory-indent));
+}
+.subcategory-row-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding-block: 4px;
+  padding-inline: 4px 14px;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12.5px;
+  text-align: start;
+}
+/* A long name wraps (large text included) and its row grows; the figure is never cut. */
+.subcategory-row-name .name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.budget-subrow > .num {
+  overflow: visible;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+[dir="rtl"] .subcategory-row-name .name {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+.budget-row.subcategory-add {
+  cursor: default;
+}
+.budget-row.subcategory-add:not(.adding):hover {
+  background: none;
+}
+.subcategory-add > .category-cell {
+  flex-wrap: wrap;
+}
+.subcategory-add-button {
+  height: 100%;
+  font-size: 12.5px;
+}
+.subcategory-add > .category-cell > .name-input {
+  margin-block: 2px;
+}
+.subcategory-add-error {
+  flex-basis: 100%;
+  margin: 0 0 4px;
+  font-size: 12px;
 }
 
 /* A narrow table: slimmer gutters, and no grip (the name still drags). */

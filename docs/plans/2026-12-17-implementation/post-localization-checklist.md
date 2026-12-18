@@ -1,10 +1,10 @@
 # Post-localization checklist · December 2026
 
-[Gemini handoff](gemini-localization.md) · [Tracker](tracker.md) · [Plan section 12](2026-12-17-urbudget-implementation-plan.md#verification) · [Privacy brief](10-privacy.md)
+[Gemini brief](gemini-localization.md) · [Gemini handoff](gemini-handoff.md) · [Tracker](tracker.md) · [Plan section 12](2026-12-17-urbudget-implementation-plan.md#verification) · [Privacy brief](10-privacy.md)
 
 The lead works through this list after Gemini returns the localized candidate. Every item ends with a result recorded in the tracker: the commit, the command, the counts or what was seen. An item that can't run is reported as not run, with the reason. It is never marked passed.
 
-The candidate commit and baseline are filled in at handoff: **candidate `TBD`**, **baseline `6353eee2`**.
+The candidate commit and baseline are filled in at handoff: **candidate `TBD`**, **baseline `6353eee2`**. Use the same candidate as `CANDIDATE` in [the handoff](gemini-handoff.md).
 
 ## 1. What Gemini returns
 
@@ -51,10 +51,16 @@ node ios/scripts/check-catalog-coverage.mjs <derivedData from an iOS build>
 
 From `android/`: `./gradlew --no-daemon :app:testDebugUnitTest --tests app.urbudget.nativeapp.StringResourcesTest`
 
-- [ ] Rust: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` passes. It has failed since December's new messages, as expected.
-- [ ] Desktop: `catalog.test.ts` passes in all 13 languages. It failed 13 times, expected.
-- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. It failed, expected.
-- [ ] iOS: `check-translations.mjs` reports 0 problems. It reported 5,161 at `df2b237d`, all missing translations. The "Every string is translated" step in `ios-native.yml` (`df2b237d`) goes green.
+- [ ] Rust: `every_message_in_the_code_is_translated_in_all_languages_and_every_entry_is_used` passes. It has failed since December's new messages, as expected: at `c59403ff`, 187 keys missing in all 13 (250 lines in Arabic, a line per call site), and 6 of the 7 `i18n::tests` pass.
+- [ ] Desktop: `catalog.test.ts` passes in all 13 languages. At `c59403ff` it failed 26 times, as expected (26 failed, 27 passed across `src/i18n`). In each language:
+  - "translates every string the code uses and has nothing unused" fails: 432 keys missing, then 3 unused entries;
+  - "has plural forms exactly where the code counts" fails: 2 keys.
+- [ ] Android: `StringResourcesTest.everyStringIsTranslated` passes. At `05376cf9` it failed, as expected: 457 names missing in `values-ar`, the first locale it checks. The other five tests passed.
+- [ ] iOS: `check-translations.mjs` reports 0 problems. At `05376cf9` it reported 5,889 (5,915 at `c59403ff`, 5,161 at `df2b237d`):
+  - 5,707 missing translations (439 keys);
+  - 182 one-form translations of English that now varies by count (12 keys).
+
+  The "Every string is translated" step in `ios-native.yml` (`df2b237d`) goes green.
 - [ ] Android lint has no new `MissingTranslation`, `StringFormatInvalid` or `PluralsCandidate` errors.
 
 ## 4. Builds and full suites

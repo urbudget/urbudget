@@ -176,18 +176,31 @@ struct EditReviewSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(upgrade ? String(localized: "Later") : String(localized: "Cancel")) { answer(.later) }
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Group {
-                        if upgrade && oldSync {
-                            Button(String(localized: "Move to the new sync…")) { answer(.move) }
-                        } else {
-                            Button(upgrade ? String(localized: "Upgrade this budget") : String(localized: "Save the change")) { answer(.approve) }
-                        }
-                    }
-                    .fontWeight(.semibold)
+                // The question whole, on two lines if it needs them, a size smaller before it's cut.
+                ToolbarItem(placement: .principal) {
+                    Text(title).font(.headline).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .dynamicTypeSize(...DynamicTypeSize.large)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
+            // Its answer across the foot, as Quick assign's Apply: on the bar beside Later, its long
+            // name cut the question to "Upgrad…" and "Change re…" (iPhone).
+            .safeAreaInset(edge: .bottom) {
+                Button { answer(upgrade && oldSync ? .move : .approve) } label: {
+                    Text(confirmTitle).fontWeight(.semibold).frame(maxWidth: .infinity, minHeight: 34)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding()
+                .background(.bar)
+            }
         }
+    }
+
+    /// What the review's button does: move to the new sync first, upgrade, or save the change.
+    private var confirmTitle: String {
+        if upgrade { return oldSync ? String(localized: "Move to the new sync…") : String(localized: "Upgrade this budget") }
+        return String(localized: "Save the change")
     }
 
     private var title: String {

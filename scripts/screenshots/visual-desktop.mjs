@@ -14,9 +14,15 @@
  *   node scripts/screenshots/visual-desktop.mjs --seeds <dir> --out <dir> [--only a,b]
  *     [--set reference|release] [--conditions light,dark,ar,large,hidden,wide]
  *
- * Conditions: large is CSS zoom 1.25 on the page (the app's sizes are px, so a root font size
- * changes nothing); wide is the maximized window. The window can't be made narrower than its
- * 1000 px minimum from here (no window-size permission).
+ * Conditions: wide is the maximized window. large is a narrow-window proxy for macOS Larger Text:
+ * the app's sizes are px, so what a person with larger text sees is the same layout in a smaller
+ * logical window. It runs only against a build whose window opens at that size (this Mac's largest
+ * scaled setting is 1168x755; the app's minimum content height, 680, still applies), made with no
+ * code change by Tauri's build-time config merge:
+ *   TAURI_CONFIG='{"app":{"windows":[{"title":"UrBudget","width":1168,"height":680,"minWidth":1000,
+ *     "minHeight":680,"backgroundColor":"#f5f6f8","dragDropEnabled":false}]}}' cargo build
+ * No page zoom: CSS zoom misplaced popovers and wasn't representative. The window can't be resized
+ * from here (no window-size permission).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -182,7 +188,7 @@ const CONDITION = {
   light: { suffix: '', lang: 'en', theme: 'light' },
   dark: { suffix: '-dark', lang: 'en', theme: 'dark' },
   ar: { suffix: '-ar', lang: 'ar', theme: 'light' },
-  large: { suffix: '-large', lang: 'en', theme: 'light', zoom: 1.25 },
+  large: { suffix: '-large', lang: 'en', theme: 'light', narrow: 1168 },
   hidden: { suffix: '-hidden', lang: 'en', theme: 'light', hidden: true },
   wide: { suffix: '-wide', lang: 'en', theme: 'light', wide: true },
 };
@@ -227,8 +233,11 @@ async function prepare(c, budgetId) {
   await qa(`await until(() => document.querySelector("nav, aside") && document.body.innerText.length > 200, 20000);
     // A draft dropped by an earlier scene can come back as "Restore unsaved changes?": keep the saved budget.
     for (let i = 0; i < 8; i++) { if (find("Keep saved budget").length) { click("Keep saved budget"); await wait(800); break; } await wait(400); }
-    document.documentElement.style.zoom = ${c.zoom ? `"${c.zoom}"` : '""'};
+    document.documentElement.style.zoom = "";
     return "ready";`);
+  // -large needs the narrow-window build; any other condition needs the ordinary one.
+  const width = await qa('return window.innerWidth;');
+  if (!!c.narrow !== (Math.abs(width - 1168) <= 2)) throw new Error(`the window is ${width} px wide: ${c.narrow ? 'large needs the 1168 px proxy build' : 'run the ordinary build for this condition'}`);
   const win = (cmd) => `return await window.__TAURI_INTERNALS__.invoke("plugin:window|${cmd}", { label: "main" });`;
   const maximized = await qa(win('is_maximized'));
   if (!!maximized !== !!c.wide) await qa(win('toggle_maximize'));
@@ -255,7 +264,8 @@ for (const condition of conditions) {
       const seedName = `${s.seed ?? 'release'}-${c.lang}${s.budget ? `#${s.budget}` : ''}`;
       const id = await budgetFor(seedName, { fresh: !!s.fresh });
       await prepare(c, id);
-      for (const step of s.steps ?? []) {
+      // `narrowSteps`: what the narrow window needs instead (its inspector shows only for a selection).
+      for (const step of (c.narrow && s.narrowSteps) || s.steps || []) {
         const csv = (f) => JSON.stringify(fs.existsSync(path.join(seeds, f)) ? fs.readFileSync(path.join(seeds, f), 'utf8') : '');
         const js = (typeof step === 'string' ? step : step.js)
           .replaceAll('__CSV_RELEASE__', csv(`statement-release-${c.lang}.csv`))

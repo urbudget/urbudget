@@ -367,10 +367,17 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
  * [startLines] lines (null: any); otherwise [start] takes the width and [end] goes under it, at the
  * start edge or with [underAtEnd] the end. [end] keeps its own width while it fits the line, so a
  * figure stays whole at the largest text: a label over its figure, as the budget rows' large layout.
+ *
+ * The check reads [start]'s intrinsic sizes, which can't see two things: lines a maxLines leaves out
+ * (a name cut to one line always "fits" one), and a hyphen, where Compose's widest word ends but
+ * Android never breaks a line ("High-Yield" is two words to the one and one to the other, so it's
+ * broken inside: "High-Yiel / d"). So a [start] of one text lets it wrap; one that is cut, or holds a
+ * name over its detail, answers [fits] itself, from its own words laid out in the room it would
+ * have beside [end] ([keepsWords]).
  */
 @Composable
 internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
-                           start: @Composable () -> Unit, end: @Composable () -> Unit) {
+                           fits: ((room: Int) -> Boolean)? = null, start: @Composable () -> Unit, end: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
         val first = starts.firstOrNull()
         val second = ends.firstOrNull()
@@ -378,10 +385,10 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
             (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
         val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
         val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
-        val beside = first == null || second == null || (room > 0 && first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+        val beside = first == null || second == null || room > 0 && (fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
             val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
             first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
-        }))
+        })))
         val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
         if (beside) {
             val e = second?.measure(loose)
@@ -403,6 +410,29 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
             }
         }
     }
+}
+
+/**
+ * Whether [text] in [style], [width] px wide, takes at most [lines] lines with no word broken, laid
+ * out as a Text lays it out: for [BesideOrUnder]'s [fits], where a maxLines or a hyphen would hide it.
+ */
+internal fun androidx.compose.ui.text.TextMeasurer.keepsWords(text: String, style: TextStyle, width: Int, lines: Int): Boolean {
+    val layout = measure(text, style, constraints = androidx.compose.ui.unit.Constraints(maxWidth = width.coerceAtLeast(0)))
+    return fitsWhole(text, (0 until layout.lineCount - 1).map { layout.getLineEnd(it) }, lines)
+}
+
+/** Whether [text], its lines ending at [ends] (each line's but the last), takes at most [lines] lines with no word broken. */
+internal fun fitsWhole(text: String, ends: List<Int>, lines: Int): Boolean = ends.size < lines && wholeWords(text, ends)
+
+/**
+ * Whether lines ending at [ends] (where each line but the last ends in [text]) break it only where
+ * its language lets a line break: between words, or between the characters of Chinese and Japanese.
+ * A word too wide for its line is broken anywhere ("High-Yiel / d"), which is never such a place.
+ */
+internal fun wholeWords(text: String, ends: List<Int>, locale: java.util.Locale = java.util.Locale.getDefault()): Boolean {
+    if (ends.isEmpty()) return true
+    val breaks = java.text.BreakIterator.getLineInstance(locale).apply { setText(text) }
+    return ends.all { it <= 0 || it >= text.length || breaks.isBoundary(it) }
 }
 
 /**
@@ -594,20 +624,31 @@ internal fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: Str
             }
             // [stackable]: the value and trailing go under the words when they'd leave them too little
             // room for a word (the largest text), rather than breaking names and dates inside a word.
-            if (stackable && (value != null || trailing != null)) BesideOrUnder(Modifier.weight(1f), start = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
-                }
-            }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (value != null) Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
-                    trailing?.let { Box(Modifier.padding(start = if (value != null) 10.dp else 0.dp)) { it() } }
+            // The name and its detail are laid out in the room beside to tell: their lines are cut
+            // (two for the name) and a hyphen hides a word's width from the intrinsic check (A6-F67).
+            // In either layout a before-and-after detail ("••• → •••") lifts its arrow to the masks (A6-F101).
+            if (stackable && (value != null || trailing != null)) {
+                val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+                val titleStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = titleWeight)
+                val detailStyle = MaterialTheme.typography.bodySmall
+                val name = Money.own(title)
+                BesideOrUnder(Modifier.weight(1f), fits = { room ->
+                    measurer.keepsWords(name, titleStyle, room, 2) && (subtitle == null || measurer.keepsWords(subtitle, detailStyle, room, subtitleLines))
+                }, start = {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(name, Modifier.spokenAmounts(title), style = titleStyle, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = detailStyle, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                    }
+                }) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (value != null) Text(value, Modifier.spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)
+                        trailing?.let { Box(Modifier.padding(start = if (value != null) 10.dp else 0.dp)) { it() } }
+                    }
                 }
             } else Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 // A name the person gave (an account, a payee) keeps its own direction in Arabic.
                 Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.bodyLarge, fontWeight = titleWeight, color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                subtitle?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
+                subtitle?.let { Text(maskArrows(it), Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis) }
             }
             if (!stackable || (value == null && trailing == null)) {
                 if (value != null) Text(value, Modifier.padding(start = 10.dp).spokenAmounts(value), style = MaterialTheme.typography.bodyLarge.merge(Tabular), fontWeight = valueWeight, color = valueColor, maxLines = 1)

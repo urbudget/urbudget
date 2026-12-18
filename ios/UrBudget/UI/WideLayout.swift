@@ -17,6 +17,15 @@ enum WideLayout {
 
     private static func clamp(_ value: CGFloat, _ low: CGFloat, _ high: CGFloat) -> CGFloat { min(max(value, low), max(low, high)) }
 
+    /// Whether a list shares the screen with what's opened from it below the iPad's floating tab
+    /// bar, where its navigation bar is made for that (`madeBesideTopTabs`): an iPad, iOS 18 and
+    /// later (where the tabs float over the top), with the split up and not on a fold.
+    static func besideTopTabs(split: Bool, pad: Bool) -> Bool {
+        guard split, pad else { return false }
+        if #available(iOS 18.0, *) { return true }
+        return false
+    }
+
     /// The register beside an open transaction: half the page, less on a roomy one, and always
     /// leaving the form 360 points.
     static func registerWidth(_ width: CGFloat) -> CGFloat {
@@ -308,7 +317,9 @@ extension EnvironmentValues {
 /// leaves it room, but the bars of two panes side by side meet under it, where their buttons would
 /// be covered. So a split screen starts below it. Where iOS has already kept the screen clear of
 /// the tab bar (its top inset is more than the status bar's), or the tabs are open as a sidebar or
-/// sit at the bottom, there's nothing to add.
+/// sit at the bottom, there's nothing to add. A bar that held the tab bar goes on laying its
+/// buttons out round it down here: a list beside what's opened has a bar made for that
+/// (`madeBesideTopTabs`).
 private struct BelowTopTabs: ViewModifier {
     var active: Bool
     @Environment(\.windowWidth) private var window
@@ -331,7 +342,49 @@ private struct BelowTopTabs: ViewModifier {
     }
 }
 
+/// A list made anew as what's opened beside it comes or goes (`madeBesideTopTabs`) starts at the
+/// top. Each list notes how far it's scrolled, under the bar it was made for; the next list made
+/// for the other bar, if the last one had been scrolled, brings back into view the row last opened
+/// beside it (once). Not observed: a scroll redraws nothing.
+@MainActor final class KeptScroll {
+    private var offsets: [Bool: CGFloat] = [:]
+    /// The row last opened beside the list.
+    var row: String?
+
+    func note(_ offset: CGFloat, beside: Bool) { offsets[beside] = offset }
+
+    /// The row a list made for this bar brings into view, if any.
+    func start(beside: Bool) -> String? {
+        guard let offset = offsets.removeValue(forKey: !beside), offset > 1 else { return nil }
+        return row
+    }
+}
+
 extension View {
+    /// Makes this navigation anew when it starts or stops sharing the screen below the iPad's
+    /// floating tab bar (`WideLayout.besideTopTabs`). iOS lets the only navigation bar of a tab hold
+    /// that tab bar, and the bar it picks holds it for as long as the bar lives: its buttons stand
+    /// either side of the tab bar and its middle item takes a row of its own. Budget's bar is picked
+    /// at launch, with the page on the whole width. Beside a category, 54 points lower
+    /// (`BelowTopTabs`), the same bar went on keeping the tab bar's place: the month took a row of
+    /// its own and every button after the filter folded into "•••". Opened at launch, the category
+    /// never showed it: that bar was made with the category beside it, and iOS picks neither of two
+    /// bars (A6-F52). So a bar made beside what's opened holds nothing, and one made when the split
+    /// goes is picked again, as at launch.
+    func madeBesideTopTabs(_ beside: Bool) -> some View { id(beside) }
+
+    /// Notes in `kept` how far this list is scrolled, under the bar it was made for (`KeptScroll`).
+    /// Lists are made anew only where the tabs float over the top, from iOS 18.
+    @ViewBuilder func notingScroll(_ kept: KeptScroll, beside: Bool) -> some View {
+        if #available(iOS 18.0, *) {
+            onScrollGeometryChange(for: CGFloat.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, offset in
+                kept.note(offset, beside: beside)
+            }
+        } else {
+            self
+        }
+    }
+
     /// Keeps `width` at this view's own width.
     func measuringWidth(_ width: Binding<CGFloat>) -> some View {
         onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.wrappedValue = $0 }

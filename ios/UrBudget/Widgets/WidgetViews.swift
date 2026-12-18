@@ -964,8 +964,9 @@ struct NeedsYouView: View {
                         .widgetAccentable()
                         .padding(.top, 8)
                     Text(c.t("All clear")).font(.system(size: 15, weight: .bold)).foregroundStyle(Color.wgText).padding(.top, 8)
-                    Text(c.t("Nothing overspent, and bills due in the next \(c.prefs.billDays) days have what they need."))
-                        .font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
+                    if let detail = c.allClearDetail {
+                        Text(detail).font(.system(size: 12)).foregroundStyle(Color.wgMuted).lineLimit(3).padding(.top, 2)
+                    }
                     Spacer(minLength: 0)
                 }
             }

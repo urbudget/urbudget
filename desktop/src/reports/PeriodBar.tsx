@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { CalendarRange, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { monthName } from "../format";
-import { MonthPicker, Popover, Tabs } from "../ui";
+import { MonthInput, MonthPicker, Popover, Tabs } from "../ui";
 import { t } from "../i18n";
 import { fmt } from "./shared";
 import {
@@ -174,14 +174,14 @@ function MorePeriods({
           }}
         >
           <strong>{t("Custom range")}</strong>
-          {/* Where the window has no month field (a Mac's), these are text: a month is typed as the example shows. */}
+          {/* Month fields that work on a Mac too, whose window has no month input (Request 58). */}
           <label>
             {t("From")}
-            <input type="month" value={from} placeholder={today} aria-invalid={!!from && !isMonth(from)} onChange={(e) => setFrom(e.target.value)} />
+            <MonthInput label={t("From")} value={from} placeholder={today} onChange={setFrom} />
           </label>
           <label>
             {t("To")}
-            <input type="month" value={to} placeholder={today} aria-invalid={!!to && !isMonth(to)} onChange={(e) => setTo(e.target.value)} />
+            <MonthInput label={t("To")} value={to} placeholder={today} onChange={setTo} />
           </label>
           <button className="primary" disabled={!isMonth(from) || !isMonth(to)}>
             {t("Apply")}

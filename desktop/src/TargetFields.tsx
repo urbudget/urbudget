@@ -1,5 +1,5 @@
 import { today } from "./types";
-import { DateInput } from "./ui";
+import { DateInput, MonthInput } from "./ui";
 import { ordinal } from "./format";
 import { getLanguage, msg, t, tn } from "./i18n";
 
@@ -174,13 +174,12 @@ export function TargetFields({
       {type !== "TB" && (
         <label>
           {t("Start month")}
-          <input
-            aria-label={t("Target start month")}
-            type="month"
+          {/* Not <input type=month>: the Mac's window shows it as text and rewrote it as typed (Request 58). */}
+          <MonthInput
+            label={t("Target start month")}
+            required
             value={String(goal.goal_creation_month ?? today()).slice(0, 7)}
-            onChange={(e) =>
-              change({ goal_creation_month: `${e.target.value}-01` })
-            }
+            onChange={(month) => month && change({ goal_creation_month: `${month}-01` })}
           />
         </label>
       )}

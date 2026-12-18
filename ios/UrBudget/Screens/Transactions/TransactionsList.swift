@@ -853,24 +853,24 @@ struct TransactionsList: View {
                 .rotationEffect(.degrees(scheduledOpen ? 90 : 0)).flipsForRightToLeftLayoutDirection(true)
             Text("Scheduled · \(schedules.count)").font(.body.weight(.bold)).foregroundStyle(Color.primary)
         }
-        let soonText = Text(amounts: String(localized: "30 days: \(figures.joined(separator: "  "))")).font(.subheadline.weight(.semibold)).monospacedDigit()
-            .foregroundStyle(Color.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        let soonText = Text(amounts: String(localized: "30 days: \(Self.bandLine(figures))")).font(.subheadline.weight(.semibold)).monospacedDigit()
+            .foregroundStyle(Color.secondary)
         return Button { withAnimation { scheduledOpen.toggle() } } label: {
-            Group {
-                // At accessibility sizes the figures go under the title, which keeps its words whole.
-                if typeSize.isAccessibilitySize {
-                    VStack(alignment: .leading, spacing: 2) {
-                        title
-                        if !figures.isEmpty { soonText }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                } else {
+            // The figures beside the title while they fit there on one line; else under it (always
+            // at accessibility sizes), where they wrap between figures and never inside one (A6-F53).
+            ViewThatFits(in: .horizontal) {
+                if !typeSize.isAccessibilitySize {
                     HStack(spacing: 6) {
                         title
                         Spacer(minLength: 8)
-                        if !figures.isEmpty { soonText }
+                        if !figures.isEmpty { soonText.lineLimit(1) }
                     }
                 }
+                VStack(alignment: .leading, spacing: 2) {
+                    title
+                    if !figures.isEmpty { soonText.fixedSize(horizontal: false, vertical: true) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .contentShape(Rectangle())
         }
@@ -890,6 +890,12 @@ struct TransactionsList: View {
             ? String(localized: "\(mask) out", comment: "The Scheduled band while amounts are hidden: the money scheduled to go out over the next 30 days, its figure masked (•••).")
             : AppLanguage.leftToRight(money(outgoing, currency))
         return [into, out].compactMap { $0 }
+    }
+
+    /// The band's figures as one line that may wrap only between them: a sign stays with its
+    /// amount (`ReportFigureRowView.signsKept`) and a masked figure with its "in" or "out".
+    nonisolated static func bandLine(_ figures: [String]) -> String {
+        figures.map { ReportFigureRowView.signsKept($0).replacingOccurrences(of: " ", with: "\u{00A0}") }.joined(separator: "  ")
     }
 
     private var activeFilters: Int {

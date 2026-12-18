@@ -203,6 +203,54 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* A rule edited in the table: the table's cells keep to one line, but its labels wrap rather than
+   run into the next field ("When the bank payee containsRename to"). */
+.rules-table td.rule-editing {
+  white-space: normal;
+}
+/* The rules' width decides how a rule edited in the table is laid out. */
+.rule-list {
+  container: rules / inline-size;
+}
+/* Too narrow for four fields and the buttons in one row (a smaller window, the Larger Text
+   window, the assistant open), a rule edited in the table puts each field under its column, as
+   the saved rule reads: the bank's text under Bank payee contains, the new name under Rename to,
+   the category and then its subcategory under Category. Its buttons end the row below. The
+   columns are the table's own widths (RuleList's --rule-*), so a resized column takes its field
+   with it, short of a width too small to type in; each field keeps a cell's room on either side,
+   so its label starts where the column's heading does. Wider, the row stays as it is. */
+@container rules (max-width: 960px) {
+  .rules-table td.rule-editing {
+    padding-inline: 0;
+  }
+  .rules-table .rule-editor,
+  .rules-table .rule-editor:has(> .child-select) {
+    grid-template-columns:
+      var(--rule-number, 48px) max(var(--rule-match, 240px), 120px) max(var(--rule-payee, 240px), 120px)
+      minmax(0, 1fr);
+    column-gap: 0;
+  }
+  .rules-table .rule-editor > * {
+    padding-inline: 12px;
+  }
+  .rules-table .rule-editor > :first-child {
+    grid-column: 2;
+  }
+  .rules-table .rule-editor > .child-select {
+    grid-column: 4;
+  }
+  /* The subcategory ends where the category's field does, before its Clear (as the payee's pair,
+     A6-F83). */
+  .rules-table .rule-editor > .child-select > label {
+    padding-inline-end: 32px;
+  }
+  .rules-table .rule-editor > :is(.rule-editor-actions, .form-error) {
+    grid-column: 2 / -1;
+  }
+  .rules-table .rule-editor-actions {
+    justify-content: flex-end;
+  }
+}
 
 .status-badge {
   display: inline-block;

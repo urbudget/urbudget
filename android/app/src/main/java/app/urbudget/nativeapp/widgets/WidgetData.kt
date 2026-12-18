@@ -282,8 +282,14 @@ internal class WidgetData(
     /** Short bills inside the window past the nudges shown: none with bill nudges off, or counted for another window. */
     val moreBillWarnings: Int get() = if (settings.bills && billWindowMatches) moreBillWarningsCounted.coerceAtLeast(0) else 0
 
-    /** Bills of the fortnight Coming up doesn't show: past the [shown] rows it has room for, and those the file counted past its eight. */
-    fun moreBills(shown: Int): Int = (upcoming.size - shown).coerceAtLeast(0) + moreBillsCounted.coerceAtLeast(0)
+    /**
+     * How many days ahead the bill nudges looked: the window chosen, or until the app writes the file for it, the narrower
+     * of that and the file's own (a week in an earlier app's). None with bill nudges switched off.
+     */
+    val billDaysChecked: Int? get() = if (settings.bills) minOf(settings.billDays, billNudgeDays ?: 7) else null
+
+    /** Bills of the fortnight Coming up doesn't show on [today]: past the [shown] rows it has room for, and those the file counted past its eight. */
+    fun moreBills(today: LocalDate, shown: Int): Int = (comingUp(today).size - shown).coerceAtLeast(0) + moreBillsCounted.coerceAtLeast(0)
 
     /**
      * Whether [bill] is overdue on [today]: by the day it was due, which only a later app's file says. An
@@ -473,11 +479,14 @@ internal class WidgetData(
     }
 
     /**
-     * Next bill's bill, the first Coming up lists: due on [today] or later, or still short of its money. A
-     * later app's file keeps a late bill, with the day it was due, until it's entered; an earlier one's moved
-     * it to the day it was written, so a past one there may have been entered since.
+     * What Coming up lists on [today], as iPhone's does: bills due that day or later, or still short of their money. A
+     * later app's file keeps a late bill, with the day it was due, until it's entered; an earlier one's moved it to the
+     * day it was written, so a past one there may have been entered since.
      */
-    fun nextBill(today: LocalDate): WidgetBill? = upcoming.firstOrNull { it.date >= today.toString() || it.status == "short" || it.dueDate != null }
+    fun comingUp(today: LocalDate): List<WidgetBill> = upcoming.filter { it.date >= today.toString() || it.status == "short" || it.dueDate != null }
+
+    /** Next bill's bill: the first Coming up lists. */
+    fun nextBill(today: LocalDate): WidgetBill? = comingUp(today).firstOrNull()
 
     /** What's scheduled from [today] on, earliest first: the bill calendar's dots and the lines under it. */
     fun due(today: LocalDate): List<WidgetDue> = agenda.filter { it.date >= today.toString() }

@@ -67,6 +67,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -94,6 +95,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -1034,13 +1036,24 @@ private fun rememberLineMorph(keys: List<String>, names: List<String>, values: L
 /**
  * Parts of a whole as a ring, largest first, the total in the middle. A tap picks a slice: it pulls
  * out, the others fade and the middle says its amount and share; a second tap on it, or on the
- * middle, opens it ([onOpen]). A tap outside the ring lets go.
+ * middle, opens it ([onOpen]). A tap outside the ring lets go. [opens]: the ring opens its slices,
+ * though [onOpen] may be held back for a moment.
  */
 @Composable
 internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: String, picked: String?, onPick: (String?) -> Unit, onOpen: ((String) -> Unit)?,
-                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions), fixedCenter: Boolean = false) {
+                   modifier: Modifier = Modifier, size: Dp = 200.dp, openLabel: String = stringResource(R.string.chart_see_transactions), fixedCenter: Boolean = false,
+                   opens: Boolean = onOpen != null) {
     val palette = reportPalette()
     val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    // A picked slice's link ([openLabel]) sits in the ring's middle while it fits there whole. The hole
+    // doesn't grow with the text, so at large text "See transactions" doesn't fit its last line even at
+    // the middle's smallest size ("See transacti…", A6-F10): the link takes its own line under the
+    // ring instead, at the reader's size, wrapping if it must. A ring that [opens] keeps that line
+    // while nothing is picked, and while a reload holds [onOpen] back, so the legend under it never
+    // moves under a finger.
+    val linkInHole = remember(opens, fixedCenter, openLabel, size, density, measurer) { !opens || fixedCenter || linkFitsHole(openLabel, size, density, measurer) }
     val shown = remember(slices) { slices.filter { it.value > 0 } }
     val angles = remember(shown) {
         val total = shown.sumOf { it.value }.toDouble()
@@ -1062,55 +1075,64 @@ internal fun Donut(slices: List<SliceModel>, centerValue: String, centerLabel: S
     }
     val pull = remember(picked) { Animatable(0f) }
     LaunchedEffect(picked) { pull.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)) }
-    Box(modifier.size(size)
-        .pointerInput(shown, picked, onOpen) {
-            detectTapGestures { o ->
-                val c = this.size.width / 2f
-                val outer = c - 8.dp.toPx()
-                val r = hypot(o.x - c, o.y - c)
-                if (r < outer * 0.62f) { if (picked != null && picked == shown.getOrNull(chosen)?.key) onOpen?.invoke(picked); return@detectTapGestures }
-                if (r > outer + 8.dp.toPx()) { onPick(null); return@detectTapGestures }
-                var deg = Math.toDegrees(atan2((o.x - c).toDouble(), (c - o.y).toDouble()))
-                if (deg < 0) deg += 360.0
-                val i = angles.indexOfFirst { deg >= it.first && deg < it.second }
-                if (i < 0) return@detectTapGestures
-                val key = shown[i].key
-                if (key == picked) { if (onOpen != null) onOpen(key) else onPick(null) } else { haptics.tick(); onPick(key) }
-            }
-        }
-        .drawWithCache {
-            val c = this.size.minDimension / 2
-            val middle = Offset(this.size.width / 2, this.size.height / 2)
-            val outer = c - 8.dp.toPx()
-            val inner = outer * 0.62f
-            val mid = (outer + inner) / 2
-            val ring = Stroke(outer - inner)
-            val topLeft = Offset(middle.x - mid, middle.y - mid)
-            val arc = Size(mid * 2, mid * 2)
-            // A 2dp surface gap between slices, as an angle at the ring's middle.
-            val gapDeg = if (shown.size > 1) Math.toDegrees((2.dp.toPx() / mid).toDouble()).toFloat() else 0f
-            val out = 6.dp.toPx() * pull.value
-            onDrawBehind {
-                val arcs = between(origin, aim, move.value)
-                if (arcs.isEmpty()) drawCircle(palette.colors.surface2, mid, middle, style = ring)
-                arcs.forEach { piece ->
-                    val (s, a0, a1) = Triple(piece.slice, piece.start, piece.end)
-                    val start = a0.toFloat()
-                    val span = (a1 - a0).toFloat() - gapDeg
-                    if (span <= 0f) return@forEach
-                    // A category is a tint of its group's colour.
-                    // A picked slice comes nearer its group's own colour, so even a light tint stands out from the faded rest.
-                    val color = palette.color(s.color).tinted(if (chosen >= 0 && s.key == picked) s.tint / 2 else s.tint)
-                    if (chosen >= 0 && s.key == picked) {
-                        val rad = Math.toRadians((a0 + a1) / 2)
-                        translate(sin(rad).toFloat() * out, -cos(rad).toFloat() * out) {
-                            drawArc(color, start - 90 + gapDeg / 2, span, false, topLeft, arc, style = Stroke(outer - inner + 4.dp.toPx() * pull.value))
-                        }
-                    } else drawArc(color, start - 90 + gapDeg / 2, span, false, topLeft, arc, alpha = if (chosen >= 0) Faded else 1f, style = ring)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(size)
+            .pointerInput(shown, picked, onOpen) {
+                detectTapGestures { o ->
+                    val c = this.size.width / 2f
+                    val outer = c - 8.dp.toPx()
+                    val r = hypot(o.x - c, o.y - c)
+                    if (r < outer * 0.62f) { if (picked != null && picked == shown.getOrNull(chosen)?.key) onOpen?.invoke(picked); return@detectTapGestures }
+                    if (r > outer + 8.dp.toPx()) { onPick(null); return@detectTapGestures }
+                    var deg = Math.toDegrees(atan2((o.x - c).toDouble(), (c - o.y).toDouble()))
+                    if (deg < 0) deg += 360.0
+                    val i = angles.indexOfFirst { deg >= it.first && deg < it.second }
+                    if (i < 0) return@detectTapGestures
+                    val key = shown[i].key
+                    if (key == picked) { if (onOpen != null) onOpen(key) else onPick(null) } else { haptics.tick(); onPick(key) }
                 }
             }
-        }, contentAlignment = Alignment.Center) {
-        DonutMiddle(if (fixedCenter) null else shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null, openLabel)
+            .drawWithCache {
+                val c = this.size.minDimension / 2
+                val middle = Offset(this.size.width / 2, this.size.height / 2)
+                val outer = c - 8.dp.toPx()
+                val inner = outer * 0.62f
+                val mid = (outer + inner) / 2
+                val ring = Stroke(outer - inner)
+                val topLeft = Offset(middle.x - mid, middle.y - mid)
+                val arc = Size(mid * 2, mid * 2)
+                // A 2dp surface gap between slices, as an angle at the ring's middle.
+                val gapDeg = if (shown.size > 1) Math.toDegrees((2.dp.toPx() / mid).toDouble()).toFloat() else 0f
+                val out = 6.dp.toPx() * pull.value
+                onDrawBehind {
+                    val arcs = between(origin, aim, move.value)
+                    if (arcs.isEmpty()) drawCircle(palette.colors.surface2, mid, middle, style = ring)
+                    arcs.forEach { piece ->
+                        val (s, a0, a1) = Triple(piece.slice, piece.start, piece.end)
+                        val start = a0.toFloat()
+                        val span = (a1 - a0).toFloat() - gapDeg
+                        if (span <= 0f) return@forEach
+                        // A category is a tint of its group's colour.
+                        // A picked slice comes nearer its group's own colour, so even a light tint stands out from the faded rest.
+                        val color = palette.color(s.color).tinted(if (chosen >= 0 && s.key == picked) s.tint / 2 else s.tint)
+                        if (chosen >= 0 && s.key == picked) {
+                            val rad = Math.toRadians((a0 + a1) / 2)
+                            translate(sin(rad).toFloat() * out, -cos(rad).toFloat() * out) {
+                                drawArc(color, start - 90 + gapDeg / 2, span, false, topLeft, arc, style = Stroke(outer - inner + 4.dp.toPx() * pull.value))
+                            }
+                        } else drawArc(color, start - 90 + gapDeg / 2, span, false, topLeft, arc, alpha = if (chosen >= 0) Faded else 1f, style = ring)
+                    }
+                }
+            }, contentAlignment = Alignment.Center) {
+            DonutMiddle(if (fixedCenter) null else shown.getOrNull(chosen), centerValue, centerLabel, size, onOpen != null && linkInHole, openLabel)
+        }
+        if (!linkInHole) {
+            val open = shown.getOrNull(chosen)?.key?.takeIf { onOpen != null && it != "__other" }
+            Text(openLabel, Modifier.padding(top = 2.dp).clip(RoundedCornerShape(8.dp))
+                .then(if (open != null) Modifier.clickable(role = Role.Button) { onOpen?.invoke(open) } else Modifier.alpha(0f).clearAndSetSemantics { })
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+                color = ur.accent, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
     }
 }
 
@@ -1156,12 +1178,17 @@ private fun between(from: List<Arc>, to: List<Arc>, t: Float): List<Arc> {
 /**
  * What the ring's middle says: the total, or the picked slice. Each line is kept to the width of
  * the hole at its own height (the circle narrows above and below its middle), so nothing reaches
- * the ring: the figure shrinks to fit, a name is cut short. A picked slice's share sits beside its
- * name to save a line; a small ring, too small for an amount, says the picked slice's share instead.
+ * the ring: the figure shrinks to fit. A picked slice's share sits beside its name to save a line
+ * while both fit there; when they don't, the share takes a line of its own under the name, and a
+ * name too long for its line wraps onto a second ([MiddleName]), so a group's name is never cut
+ * ("Grocer… · 70.7%"). A small ring, too small for an amount, says the picked slice's share instead.
+ * With [opens], the picked slice's link is the last line; Donut leaves it out ([opens] false) when
+ * it wouldn't fit whole, and puts it under the ring.
  */
 @Composable
 private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: String, size: Dp, opens: Boolean, openLabel: String) {
     val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
     val small = size < 160.dp
     val figure = when {
         slice == null -> centerValue
@@ -1170,42 +1197,105 @@ private fun DonutMiddle(slice: SliceModel?, centerValue: String, centerLabel: St
     }
     val share = if (slice != null && !small) slice.share else ""
     val link = slice != null && opens && slice.key != "__other"
-    // The hole's radius, less a little air, and each line's height at the reader's text size. The hole
-    // doesn't grow with the text, so the words in it stop growing at 1.3 times: past that the figure
-    // would shrink back below its floor and be cut ("$358."). The legend under the ring keeps the
-    // reader's size.
-    val hole = (size / 2 - 8.dp) * 0.62f - 5.dp
-    val cap = minOf(density.fontScale, MiddleTextScale) / density.fontScale
-    val big = with(density) { (22.sp * cap).toDp() }
-    val line = with(density) { (16.sp * cap).toDp() }
-    val heights = listOfNotNull(big, line, if (link) line + 2.dp else null)
-    val widths = run {
-        var top = -heights.fold(0.dp) { sum, h -> sum + h } / 2
-        heights.map { h ->
-            val far = maxOf(abs(top.value), abs((top + h).value))
-            top += h
-            val r = hole.value
-            if (far >= r) 0.dp else (2 * kotlin.math.sqrt(r * r - far * far)).dp
+    val label = slice?.let { Money.own(it.label) } ?: centerLabel
+    // Each line's height at the reader's text size. The hole doesn't grow with the text, so the words
+    // in it stop growing at 1.3 times: past that the figure would shrink back below its floor and be
+    // cut ("$358."). The legend under the ring keeps the reader's size.
+    val cap = middleCap(density.fontScale)
+    // The first way of setting the name out whose words all fit their lines at the middle's smallest
+    // size, the link's too: measured once for each name, figure and size.
+    val layout = remember(label, share, figure, size, density, link, openLabel) {
+        val px = { d: Dp -> with(density) { d.roundToPx() } }
+        val least = 9.sp * cap
+        fun width(text: String, style: TextStyle) = measurer.measure(text, style, maxLines = 1, softWrap = false, density = density).size.width
+        val nameStyle = TextStyle(fontSize = least)
+        val shareStyle = Tabular.merge(TextStyle(fontSize = 12.sp * cap))
+        val figureFits = { w: Dp -> width(figure, Tabular.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = least))) <= px(w) }
+        val linkFits = { w: Dp -> width(openLabel, TextStyle(fontWeight = FontWeight.SemiBold, fontSize = least)) <= px(w) }
+        pickMiddle(size, share.isNotEmpty(), middleLine(density, 22.sp), middleLine(density, 16.sp), if (link) middleLine(density, 16.sp) + 2.dp else null) { way, widths ->
+            figureFits(widths[0]) && (!link || linkFits(widths.last())) && when (way) {
+                MiddleName.Inline -> width(label, nameStyle) + (if (share.isEmpty()) 0 else width(" · $share", shareStyle)) <= px(widths[1])
+                MiddleName.ShareUnder -> width(label, nameStyle) <= px(widths[1]) && width(share, shareStyle) <= px(widths[2])
+                MiddleName.TwoLines -> measurer.keepsWords(label, nameStyle, px(minOf(widths[1], widths[2])), 2) && width(share, shareStyle) <= px(widths[3])
+                MiddleName.TwoLinesNoShare -> measurer.keepsWords(label, nameStyle, px(minOf(widths[1], widths[2])), 2)
+            }
         }
     }
+    val widths = holeWidths(size, middleHeights(layout, middleLine(density, 22.sp), middleLine(density, 16.sp), if (link) middleLine(density, 16.sp) + 2.dp else null))
+    val nameWidth = if (layout.nameLines == 2) minOf(widths[1], widths[2]) else widths[1]
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(figure, Modifier.widthIn(max = widths[0]).spokenAmounts(figure), style = Tabular.merge(TextStyle(color = ur.text, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)),
             maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 17.sp * cap, stepSize = 0.5.sp))
-        Row(Modifier.widthIn(max = widths[1]), verticalAlignment = Alignment.CenterVertically) {
-            // A long name gets smaller to fit the hole before it's cut short.
-            BasicText(slice?.let { Money.own(it.label) } ?: centerLabel, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
-                style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Row(Modifier.widthIn(max = nameWidth), verticalAlignment = Alignment.CenterVertically) {
+            // A long name gets smaller to fit the hole before it takes another line.
+            BasicText(label, Modifier.weight(1f, fill = false).then(if (slice == null) Modifier.spokenAmounts(centerLabel) else Modifier),
+                style = TextStyle(color = if (slice != null) ur.text2 else ur.muted, textAlign = TextAlign.Center), maxLines = layout.nameLines, overflow = TextOverflow.Ellipsis,
                 autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
-            if (share.isNotEmpty()) Text(" · $share", color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
+            if (share.isNotEmpty() && layout == MiddleName.Inline) Text(" · $share", color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
         }
-        if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths[2]),
+        if (share.isNotEmpty() && layout.shareLine) Text(share, Modifier.widthIn(max = widths[1 + layout.nameLines]), color = ur.muted, fontSize = 12.sp * cap, maxLines = 1, style = Tabular)
+        if (link) BasicText(openLabel, Modifier.padding(top = 2.dp).widthIn(max = widths.last()),
             style = TextStyle(color = ur.accent, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center), maxLines = 1, overflow = TextOverflow.Ellipsis,
             autoSize = TextAutoSize.StepBased(minFontSize = 9.sp * cap, maxFontSize = 12.sp * cap, stepSize = 0.5.sp))
     }
 }
 
+/**
+ * How the ring's middle sets out its name and a picked slice's share, from the most compact: the
+ * share beside the name on one line; the share on its own line under the name; the name on two lines
+ * over the share; the name on two lines with no share (the legend under the ring has it).
+ */
+internal enum class MiddleName(val nameLines: Int, val shareLine: Boolean) {
+    Inline(1, false), ShareUnder(1, true), TwoLines(2, true), TwoLinesNoShare(2, false)
+}
+
+/** The heights of the middle's lines set out [way]: the figure ([figure] tall), the name's and the share's ([line] each), and the link's ([link]), if any. */
+internal fun middleHeights(way: MiddleName, figure: Dp, line: Dp, link: Dp?): List<Dp> =
+    listOf(figure) + List(way.nameLines) { line } + listOfNotNull(line.takeIf { way.shareLine }, link)
+
+/**
+ * The first way of setting the middle out ([MiddleName], a share or none: [share]) whose words [fit]
+ * the hole's lines at that layout ([holeWidths]); none fitting, the name stays on one line, cut short.
+ */
+internal fun pickMiddle(size: Dp, share: Boolean, figure: Dp, line: Dp, link: Dp?, fit: (MiddleName, List<Dp>) -> Boolean): MiddleName =
+    MiddleName.entries.filter { share || !it.shareLine }.firstOrNull { fit(it, holeWidths(size, middleHeights(it, figure, line, link))) } ?: MiddleName.Inline
+
+/** A line of the middle, [size] at the reader's text size up to [MiddleTextScale], as tall as it's drawn. */
+private fun middleLine(density: Density, size: androidx.compose.ui.unit.TextUnit): Dp = with(density) { (size * middleCap(fontScale)).toDp() }
+
 /** The most the words in the ring's middle grow with the reader's text size: the hole doesn't grow. */
 private const val MiddleTextScale = 1.3f
+
+/** What the ring's middle multiplies its sizes by at [fontScale], so its words grow no more than [MiddleTextScale]. */
+private fun middleCap(fontScale: Float) = minOf(fontScale, MiddleTextScale) / fontScale
+
+/** The heights of the middle's lines: the figure, the name, and with [link] the link to the slice's transactions. */
+private fun middleLines(density: Density, link: Boolean): List<Dp> = with(density) {
+    val cap = middleCap(fontScale)
+    val line = (16.sp * cap).toDp()
+    listOfNotNull((22.sp * cap).toDp(), line, if (link) line + 2.dp else null)
+}
+
+/**
+ * How wide the hole of a ring [size] across is at each line, the lines stacked about its middle: the
+ * circle narrows above and below it, and the radius keeps a little air from the ring.
+ */
+internal fun holeWidths(size: Dp, heights: List<Dp>): List<Dp> {
+    val r = ((size / 2 - 8.dp) * 0.62f - 5.dp).value
+    var top = -heights.fold(0.dp) { sum, h -> sum + h }.value / 2
+    return heights.map { h ->
+        val far = maxOf(abs(top), abs(top + h.value))
+        top += h.value
+        if (far >= r) 0.dp else (2 * kotlin.math.sqrt(r * r - far * far)).dp
+    }
+}
+
+/** Whether [label] fits whole on the middle's last line at the smallest size the middle's words take. */
+private fun linkFitsHole(label: String, size: Dp, density: Density, measurer: TextMeasurer): Boolean {
+    val room = holeWidths(size, middleLines(density, true)).last()
+    val style = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 9.sp * middleCap(density.fontScale))
+    return measurer.measure(label, style, maxLines = 1, softWrap = false, density = density).size.width <= with(density) { room.roundToPx() }
+}
 
 /**
  * A ranked bar under its name, amount and share. While a slice or row is picked ([picked] is
@@ -1222,12 +1312,14 @@ internal fun BarRowView(row: BarRowModel, defaultColor: Int, onClick: (() -> Uni
         val fade = if (picked == false) .45f else 1f
         // As on the ring: the picked row's colour comes nearer its group's own.
         val tint = if (picked == true) row.tint / 2 else row.tint
-        // The name beside its figures while its longest word fits; at the largest text the figures go
-        // under it, whole, rather than the name shrinking to a letter.
+        // The name beside its figures while it fits there on one line; at the largest text the figures
+        // go under it, whole, rather than the name shrinking to a letter. The name wraps rather than
+        // being cut: cut to one line, it would always measure as fitting, and "Coffee & Cafés" read
+        // "Coffee & Caf…" beside its figures (A6-F10).
         BesideOrUnder(gap = 8.dp, startLines = 1, underAtEnd = true, start = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (row.color != null) { Box(Modifier.size(10.dp).clip(RoundedCornerShape(2.dp)).background(palette.color(row.color).tinted(tint).copy(alpha = fade))); Spacer(Modifier.width(8.dp)) }
-                Text(Money.own(row.label), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(Money.own(row.label), color = ur.text.copy(alpha = fade), style = MaterialTheme.typography.bodyMedium)
             }
         }) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,5 +1,6 @@
 package app.urbudget.nativeapp.widgets
 
+import app.urbudget.nativeapp.EnglishWords
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -481,7 +482,7 @@ class WidgetDataTest {
         assertNull(earlier.billNudgeDays)
         assertTrue(earlier.billWindowMatches)
         assertEquals(0, earlier.moreBillWarnings)
-        assertEquals(0, earlier.moreBills(0))
+        assertEquals(0, earlier.moreBills(today, 0))
         val old = more { it.put("upcoming", JSONArray().put(JSONObject().put("date", "2026-12-20").put("payee", "Loan").put("amount", 100).put("status", "none").put("short", 0))) }
         assertNull(old.upcoming.single().dueDate)
         assertNull(old.upcoming.single().shortfall)
@@ -520,19 +521,66 @@ class WidgetDataTest {
         assertEquals(listOf("overspent", "billShort", "billShortMore", "needsCategory", "runningOut"), d.nudges().map { it.kind })
         assertEquals(6, d.nudges()[2].count)
         // Coming up with room for one: the other listed, and the two the file counted past its eight.
-        assertEquals(3, d.moreBills(1))
-        assertEquals(2, d.moreBills(2))
+        assertEquals(3, d.moreBills(today, 1))
+        assertEquals(2, d.moreBills(today, 2))
         // Switched off: no bill nudges and no count of them; Coming up's count stays.
         val off = counted(WidgetSettings(bills = false))
         assertTrue(off.nudges().none { it.kind.startsWith("billShort") })
         assertEquals(0, off.moreBillWarnings)
-        assertEquals(2, off.moreBills(2))
+        assertEquals(2, off.moreBills(today, 2))
         // Worked out for another window than the settings say: the count waits, and a narrower window keeps its own bills.
         val wider = counted(WidgetSettings(billDays = 14))
         assertFalse(wider.billWindowMatches)
         assertEquals(listOf("overspent", "billShort", "needsCategory", "runningOut"), wider.nudges().map { it.kind })
         assertEquals(listOf("overspent", "billShort", "needsCategory", "runningOut"), counted(WidgetSettings(billDays = 3)).nudges().map { it.kind })
         assertEquals(listOf("overspent", "needsCategory", "runningOut"), counted(WidgetSettings(billDays = 3), nudgeDate = "2026-12-21").nudges().map { it.kind })
+    }
+
+    /** Needs you's and Month's all-clear line says only what the nudges switched on looked at. */
+    @Test fun theAllClearSaysOnlyWhatTheNudgesLookedAt() {
+        fun said(settings: WidgetSettings, fileDays: Int? = settings.billDays) =
+            allClearLine(WidgetData.parse(file(settings).apply { if (fileDays != null) put("billNudgeDays", fileDays) })!!,
+                { EnglishWords.text(it, emptyArray()) }, { id, n -> EnglishWords.plural(id, n, arrayOf(n.toString())) })
+        assertEquals("Nothing overspent, and bills due in the next 7 days have what they need.", said(WidgetSettings()))
+        assertEquals("Nothing overspent, and bills due in the next 14 days have what they need.", said(WidgetSettings(billDays = 14)))
+        // Bill nudges off: the bills weren't looked at, so nothing is said of them.
+        assertEquals("Nothing overspent.", said(WidgetSettings(bills = false)))
+        assertEquals("Nothing overspent.", said(WidgetSettings(bills = false, billDays = 3)))
+        // Overspending off: nor of that.
+        assertEquals("Bills due in the next 3 days have what they need.", said(WidgetSettings(overspent = false, billDays = 3)))
+        assertNull(said(WidgetSettings(overspent = false, bills = false)))
+        // A window chosen since the file was written: only the narrower of the two was looked at, and an earlier app's file is a week's.
+        assertEquals("Nothing overspent, and bills due in the next 7 days have what they need.", said(WidgetSettings(billDays = 14), fileDays = 7))
+        assertEquals("Nothing overspent, and bills due in the next 7 days have what they need.", said(WidgetSettings(billDays = 14), fileDays = null))
+        assertEquals("Nothing overspent, and bills due in the next 3 days have what they need.", said(WidgetSettings(billDays = 3), fileDays = 14))
+    }
+
+    /**
+     * Coming up lists what Next bill and iPhone's Coming up do: a past bill an earlier app's file still has is left out once
+     * it has its money, while a short one stays, and so does a late bill a later app's file keeps on purpose.
+     */
+    @Test fun comingUpLeavesOutAPastBillWithItsMoney() {
+        fun bill(date: String, status: String) = JSONObject().put("scheduleId", date).put("date", date).put("payee", "Bill").put("amount", 1000).put("status", status).put("short", 0)
+        val earlier = more { it.put("upcoming", JSONArray().put(bill("2026-12-10", "funded")).put(bill("2026-12-12", "short")).put(bill("2026-12-20", "funded"))) }
+        assertEquals(listOf("2026-12-12", "2026-12-20"), earlier.comingUp(today).map { it.date })
+        assertEquals(earlier.comingUp(today).first(), earlier.nextBill(today))
+        // Its count of more is of what it lists.
+        assertEquals(1, earlier.moreBills(today, 1))
+        assertEquals(0, earlier.moreBills(today, 2))
+        // The 17th's file drawn on the 18th: that day's funded bill has gone by, and may have been entered since.
+        val written = more { it.put("upcoming", JSONArray().put(bill("2026-12-17", "funded")).put(bill("2026-12-20", "funded"))) }
+        val eighteenth = LocalDate.parse("2026-12-18")
+        assertEquals(listOf("2026-12-17", "2026-12-20"), written.comingUp(today).map { it.date })
+        assertEquals(listOf("2026-12-20"), written.comingUp(eighteenth).map { it.date })
+        // A later app's file keeps a late bill, funded or short, until it's entered; drawn a day later, it's still listed.
+        val later = more("2026-12-19") {
+            it.put("billNudgeDays", 7).put("moreBills", 2)
+            it.put("upcoming", JSONArray().put(dueBill("2026-12-19", "2026-12-18")).put(dueBill("2026-12-19", "2026-12-15", "short", 9000)).put(dueBill("2026-12-20", "2026-12-20")))
+        }
+        val twentieth = LocalDate.parse("2026-12-20")
+        assertEquals(listOf("2026-12-18", "2026-12-15", "2026-12-20"), later.comingUp(twentieth).map { it.dueDate })
+        // Its count: the two it has no room for, and the two the file counted past its eight.
+        assertEquals(4, later.moreBills(twentieth, 1))
     }
 
     @Test fun theBillCalendarIsFiveWeeksFromThisWeeksFirstDay() {

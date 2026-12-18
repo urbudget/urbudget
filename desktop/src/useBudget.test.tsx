@@ -30,7 +30,8 @@ vi.mock("@tauri-apps/api/window", () => ({
 }));
 import { AppliedChangeError, useBudget } from "./useBudget";
 import { ReviewDeclined } from "./EditReview";
-import { SubcategoryManager } from "./SubcategoryManager";
+import { SubcategoryManager, useAddSubcategory } from "./SubcategoryManager";
+import { AddSubcategoryField } from "./SubcategoryRows";
 import { STALE_PREVIEW, engineCode } from "./engineCodes";
 
 const budget: Budget = {
@@ -1022,6 +1023,51 @@ describe("edits and history that need approval", () => {
     expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "up1" }, false);
     expect(result.current.budget?.subcategories?.map((s) => s.name)).toEqual(["Coffee"]);
     expect(onSaved).toHaveBeenCalledWith("Added Coffee to Food.");
+  });
+
+  // Request 35: the budget's Add subcategory field (SubcategoryRows) is the same path: the first
+  // subcategory reaches the newer format's review; Later keeps the name and saves nothing, and
+  // approving saves it once, with the review's key.
+  it("the first subcategory added from the budget's field is reviewed first (the newer format)", async () => {
+    const food = { id: "food", name: "Food", group: "Living", target: 0 };
+    mocked.load.mockResolvedValue({ ...status, budget: { ...structuredClone(budget), categories: [food] } });
+    mocked.action.mockImplementation(async (b: Budget, a: { id: string; categoryId: string; name: string }) => ({
+      ...b, subcategories: [{ id: a.id, categoryId: a.categoryId, name: a.name, archived: false }],
+    }));
+    mocked.commit.mockImplementation((_token: string, approval?: { previewKey: string }) =>
+      approval?.previewKey === "up1" ? Promise.resolve({ ...status, token: "1:1" }) : refuse("CONFIRM_UPGRADE:"));
+    mocked.editPreview.mockResolvedValue(review("up1", ["upgrade"]));
+    const { result } = await start();
+    const onSaved = vi.fn();
+    const onDone = vi.fn();
+    function Field() {
+      const add = useAddSubcategory((fn) => result.current.transform(fn), onSaved);
+      return <AddSubcategoryField category={food} add={add} onDone={onDone} />;
+    }
+    render(<Field />);
+    const field = screen.getByRole("textbox", { name: "New subcategory of Food" });
+    fireEvent.change(field, { target: { value: "Coffee" } });
+    await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+    await settle();
+    expect(result.current.reviewing?.review.approvals).toEqual(["upgrade"]);
+    await act(async () => { result.current.reviewing!.answer("later"); });
+    await settle();
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(result.current.budget?.subcategories ?? []).toEqual([]);
+    expect((field as HTMLInputElement).value).toBe("Coffee");
+    await act(async () => { fireEvent.keyDown(field, { key: "Enter" }); });
+    await settle();
+    await act(async () => { result.current.reviewing!.answer("approve"); });
+    await settle();
+    expect(mocked.commit).toHaveBeenLastCalledWith("0:1", { previewKey: "up1" }, false);
+    expect(result.current.budget?.subcategories?.map((s) => s.name)).toEqual(["Coffee"]);
+    // One subcategory: both tries sent the same id.
+    const ids = mocked.action.mock.calls.map(([, a]) => (a as { id: string }).id);
+    expect(new Set(ids).size).toBe(1);
+    expect(onSaved).toHaveBeenCalledWith("Added Coffee to Food.");
+    expect(onDone).toHaveBeenCalledWith(true);
   });
 
   // Brief 03b's own refusals (money back, a category's delete, a payee rule's apply) come from the

@@ -85,7 +85,9 @@ const release = [
   { name: 'loan-category-section', steps: [budget, select('Car Payment')], stable: false },
   { name: 'shared-loan-category', steps: [budget, select('Student & Personal Loans')], stable: false },
   { name: 'target-forecast-treatment', steps: [budget, select('Guilt-Free Fun'), 'click("Edit target")', 'scrollTo("Forecast treatment")'] },
-  { name: 'quick-assign-limit', steps: [budget, 'clickLabel("Assign what targets still need and cover overspending.")'] },
+  { name: 'quick-assign-limit', steps: [budget, 'clickLabel("Assign what targets still need and cover overspending.")'],
+    // Below 1004 px the month's inspector is hidden; Quick assign shows for a selection, here every category.
+    narrowSteps: [budget, 'clickLabel("Select all categories")', 'clickLabel("Assign what targets still need and cover overspending.")'] },
   { name: 'category-delete-replacement', steps: [budget, 'context("Snacks")', 'click("Delete…")'] },
   // The destination is a combobox: type the category, pick its option, then turn on "Keep Snacks as a subcategory".
   { name: 'category-delete-keep', steps: [budget, 'context("Snacks")', 'click("Delete…")', { js: 'const i = byLabel("Move history to")[0] || [...document.querySelectorAll("input[role=combobox]")].filter(vis).pop(); i.focus(); i.click(); await wait(500); setValue(i, tr("Groceries")); await wait(800); const o = [...document.querySelectorAll("[role=option]")].filter(vis)[0]; if (!o) throw new Error("NOTFOUND option Groceries"); hit(o); return o.innerText;', after: 1 }, { js: 'const d = [...document.querySelectorAll("[role=dialog], .modal, dialog")].filter(vis).pop(); const c = [...d.querySelectorAll("input[type=checkbox], [role=switch]")].filter(vis)[0]; if (!c) throw new Error("NOTFOUND keep switch"); c.click(); return c.closest("label")?.innerText || "kept";', after: 0.8 }], conditions: ['light', 'ar', 'hidden'] },

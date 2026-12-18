@@ -3649,6 +3649,13 @@
         <item quantity="one">Nothing overspent, and bills due in the next %1$s day have what they need.</item>
         <item quantity="other">Nothing overspent, and bills due in the next %1$s days have what they need.</item>
     </plurals>
+    <!-- The same, with the "Bills that are short" nudges switched off in Settings › Widgets, so nothing was checked about bills. -->
+    <string name="widget_all_clear_overspent">Nothing overspent.</string>
+    <!-- The same, with the "Overspending" nudges switched off, so nothing was checked about overspending: the bills in the warning window chosen. -->
+    <plurals name="widget_all_clear_bills">
+        <item quantity="one">Bills due in the next %1$s day have what they need.</item>
+        <item quantity="other">Bills due in the next %1$s days have what they need.</item>
+    </plurals>
     <!-- Brief 02 -->
     <!-- A new card's or loan's balance: what's typed is owed (stored below zero). -->
     <string name="account_balance_owed">Money owed</string>
@@ -3692,7 +3699,6 @@
     <string name="target_loan_plan">Loan plan</string>
     <string name="target_loan_plan_detail">This category\'s target comes from its loan payment plan. Change the plan to change what it asks for.</string>
     <!-- %1$s: a loan account's name. -->
-    <string name="target_open_planner_for">Open planner for %1$s</string>
     <string name="target_loan_unpaid_earlier">Unpaid from earlier months</string>
     <!-- Under "Unpaid from earlier months": it isn't part of the plan's amount above (A6-F74). -->
     <string name="target_loan_unpaid_earlier_detail">On top of this month\'s plan</string>
@@ -3749,6 +3755,7 @@
     <!-- Settings › Privacy & data: hides every amount in the app on this device (••• in their place). -->
     <string name="settings_hide_amounts">Hide amounts in the app</string>
     <string name="settings_hide_amounts_detail">Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. Use the eye beside a hidden amount to see it for a moment. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.</string>
+    <string name="settings_hide_amounts_help">Shows ••• in place of amounts on this device, for sharing your screen or using the app in public. An amount you can edit shows once you tap it, and a review before a change, such as Quick assign\'s, has an eye that shows its amounts until it closes. Text you type yourself, such as memos, names and messages to the assistant, can still show amounts, and exports and shared files keep the real figures. The widgets have their own setting.</string>
     <!-- The More actions menu and the eye beside hidden amounts. -->
     <string name="privacy_hide_amounts">Hide amounts</string>
     <string name="privacy_show_amounts">Show amounts</string>
@@ -3918,7 +3925,6 @@
     <string name="category_delete_loan_shared">Fund this loan from %1$s along with the loans it funds already</string>
     <!-- %1$s: a month, "October 2026". -->
     <string name="category_delete_figures">Before and after, %1$s</string>
-    <string name="category_delete_ready_to_assign">Ready to Assign</string>
     <string name="category_delete_overspending">Overspending</string>
     <string name="category_delete_reserved">Set aside for card payments</string>
     <string name="category_delete_stale">The category or its history changed since you checked. Check the figures again and confirm.</string>
@@ -3992,6 +3998,17 @@
     <string name="activity_spending_by_subcategory">Spending by subcategory</string>
     <!-- Under that spending, when the month's Activity also has money moved to or from investments, which spending leaves out. %1$s is the amount. -->
     <string name="activity_spending_excluded">Activity also counts %1$s moved to or from investments, which Spending leaves out.</string>
+    <!-- Request 35, subcategories as rows under their category on the budget. -->
+    <!-- The last row under a category's subcategories, and the item of the category row's long-press menu: opens a name field to add one. -->
+    <string name="subcategory_add">Add subcategory</string>
+    <!-- Spoken for that row. %1$s is the category. -->
+    <string name="subcategory_add_to">Add a subcategory to %1$s</string>
+    <!-- A subcategory row's figure, where its category's figures sit: what it spent this month (negative when refunds were more). %1$s is the amount. -->
+    <string name="subcategory_row_spent">Spent %1$s</string>
+    <!-- Spoken for a subcategory row, after its name: "spent $95.00 in December 2026". %1$s is the amount, %2$s the month. -->
+    <string name="subcategory_row_spent_in">spent %1$s in %2$s</string>
+    <!-- Spoken last for a subcategory row: "subcategory of Groceries". %1$s is the category. -->
+    <string name="subcategory_of">subcategory of %1$s</string>
     <!-- Brief 06: the payoff experience (Request 36). Every figure is the engine's quote for today. -->
     <!-- Why a loan has no payoff estimate. -->
     <string name="payoff_unavailable_no_loan">Add the loan\'s details to see when it\'s paid off.</string>
@@ -4031,7 +4048,6 @@
     <string name="payoff_installment_part">%1$s still to pay by %2$s.</string>
     <string name="payoff_installment_next">Next: %1$s due %2$s.</string>
     <!-- What the payment category has set aside for the plan (%1$s) and what it still needs (%2$s). -->
-    <string name="payoff_funding">%1$s set aside · %2$s still needed</string>
     <!-- What the payment category has set aside (%1$s) of the month's whole payment to the loan (%2$s, the installment with any extra), and what it still needs (%3$s). -->
     <string name="payoff_funding_of">%1$s of %2$s set aside · %3$s still needed</string>
     <!-- One of the next payments and what is set aside for it. %1$s is the due date, %2$s the amount due; in the short one, %2$s is how much is missing and %3$s the amount due. -->
@@ -4193,7 +4209,6 @@
     <string name="payoff_saved_statement">Saved the lender\'s charge as the %1$s statement.</string>
     <!-- A Balance sheet loan row's actions. -->
     <string name="payoff_open_register">Open register</string>
-    <string name="payoff_loan_details_payoff">Loan details &amp; payoff</string>
     <!-- Brief 06 wave 2: the answers to what needs a look (loanRepairChoices). One whole sentence
          for each charge part (interest, fees, escrow, other charges) or the whole installment, so
          each language can make the part agree with the sentence. -->
