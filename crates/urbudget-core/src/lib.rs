@@ -56,6 +56,7 @@ pub mod store;
 pub mod subcategories;
 pub mod sync_merge;
 pub mod sync_storage;
+pub mod target_changes;
 pub mod targets;
 pub mod widgets;
 pub mod workflows;

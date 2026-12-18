@@ -941,6 +941,36 @@ mod tests {
         assert_eq!(plain.schema_version, 2);
     }
 
+    /// Request 59: a refresh that brings a new base target from YNAB keeps the changes from later
+    /// months made here, without a question, and the budget stays at schema 2.
+    #[test]
+    fn a_refresh_that_replaces_the_base_target_keeps_later_changes() {
+        use crate::target_changes::KEY;
+        let with_goal = |milliunits: i64| {
+            let mut source = ynab_source();
+            let food = &mut source["data"]["plan"]["categories"][1];
+            for (k, v) in [("goal_type", json!("NEED")), ("goal_target", json!(milliunits)), ("goal_cadence", json!(1)),
+                ("goal_cadence_frequency", json!(1)), ("goal_needs_whole_amount", json!(true)), ("goal_creation_month", json!("2026-01-01"))] {
+                food[k] = v;
+            }
+            source
+        };
+        let base = ynab::import_unverified(&with_goal(1_500_000)).unwrap();
+        let mut local = base.clone();
+        let changes = json!([{"from": "2027-01", "target": 165000, "goal": {"goal_type": "NEED", "goal_cadence": 1,
+            "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_creation_month": "2027-01-01"}}]);
+        local.categories.iter_mut().find(|c| c.id == "food").unwrap().extra.insert(KEY.into(), changes.clone());
+        let remote = ynab::import_unverified(&with_goal(1_550_000)).unwrap();
+        let (merged, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert!(conflicts.is_empty(), "{:?}", conflicts.iter().map(|c| &c.path).collect::<Vec<_>>());
+        let food = |b: &Budget| b.categories.iter().find(|c| c.id == "food").unwrap().clone();
+        let (merged_food, remote_food) = (food(&merged), food(&remote));
+        assert_eq!((merged_food.target, &merged_food.extra["goal"]), (155000, &remote_food.extra["goal"]));
+        assert_eq!(merged_food.extra[KEY], changes);
+        assert_eq!((crate::targets::for_month(&merged_food, "2026-12").target, crate::targets::for_month(&merged_food, "2027-01").target), (155000, 165000));
+        assert_eq!(merged.schema_version, 2);
+    }
+
     /// L09 (brief 01 wave 3): subcategories whose category YNAB deleted are one repair choice,
     /// never left silently unavailable. "Keep" keeps the category here with its subcategories and
     /// labels; "YNAB" deletes them with it and clears their labels. The upgraded format stays.

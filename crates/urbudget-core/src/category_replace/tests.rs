@@ -236,12 +236,16 @@ fn a_funded_loan_category_needs_a_choice_and_keeps_its_payments_as_paid() {
     assert_eq!(after.extra["payeeRules"][0][REFERENCE], "sc-auto");
     // A replacement with its own target, or funding another loan, needs its own consent.
     let mut own = b.clone();
-    own.categories.iter_mut().find(|c| c.id == "car-costs").unwrap().target = 10000;
+    let costs = own.categories.iter_mut().find(|c| c.id == "car-costs").unwrap();
+    costs.target = 10000;
+    // Request 59: a change from a later month goes with the target the loans' goal replaces.
+    costs.extra.insert(crate::target_changes::KEY.into(), json!([{"from": "2027-01", "target": 12000}]));
     assert!(convert(&own, moved.clone()).unwrap_err().contains("target of its own"));
     let mut relinked = moved.clone();
     relinked["relinkTarget"] = json!(true);
     let after = convert(&own, relinked).unwrap();
-    assert_eq!(after.categories.iter().find(|c| c.id == "car-costs").unwrap().target, 0);
+    let costs = after.categories.iter().find(|c| c.id == "car-costs").unwrap();
+    assert_eq!((costs.target, costs.extra.get(crate::target_changes::KEY)), (0, None));
     // Unlinking keeps the loan and stops funding it from a category.
     let mut unlinked = base.clone();
     unlinked["loans"] = json!("unlink");

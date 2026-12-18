@@ -126,6 +126,9 @@ fn auto_assign_plan(
     let mut plan = vec![];
     let assignment_index = crate::targets::AssignmentIndex::new(b);
     for c in b.categories.iter().filter(|c| selected.contains(c.id.as_str())) {
+        // The month's target: the base, or a change from a later month (target_changes.rs).
+        let version = crate::targets::for_month(c, month);
+        let c = &*version;
         let s = row(summary, &c.id)?;
         let value = match mode {
             "underfunded" => s.assigned + s.needed.max((-s.available).max(0)),
@@ -148,6 +151,7 @@ fn auto_assign_plan(
                     // Solve for the smallest assignment meeting the same goal and scheduled obligations.
                     let mut low = 0;
                     let mut high = s.assigned.max(0);
+                    // The month's version, with no list of changes, so `needed` reads it as it is.
                     let mut unsnoozed = c.clone();
                     if let Some(g) = unsnoozed
                         .extra
@@ -229,7 +233,10 @@ fn underfunded_plan(
     history: &BTreeMap<String, Summary>,
 ) -> Result<Vec<(String, i64)>, String> {
     struct Request { category: usize, stage: u8, due: String, amount: i64 }
-    let chosen: Vec<&Category> = b.categories.iter().filter(|c| selected.contains(c.id.as_str())).collect();
+    // Each category's target in this month: the base, or a change from a later month.
+    let versions: Vec<std::borrow::Cow<Category>> = b.categories.iter().filter(|c| selected.contains(c.id.as_str()))
+        .map(|c| crate::targets::for_month(c, month)).collect();
+    let chosen: Vec<&Category> = versions.iter().map(|c| &**c).collect();
     let first = engine::calculate(b, month)?;
     let capacity = engine::assignment_capacity(b, month, &first);
     let schedules = crate::schedules::upcoming_details(b, month)?;
@@ -452,6 +459,9 @@ fn run(mut b: Budget, action: &Value) -> Result<Budget, String> {
         }
         // How the Forecast counts a category's target (forecast_treatment.rs).
         "setForecastTreatment" => crate::forecast_treatment::set(&mut b, action)?,
+        // A category's target from a later month on (target_changes.rs, Request 59).
+        "setTargetChange" => crate::target_changes::set(&mut b, action)?,
+        "removeTargetChange" => crate::target_changes::remove(&mut b, action)?,
         "setReconciledProtection" => crate::reconciled::apply_action(&mut b, action)?,
         "organizeCategory" => {
             let id = strarg(action, "id")?;
