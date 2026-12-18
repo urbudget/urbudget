@@ -6,7 +6,7 @@ import { api } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
 import { YnabFileImport } from "./YnabFileImport";
 import { YnabImport } from "./YnabImport";
-import { demoBudget } from "./demo";
+import { sampleBudget } from "./demo";
 import { dateFormats, errorText } from "./format";
 import { HowItWorksLink } from "./Guide";
 import { localeDefaults } from "./locale";
@@ -35,7 +35,7 @@ export async function openSample(budget: Budget, budgetId: string, openBudget: (
   const id =
     existing?.id ??
     (await api.createBudget({
-      ...demoBudget(),
+      ...sampleBudget(),
       name: t(SAMPLE_NAME),
       currency: budget.currency,
       numberFormat: budget.numberFormat,

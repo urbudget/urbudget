@@ -12,6 +12,13 @@ use crate::t;
 
 /// The sample budget for `month`: three accounts with a card, ten categories in three groups,
 /// and a few purchases, one of them more than its category had. Nothing is dated after `today`.
+///
+/// Groceries and Dining out have two subcategories each (Request 35), and most of their purchases
+/// are labelled, so the budget page and Reports show spending by subcategory from the start; one
+/// market trip stays plain, for No subcategory. Subcategories need budget schema 3, so the sample
+/// is made at 3 (`format::required`). Their IDs start with `sc-`, as any new definition's must
+/// (`subcategories::create`), so a checked save of the whole sample over an older one (Android's
+/// Start practice over) keeps them.
 pub fn sample_budget(month: &str, today: Option<&str>, name: Option<String>, currency: Option<String>) -> Result<Budget, String> {
     if !crate::domain::valid_month(month) {
         return Err(t!("Invalid sample budget month"));
@@ -24,10 +31,17 @@ pub fn sample_budget(month: &str, today: Option<&str>, name: Option<String>, cur
         .and_then(|date| date.strip_prefix(&format!("{month}-")))
         .and_then(|day| day.parse::<u32>().ok())
         .filter(|day| (1..=31).contains(day));
-    let purchase = |id: &str, day: u32, account: &str, payee: String, amount: i64, category: &str, memo: String| {
+    // `category` is the category, or the category and its subcategory.
+    let purchase = |id: &str, day: u32, account: &str, payee: String, amount: i64, (category, child): (&str, Option<&str>), memo: String| {
+        let mut split = json!({"categoryId":category,"amount":amount});
+        if let Some(child) = child {
+            split["subcategoryId"] = json!(child);
+        }
         json!({"id":id,"date":format!("{month}-{:02}", last.map_or(day, |last| day.min(last))),"accountId":account,"payee":payee,"memo":memo,
-            "amount":amount,"status":"cleared","splits":[{"categoryId":category,"amount":amount}],"transferAccountId":null,"transferStatus":null})
+            "amount":amount,"status":"cleared","splits":[split],"transferAccountId":null,"transferStatus":null})
     };
+    let plain = |category| (category, None);
+    let (fresh, pantry, dinners, lunches) = ("sc-sample-fresh-food", "sc-sample-pantry", "sc-sample-dinners", "sc-sample-lunches");
     let (essentials, joys, ahead) = (t!("Essentials"), t!("Everyday joys"), t!("Saving for later"));
     let market = t!("Neighborhood market");
     let assigned: [(&str, i64); 10] = [
@@ -36,7 +50,8 @@ pub fn sample_budget(month: &str, today: Option<&str>, name: Option<String>, cur
         ("sample-travel", 200000), ("sample-emergency", 4500000),
     ];
     serde_json::from_value(json!({
-        "schemaVersion": 2, "name": name, "currency": currency,
+        // Schema 3 from the start: its subcategories need it (format.rs).
+        "schemaVersion": 3, "name": name, "currency": currency,
         "accounts": [
             {"id":"sample-checking","name":t!("Everyday account"),"kind":"cash","accountType":"checking","openingBalance":1850000,"archived":false},
             {"id":"sample-savings","name":t!("Savings"),"kind":"cash","accountType":"savings","openingBalance":4250000,"archived":false},
@@ -55,16 +70,26 @@ pub fn sample_budget(month: &str, today: Option<&str>, name: Option<String>, cur
             {"id":"sample-travel","name":t!("Next adventure"),"group":ahead,"target":200000},
             {"id":"sample-emergency","name":t!("Peace of mind"),"group":ahead,"target":1000000}
         ],
+        "subcategories": [
+            {"id":fresh,"categoryId":"sample-groceries","name":t!("Fresh food")},
+            {"id":pantry,"categoryId":"sample-groceries","name":t!("Pantry")},
+            {"id":dinners,"categoryId":"sample-dining","name":t!("Dinners")},
+            {"id":lunches,"categoryId":"sample-dining","name":t!("Lunches")}
+        ],
         "assignments": assigned.iter().map(|(category, amount)| json!({"month":month,"categoryId":category,"amount":amount})).collect::<Vec<_>>(),
         "transactions": [
-            purchase("sample-rent-paid", 2, "sample-checking", t!("Home"), -500000, "sample-rent", t!("Monthly rent")),
-            purchase("sample-market", 4, "sample-card", market.clone(), -28750, "sample-groceries", t!("The weekly shop")),
-            purchase("sample-cafe", 6, "sample-card", t!("Little café"), -2600, "sample-coffee", String::new()),
-            purchase("sample-electricity", 8, "sample-checking", t!("Electricity"), -31840, "sample-bills", String::new()),
-            purchase("sample-dinner", 10, "sample-card", t!("Dinner with friends"), -18500, "sample-dining", String::new()),
+            purchase("sample-rent-paid", 2, "sample-checking", t!("Home"), -500000, plain("sample-rent"), t!("Monthly rent")),
+            purchase("sample-market", 4, "sample-card", market.clone(), -28750, ("sample-groceries", Some(fresh)), t!("The weekly shop")),
+            purchase("sample-cafe", 6, "sample-card", t!("Little café"), -2600, plain("sample-coffee"), String::new()),
+            purchase("sample-electricity", 8, "sample-checking", t!("Electricity"), -31840, plain("sample-bills"), String::new()),
+            purchase("sample-dinner", 10, "sample-card", t!("Dinner with friends"), -18500, ("sample-dining", Some(dinners)), String::new()),
             // More than Gifts was given: the one overspent category.
-            purchase("sample-gift", 12, "sample-checking", t!("A thoughtful something"), -57500, "sample-gifts", t!("Birthday gift")),
-            purchase("sample-market-again", 13, "sample-card", market, -19225, "sample-groceries", String::new())
+            purchase("sample-gift", 12, "sample-checking", t!("A thoughtful something"), -57500, plain("sample-gifts"), t!("Birthday gift")),
+            // Left without a subcategory: Groceries' No subcategory.
+            purchase("sample-market-again", 13, "sample-card", market, -19225, plain("sample-groceries"), String::new()),
+            // From the Everyday account, so the card and its payment category stay as they were.
+            purchase("sample-pantry", 7, "sample-checking", t!("Spice market"), -12400, ("sample-groceries", Some(pantry)), String::new()),
+            purchase("sample-lunch", 9, "sample-checking", t!("Lunch near work"), -4500, ("sample-dining", Some(lunches)), String::new())
         ]
     })).map_err(|error| error.to_string())
 }
@@ -139,6 +164,7 @@ pub fn tasks(budget: &Budget, month: &str) -> Result<Vec<TaskState>, String> {
 mod tests {
     use super::*;
     use crate::domain::{Assignment, Cleared, Split, Transaction};
+    use crate::subcategories;
 
     const MONTH: &str = "2026-10";
     const TODAY: &str = "2026-10-20";
@@ -225,5 +251,113 @@ mod tests {
     fn the_samples_own_entries_never_count() {
         // Its overspent Gifts is from the checking account, but that's the sample's doing.
         assert!(!done(&practice()).contains(&"cashOver"));
+    }
+
+    /// The sample as it was before it had subcategories (December 2026): seven purchases, none
+    /// labelled, at schema 2.
+    fn older(b: &Budget) -> Budget {
+        let mut older = b.clone();
+        older.schema_version = 2;
+        older.extra.remove(subcategories::KEY);
+        older.transactions.retain(|t| !["sample-pantry", "sample-lunch"].contains(&t.id.as_str()));
+        for s in older.transactions.iter_mut().flat_map(|t| &mut t.splits) {
+            subcategories::set_child(s, None);
+        }
+        older
+    }
+    fn breakdown(b: &Budget, parent: &str) -> serde_json::Value {
+        crate::commands::read(b, "subcategoryBreakdown", &json!({"from": MONTH, "to": MONTH, "parentCategoryId": parent})).unwrap()
+    }
+
+    #[test]
+    fn the_sample_shows_subcategories_at_schema_3() {
+        let b = sample_budget(MONTH, Some(TODAY), None, Some("USD".into())).unwrap();
+        crate::domain::validate(&b).unwrap();
+        // Made at schema 3, as its content requires: no upgrade to ask about.
+        assert_eq!(b.schema_version, 3);
+        let required = crate::format::required(&b);
+        assert_eq!(required.schema, b.schema_version);
+        assert_eq!(required.reasons.into_iter().collect::<Vec<_>>(), [crate::format::Reason::Subcategories]);
+
+        // Two parents, two children each, in order, none archived.
+        let index = subcategories::Index::new(&b);
+        let names = |parent: &str| index.children(parent).map(|d| d.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names("sample-groceries"), ["Fresh food", "Pantry"]);
+        assert_eq!(names("sample-dining"), ["Dinners", "Lunches"]);
+        assert_eq!(index.len(), 4);
+        assert!(index.list().iter().all(|d| !d.archived && d.id.starts_with(subcategories::ID_PREFIX)));
+
+        // Every label resolves to an active child of its line's category.
+        let lines = subcategories::Lines::new(&b);
+        let labelled: Vec<_> = b.transactions.iter().flat_map(|t| t.splits.iter().map(move |s| (t, s)))
+            .filter(|(_, s)| subcategories::child_of(s).is_some()).collect();
+        assert_eq!(labelled.iter().map(|(t, _)| t.id.as_str()).collect::<Vec<_>>(), ["sample-market", "sample-dinner", "sample-pantry", "sample-lunch"]);
+        for (t, s) in &labelled {
+            assert!(matches!(index.line(&lines, t, s), subcategories::Resolution::Valid(d) if !d.archived), "{}", t.id);
+        }
+        // Learn still tells the sample's entries apart by their ids.
+        assert!(b.transactions.iter().all(|t| t.id.starts_with("sample-")));
+
+        // Spending by subcategory: Groceries has both children and No subcategory, last.
+        let groceries = breakdown(&b, "sample-groceries");
+        let rows = |v: &serde_json::Value| v["rows"].as_array().unwrap().iter()
+            .map(|r| (r["subcategoryId"].as_str().map(str::to_owned), r["amount"].as_i64().unwrap(), r["transactionCount"].as_u64().unwrap()))
+            .collect::<Vec<_>>();
+        let row = |id: Option<&str>, amount: i64| (id.map(str::to_owned), amount, 1);
+        assert_eq!(rows(&groceries), [row(Some("sc-sample-fresh-food"), 28_750), row(Some("sc-sample-pantry"), 12_400), row(None, 19_225)]);
+        assert_eq!(groceries["total"], 28_750 + 12_400 + 19_225);
+        let dining = breakdown(&b, "sample-dining");
+        assert_eq!(rows(&dining), [row(Some("sc-sample-dinners"), 18_500), row(Some("sc-sample-lunches"), 4_500)]);
+        // Categories with none show only their own spending.
+        assert_eq!(rows(&breakdown(&b, "sample-coffee")), [row(None, 2_600)]);
+    }
+
+    #[test]
+    fn the_subcategories_change_no_other_figure() {
+        let b = sample_budget(MONTH, Some(TODAY), None, Some("USD".into())).unwrap();
+        let (now, before) = (engine::calculate(&b, MONTH).unwrap(), engine::calculate(&older(&b), MONTH).unwrap());
+        assert_eq!((now.ready_to_assign, now.future_ready_to_assign), (before.ready_to_assign, before.future_ready_to_assign));
+        let row = |s: &crate::domain::Summary, id: &str| serde_json::to_value(s.categories.iter().find(|c| c.id == id).unwrap()).unwrap();
+        for c in &b.categories {
+            let added = match c.id.as_str() {
+                "sample-groceries" => 12_400,
+                "sample-dining" => 4_500,
+                _ => {
+                    assert_eq!(row(&now, &c.id), row(&before, &c.id), "{}", c.id);
+                    continue;
+                }
+            };
+            let (now, before) = (row(&now, &c.id), row(&before, &c.id));
+            assert_eq!(now["available"].as_i64().unwrap(), before["available"].as_i64().unwrap() - added, "{}", c.id);
+            assert!(now["available"].as_i64().unwrap() > 0, "{}", c.id);
+        }
+        // Gifts is still the one overspent category, by as much.
+        let overspent: Vec<_> = now.categories.iter().filter(|c| c.available < 0).map(|c| (c.id.as_str(), c.available)).collect();
+        assert_eq!(overspent, [("sample-gifts", -7_500)]);
+        // Made on the 3rd, the new purchases are dated the 3rd too, never later.
+        let early = sample_budget(MONTH, Some("2026-10-03"), None, None).unwrap();
+        assert!(early.transactions.iter().all(|t| t.date.as_str() <= "2026-10-03"), "{:?}", early.transactions.iter().map(|t| &t.date).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_checked_save_of_the_sample_over_an_older_one_takes_its_subcategories() {
+        // Android's Start practice over saves the new practice budget over the open one, and the
+        // store checks a whole budget an app sends as it checks any edit (store.rs commit_edit and
+        // save_checked): the definitions are new there, so their IDs must be ones a new
+        // definition may have.
+        let b = practice();
+        let old = older(&b);
+        let patch = crate::patch::Patch::diff(&old, &b);
+        subcategories::check_patch(&old, &b, &patch, subcategories::Mode::Check).unwrap();
+        // An ID without `sc-` would be refused there.
+        let mut renamed = b.clone();
+        renamed.extra.get_mut(subcategories::KEY).unwrap()[0]["id"] = json!("sample-fresh-food");
+        for s in renamed.transactions.iter_mut().flat_map(|t| &mut t.splits) {
+            if subcategories::child_of(s) == Some("sc-sample-fresh-food") {
+                subcategories::set_child(s, Some("sample-fresh-food".into()));
+            }
+        }
+        let patch = crate::patch::Patch::diff(&old, &renamed);
+        assert!(subcategories::check_patch(&old, &renamed, &patch, subcategories::Mode::Check).is_err());
     }
 }
