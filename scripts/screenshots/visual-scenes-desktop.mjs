@@ -61,6 +61,12 @@ const reference = [
 ].map((s) => ({ ...s, seed: 'reference', conditions: s.conditions ?? ['light'] }));
 
 const groceries = [budget, select('Groceries')];
+// Groceries' row in the middle of the budget, its subcategory rows under it. Menus open by right-click,
+// as the row's "⋯" sits past the table's right edge with the inspector open and scrolls it sideways.
+const groceriesRow = { js: `const r = rowOf("Groceries"); r.scrollIntoView({ block: "center" });
+  // The row is wider than the pane: put every scroller back at its start edge, as the budget opens.
+  for (let e = r.parentElement; e; e = e.parentElement) e.scrollLeft = 0;
+  return "ok";` };
 // The loan header fills in once the engine's quote arrives (slow on a freshly imported budget).
 // Budget first: Record payment does nothing until the budget's totals are worked out (App.tsx `record`).
 const loan = { js: 'nav("Budget"); await wait(3000); nav("Auto Loan"); await until(() => { const l = find("Paid off")[0]; return l && l.nextElementSibling && l.nextElementSibling.textContent.trim(); }, 40000); return "loaded";', after: 1 };
@@ -81,6 +87,25 @@ const release = [
   { name: 'subcategory-manager', steps: [...groceries, 'scrollTo("Subcategories")'], conditions: WIDE },
   { name: 'subcategory-archived', steps: [...groceries, 'scrollTo("Subcategories")', openArchived], conditions: ['light', 'ar'] },
   { name: 'activity-by-child', steps: [budget, 'activity("Groceries")'], conditions: WIDE },
+  // Subcategories as rows under their category on Budget (docs/plans/2026-12-17-implementation/subcategory-budget-rows.md).
+  { name: 'budget-subcategory-rows', steps: [budget, groceriesRow], conditions: WIDE },
+  // Closed on its own copy of the budget: the closed state is kept per budget on this device.
+  { name: 'budget-subcategory-closed', budget: 'subclosed', fresh: true, conditions: ['light', 'ar'],
+    steps: [budget, 'clickLabel(trf("Hide subcategories of {name}", { name: "Groceries" }))', 'scrollTo("Groceries")'] },
+  // The "+ Add subcategory" link under Groceries' rows, turned into its field with a name typed (not added).
+  { name: 'budget-subcategory-add', conditions: ['light', 'ar', 'large'], steps: [budget, groceriesRow, { js: `
+    const after = "Household supplies";
+    const rows = [...document.querySelectorAll("[role=row]")].filter(vis);
+    const i = rows.findIndex((r) => r.innerText.includes(after));
+    const add = rows.slice(i + 1).map((r) => [...r.querySelectorAll("button")].find((b) => b.textContent.trim() === tr("Add subcategory"))).find(Boolean);
+    if (!add) throw new Error("NOTFOUND Add subcategory under " + after);
+    add.scrollIntoView({ block: "nearest" }); add.click(); await wait(500);
+    const field = document.activeElement;
+    if (!field || field.tagName !== "INPUT") throw new Error("no field after Add subcategory");
+    for (const ch of (document.documentElement.dir === "rtl" ? "مواد بالجملة" : "Bulk staples")) { document.execCommand("insertText", false, ch); await wait(60); }
+    return field.value;` }] },
+  { name: 'budget-subcategory-menu', stable: false, steps: [budget, groceriesRow, 'context("Produce")'] },
+  { name: 'budget-subcategory-category-menu', stable: false, steps: [budget, groceriesRow, 'context("Groceries")'] },
   { name: 'register-child-filter', steps: [budget, 'activity("Groceries")', 'clickC("Produce")', 'click("View in register")'] },
   { name: 'loan-category-section', steps: [budget, select('Car Payment')], stable: false },
   { name: 'shared-loan-category', steps: [budget, select('Student & Personal Loans')], stable: false },
@@ -140,6 +165,12 @@ const release = [
   { name: 'account-impact-confirm', steps: [budget, 'actions("Everyday Checking")', 'click("Close account")'] },
   { name: 'card-payment-sources', steps: [card, 'press("Make payment")'] },
   { name: 'edit-review-upgrade', seed: 'reference', budget: 'upgrade', fresh: true, steps: [checking, 'press("Edit account")', 'clickC("Ask before reconciled entries change")', { js: 'press("Update account")', after: 2.5 }], stable: false },
+  // The format review after adding a category's first subcategory from Budget, on an old-format budget.
+  { name: 'edit-review-upgrade-subcategory', seed: 'reference', budget: 'upgradesub', fresh: true, stable: false, steps: [budget, 'scrollTo("Groceries")', 'actions("Groceries")', 'click("Add subcategory…")', { js: `
+    await wait(400); const field = document.activeElement;
+    if (!field || field.tagName !== "INPUT") throw new Error("no subcategory field");
+    for (const ch of "Bulk staples") { document.execCommand("insertText", false, ch); await wait(60); }
+    key("Enter"); return field.value;`, after: 2.5 }] },
   { name: 'review-declined', seed: 'reference', budget: 'upgrade', fresh: true, steps: [checking, 'press("Edit account")', 'clickC("Ask before reconciled entries change")', { js: 'press("Update account")', after: 2.5 }, { js: 'press("Later")', after: 1.5 }], stable: false },
   { name: 'edit-review-reconciled', conditions: ['light', 'hidden'], budget: 'reconciled', fresh: true, steps: [checking, 'contextTx("tx-ins-2026-11")', { js: 'click("Delete")', after: 2.5 }], stable: false },
 
