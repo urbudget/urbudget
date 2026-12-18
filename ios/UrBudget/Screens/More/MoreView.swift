@@ -129,6 +129,8 @@ struct MoreView: View {
             }
         }
         .modifier(MorePageBar(place: route.place, ownButton: route == .schedules || route == .payees))
+        // A result found from this page goes above it (Request 57).
+        .searchResults()
     }
 
     /// More on a phone, as Android's drawer has it: the budget (to switch or manage budgets), the

@@ -524,6 +524,8 @@ enum SavedViews {
     /// and closed accounts with history are all still there, so they're no problem.
     static func problems(_ view: View, in budget: JSON) -> [Problem] {
         if view.newer { return [.newer] }
+        // A schema 2 view whose query has fields a later build added (Request 57, S03).
+        if view.query?.fromNewerBuild == true { return [.newer] }
         guard readableSchemas.contains(view.schema), presets.contains(view.dates.preset), orders.contains(view.order) else { return [.unreadable] }
         // A schema 2 query with more than the phone's fields can't open here as saved.
         if let query = view.query, state(of: query, account: view.account) == nil { return [.unreadable] }
