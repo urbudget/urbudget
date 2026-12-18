@@ -184,10 +184,17 @@ export function SearchDialog(props: SearchDialogProps) {
     input.current?.focus();
   }, [focusKey]);
 
+  // A change of the person's own is a new search, and an earlier notice no longer applies. The
+  // query a notice itself asks again (retry) keeps it: it says why the rows changed.
+  useEffect(
+    () => setNotice(""),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [text, scope, expanded, JSON.stringify(chips), JSON.stringify(link)],
+  );
+
   // Each change asks again: the latest request alone is shown (session.ts refuses the rest).
   const query = useRef(0);
   useEffect(() => {
-    setNotice("");
     if (empty) {
       setPage(null);
       setStatus("idle");

@@ -566,6 +566,34 @@ describe("dialog", () => {
     expect(after.calls).toEqual([]);
   });
 
+  it("keeps saying why it looked again once the page it asked for is in, until the person types", async () => {
+    const budget = await budgetOpen();
+    // A group gone by the time it's chosen (the window: "Forecast gaps" on a budget that has none).
+    const readAttention = vi.fn(async (): Promise<Attention> => ({
+      asOfDate: "2026-12-17",
+      month: "2026-12",
+      through: "2026-12-17",
+      complete: true,
+      allClear: true,
+      groups: [{ kind: "overspent", availability: "complete", count: 0, destination: "budget.overspent", members: [] }],
+    }));
+    const nav = recordingNav();
+    render(<Harness budget={budget} nav={nav} readAttention={readAttention} />);
+    shortcut();
+    fireEvent.change(field(), { target: { value: "overspent" } });
+    await waitFor(() => expect(activeRow()?.textContent).toContain("Overspent categories"));
+    fireEvent.keyDown(field(), { key: "Enter" });
+    const notice = "That result changed, so search looked again.";
+    expect(await screen.findByText(notice)).toBeTruthy();
+    // The query it asked again has answered: the notice still says why the rows are what they are.
+    await act(async () => void (await new Promise((r) => setTimeout(r, 400))));
+    expect(screen.getByText(notice)).toBeTruthy();
+    expect(nav.calls).toEqual([]);
+    // Typing is a new search, and the notice goes with it.
+    fireEvent.change(field(), { target: { value: "overspent categories" } });
+    await waitFor(() => expect(screen.queryByText(notice)).toBeNull());
+  });
+
   it("asks which account when an action needs one, then opens its form", async () => {
     const budget = await budgetOpen();
     const nav = recordingNav();
