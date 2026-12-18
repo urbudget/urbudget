@@ -533,7 +533,8 @@ fn budget(month: &str, b: &Budget) -> Result<Rows, String> {
                 Cell::Money(r.assigned),
                 Cell::Money(r.activity),
                 Cell::Money(r.available),
-                if c.target > 0 { Cell::Money(c.target) } else { Cell::Empty },
+                // The month's target: the base, or a change from a later month.
+                match crate::targets::for_month(c, month).target { n if n > 0 => Cell::Money(n), _ => Cell::Empty },
             ])
         })
         .collect();
