@@ -983,6 +983,8 @@ fn attention(ask: &Ask) -> Result<SearchHit, String> {
         let args = match (g.kind, &g.handle) {
             (_, Some(handle)) => DestinationArgs { handle: Some(handle.clone()), ..Default::default() },
             (AttentionKind::Overspent | AttentionKind::Underfunded, None) => DestinationArgs { month: Some(read.month.clone()), ..Default::default() },
+            // Counted through the as-of day: the list ends there too (later entries aren't counted).
+            (AttentionKind::NeedsCategory, None) => DestinationArgs { to: Some(read.as_of_date.clone()), ..Default::default() },
             _ => DestinationArgs::default(),
         };
         let d = SearchDestination { key: DestinationKey(g.destination.clone()), args };

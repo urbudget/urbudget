@@ -304,6 +304,9 @@ export type RegistrySpec = {
   /** What it needs on a platform beyond `required` (registry::NEEDS_ON): there it is never
    * offered by name alone, and resolving it bare is refused with `capability`. */
   requiredOn?: Partial<Record<Platform, string[]>>;
+  /** Where it opens with no budget open (registry::WITHOUT_BUDGET). Absent: it needs a budget on
+   * every platform, and `access: noBudget` never offers it. */
+  withoutBudget?: Platform[];
 };
 export type RegistryExport = { contract: number; catalogVersion: number; capabilities: string[]; destinations: RegistrySpec[] };
 

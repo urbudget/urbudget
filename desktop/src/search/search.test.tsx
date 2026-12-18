@@ -161,6 +161,19 @@ describe("routes", () => {
     expect(opened[3][1]?.transient?.chips).toEqual([{ kind: "unapproved" }]);
   });
 
+  it("opens Needs a category through the day the engine counted it, as Budget's notice does", () => {
+    const opened: [string, RegisterFilter | undefined][] = [];
+    const nav = recordingNav({ register: (id, f) => void opened.push([id, f]) });
+    // The attention answer's group and Go to both carry the shared set's day (`to`).
+    route({ key: "transactions.needsCategory", args: { to: "2026-12-17" } }, nav);
+    route({ key: "transactions.needsCategory", args: { to: "2026-12-17", accountId: "checking" } }, nav);
+    // Without a day, the register's own chip.
+    route({ key: "transactions.needsCategory", args: {} }, nav);
+    expect(opened[0]).toEqual(["all", { needsCategoryOn: "2026-12-17" }]);
+    expect(opened[1]).toEqual(["checking", { needsCategoryOn: "2026-12-17" }]);
+    expect(opened[2][1]?.transient?.chips).toEqual([{ kind: "needsCategory" }]);
+  });
+
   it("asks for an account when an account's action names none, and opens Learn without practice", () => {
     const nav = recordingNav();
     const result = route({ key: "loans.recordPayment", args: {} }, nav);
@@ -470,6 +483,15 @@ describe("dialog", () => {
     shortcut();
     const titles = [...screen.getByRole("grid").querySelectorAll(".search-title")].map((n) => n.textContent);
     expect(titles).toEqual(["New budget", "Budgets", "Practice budget", "Learn", "Start here"]);
+  });
+
+  it("opens the empty field's Needs a category through today, as the engine dates its own", async () => {
+    const budget = await budgetOpen();
+    const opened: [string, RegisterFilter | undefined][] = [];
+    render(<Harness budget={budget} nav={recordingNav({ register: (id, f) => void opened.push([id, f]) })} />);
+    shortcut();
+    fireEvent.click(within(screen.getByRole("grid")).getByText("Needs a category"));
+    await waitFor(() => expect(opened).toEqual([["all", { needsCategoryOn: "2026-12-17" }]]));
   });
 
   it("doesn't open over an editor, a selection, a tour or a confirmation, and says why", async () => {

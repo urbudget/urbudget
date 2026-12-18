@@ -292,7 +292,13 @@ export const HANDLERS: Record<string, Handler> = {
     breadcrumb: [TRANSACTIONS],
     open: (a, nav) => openRegisterHandoff({ kind: "query", args: a }, (id, f) => nav.register(id, f)),
   },
-  "transactions.needsCategory": { title: msg("Needs a category"), breadcrumb: [TRANSACTIONS], open: filterQuery("needsCategory") },
+  "transactions.needsCategory": {
+    title: msg("Needs a category"),
+    breadcrumb: [TRANSACTIONS],
+    // The engine dates it through the day the shared set counts (`to`): exactly what was counted,
+    // entered only, as Budget's notice opens it. Without a day, the register's own chip.
+    open: (a, nav) => (a.to ? nav.register(a.accountId ?? "all", { needsCategoryOn: a.to }) : filterQuery("needsCategory")(a, nav)),
+  },
   "transactions.unapproved": { title: msg("Unapproved"), breadcrumb: [TRANSACTIONS], open: filterQuery("unapproved") },
   "transactions.flagged": { title: msg("Flagged"), breadcrumb: [TRANSACTIONS], open: filterQuery("flagged") },
   "transactions.splits": { title: msg("Split transactions"), breadcrumb: [TRANSACTIONS], open: filterQuery("split") },
