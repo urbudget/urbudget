@@ -118,6 +118,10 @@ final class SearchSession {
     /// How long a page that says a source is loading waits before asking again.
     @ObservationIgnored var loadingRetry: Duration = .milliseconds(300)
     @ObservationIgnored private var backgroundSince: Date?
+    /// The engine session a refresh is running for, and whether the environment changed again
+    /// while it ran (`refresh`).
+    @ObservationIgnored private var refreshing: String?
+    @ObservationIgnored private var refreshAgain = false
     @ObservationIgnored private let run: @Sendable (@escaping @Sendable () -> Void) -> Void
     /// This app's own sources (saved views, its attention groups), read fresh at each open and
     /// refresh; sent again only when they've changed (`search_sources`).
@@ -354,13 +358,26 @@ final class SearchSession {
         let service = service
         // Until the refreshed key arrives, nothing from the old one is shown.
         self.opened = SearchOpened(session: opened.session, contextKey: "", languageEpoch: opened.languageEpoch, budget: .loading)
+        // One at a time: the runner is concurrent, and two refreshes close together (two quick
+        // language switches) could reach the engine out of order and leave it on the older context.
+        // A change while one runs is sent after it, as the environment is then.
+        if refreshing == opened.session { refreshAgain = true; return }
+        refreshing = opened.session
+        refreshAgain = false
         run { [weak self] in
             let result = Result { try service.refresh(session: opened.session, context: context, expectedToken: token) }
-            Task { @MainActor in self?.refreshed(result, for: context) }
+            Task { @MainActor in self?.refreshed(result, for: context, session: opened.session) }
         }
     }
 
-    private func refreshed(_ result: Result<SearchOpened, Error>, for context: SearchContextWire) {
+    private func refreshed(_ result: Result<SearchOpened, Error>, for context: SearchContextWire, session: String? = nil) {
+        if let session, refreshing == session {
+            refreshing = nil
+            if refreshAgain {
+                refreshAgain = false
+                if phase != .closed, opened?.session == session { refresh(); return }
+            }
+        }
         guard phase != .closed, self.context == context else { return }
         switch result {
         case .success(let opened):

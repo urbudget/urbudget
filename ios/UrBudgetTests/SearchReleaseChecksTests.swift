@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import UrBudget
 
@@ -386,6 +387,114 @@ final class SearchReleaseChecksTests: XCTestCase {
         }
     }
 
+    // MARK: S03 Saved views
+
+    /// S03: a schema 2 view a later build wrote, with query fields this build doesn't know (the shared
+    /// fixture's v4: `mode` on the query, `weight` on a term), would be refused by the matcher. It's
+    /// listed as a newer version's (the alert's "A newer version of UrBudget saved this view", with no
+    /// repair), never opened or sent, and kept byte for byte when this build writes the list. Search
+    /// gives it as broken (its result opens the Repair alert) and doesn't count it as one to repair.
+    func testS03AViewFromALaterBuildIsANewerVersionsAndNeverRuns() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "saved-views-v2", withExtension: "json"))
+        let v4 = try XCTUnwrap(try JSON.parse(Data(contentsOf: url))["views"].array.first { $0.text("bytes").contains(#""id":"v4""#) }).text("bytes")
+        let suite = "S03-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scope = SavedViews.Scope(profile: "local", budget: "b1")
+        defaults.set(Data(#"{"version":1,"views":["#.utf8) + Data(v4.utf8) + Data("]}".utf8), forKey: scope.key)
+
+        let listed = try XCTUnwrap(SavedViews.load(defaults, scope).first)
+        XCTAssertEqual(listed.id, "v4")
+        XCTAssertEqual(SavedViews.problems(listed, in: [:]), [.newer])
+        XCTAssertFalse(SearchClientSourcesReader.repairable([.newer]))
+        let sources = SearchClientSourcesReader.make(profile: "local", budgetId: "b1", sync: nil, views: [listed], budget: [:])
+        XCTAssertEqual(sources.savedViews.map(\.broken), [true])
+        XCTAssertEqual(sources.attention?.groups.first { $0.kind == "savedViewRepair" }?.count, 0)
+        // Its result, even given as an ordinary saved view's: the register with the alert, never the view.
+        var args = SearchDestinationArgs()
+        args.savedViewId = "v4"
+        for opening in [RegisterOpening.savedView, .savedViewRepair] {
+            let target = SearchResultPage.register(opening, args: args, budget: [:], views: [listed])
+            XCTAssertNil(target.view, "\(opening)")
+            XCTAssertEqual(target.repair, "v4", "\(opening)")
+        }
+        SavedViews.save(defaults, scope, name: "Mine", .init())
+        let stored = String(decoding: defaults.data(forKey: scope.key) ?? Data(), as: UTF8.self)
+        XCTAssertEqual(RawJSON.elements(of: "views", in: stored)?.first, v4, "kept as it was")
+    }
+
+    /// S03 (register contract section 4): each field a later build could add, or a chip of a kind
+    /// this build doesn't know, makes a view a newer version's on its own. A chip of a known kind
+    /// that the phone's register can't edit, or with a value it can't read, doesn't: that view has
+    /// "a filter this version of UrBudget can't use", as before.
+    func testS03WhatALaterBuildWrote() throws {
+        func view(_ query: String) throws -> SavedViews.View {
+            let bytes = #"{"account":"","budget":"b1","id":"x","name":"X","order":{"desc":true,"key":"date"},"query":"# + query + #","schema":2}"#
+            return try XCTUnwrap(SavedViews.schema2(try JSON.parse(Data(bytes.utf8))), query)
+        }
+        for query in [#"{"mode":"all","terms":[],"text":""}"#,
+                      #"{"terms":[{"field":"memo","value":"rent","weight":2}],"text":""}"#,
+                      #"{"terms":[{"field":"mood","value":"happy"}],"text":""}"#,
+                      #"{"dates":{"anchor":"end","from":"2026-11-01","preset":"custom"},"terms":[],"text":""}"#,
+                      #"{"terms":[{"field":"category","id":"food","subcategory":{"depth":2,"id":"sc","mode":"id"},"value":"Food"}],"text":""}"#] {
+            XCTAssertEqual(SavedViews.problems(try view(query), in: [:]), [.newer], query)
+        }
+        for query in [#"{"terms":[{"field":"payee","value":"Maple"}],"text":""}"#,
+                      #"{"terms":[{"field":"amount","op":"!=","value":5}],"text":""}"#] {
+            XCTAssertEqual(SavedViews.problems(try view(query), in: [:]), [.unreadable], query)
+        }
+        XCTAssertEqual(SavedViews.problems(try view(#"{"terms":[{"field":"status","value":"cleared"}],"text":""}"#), in: [:]), [])
+
+        // The desktop's schema 1 with a chip of a kind this build doesn't know: the same, and no
+        // repair, which would write the newer device's view without that chip.
+        let suite = "S03-kind-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scope = SavedViews.Scope(profile: "local", budget: "b1")
+        let stored = #"{"version":1,"views":[{"account":"","budget":"b1","id":"d1","name":"Happy","order":{"desc":true,"key":"date"},"predicates":{"terms":[{"field":"mood","value":"happy"}],"text":""},"schema":1}]}"#
+        defaults.set(Data(stored.utf8), forKey: scope.key)
+        let listed = try XCTUnwrap(SavedViews.load(defaults, scope).first)
+        XCTAssertEqual(listed.schema, 1)
+        XCTAssertEqual(SavedViews.problems(listed, in: [:]), [.newer])
+        XCTAssertFalse(SearchClientSourcesReader.repairable(SavedViews.problems(listed, in: [:])))
+        SavedViews.save(defaults, scope, name: "Mine", .init())
+        let after = String(decoding: defaults.data(forKey: scope.key) ?? Data(), as: UTF8.self)
+        XCTAssertEqual(RawJSON.elements(of: "views", in: after)?.first, RawJSON.elements(of: "views", in: stored)?.first, "never rewritten")
+    }
+
+    /// S03: a saved view's result opens that view, on its own account with its filters, dates and
+    /// order, as another register opens it (it opened the whole register before). One with a problem
+    /// opens its Repair alert instead.
+    func testS03ASavedViewsResultOpensTheView() {
+        let budget: JSON = ["accounts": [["id": "checking", "name": "Checking"]], "categories": []]
+        let scope = SavedViews.Scope(profile: "local", budget: "b1")
+        var state = SavedViews.State()
+        state.account = "checking"
+        state.status = "cleared"
+        state.search = "maple"
+        state.preset = "lastMonth"
+        state.order = "amount"
+        state.minimum = 1_000
+        let good = SavedViews.view(scope, name: "Checking cleared", state, id: "good")
+        state.account = "gone"
+        let gone = SavedViews.view(scope, name: "Old card", state, id: "gone")
+        var args = SearchDestinationArgs()
+        args.savedViewId = "good"
+        let target = SearchResultPage.register(.savedView, args: args, budget: budget, views: [gone, good])
+        XCTAssertEqual(target.account, "checking")
+        XCTAssertEqual(target.view?.id, "good")
+        XCTAssertEqual(target.view?.state, SavedViews.state(of: good))
+        XCTAssertEqual(target.view?.state.status, "cleared")
+        XCTAssertEqual(target.view?.state.order, "amount")
+        XCTAssertEqual(target.view?.state.minimum, 1_000)
+        XCTAssertNil(target.repair)
+        args.savedViewId = "gone"
+        let broken = SearchResultPage.register(.savedView, args: args, budget: budget, views: [gone, good])
+        XCTAssertNil(broken.view)
+        XCTAssertEqual(broken.account, "")
+        XCTAssertEqual(broken.repair, "gone")
+    }
+
     // MARK: S04 Attention
 
     /// S04 on iPhone: for the seven measured cases, search's Needs-a-category count and the list it
@@ -556,6 +665,13 @@ final class SearchReleaseChecksTests: XCTestCase {
         XCTAssertEqual(host.session.phase, .closed)
         tour.end()
         XCTAssertTrue(host.begin(page: "budget"), "after the tour")
+        host.close()
+        // An editor (a sheet with a draft), a form or a confirmation over the tabs: ⌘K reaches past
+        // it, but search doesn't open, so no result lands behind it. Once it's gone, one action.
+        host.modalAbove = { true }
+        XCTAssertFalse(host.begin(page: "budget"), "a sheet over the tabs")
+        host.modalAbove = { false }
+        XCTAssertTrue(host.begin(page: "budget"), "with the sheet gone")
         host.session.close()
     }
 
@@ -587,6 +703,49 @@ final class SearchReleaseChecksTests: XCTestCase {
         XCTAssertTrue(host.pushed.isEmpty)
         host.release(root)
         host.release(other)
+    }
+
+    /// S12: a result pushed from a drill-down leaves its stack at rest, and Back takes it off. A
+    /// register pushed on Accounts is made again with each pass of its stack; its result's
+    /// destination, declared on the register itself, was another one each time, the stack updated
+    /// for it and made the register again: the app hung (on iPad each time Learn or Settings was
+    /// opened from Rewards Card's register).
+    func testS12AResultPushedFromADrillDownLeavesTheStackAtRest() async throws {
+        let store = BudgetStore(repository: try await TestLibrary.repository())
+        store.createBudget(name: "Drill-down", currency: "USD", sample: true)
+        await withCheckedContinuation { done in store.afterPending { done.resume() } }
+        let host = SearchHost(service: service)
+        host.currentTab = .accounts
+        let passes = StackPasses()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let account = try XCTUnwrap(store.budget?["accounts"].array.first?["id"].string)
+        let controller = UIHostingController(rootView: DrillDownStack(passes: passes, account: account)
+            .environment(store).environment(SyncCoordinator()).environment(\.searchHost, host))
+        window.rootViewController = controller
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func navigation(_ view: UIView) -> UINavigationController? {
+            (view.next as? UINavigationController) ?? view.subviews.lazy.compactMap(navigation).first
+        }
+        func stack() -> Int { navigation(controller.view)?.viewControllers.count ?? 0 }
+        try await until("the register") { stack() == 2 }
+        try await Task.sleep(for: .seconds(1))
+
+        host.open(SearchDestinationWire(key: "learn.home", args: SearchDestinationArgs()))
+        try await until("Learn above the register") { stack() == 3 }
+        XCTAssertEqual(host.pushed.count, 1)
+        try await Task.sleep(for: .seconds(1))
+        let settled = passes.count
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertLessThanOrEqual(passes.count - settled, 2, "the register made again and again under the result (\(passes.count) passes)")
+        XCTAssertEqual(stack(), 3)
+
+        host.session.close()
+        navigation(controller.view)?.popViewController(animated: false)
+        try await until("Back") { host.pushed.isEmpty }
+        XCTAssertEqual(stack(), 2, "back on the register")
     }
 
     /// S12: two budgets with identical ids, switched while a query is in flight: the reply for the
@@ -703,6 +862,45 @@ final class SearchReleaseChecksTests: XCTestCase {
         XCTAssertTrue(hits(try ask(vs, v, "25.000")).contains { $0.key == "transaction:pho" }, "25.000 VND")
         XCTAssertTrue(hits(try ask(vs, v, "pho")).contains { $0.key == "transaction:pho" }, "pho for Phở")
 
+    }
+
+    /// S13 "two rapid language switches", made deterministic: the app's runner is concurrent, so
+    /// two refreshes close together could reach the engine in either order and leave it on the
+    /// older language (the switch test above failed now and then that way). Refreshes go one at a
+    /// time: the second waits for the first, then is sent as the environment is then.
+    func testS13TwoQuickLanguageSwitchesReachTheEngineInOrder() async throws {
+        let (environment, _, _) = try await open(Self.sample, scene: "s13-order")
+        let held = HeldWork()
+        let session = SearchSession(service: service, run: { held.add($0) })
+        session.loadingRetry = .milliseconds(20)
+        // Runs what's held, last first, until nothing is and `condition` holds.
+        func settle(_ what: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<1_000 {
+                if let work = held.takeLast() { work() }
+                try await Task.sleep(for: .milliseconds(10))
+                if held.isEmpty && condition() { return }
+            }
+            XCTFail("timed out \(what)")
+        }
+        let answered = { session.page.map { $0.request == session.request && $0.contextKey == session.opened?.contextKey && $0.state(of: .budget) == .complete } == true }
+        session.start(origin: SearchOrigin(tab: .budget, page: "budget"), environment: environment)
+        try await settle("ready", answered)
+        let before = try XCTUnwrap(session.opened?.languageEpoch)
+
+        var arabic = environment
+        arabic.language = "ar"
+        session.update(arabic)
+        session.update(environment)
+        XCTAssertEqual(held.count, 1, "one refresh at a time")
+        held.takeLast()?()
+        try await until("the second refresh") { held.count == 1 }
+        try await settle("refreshed", answered)
+        XCTAssertGreaterThan(session.opened?.languageEpoch ?? 0, before, "a new epoch even after switching back")
+        session.text = "maple"
+        try await settle("maple", answered)
+        XCTAssertTrue(session.page?.groups.flatMap(\.hits).contains { $0.key == "transaction:small" } == true, "answered under the newest context")
+        session.close()
+        while let work = held.takeLast() { work() }
     }
 
     // MARK: S14 Privacy
@@ -930,4 +1128,47 @@ final class SearchReleaseChecksTests: XCTestCase {
         }
         return result == KERN_SUCCESS ? info.phys_footprint : 0
     }
+}
+
+/// Engine work a test runs when it chooses (`SearchSession`'s runner), last first.
+private final class HeldWork: @unchecked Sendable {
+    private let lock = NSLock()
+    private var work: [@Sendable () -> Void] = []
+    func add(_ item: @escaping @Sendable () -> Void) { lock.lock(); work.append(item); lock.unlock() }
+    func takeLast() -> (@Sendable () -> Void)? { lock.lock(); defer { lock.unlock() }; return work.popLast() }
+    var count: Int { lock.lock(); defer { lock.unlock() }; return work.count }
+    var isEmpty: Bool { count == 0 }
+}
+
+/// Accounts' shape for `testS12AResultPushedFromADrillDownLeavesTheStackAtRest`: a tab whose root
+/// has the magnifier, and an account's register pushed on it as a value, each holding a place for
+/// search's results.
+private struct DrillDownStack: View {
+    let passes: StackPasses
+    @State private var path: [RegisterTarget]
+
+    init(passes: StackPasses, account: String) {
+        self.passes = passes
+        _path = State(initialValue: [RegisterTarget(account: account)])
+    }
+
+    var body: some View {
+        TabView {
+            NavigationStack(path: $path) {
+                Text(verbatim: "Accounts").searchResults(.accounts)
+                    .toolbar { SearchBarButton(page: "accounts") }
+                    .navigationDestination(for: RegisterTarget.self) { target in
+                        let _ = passes.add()
+                        TransactionsList(target: target)
+                    }
+            }
+            .tabItem { Label { Text(verbatim: "Accounts") } icon: { Image(systemName: "building.columns") } }
+        }
+    }
+}
+
+/// How many times the stack made its register.
+@MainActor private final class StackPasses {
+    private(set) var count = 0
+    func add() { count += 1 }
 }

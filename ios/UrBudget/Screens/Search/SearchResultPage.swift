@@ -5,11 +5,13 @@ import SwiftUI
 struct SearchResultPage: View {
     var item: SearchResultItem
     @Environment(BudgetStore.self) private var store
+    @Environment(SyncCoordinator.self) private var sync
 
     var body: some View {
         switch item.target {
         case .register(let opening):
-            TransactionsList(target: SearchResultPage.register(opening, args: item.args, budget: store.budget))
+            TransactionsList(target: SearchResultPage.register(opening, args: item.args, budget: store.budget,
+                                                               views: opening == .savedView ? savedViews : []))
         case .page(let page, let anchor):
             Self.page(page).environment(\.searchAnchor, Self.anchor(page, anchor: anchor, args: item.args))
                 // The magnifier in the same slot as on More's pages: one tap brings the search back.
@@ -20,6 +22,12 @@ struct SearchResultPage: View {
         default:
             EmptyView()
         }
+    }
+
+    /// This budget's saved views for the signed-in profile, as its registers list them.
+    private var savedViews: [SavedViews.View] {
+        guard let budget = store.budgetKey, let profile = SavedViews.profile(of: sync.status) else { return [] }
+        return SavedViews.load(.standard, SavedViews.Scope(profile: profile, budget: budget))
     }
 
     @ViewBuilder static func page(_ page: SearchPage) -> some View {
@@ -57,7 +65,7 @@ struct SearchResultPage: View {
 
     /// The register a destination opens. Ids, when the destination has them, are the whole
     /// membership: `[]` is an empty view, never the whole register.
-    static func register(_ opening: RegisterOpening, args: SearchDestinationArgs, budget: JSON?) -> RegisterTarget {
+    static func register(_ opening: RegisterOpening, args: SearchDestinationArgs, budget: JSON?, views: [SavedViews.View] = []) -> RegisterTarget {
         var target = RegisterTarget()
         let account = args.accountId ?? ""
         if !account.isEmpty, budget?.row("accounts", id: account) != nil { target.account = account }
@@ -89,9 +97,21 @@ struct SearchResultPage: View {
             target.flag = "__any"
         case .savedViewRepair:
             target.repair = args.savedViewId ?? ""
-        case .splits, .inflow, .outflow, .transfers, .savedView:
-            // Kinds and saved views come from the engine as ids (`transactionIds`) or the view's
-            // own id; the register opens on all of them and the view list.
+        case .savedView:
+            // The named view on its own account, with its filters, dates and order, as another
+            // register opens it. One that can't open as saved now (a newer version's included)
+            // opens with its Repair alert instead and is never run (S03). One gone since: the
+            // register and its list of views.
+            if let id = args.savedViewId, let view = views.first(where: { $0.id == id }) {
+                if SavedViews.problems(view, in: budget ?? [:]).isEmpty {
+                    target.account = view.account
+                    target.view = .init(id: view.id, state: SavedViews.state(of: view))
+                } else {
+                    target.repair = view.id
+                }
+            }
+        case .splits, .inflow, .outflow, .transfers:
+            // Kinds come from the engine as ids (`transactionIds`); the register opens on them.
             break
         }
         if let ids = args.transactionIds, opening != .query { target.scope = ids; target.transient = true }
@@ -195,20 +215,37 @@ extension EnvironmentValues {
 struct SearchResultsOnStack: ViewModifier {
     /// The tab whose stack this is; nil for a page pushed on the tab in use.
     var tab: AppTab?
-    @Environment(\.searchHost) private var host
-    @State private var anchor = SearchStackAnchor()
 
     func body(content: Content) -> some View {
+        content.background { SearchResultsPlace(tab: tab) }
+    }
+}
+
+/// Where a page's results are pushed from: a view of its own, made of nothing that changes, so
+/// that a page made again (a drill-down is, with every pass of its stack) leaves it as it was.
+/// Declared on the page itself, its destination was another one each time (a new binding, a new
+/// closure), the stack updated for it, and that made the page again: from a register pushed on
+/// Accounts or Budget's drill-down, opening a result hung the app.
+private struct SearchResultsPlace: View {
+    var tab: AppTab?
+    @Environment(\.searchHost) private var host
+    @State private var anchor = SearchStackAnchor()
+    /// The result this page has pushed, as the page's own state.
+    @State private var shown: SearchResultItem?
+
+    var body: some View {
         if let host {
-            content
+            Color.clear
                 .onAppear { anchor.hold(host, on: tab ?? host.currentTab) }
-                .navigationDestination(item: Binding(
-                    get: { host.pushed[anchor.id] },
-                    set: { value in if value == nil { host.popped(anchor.id) } })) { item in
+                .onChange(of: host.pushed[anchor.id], initial: true) { _, item in
+                    if shown != item { shown = item }
+                }
+                .onChange(of: shown) { _, item in
+                    if item == nil { host.popped(anchor.id) }
+                }
+                .navigationDestination(item: $shown) { item in
                     SearchResultPage(item: item)
                 }
-        } else {
-            content
         }
     }
 }

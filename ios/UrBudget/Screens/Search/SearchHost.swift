@@ -93,6 +93,10 @@ final class SearchHost {
         // Nothing opens over a tour or the setup walkthrough, asked for or running (⌘K reaches
         // past the tour's layer): they own the screen until done.
         guard GuideTour.shared.request == nil, !GuideTour.shared.running else { return false }
+        // Nor over an editor, a form, a confirmation or any other sheet over the tabs (⌘K reaches
+        // past them too): it owns the interaction until it's finished or cancelled, and a result
+        // opened from there would land on the tabs behind it (plan section 3, S06's editor guards).
+        guard !modalAbove() else { return false }
         environment.page = SearchPageContext(page: page, accountId: accountId, categoryId: categoryId)
         let origin = SearchOrigin(tab: currentTab, page: page, accountId: accountId, categoryId: categoryId)
         session.start(origin: session.phase == .showingResult ? (session.origin ?? origin) : origin, environment: environment)
@@ -294,6 +298,17 @@ final class SearchHost {
         case .report: return .reports
         default: return nil
         }
+    }
+
+    /// Whether something other than search is up over the window's tabs or Welcome: a sheet,
+    /// a cover, a popover or an alert, and not on its way out. Tests replace it.
+    @ObservationIgnored var modalAbove: () -> Bool = { SearchHost.modalOpen() }
+
+    static func modalOpen() -> Bool {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let window = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
+        guard let root = window?.rootViewController, let top = topmost() else { return false }
+        return top !== root
     }
 
     static func topmost() -> UIViewController? {

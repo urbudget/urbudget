@@ -11,5 +11,6 @@ Search UrBudget (Request 57) · the strings the I column's fixes ([checks-ios.md
 | `See all %lld matching transactions` | `SearchSheet.groupSection` | Unchanged key; as above. |
 | `Search UrBudget` | `SearchBarButton` on Welcome and on pages and Learn opened from search | Unchanged key (the magnifier's label), now on two more bars. |
 | `Your budget can't be searched right now. Other results are shown.`, `No matches so far`, `Some of your budget couldn't be searched.` | `SearchSheet.sourceNotices`, `noMatches` | Unchanged keys; no longer shown with no budget open, where there's no budget to search. |
+| `A newer version of UrBudget saved this view. Update UrBudget on this device to open it.` | `SavedViewsAlerts.words(.newer)` | Unchanged key; now also for a schema 2 view whose query has fields a later build added (it said `It has a filter this version of UrBudget can’t use.` before). |
 
 Translations for these keys come with the other Search strings (expected failure until then: `ios/scripts/check-translations.mjs`).
