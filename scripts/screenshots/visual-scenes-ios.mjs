@@ -79,6 +79,33 @@ const release = [
   { name: 'subcategory-manager', steps: [...groceries, sheetUp, { swipe: 'up', on: 'Edit target', optional: true, after: 1 }, { swipe: 'up', on: 'Add a note', contains: true, optional: true, after: 1 }, { scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }], ipad: true },
   { name: 'subcategory-archived', steps: [...groceries, sheetUp, { scrollTo: 'Subcategories' }, { tap: 'Subcategories', after: 1.5 }, { tap: 'archived', contains: true, after: 1 }], conditions: ['light', 'ar'] },
   { name: 'activity-by-child', steps: [...groceries, sheetUp, { scrollTo: 'Spending by subcategory' }], ipad: true },
+  // Subcategories as rows under their category on Budget (docs/plans/2026-12-17-implementation/subcategory-budget-rows.md,
+  // Request 35). A row reads "Produce, spent $… in December 2026, subcategory of Groceries"; its name stays the
+  // seed's in Arabic, as the words after it are December text.
+  { name: 'budget-subcategory-rows', conditions: ['light', 'dark', 'ar', 'large'], ipad: true,
+    steps: [unfold, { scrollTo: 'Pantry staples, spent', scrollToAr: 'Pantry staples, spent', contains: true, center: true }] },
+  { name: 'budget-subcategory-closed', conditions: ['light'], isolate: true, ipad: true,
+    steps: [unfold, { scrollTo: 'Hide subcategories of Groceries', contains: true, center: true }, { tap: 'Hide subcategories of Groceries', contains: true, after: 1.5 }] },
+  // `subrows`: the release plus a Groceries line with no subcategory and one on the archived Warehouse club this month.
+  { name: 'budget-subcategory-no-subcategory', seed: 'subrows', conditions: ['light'], ipad: true, launch: ['-automaticSchedules', '<false/>'],
+    steps: [unfold, { scrollTo: 'No subcategory, spent', contains: true, center: true }] },
+  { name: 'budget-subcategory-archived', seed: 'subrows', conditions: ['light'], ipad: true, launch: ['-automaticSchedules', '<false/>'],
+    steps: [unfold, { scrollTo: 'Warehouse club, Archived', contains: true, center: true }] },
+  { name: 'budget-subcategory-menu', conditions: ['light'], ipad: true,
+    steps: [unfold, { scrollTo: 'Produce, spent', contains: true, center: true }, { press: 'Produce, spent', contains: true, duration: 1.2, after: 1.5 }] },
+  { name: 'budget-category-menu-add-subcategory', conditions: ['light'], ipad: true,
+    steps: [unfold, { scrollTo: 'Groceries', kind: 'text', center: true }, { press: 'Groceries', kind: 'text', duration: 1.2, after: 1.5 }] },
+  { name: 'budget-add-subcategory', conditions: ['light'], ipad: true,
+    steps: [unfold, { scrollTo: 'Add a subcategory to Groceries', contains: true, center: true }, { tap: 'Add a subcategory to Groceries', contains: true, after: 1.5 },
+      // The name field isn't focused when the sheet opens: tap it by its identifier, or typing waits for a keyboard.
+      { tap: 'budget-subcategory-new', after: 0.8 }, { type: 'Bulk staples', after: 1 }] },
+  { name: 'budget-subcategory-register', conditions: ['light'], ipad: true,
+    steps: [unfold, { scrollTo: 'Produce, spent', contains: true, center: true }, { tap: 'Produce, spent', contains: true, after: 2.5 }] },
+  // Dark with amounts hidden (the `masked` condition): the rows' figures read "Spent •••".
+  { name: 'budget-subcategory-masked', conditions: ['masked'], ipad: true,
+    steps: [unfold, { scrollTo: 'Pantry staples, spent', contains: true, center: true }] },
+  // iPad: Groceries tapped, so the inspector is docked beside the budget and its rows.
+  { name: 'budget-subcategory-rows-inspector', conditions: ['light'], ipadOnly: true, steps: [...groceries] },
   { name: 'register-child-filter', steps: [...groceries, sheetUp, { scrollTo: 'Spending by subcategory' }, { scrollTo: 'Produce', contains: true, optional: true }, { tap: 'Produce', contains: true, after: 1.5 }] },
   { name: 'loan-category-section', launch: ['-open', 'category'], stable: false, ipad: true },
   { name: 'linked-target', launch: ['-open', 'category'], steps: [{ swipe: 'up', after: 1.2 }], stable: false },

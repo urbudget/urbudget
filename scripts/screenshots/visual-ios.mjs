@@ -84,7 +84,7 @@ const localize = (step, lang, seed) => {
 
 // With amounts hidden, a row's label carries "•••" where its amount was.
 const masked = (step, c) => {
-  if (c.suffix !== '-hidden') return step;
+  if (c.suffix !== '-hidden' && !c.hides) return step;
   const s = { ...step };
   for (const k of LABEL_KEYS) if (typeof s[k] === 'string') s[k] = s[k].replace(/[-+]?\$[\d,]+\.\d\d/g, 'Amount hidden');
   return s;
@@ -96,6 +96,8 @@ const CONDITION = {
   ar: { suffix: '-ar', lang: 'ar', args: ['-theme', 'light', '-AppleLanguages', '(ar)', '-AppleLocale', 'ar_SA'] },
   large: { suffix: '-large', lang: 'en', args: ['-theme', 'light', '-UIPreferredContentSizeCategoryName', 'UICTContentSizeCategoryAccessibilityXL'] },
   hidden: { suffix: '-hidden', lang: 'en', args: ['-theme', 'light', '-hideAmounts', 'YES'] },
+  // Dark with amounts hidden, for a scene named for it (budget-subcategory-masked): no suffix of its own.
+  masked: { suffix: '', lang: 'en', hides: true, args: ['-theme', 'dark', '-hideAmounts', 'YES'] },
 };
 
 const { scenes } = await import(scenesFile);
