@@ -267,7 +267,7 @@ pub fn subject_fields(ix: &BudgetIndex, s: &SubjectRef) -> HitFields {
             f.path = ix.path(category_id, Some(subcategory_id));
             if let Some(d) = ix.children.iter().find(|d| &d.id == subcategory_id) {
                 f.inactive = d.archived;
-                f.ordinal = (d.ordinal > 1).then_some(d.ordinal);
+                f.ordinal = (d.ordinal > 0).then_some(d.ordinal);
             }
         }
         SubjectRef::Group { group } => f.path = vec![group.clone()],
@@ -475,16 +475,20 @@ fn spending_lines(ask: &Ask, subject: Option<&SubjectRef>, period: &Period, plai
     let mut total = 0;
     let mut lines = vec![];
     let mut ids: Vec<String> = vec![];
+    // The child each line counts under, as Reports' breakdown resolves it: a reference that
+    // doesn't hold here is the parent's own spending.
+    let lines_of = crate::subcategories::Lines::new(&ix.budget);
+    let child_of = |l: &crate::spending::Line| ix.definitions.line_child(&lines_of, l.entry, l.split).map(|d| d.id.as_str());
     crate::spending::visit(&ix.budget, &filter, |l| {
         if !period.whole_months && (l.entry.date.as_str() < period.from.as_str() || l.entry.date.as_str() > period.to.as_str()) {
             return;
         }
         if let Some(child) = &sc.child {
-            if l.subcategory_id() != Some(child.as_str()) {
+            if child_of(l) != Some(child.as_str()) {
                 return;
             }
         }
-        if sc.plain && l.subcategory_id().is_some() {
+        if sc.plain && child_of(l).is_some() {
             return;
         }
         if let Some(p) = &sc.payee {
@@ -493,7 +497,7 @@ fn spending_lines(ask: &Ask, subject: Option<&SubjectRef>, period: &Period, plai
             }
         }
         total += l.amount;
-        lines.push(LineRef { line_key: l.line_key(), category_id: Some(l.category_id.to_owned()), subcategory_id: l.subcategory_id().map(str::to_owned), amount: l.amount });
+        lines.push(LineRef { line_key: l.line_key(), category_id: Some(l.category_id.to_owned()), subcategory_id: child_of(l).map(str::to_owned), amount: l.amount });
         if ids.last().map(String::as_str) != Some(l.saved_id) && !ids.iter().any(|i| i == l.saved_id) {
             ids.push(l.saved_id.to_owned());
         }

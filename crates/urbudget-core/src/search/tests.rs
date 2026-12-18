@@ -679,3 +679,229 @@ fn a_broad_query_pages_through_every_match() {
     let group = all.groups.iter().find(|g| g.kind == GroupKind::Transactions).unwrap();
     assert_eq!((group.hits.len(), group.total, group.more), (ALL_GROUP_ROWS, Some(453), true));
 }
+
+// ---------------------------------------------------------------------------------------------
+// S08, S09 and S10: the parts the first engine pass left open (reports/engine-2.md).
+
+/// The subcategory fixture's `lines` budget at schema 3: valid, archived, plain, null, unknown,
+/// duplicate-ID, other-parent and ineligible references, two same-named children of Dining Out,
+/// a placeholder's child and a deleted category's.
+fn references() -> Budget {
+    let doc: serde_json::Value = serde_json::from_str(SUBCATEGORIES).unwrap();
+    let mut b: Budget = serde_json::from_value(doc["lines"]["budget"].clone()).unwrap();
+    crate::format::raise_to_floor(&mut b, 0);
+    b.schema_version = b.schema_version.max(3);
+    crate::domain::validate(&b).unwrap();
+    b
+}
+
+fn every_row(page: &SearchPage) -> Vec<&SearchHit> {
+    page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())).flat_map(|h| std::iter::once(h).chain(h.choices.iter())).collect()
+}
+
+/// S08: duplicate, archived and invalid references. Spending answers count each line under the
+/// child the shared resolver gives it, as the Reports breakdown does; a reference that doesn't
+/// hold is the parent's own spending; children that can't be picked aren't offered.
+#[test]
+fn s08_duplicate_archived_and_invalid_references_read_as_the_breakdown_does() {
+    use super::answers::{answer as run_answer, Ask};
+    let b = references();
+    let env = Env::new(b.clone(), "2026-10", "2026-10-20");
+    let ask = Ask { index: &env.index, ctx: &env.ctx, caches: &env.caches, client: None };
+    let month = super::intents::period_for("viewedMonth", &env.ctx.calculation).unwrap();
+    let spend = |s: SubjectRef| run_answer(&ask, IntentKey::Spending, Some(&s), Some(month.clone())).unwrap().unwrap().answer.unwrap();
+    type Line = (String, Option<String>, i64);
+    for parent in ["food", "dining"] {
+        let report = crate::spending::breakdown(&b, &crate::spending::Request {
+            from: "2026-10".into(), to: "2026-10".into(), account_ids: vec![], category_ids: vec![], parent_category_id: parent.into(), selector: None,
+        }).unwrap();
+        let a = spend(SubjectRef::Category { category_id: parent.into() });
+        assert_eq!(figure(&a, "spent"), Some(report.total), "{parent}");
+        let mut got: Vec<Line> = a.lines.iter().map(|l| (l.line_key.clone(), l.subcategory_id.clone(), l.amount)).collect();
+        let mut want: Vec<Line> = report.lines.iter().map(|l| (l.line_key.clone(), l.subcategory_id.clone(), l.amount)).collect();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want, "{parent}: every line under the child the resolver gives it");
+        for row in &report.rows {
+            let plain: i64 = a.lines.iter().filter(|l| l.subcategory_id == row.subcategory_id).map(|l| l.amount).sum();
+            assert_eq!(plain, row.amount, "{parent} {:?}", row.subcategory_id);
+            if let Some(child) = &row.subcategory_id {
+                let c = spend(SubjectRef::Subcategory { category_id: parent.into(), subcategory_id: child.clone() });
+                assert_eq!(figure(&c, "spent"), Some(row.amount), "{child}");
+            }
+        }
+    }
+    // What that means here: Coffee is the valid line and the boundary transfer's; Old label is
+    // archived and still counts; unknown, duplicate-ID and null references are Food's own.
+    let food = spend(SubjectRef::Category { category_id: "food".into() });
+    let under = |child: Option<&str>| -> Vec<&str> {
+        let mut keys: Vec<&str> = food.lines.iter().filter(|l| l.subcategory_id.as_deref() == child).map(|l| l.line_key.as_str()).collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(under(Some("sc-coffee")), vec!["r-boundary:0", "r-valid:0"]);
+    assert_eq!(under(Some("sc-old")), vec!["r-archived:0"]);
+    for own in ["r-unknown:0", "r-ambiguous:0", "r-null:0", "r-plain:0", "r-split:1"] {
+        assert!(under(None).contains(&own), "{own} is Food's own spending: {:?}", under(None));
+    }
+    // Coffee named on a Dining Out line is Dining Out's own.
+    let dining = spend(SubjectRef::Category { category_id: "dining".into() });
+    assert!(dining.lines.iter().any(|l| l.line_key == "r-other-parent:0" && l.subcategory_id.is_none()), "{:?}", dining.lines);
+    // A duplicate ID can't be picked: neither definition is offered, and a stale link to it
+    // counts nothing (never Food's lines that name it). Nor is a deleted category's child.
+    for text in ["copy one", "copy two", "orphan"] {
+        let page = env.ask(text);
+        assert!(every_row(&page).iter().all(|h| h.kind != HitKind::Subcategory), "{text}: {:?}", every_row(&page).iter().map(|h| &h.key).collect::<Vec<_>>());
+    }
+    let stale = spend(SubjectRef::Subcategory { category_id: "food".into(), subcategory_id: "sc-dup".into() });
+    assert_eq!((figure(&stale, "spent"), stale.lines.len()), (Some(0), 0));
+    // An archived child stays findable, marked inactive, with its path.
+    let page = env.ask("old label");
+    let old = every_row(&page).into_iter().find(|h| h.key == "subcategory:sc-old").expect("Old label is offered");
+    assert_eq!((old.fields.inactive, old.fields.path.clone()), (true, vec!["Everyday".to_owned(), "Food & Drinks".to_owned(), "Old label".to_owned()]));
+    // Two children of one parent with one name: which one, each with its ordinal (ID order).
+    let snacks = env.ask("How much did I spend on snacks?");
+    let best = snacks.best.as_ref().unwrap();
+    assert_eq!(best.kind, HitKind::Choices);
+    let mut told: Vec<(Option<String>, Option<u32>)> = best.choices.iter().map(|c| (c.fields.subcategory_id.clone(), c.fields.ordinal)).collect();
+    told.sort();
+    assert_eq!(told, vec![(Some("sc-snacks-a".into()), Some(1)), (Some("sc-snacks-b".into()), Some(2))]);
+    // A transaction row names the child its line resolves to, or none.
+    let rows = transactions_page(&env, "cafe", vec![]);
+    let child: std::collections::BTreeMap<&str, Option<&str>> = rows.groups.iter().flat_map(|g| g.hits.iter()).map(|h| (h.key.as_str(), h.fields.subcategory_id.as_deref())).collect();
+    assert_eq!(child.get("transaction:r-valid"), Some(&Some("sc-coffee")));
+    assert_eq!(child.get("transaction:r-unknown"), Some(&None));
+    assert_eq!(child.get("transaction:r-ambiguous"), Some(&None));
+}
+
+/// The engine fixture with a mortgage plan from `first_due`, accepting `accepted` a month
+/// (above the 1,500.00 minimum is an optional extra).
+fn with_plan(mut b: Budget, first_due: &str, accepted: i64) -> Budget {
+    let loans = b.extra.get_mut("loans").unwrap().as_array_mut().unwrap();
+    let plan = &mut loans[0]["payoffPlan"];
+    plan["acceptedMonthly"] = serde_json::json!(accepted);
+    plan["firstDueDate"] = serde_json::json!(first_due);
+    plan["effectiveMonth"] = serde_json::json!(&first_due[..7]);
+    plan["dueDay"] = serde_json::json!(first_due[8..].parse::<u32>().unwrap());
+    b
+}
+
+fn tx(id: &str, date: &str, account: &str, payee: &str, amount: i64, splits: serde_json::Value) -> crate::domain::Transaction {
+    serde_json::from_value(serde_json::json!({"id": id, "date": date, "accountId": account, "payee": payee, "memo": "", "amount": amount, "status": "cleared", "splits": splits})).unwrap()
+}
+
+/// S09 at the Search level: unmarked partial payments, optional-only shortfalls, split card
+/// payments and unknown funding, each against the shared read Search answers from.
+#[test]
+fn s09_partials_optional_shortfalls_card_splits_and_unknown_funding() {
+    // Unmarked partial payment: 600.00 to the mortgage on 10 December, linked to nothing, pays
+    // the oldest open installment first (November's, missed), so November is 900.00 behind and
+    // December's 1,500.00 is still due.
+    let mut b = with_plan(engine(), "2026-11-28", 150_000);
+    b.transactions.push(tx("t-part", "2026-12-10", "checking", "Mortgage", -60_000, serde_json::json!([{"categoryId": "house", "amount": -60_000, "transferAccountId": "mortgage"}])));
+    crate::domain::validate(&b).unwrap();
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let owe = answer(&env.ask("What do I owe this month?")).clone();
+    let timeline = crate::loan_timeline::for_loan(&env.index.budget, "mortgage", "2026-12-17").unwrap();
+    let november = timeline.installments.iter().find(|i| i.due_date == "2026-11-28").unwrap();
+    let december = timeline.installments.iter().find(|i| i.due_date == "2026-12-28").unwrap();
+    assert_eq!((november.required_remaining(), december.required_remaining()), (90_000, 150_000), "oldest first");
+    assert_eq!((figure(&owe, "totalArrears"), figure(&owe, "totalRequired")), (Some(90_000), Some(150_000)), "{:?}", owe.figures);
+
+    // Optional-only shortfall: a 1,700.00 plan (200.00 optional) due on the 20th with only the
+    // 1,500.00 minimum held is not short; 1,400.00 held is.
+    let short = |held: i64| {
+        let mut b = with_plan(engine(), "2026-12-20", 170_000);
+        b.assignments.iter_mut().find(|a| a.category_id == "house").unwrap().amount = held;
+        let env = Env::new(b, "2026-12", "2026-12-17");
+        let page = env.ask("Which bills are short?");
+        let a = answer(&page).clone();
+        let (widget, _) = crate::widgets::short_bills(&env.index.budget, "2026-12-17", 7).unwrap();
+        let listed: Vec<Option<SubjectRef>> = a.figures.iter().filter(|f| f.role == "short").map(|f| f.subject.clone()).collect();
+        let warned: Vec<Option<SubjectRef>> = widget.iter().map(|w| w.schedule_id.clone().map(|schedule_id| SubjectRef::Schedule { schedule_id }).or_else(|| w.loan_account_id.clone().map(|account_id| SubjectRef::Loan { account_id }))).collect();
+        assert_eq!(listed, warned, "Search lists the widget's warnings");
+        (listed.contains(&Some(SubjectRef::Loan { account_id: "mortgage".into() })), a.figures.iter().find(|f| f.subject == Some(SubjectRef::Loan { account_id: "mortgage".into() })).and_then(|f| f.amount))
+    };
+    assert_eq!(short(150_000), (false, None), "only the optional extra is short");
+    assert_eq!(short(140_000), (true, Some(30_000)), "the minimum is short by 100.00 and the extra by 200.00");
+
+    // A split card payment: 20.00 of groceries and 30.00 paid to Visa on one Checking receipt.
+    let mut b = engine();
+    b.transactions.push(tx("t-split", "2026-12-12", "checking", "Market and card", -5000, serde_json::json!([{"categoryId": "food", "amount": -2000}, {"categoryId": null, "amount": -3000, "transferAccountId": "visa"}])));
+    crate::domain::validate(&b).unwrap();
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let card = env.link(QueryLink { intent: IntentKey::CardPayment, subject: Some(SubjectRef::Account { account_id: "visa".into() }), period: None });
+    let c = answer(&card);
+    let summary = crate::engine::calculate_in(&env.index.budget, "2026-12", &env.ctx.calculation).unwrap();
+    let visa = summary.accounts.iter().find(|a| a.id == "visa").unwrap();
+    assert_eq!(visa.balance, 0, "the split's 30.00 paid the Express purchase");
+    assert_eq!((figure(c, "owed"), figure(c, "short")), (Some(0), Some(0)));
+    let held = summary.categories.iter().find(|r| r.id == "visaPay").unwrap().available;
+    assert_eq!(figure(c, "available"), Some(held));
+    // Groceries count the 20.00 line only; the card payment is no spending.
+    let groceries = answer(&env.ask("How much did I spend on groceries this month?")).clone();
+    assert!(groceries.lines.iter().any(|l| l.line_key == "t-split:0" && l.amount == 2000));
+    assert!(groceries.lines.iter().all(|l| l.line_key != "t-split:1"));
+    // And the payment's line is found by the card's name.
+    let found = transactions_page(&env, "visa", vec![]);
+    let row = found.groups.iter().flat_map(|g| g.hits.iter()).find(|h| h.key == "transaction:t-split").expect("the split card payment");
+    assert_eq!(row.fields.lines.iter().map(|l| l.line_key.as_str()).collect::<Vec<_>>(), vec!["t-split:1"]);
+
+    // Unknown funding: the same split as a bill due on the 19th has no one category to check.
+    // It is listed as due, never as short, and the short-bill answer says it is incomplete
+    // rather than that nothing is short.
+    let mut b = engine();
+    b.assignments.iter_mut().find(|a| a.category_id == "power").unwrap().amount = 4500;
+    let schedules = b.extra.get_mut("schedules").unwrap().as_array_mut().unwrap();
+    schedules.push(serde_json::json!({"id": "card-split", "nextDate": "2026-12-19", "anchorDate": "2026-12-19", "frequency": "monthly", "paused": false,
+        "transaction": {"id": "card-split-template", "date": "2026-12-19", "accountId": "checking", "payee": "Market and card", "memo": "", "amount": -5000, "status": "uncleared",
+            "splits": [{"categoryId": "food", "amount": -2000}, {"categoryId": null, "amount": -3000, "transferAccountId": "visa"}]}}));
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let (widget, complete) = crate::widgets::short_bills(&env.index.budget, "2026-12-17", 7).unwrap();
+    assert!(widget.is_empty() && !complete, "the widget knows nothing is short only partly");
+    let s = answer(&env.ask("Which bills are short?")).clone();
+    assert_eq!((s.summary.as_str(), s.partial, count(&s, "count")), ("shortBillsUnknown", true, Some(0)));
+    let due = answer(&env.ask("What's due in the next 7 days?")).clone();
+    assert!(due.figures.iter().any(|f| f.role == "bill" && f.subject == Some(SubjectRef::Schedule { schedule_id: "card-split".into() }) && f.amount == Some(5000)), "{:?}", due.figures);
+}
+
+/// S10: credits with and without a valid reimbursement link, a payee whose saved default changed,
+/// and a payee with no evidence at all.
+#[test]
+fn s10_credits_defaults_and_missing_evidence() {
+    let mut b = engine();
+    // A credit that pays back Maple Market's receipt, and one whose expense was deleted.
+    b.transactions.push(tx("t-payback", "2026-12-08", "checking", "Sam", 1500, serde_json::json!([{"categoryId": "food", "amount": 1500, "reimburses": "t-maple"}])));
+    b.transactions.push(tx("t-orphan", "2026-12-09", "checking", "Alex", 700, serde_json::json!([{"categoryId": "food", "amount": 700, "reimburses": "t-deleted"}])));
+    // Maple Market's saved default is now Household; its receipts went to Groceries.
+    b.extra.insert("payees".into(), serde_json::json!([{"id": "p-maple", "name": "Maple Market", "categoryId": "home"}]));
+    crate::domain::validate(&b).unwrap();
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let page = env.ask("Where did that refund go?");
+    let refunds = answer(&page).clone();
+    let credited: Vec<(&str, i64)> = refunds.lines.iter().map(|l| (l.line_key.as_str(), l.amount)).collect();
+    assert_eq!(credited.len(), 3, "{credited:?}");
+    for want in [("t-refund:0", -1200), ("t-payback:0", -1500), ("t-orphan:0", -700)] {
+        assert!(credited.contains(&want), "{want:?} in {credited:?}");
+    }
+    // Linked: the credit opens the expense it pays back. Unlinked, or linked to nothing that
+    // exists: the credit alone, no pairing invented.
+    let best = page.best.as_ref().unwrap();
+    let opened: Vec<Option<String>> = best.related.iter().filter(|r| r.role == "reimburses").map(|r| r.destination.as_ref().and_then(|d| d.args.transaction_id.clone())).collect();
+    assert_eq!(opened, vec![Some("t-maple".to_owned())]);
+    // Changed default: today's choice is the saved default, the past stays where it went.
+    let maple = answer(&env.ask("What would Maple Market get today?")).clone();
+    let today = maple.figures.iter().find(|f| f.role == "today").unwrap();
+    assert_eq!((today.detail.as_deref(), today.subject.clone()), (Some("savedDefault"), Some(SubjectRef::Category { category_id: "home".into() })));
+    let saved: Vec<(Option<SubjectRef>, Option<u32>)> = maple.figures.iter().filter(|f| f.role == "saved").map(|f| (f.subject.clone(), f.count)).collect();
+    assert_eq!(saved, vec![(Some(SubjectRef::Category { category_id: "food".into() }), Some(1))]);
+    // History alone: Shell's last posting.
+    let shell = answer(&env.ask("What would Shell get today?")).clone();
+    let today = shell.figures.iter().find(|f| f.role == "today").unwrap();
+    assert_eq!((today.detail.as_deref(), today.subject.clone()), (Some("history"), Some(SubjectRef::Category { category_id: "fuel".into() })));
+    // No evidence: the uncategorized kiosk purchase gives no choice and no saved category.
+    let kiosk = answer(&env.ask("What would Corner kiosk get today?")).clone();
+    let today = kiosk.figures.iter().find(|f| f.role == "today").unwrap();
+    assert_eq!((today.detail.as_deref(), today.subject.clone()), (Some("none"), None));
+    assert!(kiosk.figures.iter().all(|f| f.role != "saved"), "{:?}", kiosk.figures);
+}

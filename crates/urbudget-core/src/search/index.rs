@@ -77,6 +77,8 @@ pub struct ChildEntry {
     pub name: String,
     pub folded: Arc<str>,
     pub archived: bool,
+    /// Its place among the parent's children with the same name, in ID order; 0 when the name
+    /// is its own.
     pub ordinal: u32,
 }
 
@@ -128,7 +130,12 @@ pub struct BudgetIndex {
     pub accounts: Vec<AccountEntry>,
     pub categories: Vec<CategoryEntry>,
     pub groups: Vec<GroupEntry>,
+    /// The children a person can pick (`subcategories`, as the Budget page offers them): not an
+    /// ID two definitions share, nor a child of a category that no longer exists.
     pub children: Vec<ChildEntry>,
+    /// The subcategory definitions, to resolve the child a line counts under
+    /// (`subcategories::Index::line_child`).
+    pub definitions: crate::subcategories::Index,
     pub payees: Vec<PayeeEntry>,
     /// Transaction membership and matched lines: the matcher's index of this revision, in the
     /// copy's order (its receipt `i` is `budget.transactions[i]`).
@@ -195,13 +202,18 @@ impl BudgetIndex {
         let children: Vec<ChildEntry> = definitions
             .list()
             .iter()
+            .filter(|d| definitions.get(&d.id).is_some() && b.categories.iter().any(|c| c.id == d.category_id))
             .map(|d| ChildEntry {
                 id: d.id.clone(),
                 category_id: d.category_id.clone(),
                 name: d.name.clone(),
                 folded: shared.get(&d.name),
                 archived: d.archived,
-                ordinal: definitions.ordinal(d) as u32,
+                ordinal: {
+                    let key = crate::subcategories::name_key(&d.name);
+                    let shared = definitions.children(&d.category_id).any(|o| o.id != d.id && crate::subcategories::name_key(&o.name) == key);
+                    if shared { definitions.ordinal(d) as u32 } else { 0 }
+                },
             })
             .collect();
         let (schedules, schedules_incomplete) = match crate::schedules::read(b) {
@@ -252,6 +264,7 @@ impl BudgetIndex {
             categories,
             groups,
             children,
+            definitions,
             payees: vec![],
             register: RegisterIndex::prepare(b),
             schedules,
@@ -322,6 +335,7 @@ impl BudgetIndex {
             categories: self.categories.clone(),
             groups: self.groups.clone(),
             children: self.children.clone(),
+            definitions: self.definitions.clone(),
             payees: vec![],
             register: self.register.refreshed(&budget, &changed),
             schedules: self.schedules.clone(),

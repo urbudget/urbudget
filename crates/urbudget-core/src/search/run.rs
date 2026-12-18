@@ -444,6 +444,8 @@ fn transactions(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &Resol
     order.sort_by(rank);
     r.unbuilt.insert(GroupKind::Transactions, found.count - order.len());
     let reason = if q.literals.is_empty() { MatchReason::Filter } else { MatchReason::Words };
+    let lines_of = crate::subcategories::Lines::new(&ix.budget);
+    let child = |t: &Transaction, s: &crate::domain::Split| ix.definitions.line_child(&lines_of, t, s).map(|d| d.id.clone());
     for (_, t, i) in order {
         // Lines: those the matcher names when only some matched; none when the whole receipt did.
         let lines: Vec<u32> = found.partial.binary_search_by_key(&(i as u32), |(n, _)| *n).map(|n| found.partial[n].1.clone()).unwrap_or_default();
@@ -453,15 +455,15 @@ fn transactions(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &Resol
         h.fields.amount = Some(t.amount);
         if let [only] = t.splits.as_slice() {
             h.fields.category_id = only.category_id.clone();
-            h.fields.subcategory_id = crate::subcategories::child_of(only).map(str::to_owned);
+            h.fields.subcategory_id = child(t, only);
         }
-        let (field, memo) = matched_field(ix, t, &lines, &q.literals, ix.register.format());
+        let (field, memo) = matched_field(ix, t, &lines, &q.literals, &child);
         h.fields.matched = Some(field);
         h.fields.lines = lines
             .iter()
             .map(|&l| {
                 let s = &t.splits[l as usize];
-                LineRef { line_key: format!("{}:{l}", t.id), category_id: s.category_id.clone(), subcategory_id: crate::subcategories::child_of(s).map(str::to_owned), amount: s.amount }
+                LineRef { line_key: format!("{}:{l}", t.id), category_id: s.category_id.clone(), subcategory_id: child(t, s), amount: s.amount }
             })
             .collect();
         if let Some(memo) = memo.filter(|_| !ctx.privacy.hide_amounts) {
@@ -493,7 +495,8 @@ fn transactions(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &Resol
 /// Which field a shown row matched by, for its label, and the memo it matched in: the first word
 /// found, by the matcher's rules (folded text containing the word, or its amount), in a matched
 /// line's own fields, then the receipt's. Membership is the matcher's; this only explains a row.
-fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], literals: &[Literal], format: &NumberFormat) -> (MatchedField, Option<&'t str>) {
+fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], literals: &[Literal], child_of: &dyn Fn(&Transaction, &crate::domain::Split) -> Option<String>) -> (MatchedField, Option<&'t str>) {
+    let format = ix.register.format();
     let has = |text: &str, l: &Literal| !text.is_empty() && normalize::fold(text).contains(l.text.as_str());
     let amount = |cents: i64, l: &Literal| l.amount == Some(cents.abs()) || format.plain(cents).contains(l.text.as_str());
     let account = |id: &str, l: &Literal| ix.account(id).is_some_and(|a| has(&a.name, l));
@@ -510,7 +513,7 @@ fn matched_field<'t>(ix: &BudgetIndex, t: &'t Transaction, lines: &[u32], litera
                 return (MatchedField::Memo, Some(own("memo")));
             }
             let category = s.category_id.as_deref().and_then(|c| ix.category(c)).is_some_and(|c| has(&c.name, l));
-            let child = crate::subcategories::child_of(s).and_then(|d| ix.children.iter().find(|c| c.id == d)).is_some_and(|c| has(&c.name, l));
+            let child = child_of(t, s).and_then(|d| ix.definitions.get(&d).map(|c| has(&c.name, l))).unwrap_or(false);
             if category || child {
                 return (MatchedField::Category, None);
             }
