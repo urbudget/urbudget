@@ -181,6 +181,28 @@ internal val LocalCompactBar = compositionLocalOf { false }
 /** Ctrl+K from a hardware keyboard (MainActivity), counted, so each press opens search once. */
 internal object SearchKeys { val requests = MutableStateFlow(0) }
 
+/**
+ * What owns the screen just now: an editor or form, a selection, a tour. Ctrl+K waits until it has ended,
+ * as the magnifier does by not being there (plan §3: finish or cancel the mode first, then one action), so
+ * a result can never open over a draft and take its place. A press while one holds does nothing.
+ */
+internal object SearchGuards {
+    private val held = HashSet<Any>()
+    val holding: Boolean get() = held.isNotEmpty()
+    fun hold(owner: Any) { held += owner }
+    fun release(owner: Any) { held -= owner }
+}
+
+/** Holds search's shortcut while [active]: an editor open, a selection made, a tour showing. */
+@Composable
+internal fun GuardSearch(active: Boolean) {
+    val owner = remember { Any() }
+    DisposableEffect(active) {
+        if (active) SearchGuards.hold(owner)
+        onDispose { SearchGuards.release(owner) }
+    }
+}
+
 /** Whether search is up: MainActivity keeps it out of the recent apps' picture while it is. */
 internal object SearchPresence {
     var open by mutableStateOf(false)
@@ -536,7 +558,7 @@ internal fun SearchHost(search: SearchController, budgetId: String?, profile: St
     }
     LaunchedEffect(search) {
         var seen = SearchKeys.requests.value
-        SearchKeys.requests.collect { count -> if (count != seen) { seen = count; if (!search.shown) search.show() } }
+        SearchKeys.requests.collect { count -> if (count != seen) { seen = count; if (!search.shown && !SearchGuards.holding) search.show() } }
     }
     val hidden = AmountPrivacy.hidden
     LaunchedEffect(hidden) { search.privacyChanged() }

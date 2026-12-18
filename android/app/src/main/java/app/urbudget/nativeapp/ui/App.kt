@@ -302,6 +302,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     val hingeRoom = hinge?.let { it.start - pageStart }?.takeIf { it >= 280.dp }
     val split = wide && (hingeRoom != null || (rail && room >= SplitWidth))
     val formBeside = split && tab == 1 && morePage.isEmpty() && !holdingsOpen
+    // An editor or a tour owns the screen: Ctrl+K waits for it, as the magnifier does under it. The
+    // transaction form beside a large screen's register isn't one; leaving it asks first (leaveForm).
+    GuardSearch(editor != null && !(formBeside && editor == "transaction") || tour.active)
     // Elsewhere on a large screen the form floats at the side, over the page, rather than taking the screen.
     val formAtSide = appWindow >= MediumWidth && !formBeside
     val paneForm = remember { PaneForm() }

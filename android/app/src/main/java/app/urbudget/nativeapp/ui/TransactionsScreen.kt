@@ -452,6 +452,8 @@ internal fun TransactionsScreen(budget: JSONObject, summary: JSONObject?, accoun
     val haptics = LocalHapticFeedback.current
     DisposableEffect(selecting) { setDockHidden(selecting); onDispose { setDockHidden(false) } }
     BackHandler(selecting) { selected = emptySet() }
+    // A selection owns the register until it's ended: Ctrl+K waits too, as the magnifier is gone from its bar.
+    GuardSearch(selecting)
     BackHandler(searching && !selecting) { searching = false; search = "" }
     // Typing settles for a moment before the list recomputes.
     var query by remember { mutableStateOf(search) }
