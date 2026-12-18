@@ -13,8 +13,9 @@
 //!
 //!     cargo run --release -p urbudget-services --example release_compare -- <workload.json> <label> [out.json]
 //!
-//! Run it under `/usr/bin/time -l` for the process's peak resident memory. Synthetic data only;
-//! the budget lives in a temporary folder.
+//! Run it under `/usr/bin/time -l` for the peak resident size; the result also has the peak
+//! physical footprint. Times are wall, this thread's CPU, the process's CPU and the process's
+//! retired instructions. Synthetic data only; the budget lives in a temporary folder.
 use serde_json::{json, Value};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -80,9 +81,85 @@ extern "C" {
 fn cpu() -> f64 {
     unsafe { clock_gettime_nsec_np(16) as f64 / 1_000_000.0 }
 }
+/// The whole process's CPU time: with nothing else running in it, what one step costs.
+#[cfg(target_os = "macos")]
+fn pcpu() -> f64 {
+    unsafe { clock_gettime_nsec_np(12) as f64 / 1_000_000.0 }
+}
+/// The process's `rusage_info_v4` (`<sys/resource.h>`), for the instructions it has retired and
+/// its physical footprint: instructions don't change with the machine's load or the kind of core
+/// a thread lands on, where CPU time does.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct RusageInfoV4 {
+    uuid: [u8; 16],
+    times: [u64; 5],
+    wired_size: u64,
+    resident_size: u64,
+    phys_footprint: u64,
+    rest: [u64; 20],
+    lifetime_max_phys_footprint: u64,
+    instructions: u64,
+    cycles: u64,
+    tail: [u64; 4],
+}
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut RusageInfoV4) -> i32;
+}
+#[cfg(target_os = "macos")]
+fn usage() -> RusageInfoV4 {
+    const _: () = assert!(std::mem::size_of::<RusageInfoV4>() == 296);
+    let mut info: RusageInfoV4 = unsafe { std::mem::zeroed() };
+    assert_eq!(unsafe { proc_pid_rusage(std::process::id() as i32, 4, &mut info) }, 0);
+    info
+}
+/// Millions of instructions the whole process has retired.
+#[cfg(target_os = "macos")]
+fn minstr() -> f64 {
+    usage().instructions as f64 / 1e6
+}
+#[cfg(target_os = "macos")]
+fn footprint() -> (usize, usize) {
+    let u = usage();
+    (u.phys_footprint as usize, u.lifetime_max_phys_footprint as usize)
+}
 #[cfg(not(target_os = "macos"))]
 fn cpu() -> f64 {
     0.0
+}
+#[cfg(not(target_os = "macos"))]
+fn pcpu() -> f64 {
+    0.0
+}
+#[cfg(not(target_os = "macos"))]
+fn minstr() -> f64 {
+    0.0
+}
+#[cfg(not(target_os = "macos"))]
+fn footprint() -> (usize, usize) {
+    (0, 0)
+}
+/// Wall, this thread's CPU and the process's CPU, in ms, and the process's instructions in
+/// millions, of one step.
+struct Took {
+    wall: f64,
+    thread: f64,
+    process: f64,
+    instructions: f64,
+}
+fn timed<T>(f: impl FnOnce() -> T) -> (T, Took) {
+    let (t0, c0, p0, i0) = (Instant::now(), cpu(), pcpu(), minstr());
+    let out = f();
+    (out, Took { wall: ms(t0.elapsed()), thread: cpu() - c0, process: pcpu() - p0, instructions: minstr() - i0 })
+}
+fn series(v: &[Took]) -> Value {
+    json!({"wallMs": stats(v.iter().map(|t| t.wall).collect()), "threadCpuMs": stats(v.iter().map(|t| t.thread).collect()),
+        "processCpuMs": stats(v.iter().map(|t| t.process).collect()), "processMInstructions": stats(v.iter().map(|t| t.instructions).collect())})
+}
+fn one(t: &Took) -> Value {
+    let r = |x: f64| (x * 10.0).round() / 10.0;
+    json!({"wallMs": r(t.wall), "threadCpuMs": r(t.thread), "processCpuMs": r(t.process), "processMInstructions": r(t.instructions)})
 }
 fn stats(mut v: Vec<f64>) -> Value {
     v.sort_by(f64::total_cmp);
@@ -109,15 +186,13 @@ impl Bench {
         urbudget_services::block_on(self.runtime.dispatch(method, p))
     }
     /// One transaction's memo edited and saved, as a phone saves it. The patch and the time.
-    fn edit(&mut self) -> (Value, Value, f64) {
+    fn edit(&mut self) -> (Value, Value, Took) {
         self.edits += 1;
         let mut t = self.rows[&(self.edits * 997 % 50_000)].clone();
         t["memo"] = json!(format!("release compare edit {}", self.edits));
         let patch = json!({"schemaVersion": self.schema, "transactions": {"upsert": [t], "delete": []}});
         let base = self.token.clone();
-        let started = Instant::now();
-        let reply = self.call("native_apply_patch", json!({"patch": patch, "expectedToken": base})).unwrap();
-        let took = ms(started.elapsed());
+        let (reply, took) = timed(|| self.call("native_apply_patch", json!({"patch": patch, "expectedToken": base})).unwrap());
         self.token = reply.get("token").cloned().unwrap_or_else(|| self.call("native_budget_status", json!({})).unwrap()["token"].clone());
         (patch, base, took)
     }
@@ -157,9 +232,9 @@ fn main() {
 
     let folder = tempfile::tempdir().unwrap();
     let runtime = Runtime::new(folder.path()).unwrap();
-    let started = Instant::now();
-    urbudget_services::block_on(runtime.dispatch("save_budget", json!({"budget": budget, "expectedToken": "", "ackOnly": true}))).unwrap();
-    let open_ms = ms(started.elapsed());
+    let ((), open) = timed(|| {
+        urbudget_services::block_on(runtime.dispatch("save_budget", json!({"budget": budget, "expectedToken": "", "ackOnly": true}))).unwrap();
+    });
     drop(budget);
     let (schema, rows, transactions) = {
         let saved = urbudget_services::block_on(runtime.dispatch("saved_budget", json!({}))).unwrap();
@@ -171,57 +246,58 @@ fn main() {
     let mut b = Bench { runtime, token, schema, rows, transactions, edits: 0 };
     let id = b.runtime.db.store().unwrap().id().to_owned();
     let held_open = held();
+    let footprint_open = footprint().0;
     let _ = peak();
 
     // Edits saved with nothing else open.
-    let alone: Vec<f64> = (0..12).map(|_| b.edit().2).collect();
+    let alone: Vec<Took> = (0..12).map(|_| b.edit().2).collect();
     let peak_alone = peak();
 
     let mut result = json!({
         "label": label,
-        "environment": "host (macOS), release, Runtime::dispatch with reply JSON; wall ms unless named CPU",
+        "environment": "host (macOS), release, Runtime::dispatch with reply JSON; process CPU is the whole process, thread CPU the calling thread",
         "loadAtStart": load_at_start,
         "transactions": b.transactions,
         "ledgerCopyMb": mb(ledger_copy),
-        "openMs": open_ms,
+        "open": one(&open),
         "heldWithBudgetOpenMb": mb(held_open),
-        "savesAloneMs": stats(alone),
+        "footprintWithBudgetOpenMb": mb(footprint_open),
+        "savesAlone": series(&alone),
         "peakDuringSavesAloneMb": mb(peak_alone),
     });
 
-    let prepared = b.call("register_prepare", json!({"expectedToken": b.token}));
+    // Register and search open together: the register's index first, as a cold prepare.
+    let before = held();
+    let (prepared, prepare) = timed(|| b.call("register_prepare", json!({"expectedToken": b.token})));
     if let Ok(prepared) = prepared {
         let ctx = |token: &Value| json!({"scene": "compare", "access": "open", "platform": "ios", "language": "en",
             "budget": {"id": id, "token": token},
             "calculation": {"viewMonth": &today[..7], "asOfMonth": &today[..7], "asOfDate": today}});
-        // Register and search open together.
-        let before = held();
         let mut handle = prepared["handle"].as_str().unwrap().to_owned();
-        let started = Instant::now();
-        b.call("register_release", json!({"handle": handle})).unwrap();
-        let prepared = b.call("register_prepare", json!({"expectedToken": b.token})).unwrap();
-        let prepare_ms = ms(started.elapsed());
-        handle = prepared["handle"].as_str().unwrap().to_owned();
+        // What the engine keeps, not the reply's id list the client takes.
+        drop(prepared);
         let held_register = held() - before;
-        let started = Instant::now();
-        let opened = b.call("search_open", json!({"contract": 2, "context": ctx(&b.token), "expectedToken": b.token})).unwrap();
-        let session = opened["session"].as_str().unwrap().to_owned();
         let mut n = 0u64;
-        wait(&b, &ctx(&b.token), &session, &mut n);
-        let search_ready_ms = ms(started.elapsed());
+        let (session, search_ready) = timed(|| {
+            let opened = b.call("search_open", json!({"contract": 2, "context": ctx(&b.token), "expectedToken": b.token})).unwrap();
+            let session = opened["session"].as_str().unwrap().to_owned();
+            wait(&b, &ctx(&b.token), &session, &mut n);
+            session
+        });
         let held_both = held();
+        let footprint_both = footprint().0;
         let held_search = held_both - before - held_register;
         let peak_opening = peak();
 
         // Typing into each, one warm-up pass and three timed.
         let typing = |b: &Bench, what: &str, handle: &str, token: &Value, n: &mut u64| {
-            let (mut wall, mut thread, mut bytes) = (vec![], vec![], vec![]);
+            let (mut wall, mut thread, mut bytes, mut instructions) = (vec![], vec![], vec![], vec![]);
             let held_before = held();
             let _ = peak();
             for pass in 0..4 {
                 for keys in &keystrokes {
                     *n += 1;
-                    let (a0, c0, t0) = (ALLOCATED.load(Ordering::Relaxed), cpu(), Instant::now());
+                    let (a0, c0, i0, t0) = (ALLOCATED.load(Ordering::Relaxed), cpu(), minstr(), Instant::now());
                     let reply = if what == "register" {
                         b.call("register_query", json!({"handle": handle, "query": {"text": keys, "terms": []}, "account": "", "today": today}))
                     } else {
@@ -231,11 +307,12 @@ fn main() {
                     if pass > 0 {
                         wall.push(ms(t0.elapsed()));
                         thread.push(cpu() - c0);
+                        instructions.push(minstr() - i0);
                         bytes.push((ALLOCATED.load(Ordering::Relaxed) - a0) as f64 / 1024.0);
                     }
                 }
             }
-            json!({"ms": stats(wall), "threadCpuMs": stats(thread), "allocatedKbPerKeystroke": stats(bytes),
+            json!({"ms": stats(wall), "threadCpuMs": stats(thread), "processMInstructions": stats(instructions), "allocatedKbPerKeystroke": stats(bytes),
                 "peakAboveBeforeMb": mb(peak().saturating_sub(held_before))})
         };
         let token = b.token.clone();
@@ -247,15 +324,15 @@ fn main() {
         for _ in 0..12 {
             let (patch, base, took) = b.edit();
             saves.push(took);
-            let t = Instant::now();
-            let next = b.call("register_prepare", json!({"expectedToken": b.token})).unwrap();
-            prepares.push(ms(t.elapsed()));
+            let (next, t) = timed(|| b.call("register_prepare", json!({"expectedToken": b.token})).unwrap());
+            prepares.push(t);
             b.call("register_release", json!({"handle": handle})).unwrap();
             handle = next["handle"].as_str().unwrap().to_owned();
-            let t = Instant::now();
-            b.call("search_refresh", json!({"session": session, "context": ctx(&b.token), "patch": patch, "baseToken": base})).unwrap();
-            wait(&b, &ctx(&b.token), &session, &mut n);
-            refreshes.push(ms(t.elapsed()));
+            let ((), t) = timed(|| {
+                b.call("search_refresh", json!({"session": session, "context": ctx(&b.token), "patch": patch, "baseToken": base})).unwrap();
+                wait(&b, &ctx(&b.token), &session, &mut n);
+            });
+            refreshes.push(t);
         }
         let peak_edits = peak();
 
@@ -284,9 +361,8 @@ fn main() {
                 let mut t = b_ref.rows[&((k + 100) * 991 % 50_000)].clone();
                 t["memo"] = json!(format!("release compare concurrent {k}"));
                 let patch = json!({"schemaVersion": b_ref.schema, "transactions": {"upsert": [t], "delete": []}});
-                let started = Instant::now();
-                let reply = b_ref.call("native_apply_patch", json!({"patch": patch, "expectedToken": token})).unwrap();
-                saves.push(ms(started.elapsed()));
+                let (reply, took) = timed(|| b_ref.call("native_apply_patch", json!({"patch": patch, "expectedToken": token})).unwrap());
+                saves.push(took);
                 token = reply.get("token").cloned().unwrap_or_else(|| b_ref.call("native_budget_status", json!({})).unwrap()["token"].clone());
             }
             stop.store(true, Ordering::Relaxed);
@@ -294,19 +370,20 @@ fn main() {
         });
         let peak_concurrent = peak();
         result["search"] = json!({
-            "registerPrepareMs": prepare_ms,
-            "searchIndexReadyMs": search_ready_ms,
+            "registerPrepare": one(&prepare),
+            "searchOpenUntilIndexed": one(&search_ready),
             "heldRegisterIndexMb": mb(held_register),
             "heldSearchSessionMb": mb(held_search),
             "heldWithBudgetRegisterAndSearchOpenMb": mb(held_both),
+            "footprintWithBudgetRegisterAndSearchOpenMb": mb(footprint_both),
             "peakOpeningBothMb": mb(peak_opening),
             "registerTyping": register_typing,
             "searchTyping": search_typing,
-            "savesWithBothOpenMs": stats(saves),
-            "registerPrepareAfterEditMs": stats(prepares),
-            "searchRefreshAfterEditMs": stats(refreshes),
+            "savesWithBothOpen": series(&saves),
+            "registerPrepareAfterEdit": series(&prepares),
+            "searchRefreshAfterEdit": series(&refreshes),
             "peakDuringEditsMb": mb(peak_edits),
-            "savesWhileTypingMs": stats(concurrent),
+            "savesWhileTyping (process CPU includes the typist)": series(&concurrent),
             "typingDuringSavesMs (register_query + search_query)": stats(during),
             "peakDuringConcurrentSavesMb": mb(peak_concurrent),
         });
@@ -314,6 +391,7 @@ fn main() {
         result["search"] = json!({"absent": prepared.unwrap_err()});
     }
     result["loadAtEnd"] = json!(load());
+    result["peakFootprintMb"] = json!(mb(footprint().1));
     println!("release-compare {}", serde_json::to_string_pretty(&result).unwrap());
     if let Some(out) = args.get(3).filter(|o| !o.is_empty()) {
         std::fs::write(out, serde_json::to_vec_pretty(&result).unwrap()).unwrap();
