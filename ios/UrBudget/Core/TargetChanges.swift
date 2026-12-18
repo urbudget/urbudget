@@ -6,28 +6,26 @@ import Foundation
 /// version a month has (`targetChange` on its row of the month's figures); these read the list for
 /// the target editor and say what the month row means.
 enum TargetChanges {
-    /// One version of a category's target: the base (`from` nil), or a change from a month.
+    /// One version of a category's target: the base (`from` nil), or a change from a month. A
+    /// plain amount each month has no goal (null).
     struct Version: Equatable {
         var from: String?
         var target: Int64
         var goal: JSON
 
         /// The version as a category's target fields, for what reads a category (`targetDescription`).
-        var fields: JSON { ["target": .int(target), "goal": goal] }
+        var fields: JSON { goal.isNull ? ["target": .int(target)] : ["target": .int(target), "goal": goal] }
     }
 
     /// The kinds a change can be: an ordinary target's (a linked loan goal never changes this way).
     static let kinds: Set<String> = ["NEED", "TB", "TBD", "MF", "DEBT"]
 
-    /// The category has an ordinary target, which can change from a later month: it has a target,
-    /// and it isn't a linked loan goal or a card payment's debt target. Otherwise its changes are
-    /// left out whole, as the engine leaves them.
+    /// The category has an ordinary target, which can change from a later month: an amount or a
+    /// goal, not a linked loan goal and not a card payment category's. Otherwise its changes are
+    /// left out whole, as the engine leaves them (target_changes.rs `ordinary`).
     static func ordinary(_ category: JSON) -> Bool {
-        let goal = category["goal"]
-        let type = goal.text("goal_type")
-        guard goal.isObject || category.long("target") > 0 else { return false }
-        if type == "LOAN" { return false }
-        return !(type == "DEBT" && !category.text("paymentAccountId").isEmpty)
+        guard category.text("paymentAccountId").isEmpty, category["goal"].text("goal_type") != "LOAN" else { return false }
+        return category.long("target") != 0 || !category["goal"].isNull
     }
 
     /// The category's own target and goal.
@@ -36,18 +34,18 @@ enum TargetChanges {
     }
 
     /// The category's changes, by month. A malformed one (a month that isn't one, an amount that
-    /// isn't a whole number of cents or is negative, a kind no target has, a month listed already)
-    /// is left out by itself; all of them when the category's target isn't ordinary.
+    /// isn't a whole number of cents or is negative, a goal of a kind no target has) is left out by
+    /// itself; of two for one month, the first stored is the one read, as the engine reads them. All
+    /// are left out when the category's target isn't ordinary.
     static func list(_ category: JSON) -> [Version] {
         guard ordinary(category) else { return [] }
         var seen = Set<String>()
         var found: [Version] = []
-        for entry in category["targetChanges"].array where entry.isObject {
-            let from = entry.text("from")
+        for entry in category["targetChanges"].array {
+            guard case .string(let from) = entry["from"], seen.insert(from).inserted else { continue }
             let goal = entry["goal"]
-            guard case .int(let target) = entry["target"], target >= 0, Dates.isMonth(from), goal.isObject,
-                  kinds.contains(goal.text("goal_type")), !seen.contains(from) else { continue }
-            seen.insert(from)
+            guard case .int(let target) = entry["target"], target >= 0, Dates.isMonth(from),
+                  goal.isNull || goal.isObject && kinds.contains(goal.text("goal_type")) else { continue }
             found.append(Version(from: from, target: target, goal: goal))
         }
         return found.sorted { ($0.from ?? "") < ($1.from ?? "") }
@@ -66,7 +64,8 @@ enum TargetChanges {
         guard let change = row?["targetChange"], change.isObject else { return category }
         var shown = category
         shown["target"] = change["target"]
-        shown["goal"] = change["goal"]
+        // A plain amount each month comes with no goal.
+        if change["goal"].isNull { shown.remove("goal") } else { shown["goal"] = change["goal"] }
         return shown
     }
 

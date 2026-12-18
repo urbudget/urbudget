@@ -150,7 +150,9 @@ struct CategorySheet: View {
                         LinkedTargetPage(category: category) { loanFor = LoanEditor.planOf($0) }
                     } else {
                         // The version in effect in the month shown: a change from an earlier month, or its own.
+                        // Another month (beside the budget, the month can change under it) opens its own.
                         TargetEditor(categoryId: categoryId, page: .shown(from: category.flatMap { TargetChanges.inEffect($0, row: total).from })) { finished() }
+                            .id(store.month)
                     }
                 // A change's page goes back to the target's, where the changes ahead are listed.
                 case .targetChange(let from): TargetEditor(categoryId: categoryId, page: .change(from)) { back() }
@@ -931,10 +933,10 @@ private struct TargetEditor: View {
                             if changes == 0 { removeTarget(category.text("name")) } else { confirmingRemoval = true }
                         }
                         // The changes from later months go with it: said first when there are any.
-                        .confirmationDialog("Remove the target?", isPresented: $confirmingRemoval, titleVisibility: .visible) {
+                        .confirmationDialog(Text("Remove the target for \(category.text("name"))?"), isPresented: $confirmingRemoval, titleVisibility: .visible) {
                             Button("Remove target", role: .destructive) { removeTarget(category.text("name")) }
                         } message: {
-                            Text("The \(changes) changes ahead go with it. You can undo this.")
+                            Text("Its \(changes) changes ahead are removed too. You can undo this.")
                         }
                     } else if let from {
                         Button("Remove this change", role: .destructive) { removeChange(from, name: category.text("name"), leaving: true) }
@@ -1011,7 +1013,7 @@ private struct TargetEditor: View {
         } header: {
             if !ahead.isEmpty { Text("Changes ahead") }
         } footer: {
-            Text("A change sets the target from its month on, and the months before it keep theirs. An older UrBudget shows the earlier target in those months.")
+            Text("A change sets the target from its month on, and earlier months keep the target they had. An older UrBudget shows the earlier target in these months.")
         }
     }
 

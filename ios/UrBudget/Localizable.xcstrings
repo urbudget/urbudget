@@ -269638,9 +269638,9 @@
     "Change from a later month…": {},
     "Change from a later month": {},
     "Changes ahead": {},
-    "A change sets the target from its month on, and the months before it keep theirs. An older UrBudget shows the earlier target in those months.": {},
+    "A change sets the target from its month on, and earlier months keep the target they had. An older UrBudget shows the earlier target in these months.": {},
     "Remove this change": {},
-    "Remove the target?": {},
+    "Remove the target for %@?": {},
     "Choose a month after %@.": {},
     "The target already changes from %@. Open that change under Changes ahead to edit it.": {},
     "Enter a target amount.": {},
@@ -269665,7 +269665,7 @@
         }
       }
     },
-    "The %lld changes ahead go with it. You can undo this.": {
+    "Its %lld changes ahead are removed too. You can undo this.": {
       "localizations": {
         "en": {
           "variations": {
@@ -269673,13 +269673,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "The change ahead goes with it. You can undo this."
+                  "value": "Its %lld change ahead is removed too. You can undo this."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "The %lld changes ahead go with it. You can undo this."
+                  "value": "Its %lld changes ahead are removed too. You can undo this."
                 }
               }
             }
