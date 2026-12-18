@@ -284,12 +284,14 @@ const unknownIn = (o: unknown, known: string[]) => isObject(o) && Object.keys(o)
  * Whether a view's query, its dates or one of its chips has a field this version doesn't know: a
  * later build wrote it. The shared matcher refuses such a query (REGISTER_BAD_QUERY), and reading
  * it without them could list more than the view does, so it's a newer UrBudget's view, never asked
- * here and never rewritten. A chip of a kind this version doesn't know is `unreadable` instead.
+ * here and never rewritten. So is a chip of a kind this version doesn't know (a later build's new
+ * filter): removing it to open the view would rewrite the newer device's view without it, and
+ * repair is only for what this version understands (register-contract.md section 4).
  */
 function newerQuery(query: unknown) {
   if (!isObject(query)) return false;
   if (unknownIn(query, QUERY_KEYS) || unknownIn(query.dates, DATES_KEYS)) return true;
-  return Array.isArray(query.terms) && query.terms.some((term) => isObject(term) && typeof term.field === "string" && FIELDS.has(term.field) && unknownIn(term, ["field", ...TERM_KEYS[term.field]]));
+  return Array.isArray(query.terms) && query.terms.some((term) => isObject(term) && typeof term.field === "string" && (!FIELDS.has(term.field) || unknownIn(term, ["field", ...TERM_KEYS[term.field]])));
 }
 /** Whether a newer UrBudget saved the view: a newer schema, or a query with fields this version doesn't know. */
 export const savedByNewer = (view: SavedView) => view.schema > VIEW_SCHEMA || newerQuery(view.query);
