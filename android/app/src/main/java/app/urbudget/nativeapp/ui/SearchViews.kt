@@ -205,7 +205,8 @@ internal val NativeSearch = NativeSearchService { method, params -> NativeServic
  */
 @Stable
 internal class SearchController(private val scope: CoroutineScope, private val service: () -> SearchService? = ::searchService,
-                                clock: () -> Long = SystemClock::elapsedRealtime, private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO) {
+                                clock: () -> Long = SystemClock::elapsedRealtime, private val io: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+                                private val today: () -> LocalDate = LocalDate::now) {
     private companion object { const val BUILD_WAITS = 120; const val BUILD_WAIT_MS = 250L }
     var shown by mutableStateOf(false); private set
     var text by mutableStateOf("")
@@ -311,6 +312,9 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     /** Amounts were hidden or shown: the context changes, and every reveal ends. */
     fun privacyChanged() { revealed.clear(); if (session != null && shown) refresh() }
 
+    /** Local midnight passed with search open: the new day's context, and a reply asked for the day before is refused. */
+    fun dayChanged() { if (session != null && shown && session?.context?.asOfDate != today().toString()) refresh() }
+
     /** The engine's id for the open budget, from the phone's own identity (App.kt: its library id); asked once per budget, as a session opens. */
     var engineId: () -> String? = { place.budgetId }
     private var engineIdFor: Pair<String, String?>? = null
@@ -323,7 +327,7 @@ internal class SearchController(private val scope: CoroutineScope, private val s
     fun context(): SearchContext = SearchContext(
         scene = "main", profile = profile, budget = engineBudget()?.let { BudgetIdentity(it, place.revision.orEmpty()) }, access = place.access,
         capabilities = SearchWire.CAPABILITIES, handlers = SearchRoutes.HANDLERS.map { HandlerInfo(it, titles[it]) }, language = language,
-        hideAmounts = AmountPrivacy.hidden, viewMonth = place.month, asOfDate = LocalDate.now().toString(), page = place.page,
+        hideAmounts = AmountPrivacy.hidden, viewMonth = place.month, asOfDate = today().toString(), page = place.page,
         pageAccount = place.account, pageCategory = place.category, dateFormat = place.dateFormat,
     )
 
@@ -365,6 +369,8 @@ internal class SearchController(private val scope: CoroutineScope, private val s
                 val result = withContext(io) {
                     runCatching {
                         val open = ensureSession() ?: return@runCatching null
+                        // A new local day since the session's context (the phone slept past midnight): the new day first.
+                        if (open.context?.asOfDate != today().toString()) open.refresh(context())
                         val (number, request) = open.next(ask, within, follow) ?: return@runCatching null
                         open.query(number, request)
                     }
@@ -534,6 +540,14 @@ internal fun SearchHost(search: SearchController, budgetId: String?, profile: St
     }
     val hidden = AmountPrivacy.hidden
     LaunchedEffect(hidden) { search.privacyChanged() }
+    // Open across local midnight: the new day's figures (due this week, today's spending), not the day it opened on.
+    LaunchedEffect(search.shown) {
+        while (search.shown) {
+            val now = java.time.LocalDateTime.now()
+            delay(java.time.Duration.between(now, now.toLocalDate().plusDays(1).atStartOfDay()).toMillis() + 1_000)
+            search.dayChanged()
+        }
+    }
     if (search.shown) SearchWindow(search)
     search.confirm?.let { action ->
         AlertDialog(onDismissRequest = { search.confirm = null },
