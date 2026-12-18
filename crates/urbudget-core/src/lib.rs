@@ -62,3 +62,7 @@ pub mod ynab_files;
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+
+/// Requests 35, 36: the posted-occurrence lookups, checked against the scan they replaced.
+#[cfg(test)]
+mod posted_lookup_tests;
