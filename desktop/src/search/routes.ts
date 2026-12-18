@@ -24,7 +24,7 @@ export type ReportOpen = { place: string; view?: string; from?: string; to?: str
 export type AccountNeed = "any" | "budget" | "loan" | "card" | "investment";
 /** App's own dialogs search may open, each a reviewable form. */
 export type NavDialog =
-  | { kind: "account"; accountId?: string; loan?: boolean }
+  | { kind: "account"; accountId?: string; loan?: boolean; note?: boolean }
   | { kind: "transaction"; accountId?: string; categoryId?: string; payee?: string }
   | { kind: "reconcile"; accountId: string }
   | { kind: "payment"; accountId: string }
@@ -114,6 +114,17 @@ const filterQuery =
   (kind: Exclude<HandoffChip["kind"], "dateRange" | "account" | "category" | "payeeIs">): Open =>
   (a, nav) =>
     openRegisterHandoff({ kind: "query", args: { accountId: a.accountId, filters: [{ kind }] } }, (id, f) => nav.register(id, f));
+/**
+ * Unapproved or Flagged through the day the shared read counts them (`to`, attention.rs): the
+ * register's chip dated through that day, entered only (no scheduled entries), exactly what was
+ * counted, as Needs a category opens. Without a day, the register's own chip.
+ */
+const countedThrough =
+  (kind: "unapproved" | "flagged"): Open =>
+  (a, nav) =>
+    a.to
+      ? nav.register(a.accountId ?? "all", { transient: { text: "", chips: [{ kind }, { kind: "dateRange", from: "", to: a.to }], lines: [], entered: true } })
+      : filterQuery(kind)(a, nav);
 const monthOf = (a: DestinationArgs) => a.month ?? (a.from ? a.from.slice(0, 7) : undefined);
 /** A member's string field (the shared read's camelCase wire names). */
 const field = (m: AttentionGroup["members"][number], name: string) => (typeof m[name] === "string" ? (m[name] as string) : undefined);
@@ -171,6 +182,7 @@ const select = (a: DestinationArgs): BudgetAction | undefined => (a.categoryId ?
 /**
  * A category's own control, for a key the desktop has only on a category (the registry's
  * `requiredOn.desktop`): search never offers it bare here, and one that comes bare anyway is missing.
+ * Snoozing and forecast treatment open the category's target editor on their own field.
  */
 const onCategory =
   (anchor: string, kind: "moves" | "target"): Open =>
@@ -239,11 +251,11 @@ export const HANDLERS: Record<string, Handler> = {
   "budget.quickAssign": { title: msg("Quick assign"), breadcrumb: [BUDGET], open: budgetAnchor("quickAssign") },
   "budget.reduceOverfunding": { title: msg("Reduce overfunding"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign") },
   "budget.onlyAvailable": { title: msg("Only use available money"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign", select) },
-  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("target", "target") },
+  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "target") },
   "budget.newGroup": { title: msg("New group"), breadcrumb: [BUDGET], open: budgetAnchor("newGroup") },
   "budget.newCategory": { title: msg("New category"), breadcrumb: [BUDGET], open: budgetAnchor("newCategory") },
   "budget.subcategories": { title: msg("Manage subcategories"), breadcrumb: [BUDGET], open: budgetAnchor("subcategories", select) },
-  "budget.forecastTreatment": { title: msg("Forecast treatment"), breadcrumb: [BUDGET], open: onCategory("target", "target") },
+  "budget.forecastTreatment": { title: msg("Forecast treatment"), breadcrumb: [BUDGET], open: onCategory("forecastTreatment", "target") },
   "budget.hiddenGroup": { title: msg("Hidden categories"), breadcrumb: [BUDGET], open: budgetAnchor("hiddenGroup") },
   "budget.category": { title: msg("Category"), breadcrumb: [BUDGET], open: budgetAnchor("category", select) },
   "budget.group": { title: msg("Group"), breadcrumb: [BUDGET], open: (a, nav) => nav.budget({ month: monthOf(a), anchor: `group:${a.group ?? ""}` }) },
@@ -268,7 +280,8 @@ export const HANDLERS: Record<string, Handler> = {
   "accounts.closeReopen": { title: msg("Close or reopen an account"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
   "accounts.edit": { title: msg("Edit account"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
   "accounts.register": { title: msg("Account"), open: (a, nav) => nav.register(a.accountId ?? "all") },
-  "accounts.note": { title: msg("Account note"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id })) },
+  // The account's form with its notes in focus.
+  "accounts.note": { title: msg("Account note"), open: withAccount("any", (id, _a, nav) => nav.dialog({ kind: "account", accountId: id, note: true })) },
   "accounts.cardPayment": { title: msg("Card payment"), open: withAccount("card", (id, _a, nav) => nav.register(id)) },
   "accounts.payCard": { title: msg("Pay a card"), open: withAccount("card", (id, _a, nav) => nav.dialog({ kind: "payment", accountId: id })) },
   "accounts.reconcile": { title: msg("Reconcile"), open: withAccount("budget", (id, _a, nav) => nav.dialog({ kind: "reconcile", accountId: id })) },
@@ -299,8 +312,8 @@ export const HANDLERS: Record<string, Handler> = {
     // entered only, as Budget's notice opens it. Without a day, the register's own chip.
     open: (a, nav) => (a.to ? nav.register(a.accountId ?? "all", { needsCategoryOn: a.to }) : filterQuery("needsCategory")(a, nav)),
   },
-  "transactions.unapproved": { title: msg("Unapproved"), breadcrumb: [TRANSACTIONS], open: filterQuery("unapproved") },
-  "transactions.flagged": { title: msg("Flagged"), breadcrumb: [TRANSACTIONS], open: filterQuery("flagged") },
+  "transactions.unapproved": { title: msg("Unapproved"), breadcrumb: [TRANSACTIONS], open: countedThrough("unapproved") },
+  "transactions.flagged": { title: msg("Flagged"), breadcrumb: [TRANSACTIONS], open: countedThrough("flagged") },
   "transactions.splits": { title: msg("Split transactions"), breadcrumb: [TRANSACTIONS], open: filterQuery("split") },
   "transactions.inflow": { title: msg("Money in"), breadcrumb: [TRANSACTIONS], open: filterQuery("inflow") },
   "transactions.outflow": { title: msg("Money out"), breadcrumb: [TRANSACTIONS], open: filterQuery("outflow") },

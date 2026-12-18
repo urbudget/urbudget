@@ -77,7 +77,11 @@ final class AmountPrivacyTests: XCTestCase {
             "title": "Cover dining", "status": "proposed",
             "card": ["rows": [["label": "Dining out", "detail": "", "amount": 24_000]], "stats": []],
         ]]]]
-        XCTAssertTrue(AssistantExport.conversationMarkdown(thread, currency: "USD").contains(exactMoney(24_000, "USD")))
+        // The file writes the figure with ordinary spaces, as typed ("240.00 $"): the screen's
+        // no-break space between number and symbol is for wrapping (`CurrencyText.plain`).
+        let written = AssistantExport.conversationMarkdown(thread, currency: "USD")
+        XCTAssertTrue(written.contains(CurrencyText.plain(exactMoney(24_000, "USD"))), written)
+        XCTAssertFalse(written.contains(AmountPrivacy.mask), "never the mask")
     }
 
     @MainActor

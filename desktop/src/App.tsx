@@ -62,7 +62,7 @@ import { useLearnPayee } from "./useLearnPayee";
 import { useSteady } from "./useSteady";
 import { useCategoryCreator } from "./NewCategory";
 import { CardPaymentForm } from "./CardPayment";
-import { GuideHost, requestBudgetAction } from "./Guide";
+import { GuideHost, requestBudgetAction, type BudgetPageState } from "./Guide";
 import { LearnPage } from "./GuideLearn";
 import { PracticeBar } from "./GuideHabit";
 import { checkinReturn, GuideActionsContext, openLesson, usePracticeId, type GuideActions, type PageTour } from "./guideState";
@@ -84,7 +84,7 @@ const QUIET_AFTER = 3000;
 // `guided`: opened from the guide (its first month, the check-in, a tip), so the form's tour
 // starts by itself the first time (GuideTour.tsx).
 type Dialog =
-  | { type: "account"; account?: Account; focusLoan?: boolean; guided?: boolean }
+  | { type: "account"; account?: Account; focusLoan?: boolean; focusNote?: boolean; guided?: boolean }
   | { type: "loanPayment"; account: Account }
   | { type: "planner"; account: Account; initial?: "plan" }
   // A loan's planner asked for while the month's totals are worked out, opened once they're in.
@@ -413,6 +413,8 @@ export default function App() {
   }, [assistantOpen]);
   /** The one category selected on the Budget page, which a message to the assistant says is in view. */
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  /** Budget's view and selection as it last showed them: what search's Back brings back. */
+  const budgetState = useRef<BudgetPageState | null>(null);
   const [highlight, setHighlight] = useState<Card["highlight"] | null>(null);
   /** The categories a card's "Show in the budget" went to, marked on the Budget page in that month until it's left. */
   const [shown, setShown] = useState<{ month: string; categories: string[] } | null>(null);
@@ -925,7 +927,7 @@ export default function App() {
     },
     dialog: (d) => {
       const account = "accountId" in d && d.accountId ? budget.accounts.find((a) => a.id === d.accountId) : undefined;
-      if (d.kind === "account") setDialog(account ? { type: "account", account, focusLoan: d.loan } : { type: "account" });
+      if (d.kind === "account") setDialog(account ? { type: "account", account, focusLoan: d.loan, focusNote: d.note } : { type: "account" });
       else if (d.kind === "transaction") setDialog({ type: "transaction", isNew: true });
       else if (d.kind === "reconcile" && account) setDialog({ type: "reconcile", account });
       else if (d.kind === "payment" && account) setDialog({ type: "payment", account });
@@ -975,7 +977,8 @@ export default function App() {
     },
     helpPage: () => (page === "transactions" ? "transactions" : page === "reports" ? "reports" : "budget"),
   };
-  const searchOrigin = () => ({ page, accountId, registerFilter, month, fromReport });
+  // Budget's own view and selection come back with it, as the register's filters do.
+  const searchOrigin = () => ({ page, accountId, registerFilter, month, fromReport, budget: page === "budget" ? budgetState.current : null });
   const searchRestore = (o: unknown) => {
     const at = o as ReturnType<typeof searchOrigin> | null;
     if (!at) return;
@@ -984,6 +987,7 @@ export default function App() {
     setRegisterFilter(at.registerFilter);
     setFromReport(at.fromReport);
     setPage(at.page);
+    if (at.page === "budget" && at.budget) requestBudgetAction({ kind: "restore", state: at.budget });
   };
   const searchLocation = `${page}|${accountId}|${month}|${filterKey(registerFilter)}|${settingsTab?.key ?? ""}`;
   // An investment account's header syncs it and opens where its connection is set up.
@@ -1384,6 +1388,7 @@ export default function App() {
               onEditorChange={setPlanningEditor}
               onEditCategory={editCategory}
               onSelection={setSelectedCategory}
+              onState={(state) => (budgetState.current = state)}
               onAsk={(names) =>
                 ask({ text: t("Help me with {categories} this month.", { categories: names.length === 1 ? names[0] : list(names) }) })
               }
@@ -1614,6 +1619,7 @@ export default function App() {
           balance={dialog.account && balances.get(dialog.account.id)?.balance}
           budget={budget}
           focusLoan={dialog.focusLoan}
+          focusNote={dialog.focusNote}
           guided={dialog.guided}
           close={close}
           save={async (account, loan, opening) => {

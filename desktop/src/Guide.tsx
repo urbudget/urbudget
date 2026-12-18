@@ -281,13 +281,20 @@ export function HowItWorksLink({ finish, currency, numberFormat }: { finish: Les
   );
 }
 
+/** Budget's list views (its tabs). */
+export type BudgetView = "all" | "underfunded" | "overfunded" | "available" | "overspent" | "snoozed";
+/** What Budget shows that a trip through search brings back (App.tsx): its view, an attention
+ * group's members in it, and the selection. */
+export type BudgetPageState = { view: BudgetView; members: { view: BudgetView; month: string; ids: string[] } | null; selected: string[] };
 // Budget's own actions (cover, assign, fund, target) wait for Budget when another page asks for them.
 export type BudgetAction =
   | { kind: "cover" | "assign" | "fund" | "target"; categoryId?: string }
   // Search's (Request 57): select a category, open its Activity or moves, or show a view of the list.
   | { kind: "select" | "activity" | "moves"; categoryId: string }
   // A view, or exactly an attention group's categories (the shared read's members) for its month.
-  | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined };
+  | { kind: "view"; view: "overspent" | "underfunded"; categoryIds?: string[]; month?: string; categoryId?: undefined }
+  // Search's Back (Request 57): the page as it was when search was opened over it.
+  | { kind: "restore"; state: BudgetPageState; categoryId?: undefined };
 const BUDGET_ACTION = "lb:guide:budget-action";
 let pending: BudgetAction | null = null;
 /** Asks Budget to cover, assign or fund; kept until Budget is there to take it. */

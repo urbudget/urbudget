@@ -103,6 +103,8 @@ pub struct ScheduleEntry {
     pub next_date: Option<String>,
     pub paused: bool,
     pub category_id: Option<String>,
+    /// The account a scheduled transfer moves to (what names one without a payee).
+    pub transfer_account_id: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -225,6 +227,7 @@ impl BudgetIndex {
                         account_id: s.transaction.account_id.clone(),
                         amount: s.transaction.amount,
                         category_id: s.transaction.splits.iter().find_map(|p| p.category_id.clone()),
+                        transfer_account_id: s.transaction.transfer_account_id.clone(),
                         frequency: s.frequency,
                         next_date: s.next_date,
                         paused: s.paused,

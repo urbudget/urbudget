@@ -1,8 +1,10 @@
-# Gemini handoff · December 2026 release (Requests 35, 36)
+# Gemini handoff · December 2026 release (Requests 35, 36, 57, 58, 59)
 
-**Candidate filled in by the lead on 18 Dec 2026:** `79a1dda9`. The inventory and every count below were regenerated at it.
+**Candidate:** `CANDIDATE`, filled in by the lead at handoff, with every count below regenerated at it. Until then the counts in §2, §5 and §7 are December's at `79a1dda9`; the sections on Search (§2.3, §4.7, §4.8, §6.10, §7.9) and on target changes (§6.11) are current.
 
-[Brief](gemini-localization.md) · [Consolidated inventory](inventory/consolidated.md) · [Language guide](../../LOCALIZATION.md) · [Glossary](../../LOCALIZATION-GLOSSARY.md) · [Post-localization checklist](post-localization-checklist.md) · [Tracker](tracker.md)
+**One release, one handoff.** The owner decided on 18 Dec 2026 that everything releases together. This handoff now covers all of it in one pass: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59). It replaces the separate Search handoff (`docs/plans/2026-12-17-search-review/gemini-handoff.md`), whose Search-only material is folded in below.
+
+[Brief](gemini-localization.md) · [Consolidated inventory](inventory/consolidated.md) · [Language guide](../../LOCALIZATION.md) · [Glossary](../../LOCALIZATION-GLOSSARY.md) · [Post-localization checklist](post-localization-checklist.md) · [Tracker](tracker.md) · [Search tracker](../2026-12-17-search-review/tracker.md) · [Target changes](target-changes.md)
 
 This document gives Gemini what it needs for the final English review and for all 13 translations of the December release. It names the commits, says what changed and where, gives the rules for each catalog, and points to the full string list and the checks that must pass. It also explains the English choices that need context and lists the gaps already known. Every example is synthetic.
 
@@ -71,6 +73,21 @@ Cross-cutting surfaces, counted by call-site path. These rows are already in the
 - **Amount privacy outside brief 10:** desktop 13, Android 17, iOS 11.
 - **Guide, Learn and the check-in reminder:** help 110, desktop 1, Android 5, iOS 6.
 - **InfoPlist:** iOS 1 (`CFBundleName`, "UrBudget", a name that is never translated). **AppShortcuts:** no change.
+
+### 2.3 Search UrBudget: platform exclusions
+
+The registry (`crates/urbudget-core/src/search/registry.rs`, `Spec::offered`) lists, for each destination, the platforms that have it and the capabilities it needs; the engine offers a destination only where both hold, and with no budget open only the destinations marked `withoutBudget` (the library, Learn, and the app's own theme, language, hide-amounts and feedback settings, plus the account pages on desktop and Android). Every client has a handler and its own localized title for every destination on its platform (Android's `SearchTitles.kt` covers all of its destinations). Some destinations aren't on all three:
+
+| Destination | Platforms | Why |
+| --- | --- | --- |
+| `budget.hiddenGroup`, `settings.shortcuts`, `settings.resetLayout` | Desktop | Hidden categories, Keyboard shortcuts, Reset layout |
+| `settings.updates`, `settings.aiConnectors` | Desktop, with the `updates` and `aiConnectors` capabilities | In-app updates exist only in direct downloads; AI connectors only on desktop |
+| `payees.bankNames`, `export.ynab`, `export.ynabPlan` | Desktop and iPhone | Bank names and the YNAB exports aren't on Android |
+| `settings.widgets`, `settings.dueWithin`, `learn.checkinReminder` | iPhone and Android | Widgets (with their Due within) and the weekly check-in reminder are phone features |
+| `imports.bankMessages`, `bankMessages.pending` | Android, with `bankMessages` | Reading bank text messages is Android only |
+| `accounts.reconciledConfirm`, `settings.flagNames`, `investments.pending`, `learn.milestones` | iPhone and Android | Not on the desktop |
+
+A client string for one of these exists only on its platforms: don't add it elsewhere. The phrase catalog's aliases for them are written once per language, like every other destination's (§4.7). The Learn lesson and the release notes are worded per platform; the iPhone's text never names another platform.
 
 ## 3. Language documents
 
@@ -141,6 +158,7 @@ Both glossaries have gaps (§7.8):
 - **Arabic:** `fill` isolates placeholder values itself. Add no marks.
 - **Error-code prefixes stay exactly as they are.** A prefix matching `^[A-Z_]{3,}: ` (for example `STALE_PREVIEW: `, `CONFIRM_REDUCED_DETAIL: `) is part of the message. The clients strip it before display.
 - **Developer-facing messages** (marked in the inventory's meaning column) are still keyed. Translate them plainly.
+- **"Reimbursed", "{amount} reimbursed" and "Reimbursement" are matched, never shown** (Search, `search/matcher.rs`). The register's search finds money paid back by these words in the app's language. Translate each **exactly as that language's apps already translate the row label it names**, character for character, so the word a person reads on a row is the word that finds it: desktop `"Reimbursed"`, `"{amount} reimbursed"`, `"Reimbursement"`; iPhone `Reimbursed`, `%@ reimbursed`, `Reimbursement`; Android `reimburse_chip_full`, `reimburse_chip_partial`, `reimburse_chip_deposit`. Copy, don't write new translations. zh-Hans first needs a decision (§6.10.1).
 
 ### 4.5 Arabic formatting is done in code now: add no marks of your own
 
@@ -161,6 +179,24 @@ The visual review fixed these in code. Translations must not add their own right
 - On Android, change the value under the same name and update all 13 translations in the same edit.
 - Keep the same wording for the same thing on all three apps unless a platform term differs ("this computer", "this device", "this phone").
 - One catalog editor works at a time. Don't run two scripts on the same `.xcstrings` concurrently.
+
+### 4.7 Search's phrase catalogs (`crates/urbudget-core/src/search/catalog/<lang>.json`)
+
+These hold the words people **type** to reach a destination or ask a question, one file per language. `en.json` is complete (status `complete`); the 13 others have the same structure, empty, with status `pending`, and until one is filled, requests in that language use the English phrases. The [Search engine inventory](../2026-12-17-search-review/inventory/engine.md) explains each part.
+
+- **Write each language's own phrases.** Don't translate word for word, and don't copy English into another language's file. Phrases are matched, never shown.
+- **Folding.** Everything is folded before matching: lowercase, accents and Arabic marks removed, punctuation dropped, Chinese, Japanese and Korean split into characters, Arabic-Indic digits mapped to Western ones. Write ordinary spelling, with Western digits.
+- **Slots.** Keep `{subject}`, `{period}`, `{any}`, `{month}` and `{year}` exactly, in the order the language needs. `{subject}` is a category, payee, account, loan, holding or Learn term; `{period}` a phrase from `periods` or a month; `{any}` ignored text.
+- **Parts.** `destinations.<key>` (aliases for a page, setting, action or attention group; the person sees the client's own title, not these); `intents.<intent>.patterns` (the questions); `intents.<intent>.examples.positive` and `.ambiguous` (test sentences); `periods.<rule>` (fixed rule names), `periodPrefixes`, `months` and `monthsShort` (exactly 12 each, January first; a language without short names repeats the long ones), `monthTemplates` (`{month} {year}`; Chinese, Japanese and Korean use their own order, `{year}年{month}`); `fillers`, `slots.loan`, `slots.card`, `cues.learn`, `cues.open`.
+- **Don't collide.** An alias that matches two destinations makes them tie; a pattern must not also fit another intent's question; a filler must not be a meaningful word in names.
+- **Test sentences keep the fixture's names in English** in every language (the budget in `search/tests.rs`): Groceries, Fuel, Maple Market, Visa, Rent, Insurance, Mortgage, Checking, Brokerage, AAPL, VTI. They are the person's data, not app text; only the words around them change. English also has deliberately unanswerable sentences ("How do I xyzzy?") among its ambiguous examples: write the language's own.
+- **Keep the product's terms.** Each language's words for Available, Unassigned and Assigned as the glossaries give them. UrBudget, SimpleFIN, YNAB and IBKR stay as they are.
+- **Set `status` to `complete`** when every intent has patterns and both kinds of example, `periods` is filled and `months` has 12. From then on `search::tests::every_english_positive_example_is_recognized_and_every_ambiguous_one_gives_no_single_answer` asks that language's examples on the test fixture, and `search::intents::tests::every_locale_has_phrases_for_every_intent` checks the language. Leave `version` as it is, and replace `about`'s "Pending…" note with `en.json`'s `about`.
+- These are plain JSON files: two-space indentation, UTF-8, no escaping of non-ASCII.
+
+### 4.8 Search's registry titles: no translation
+
+`registry.rs` gives each destination an English title (the last argument of `spec(…)`). It is a fallback for tests and for a client that sends no title of its own. Desktop, iPhone and Android send their own localized title for every destination they open, so leave `registry.rs` alone.
 
 ## 5. The material
 
@@ -396,6 +432,49 @@ A category's subcategories now show as rows under it on Budget, on all three app
 
 Arabic lists, paths and amounts are now formatted in code (A6-F1's RLM, A6-F14's list formatters, A6-F15's no-break space; §4.5). Translations must not add their own marks.
 
+### 6.10 Search UrBudget (Request 57)
+
+#### 6.10.1 Money back in zh-Hans: 已报销 or 已归还
+
+The owner brought "Reimbursed" and "Reimbursement" back to the register search on every platform. The engine matches the words the rows show, in the app's language (§4.4). In Simplified Chinese the apps disagree today:
+
+- desktop writes "Reimbursed" and "{amount} reimbursed" with **已报销**;
+- iPhone and Android write them with **已归还**.
+
+"Reimbursement" (money received for an expense) is 报销 on all three already.
+
+The engine can hold only one. Choose one wording, apply it to all three apps' row labels (desktop `zh-Hans.ts`; iPhone `Localizable.xcstrings`; Android `values-b+zh+Hans`'s `reimburse_chip_full` and `reimburse_chip_partial`), and then give the engine's three keys in `chinese_hans.rs` exactly those words. 已报销 suggests an expense claim paid by an employer; 已归还 money handed back. UrBudget's Reimburse covers both (a friend's share of a dinner, a work trip), so pick the one that reads right for both, and say which in your report. Every other language already agrees across the apps: copy the existing words.
+
+#### 6.10.2 The phrase catalog is matched, not shown
+
+Its English is lowercase, without punctuation, and full of near-synonyms on purpose ("move money", "move funds", "transfer between categories"). Review it for what people would type, not for style. Questions are casual: no politeness formulas. A month name with no year means the latest such month up to now; "next week" means today through 7 days from today, as the bill warnings count, not the next calendar week.
+
+#### 6.10.3 iPhone "Search": a button and a noun
+
+`Search` was translated for a search button, a verb in some languages (de "Suchen"). Search now also uses it as a noun, naming search's temporary list in the register's title ("Search · 12 transactions", `ios/UrBudget/Screens/Transactions/TransactionsList.swift`). Either give the list its own key (an English change: record it) or a translation that fits both.
+
+#### 6.10.4 "Search UrBudget" is the feature's name
+
+It names the launcher on every app, the lesson, and the assistant's guide. Translate it once per language as an imperative or a noun phrase, whichever the platform's own search fields use, and keep it identical on all three apps and in the lesson. "Search all of UrBudget" and "Search Learn" are its two scoped forms.
+
+#### 6.10.5 Words the help quotes
+
+The Learn lesson and the assistant's guide name controls by their visible words: Search UrBudget, Hide amounts, the scope tabs. After translating a label, check the lesson's sentence that names it (`content.rs`, `search_lesson`) uses the same words.
+
+#### 6.10.6 Scope tabs and group headings share words with pages
+
+All, Transactions, Budget, Go to and Learn are search's scope tabs; Payees, Categories, Accounts, Loans, Holdings, Saved views and Needs attention are its group headings. Most reuse the page's own word (bucket (e)). Where a language needs a different form for a tab that narrows a search, give the tab its own key rather than changing the page's.
+
+### 6.11 Target changes from a later month (Request 59)
+
+A category's target can now change from a later month without touching earlier months: rent is 1,500.00 a month until December and 1,650.00 from January. The design is [target-changes.md](target-changes.md); the strings are in the inventories `target-changes-{engine,desktop,ios,android}.md`.
+
+- **"From {month}" here means "starting in".** The editor shows "From January 2027" above the fields when the target being edited is a change, and each line of Changes ahead starts the same way. It is not the "From {month}" of money carried from a month, nor the "From" of a transfer's account or a date range's start. Each platform keeps it under its own key for that reason: desktop `tc("target change", "From {month}")` and `tc("target change", "From")`; Android `target_change_from` and `target_change_from_label`; iOS its own keys. Translate it as the month a change takes effect.
+- **Changes ahead lines differ by platform on purpose.** Desktop writes one line, "From {month}: {target}", where `{target}` is a short summary from the family "{amount} each month", "{amount} every {count} months", "{amount} by {date}", "A balance of {amount}", "Refill up to {target}" and so on. iPhone and Android show the month, the amount and the target's kind in separate places. Bucket (f) lists the argument differences; all are intended.
+- **"Change from a later month…" and "Change from a later month".** The first is the button (it opens a form, hence the ellipsis); the second is that form's title on iPhone. "Remove this change" removes one change; "Remove target" removes the whole target with its changes, and its confirmation says how many changes go with it.
+- **The engine's refusals** are shown as they are: "A change can only start after this month.", "A change can only start after the month its target starts.", "This category has no target to change from a later month." and "A loan's plan sets this target, so it can't change from a later month."
+- **An older UrBudget** keeps the changes but shows the earlier target in later months. The target form's help tour says so in its new last stop (`changes`, engine guide): keep that sentence plain; it's the only place people learn it.
+
 ## 7. Known gaps
 
 ### 7.1 R-unused-keys: keys no longer used, by platform
@@ -521,6 +600,7 @@ None. Every row in the inventory has a meaning: from an owner's inventory, or th
 
 ### 7.8 Glossary gaps
 
+- **Search's terms** are in neither glossary: Search UrBudget; the scope tabs (All, Go to); Related; Did you mean; Matched memo; Show amounts in this answer; the attention groups (Overdue bills, Underfunded categories, Bills to fund, Forecast gaps, Imports to review, Saved views to repair); "needs attention" (Arabic has it). **Target changes:** "change from a later month", "changes ahead".
 - **zh-Hans** has no column in either glossary and no style section.
 - **December terms missing from the Tier 1 and Tier 2 glossaries:**
   - subcategory;
@@ -542,27 +622,32 @@ None. Every row in the inventory has a meaning: from an owner's inventory, or th
 
 Add every term you settle on, in the same change as the translations.
 
+### 7.9 Search: the phrase catalogs start empty
+
+- **All 13 phrase catalogs are `pending`** (§4.7). Until each is filled, a person typing in that language gets English phrase matching only: names of their own categories and payees still match, but questions and page aliases work only in English. Filling them is part of this pass.
+- **iOS keys no longer used by Search:** `Category: %@` and `Filters and actions` (the register's old filter menu). Remove them after checking with `git grep`.
+
 ## 8. What Gemini returns
 
 1. **The exact model identifier,** as the API or CLI reports it. Name the model itself, not its family. If you can't run as Gemini, stop and say so. No other model may stand in.
-2. **Commits.** The `lead/merge` tip you started from (it must contain `79a1dda9`, with nothing after it outside `docs/` and `scripts/screenshots/`), and your commits on top of it.
-3. **English changes:** a table of platform, key or name, old English, new English, call sites changed, and why.
+2. **Commits.** The `lead/merge` tip you started from (it must contain `CANDIDATE`, with nothing after it outside `docs/` and `scripts/screenshots/`), and your commits on top of it.
+3. **English changes:** a table of platform, key or name, old English, new English, call sites changed, and why. Include the phrase catalog's English (`en.json`) if you changed it.
 4. **Key mappings,** per platform: every key renamed, split, merged or removed, old to new. Include the removals from §7.1 and any English change on desktop, Rust or iOS, where the key is the English.
-5. **English decisions:** an answer to every item in §6 and in "English decisions needing context".
-6. **Completion per locale:** for each platform and each of the 13 locales, keys translated out of keys required. Use 100% only when the check for that platform passes.
+5. **English decisions:** an answer to every item in §6 and in "English decisions needing context", with the zh-Hans wording chosen in §6.10.1.
+6. **Completion per locale:** for each platform, the phrase catalogs included, and each of the 13 locales, keys translated out of keys required. Use 100% only when the check for that platform passes.
 7. **Test output:** the summary lines of the four checks in §5.3, as printed, and Android lint's result.
 8. **Glossary additions,** with the terms for each language.
 9. **Remaining gaps, listed by key.** A gap is open work, not a pass. Never copy English as a translation to close one.
 
 ## 9. Prompt for Gemini
 
-> You are doing the final English review and localization of UrBudget's December 2026 release (Requests 35 and 36) for desktop, iPhone and iPad, and Android. Work in the repository at the tip of `lead/merge` (candidate `79a1dda9`), and compare it with the baseline `6353eee2`.
+> You are doing the final English review and localization of UrBudget's December 2026 release for desktop, iPhone and iPad, and Android: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59), all in one pass. Work in the repository at the tip of `lead/merge` (candidate `CANDIDATE`), and compare it with the baseline `6353eee2`.
 >
-> Read `docs/plans/2026-12-17-implementation/gemini-handoff.md` first, then `gemini-localization.md` in the same folder, `docs/LOCALIZATION.md` and `docs/LOCALIZATION-GLOSSARY.md`. Your list of strings is `docs/plans/2026-12-17-implementation/inventory/consolidated.md`. Each row gives the key, every call site, the meaning, the placeholders and the length constraints. Check it against the full diff, and regenerate it with the command in the handoff if the candidate is newer than `c59403ff`.
+> Read `docs/plans/2026-12-17-implementation/gemini-handoff.md` first, then `gemini-localization.md` in the same folder, `docs/LOCALIZATION.md` and `docs/LOCALIZATION-GLOSSARY.md`. Your list of strings is `docs/plans/2026-12-17-implementation/inventory/consolidated.md`. Each row gives the key, every call site, the meaning, the placeholders and the length constraints. Check it against the full diff, and regenerate it with the command in the handoff if the candidate is newer than `CANDIDATE`.
 >
 > First, English. Read every new or changed English string in context at its call sites, including accessibility labels, widgets, the assistant's screens and the help guide. Make it clear, consistent across the three apps and true to the financial meaning. Answer every English decision in section 6 of the handoff. On desktop, Rust and iOS the key is the English, so a change is a new key: change it at every call site, in tests that read it and in every catalog, and record the mapping. Android resource names stay the same.
 >
-> Then translate the final English into all 13 locales: ar, es, de, fr, pt-BR, ja, ko, it, tr, pl, ru, zh-Hant and zh-Hans. Cover every affected catalog: the Rust engine files, the desktop `i18n/*.ts` files, Android's `values-*/strings.xml` and the iOS `.xcstrings`. Follow the glossary, and add any term you settle on. Give each locale its plural forms. Fix the stale and wrong translations in section 7, and remove the unused keys listed there after checking them with `git grep`.
+> Then translate the final English into all 13 locales: ar, es, de, fr, pt-BR, ja, ko, it, tr, pl, ru, zh-Hant and zh-Hans. Cover every affected catalog: the Rust engine files, the desktop `i18n/*.ts` files, Android's `values-*/strings.xml` and the iOS `.xcstrings`. Write each language's own Search phrase catalog (`crates/urbudget-core/src/search/catalog/<lang>.json`) as section 4.7 describes: the words people type, not a translation of the English file. Follow the glossary, and add any term you settle on. Give each locale its plural forms. Fix the stale and wrong translations in section 7, and remove the unused keys listed there after checking them with `git grep`.
 >
 > Rules you must keep:
 >

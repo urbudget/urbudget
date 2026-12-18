@@ -464,3 +464,212 @@ fn s11_the_desktop_is_offered_only_what_it_can_land_on() {
     let moves: Vec<&SearchDestination> = page.best.iter().flat_map(|h| h.related.iter()).filter_map(|r| r.destination.as_ref()).filter(|d| d.key.as_str() == "budget.moves").collect();
     assert!(!moves.is_empty() && moves.iter().all(|d| d.args.category_id.is_some()), "{moves:?}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Window follow-ups (reports/checks-desktop-window.md, "Window follow-ups"): the engine's part of
+// the desktop window checks' defects.
+
+/// Every hit a page shows, choices included.
+fn hits(page: &SearchPage) -> Vec<&SearchHit> {
+    let mut out = vec![];
+    for hit in page.best.iter().chain(page.groups.iter().flat_map(|g| g.hits.iter())) {
+        out.push(hit);
+        out.extend(hit.choices.iter());
+    }
+    out
+}
+
+/// Window follow-up 1 (S11): snoozing and forecast treatment are reached on the desktop with a
+/// category. A query naming both ("snooze rent", "rent forecast treatment", "groceries movement
+/// history") offers the place with that `categoryId`, and a category's own row links them, each
+/// only where the category has it: a snooze for a target this month, forecast treatment for a
+/// target the Forecast can recast. The phones get the same; bare names stay the phones' only.
+#[test]
+fn window_snoozing_and_forecast_treatment_come_with_a_category() {
+    use super::registry;
+    let mut b = engine();
+    // Rent has a plain monthly target; Groceries none; Visa is a card's payment category.
+    b.categories.iter_mut().find(|c| c.id == "rent").unwrap().target = 150_000;
+    let mut env = Env::new(b, "2026-12", "2026-12-17");
+    let place = |env: &Env, text: &str, key: &str| -> Option<SearchDestination> {
+        hits(&env.ask(text)).into_iter().filter_map(|h| h.destination.clone()).find(|d| d.key.as_str() == key)
+    };
+    for platform in [Platform::Desktop, Platform::Ios, Platform::Android] {
+        env.ctx.platform = platform;
+        for text in ["snooze rent", "Snooze my rent", "rent snooze target", "snooze target for Rent"] {
+            let d = place(&env, text, "budget.snooze").unwrap_or_else(|| panic!("{platform:?} {text}: {:?}", shown(&env.ask(text))));
+            // A snooze is this month's: it opens on the current month.
+            assert_eq!((d.args.category_id.as_deref(), d.args.month.as_deref()), (Some("rent"), Some("2026-12")), "{text}");
+            assert!(registry::check(&d).is_ok() && registry::get("budget.snooze").unwrap().complete_on(platform, &d));
+        }
+        for text in ["rent forecast treatment", "forecast treatment for rent", "Rent forecast"] {
+            let d = place(&env, text, "budget.forecastTreatment").unwrap_or_else(|| panic!("{platform:?} {text}: {:?}", shown(&env.ask(text))));
+            assert_eq!(d.args.category_id.as_deref(), Some("rent"), "{text}");
+            assert!(registry::check(&d).is_ok() && registry::get("budget.forecastTreatment").unwrap().complete_on(platform, &d));
+        }
+        let moves = place(&env, "groceries movement history", "budget.moves").expect("movement history with a category");
+        assert_eq!((moves.args.category_id.as_deref(), moves.args.month.as_deref()), (Some("food"), Some("2026-12")));
+        // The best match is the place, under the category's path.
+        let best = env.ask("snooze rent").best.unwrap();
+        assert_eq!((best.key.as_str(), best.kind, best.title.as_str()), ("destination:budget.snooze:rent", HitKind::Destination, "Snooze a target"));
+        assert_eq!((best.fields.category_id.as_deref(), best.fields.path.clone()), (Some("rent"), vec!["Bills".to_owned(), "Rent".to_owned()]));
+        // Only where the category has it: Groceries has no target, a card payment no snooze.
+        assert_eq!(place(&env, "snooze groceries", "budget.snooze"), None);
+        assert_eq!(place(&env, "groceries forecast treatment", "budget.forecastTreatment"), None);
+        assert_eq!(place(&env, "snooze visa", "budget.snooze"), None);
+        // Words scattered through a name don't name it.
+        assert_eq!(place(&env, "rent target", "budget.snooze"), None);
+    }
+    // The category's own row links them, with its id; Groceries' doesn't.
+    env.ctx.platform = Platform::Desktop;
+    let row = |text: &str, id: &str| env.ask(text).best.filter(|h| h.key == format!("category:{id}")).unwrap_or_else(|| panic!("{text}"));
+    let rent = row("rent", "rent");
+    let linked: Vec<(&str, &str, Option<&str>)> = rent.related.iter().filter_map(|r| r.destination.as_ref().map(|d| (r.role.as_str(), d.key.as_str(), d.args.category_id.as_deref()))).collect();
+    assert!(linked.contains(&("snooze", "budget.snooze", Some("rent"))) && linked.contains(&("forecastTreatment", "budget.forecastTreatment", Some("rent"))), "{linked:?}");
+    let groceries = row("groceries", "food");
+    assert!(groceries.related.iter().all(|r| r.role != "snooze" && r.role != "forecastTreatment"), "{:?}", groceries.related);
+    // Bare names are still never offered on the desktop (S11).
+    for name in ["Snooze a target", "Forecast treatment", "Movement history"] {
+        assert!(shown(&env.ask(name)).iter().all(|k| !k.starts_with("destination:budget.")), "{name}: {:?}", shown(&env.ask(name)));
+    }
+}
+
+/// Window follow-up 2 (S11): the budget's own attention groups are offered by name only where the
+/// attention answer lists them. One the read found complete and empty ("Forecast gaps" on a budget
+/// with none) has nothing to open, so Go to leaves it out, as it never offers a client's group
+/// with nothing to review; one with members is offered as before.
+#[test]
+fn window_an_empty_attention_group_isnt_offered_by_name() {
+    use super::registry::{self, Kind};
+    let env = Env::new(engine(), "2026-12", "2026-12-17");
+    let read = env.caches.attention(&env.index.budget, &env.ctx.calculation, None, Some("budget-1")).unwrap();
+    let mut offered = 0;
+    let mut left_out = 0;
+    for spec in registry::SPECS.iter().filter(|s| s.group == GroupKind::Attention && s.kind == Kind::Filter) {
+        let group = read.groups.iter().find(|g| g.destination == spec.id).unwrap_or_else(|| panic!("{}", spec.id));
+        let empty = group.availability == Availability::Complete && group.count == Some(0);
+        let page = env.request(&SearchRequest { session: "s1".into(), request: 3, text: spec.title.into(), scope: Scope::GoTo, ..Default::default() });
+        let found = shown(&page).contains(&format!("destination:{}", spec.id));
+        assert_eq!(found, !empty, "{} ({:?}, {:?})", spec.id, group.availability, group.count);
+        if empty { left_out += 1 } else { offered += 1 }
+    }
+    // The fixture has both kinds, Forecast gaps among the empty ones.
+    assert!(offered > 0 && left_out > 0, "offered {offered}, left out {left_out}");
+    let gaps = read.groups.iter().find(|g| g.destination == "reports.forecast").unwrap();
+    assert_eq!((gaps.availability, gaps.count), (Availability::Complete, Some(0)));
+    assert!(!shown(&env.ask("forecast gaps")).contains(&"destination:reports.forecast".to_owned()));
+}
+
+/// Window follow-up 3 (S11): a scheduled payment with no payee is named as the register and the
+/// Schedules page name it: a transfer "Transfer: {account}" everywhere, any other "No payee" on the
+/// desktop (its Scheduled list) and "Scheduled transaction" on the phones (their Schedules page),
+/// in the request's language, from the engine's own catalog. It has no "Payee history" link,
+/// and neither has its "Did I pay" answer; one with a payee keeps both.
+#[test]
+fn window_a_schedule_with_no_payee_is_named_and_offers_no_payee_history() {
+    let mut b = engine();
+    let schedule = |id: &str, transfer: Option<&str>| {
+        let mut tx = json!({
+            "id": format!("{id}-template"), "date": "2026-12-28", "accountId": "checking", "payee": "", "memo": "",
+            "amount": -30000, "status": "uncleared", "splits": [{ "categoryId": "home", "amount": -30000 }],
+        });
+        if let Some(peer) = transfer {
+            tx["transferAccountId"] = json!(peer);
+        }
+        json!({ "id": id, "nextDate": "2026-12-28", "anchorDate": "2026-01-28", "frequency": "monthly", "paused": false, "transaction": tx })
+    };
+    let list = b.extra.get_mut("schedules").and_then(Value::as_array_mut).unwrap();
+    list.push(schedule("car-payment", Some("car")));
+    list.push(schedule("unnamed", None));
+    let mut env = Env::new(b, "2026-12", "2026-12-17");
+    let bill = |env: &Env, id: &str| -> SearchHit {
+        let key = format!("schedule:{id}");
+        hits(&env.ask("household")).into_iter().find(|h| h.key == key).cloned().unwrap_or_else(|| panic!("{key}: {:?}", shown(&env.ask("household"))))
+    };
+    let payee_history = |h: &SearchHit| h.related.iter().any(|r| r.role == "payeeHistory" || r.destination.as_ref().is_some_and(|d| d.key.as_str() == "payees.history"));
+    for (platform, unnamed) in [(Platform::Desktop, "No payee"), (Platform::Ios, "Scheduled transaction"), (Platform::Android, "Scheduled transaction")] {
+        env.ctx.platform = platform;
+        let car = bill(&env, "car-payment");
+        assert_eq!(car.title, "Transfer: Car loan", "{platform:?}");
+        assert!(!payee_history(&car), "{platform:?}: {:?}", car.related);
+        let other = bill(&env, "unnamed");
+        assert_eq!(other.title, unnamed, "{platform:?}");
+        assert!(!payee_history(&other));
+        // A named one keeps its payee and its history.
+        let insurance = bill(&env, "insurance");
+        assert!(insurance.title == "Insurance" && payee_history(&insurance));
+    }
+    // In the request's language.
+    env.ctx.platform = Platform::Desktop;
+    env.ctx.language = "ar".into();
+    let car = bill(&env, "car-payment").title;
+    assert!(car.starts_with("تحويل") && car.contains("Car loan"), "{car}");
+    assert_eq!(bill(&env, "unnamed").title, crate::i18n::tr_in(crate::i18n::Language::Arabic, "No payee"));
+    // "Did I pay" names it in its choices and its answer, and links no payee history.
+    env.ctx.language = "en".into();
+    let page = env.link(QueryLink { intent: IntentKey::BillPaid, subject: Some(SubjectRef::Schedule { schedule_id: "car-payment".into() }), period: None });
+    let answer = page.best.unwrap();
+    assert_eq!(answer.title, "Transfer: Car loan");
+    assert!(!payee_history(&answer), "{:?}", answer.related);
+    assert!(answer.related.iter().any(|r| r.role == "schedule"));
+    let choices = env.ask("did i pay household").best.unwrap();
+    let titles: Vec<&str> = choices.choices.iter().map(|c| c.title.as_str()).collect();
+    assert!(titles.contains(&"Transfer: Car loan") && titles.contains(&"No payee") && !titles.contains(&""), "{titles:?}");
+}
+
+/// Window follow-up 4 (S04): Unapproved and Flagged are counted through the as-of day
+/// (`attention.rs`), and their links now say so: the attention answer's carry the read's day as
+/// `to`, Go to's the context's day, as Needs a category's do. The register's chip through that day
+/// lists exactly what was counted; an entry dated after it, unapproved and flagged, isn't.
+#[test]
+fn window_unapproved_and_flagged_open_through_the_day_they_count() {
+    use super::matcher::RegisterIndex;
+    use super::query::{Dates, Needed, Query, ResolvedQuery, Term};
+    let mut b = engine();
+    let mut later = b.transactions.iter().find(|t| t.id == "t-unsorted").unwrap().clone();
+    later.id = "t-later".into();
+    later.date = "2026-12-20".into();
+    later.extra.insert("flag".into(), json!("red"));
+    b.transactions.push(later);
+    let env = Env::new(b, "2026-12", "2026-12-17");
+    let read = env.caches.attention(&env.index.budget, &env.ctx.calculation, None, Some("budget-1")).unwrap();
+    let counted = |key: &str| -> Vec<String> {
+        let group = read.groups.iter().find(|g| g.destination == key).unwrap();
+        let mut ids: Vec<String> = group.members.iter().map(|m| match m {
+            crate::attention::Member::Transaction { transaction_id, .. } => transaction_id.clone(),
+            other => panic!("{other:?}"),
+        }).collect();
+        ids.sort();
+        ids
+    };
+    assert_eq!(counted("transactions.unapproved"), vec!["t-unsorted".to_owned()]);
+    assert_eq!(counted("transactions.flagged"), vec!["t-trip".to_owned()]);
+    let register = RegisterIndex::prepare(&env.index.budget);
+    let opens = |d: &SearchDestination| -> Vec<String> {
+        super::registry::check(d).unwrap();
+        let term = match d.key.as_str() {
+            "transactions.unapproved" => Term::Approval { value: Needed::Needed },
+            "transactions.flagged" => Term::Flag { value: "any".into() },
+            other => panic!("{other}"),
+        };
+        let to = d.args.to.clone().unwrap_or_else(|| panic!("no `to`: {d:?}"));
+        let query = Query { text: String::new(), terms: vec![term], dates: Some(Dates { preset: "custom".into(), from: None, to: Some(to) }) };
+        let q = ResolvedQuery::resolve(&query, "", "2026-12-17", register.format()).unwrap();
+        let mut ids: Vec<String> = register.query(&q).indices().map(|i| register.ids()[i].clone()).collect();
+        ids.sort();
+        ids
+    };
+    let answer = env.ask("What needs attention?").best.unwrap();
+    for (role, key) in [("unapproved", "transactions.unapproved"), ("flagged", "transactions.flagged")] {
+        // The attention answer's link.
+        let link = answer.related.iter().find(|r| r.role == role).and_then(|r| r.destination.clone()).unwrap_or_else(|| panic!("{role}: {:?}", answer.related));
+        assert_eq!((link.key.as_str(), link.args.to.as_deref()), (key, Some("2026-12-17")));
+        assert_eq!(opens(&link), counted(key), "{role}");
+        // Go to's, by name.
+        let title = super::registry::get(key).unwrap().title;
+        let page = env.request(&SearchRequest { session: "s1".into(), request: 4, text: title.into(), scope: Scope::GoTo, ..Default::default() });
+        let go = hits(&page).into_iter().find(|h| h.key == format!("destination:{key}")).and_then(|h| h.destination.clone()).unwrap_or_else(|| panic!("{key}: {:?}", shown(&page)));
+        assert_eq!(go.args.to.as_deref(), Some("2026-12-17"));
+        assert_eq!(opens(&go), counted(key), "{key}");
+    }
+}

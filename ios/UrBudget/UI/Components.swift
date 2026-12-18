@@ -222,16 +222,32 @@ struct ValueRow: View {
     var value: String
     var subtitle: String?
     var color: Color = .primary
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                if let subtitle { Text(amounts: subtitle).font(.footnote).foregroundStyle(Color.secondary) }
+        let names = VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            if let subtitle { Text(amounts: subtitle).font(.footnote).foregroundStyle(Color.secondary) }
+        }
+        // At accessibility sizes the figure goes under the title, as the budget rows stack, so the
+        // title keeps the row's width and isn't broken mid-word ("Fr/o/m Ju/ly").
+        if typeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                names
+                if !value.isEmpty {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text(amounts: value).monospacedDigit().foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.6)
+                    }
+                }
             }
-            Spacer(minLength: 12)
-            // A figure is never broken over two lines; its title gives way.
-            Text(amounts: value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
+        } else {
+            HStack {
+                names
+                Spacer(minLength: 12)
+                // A figure is never broken over two lines; its title gives way.
+                Text(amounts: value).monospacedDigit().foregroundStyle(color).lineLimit(1).layoutPriority(1)
+            }
         }
     }
 }

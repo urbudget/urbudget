@@ -644,6 +644,112 @@ final class SearchReleaseChecksTests: XCTestCase {
         XCTAssertEqual(host.session.text, "due next 7 days", "the words stay")
     }
 
+    /// S12 across local midnight, the day injected (the Android column's
+    /// `midnightRefreshesTheDayAndRefusesTheDayBeforesReply`): the days an open search counts and
+    /// the "today" its answers use move to the new day; the same day twice refreshes once; a search
+    /// the app left across midnight (back within its minute) and one under a result open across it
+    /// come back on the new day, on the page they were opened from; Back with nothing changed asks
+    /// the engine nothing. A reply to a request made the day before is refused, even as the latest
+    /// request's.
+    func testS12MidnightMovesTheDaysItCountsAndRefusesTheDayBeforesReply() async throws {
+        let (environment, _, _) = try await open(Self.engineFixture, scene: "s12-midnight-clock")
+        let counted = RefreshCount(service)
+        let host = SearchHost(service: counted)
+        var day = "2026-12-17"
+        // The scene as the app reads it: today's date, and no page (the page is search's own).
+        host.environment = { var e = environment; e.today = day; return e }
+        XCTAssertTrue(host.begin(page: "budget"))
+        let session = host.session
+        defer { session.close() }
+        try await ready(session)
+        let budgetPage = SearchPageContext(page: "budget")
+        func period(_ what: String) async throws -> [String?] {
+            try await until(what) {
+                session.page.map { $0.request == session.request && $0.contextKey == session.opened?.contextKey && $0.best?.answer != nil } == true
+            }
+            let period = session.page?.best?.answer?.period
+            return [period?.from, period?.to]
+        }
+        session.text = "What's due in the next 7 days?"
+        var days = try await period("the 17th")
+        XCTAssertEqual(days, ["2026-12-17", "2026-12-24"])
+
+        // Midnight (NSCalendarDayChanged): the seven days start on the 18th.
+        day = "2026-12-18"
+        host.dayChanged()
+        days = try await period("the 18th")
+        XCTAssertEqual(days, ["2026-12-18", "2026-12-25"], "the days it counts move on")
+        XCTAssertEqual(session.context?.calculation.asOfDate, "2026-12-18")
+        XCTAssertEqual(counted.refreshes, 1)
+        host.dayChanged()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(counted.refreshes, 1, "the same day twice refreshes once")
+        session.text = "What's due today?"
+        days = try await period("today on the 18th")
+        XCTAssertEqual(days, ["2026-12-18", "2026-12-18"], "today is the new day")
+
+        // The app left with search open across the next midnight and back within the minute: the
+        // search is refreshed on the 19th before its cover comes off, still Budget's.
+        let left = Date()
+        session.cover(at: left)
+        day = "2026-12-19"
+        XCTAssertTrue(session.uncover(at: left.addingTimeInterval(30), environment: host.environment()))
+        days = try await period("back on the 19th")
+        XCTAssertEqual(days, ["2026-12-19", "2026-12-19"])
+        XCTAssertEqual(counted.refreshes, 2)
+        XCTAssertEqual(session.context?.page, budgetPage, "still opened on Budget after the app came back")
+
+        // Back from a result with nothing changed: the same search, nothing asked again.
+        session.openedResult()
+        session.resume(host.environment())
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(counted.refreshes, 2, "Back with nothing changed refreshes nothing")
+        XCTAssertEqual(session.context?.page, budgetPage)
+        // A result open across midnight: Back brings the search back on the 20th.
+        session.openedResult()
+        day = "2026-12-20"
+        session.resume(host.environment())
+        days = try await period("Back on the 20th")
+        XCTAssertEqual(days, ["2026-12-20", "2026-12-20"])
+        XCTAssertEqual(counted.refreshes, 3)
+        XCTAssertEqual(session.context?.page, budgetPage, "still opened on Budget after Back")
+        session.close()
+
+        // A question asked on the 17th whose reply comes after midnight's refresh was asked for.
+        let held = HeldWork()
+        let late = SearchSession(service: service, run: { held.add($0) })
+        late.loadingRetry = .milliseconds(20)
+        func settle(_ what: String, _ condition: () -> Bool) async throws {
+            for _ in 0..<1_000 {
+                if let work = held.takeFirst() { work() }
+                try await Task.sleep(for: .milliseconds(10))
+                if held.isEmpty && condition() { return }
+            }
+            XCTFail("timed out \(what)")
+        }
+        var evening = environment
+        evening.today = "2026-12-17"
+        late.start(origin: SearchOrigin(tab: .budget, page: "budget"), environment: evening)
+        defer { late.close(); while let work = held.takeFirst() { work() } }
+        try await settle("ready") { late.page.map { $0.request == late.request && $0.state(of: .budget) == .complete } == true }
+        late.text = "What's due today?"
+        let asked = late.request
+        XCTAssertEqual(held.count, 1, "asked on the 17th")
+        var midnight = evening
+        midnight.today = "2026-12-18"
+        late.update(midnight)
+        XCTAssertEqual(held.count, 2, "and midnight's refresh")
+        held.takeFirst()?()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNotEqual(late.page?.request, asked, "the reply asked on the 17th isn't shown")
+        try await settle("the 18th") {
+            late.page.map { $0.request == late.request && $0.contextKey == late.opened?.contextKey && $0.best?.answer != nil } == true
+        }
+        XCTAssertGreaterThan(late.request, asked, "asked again on the 18th")
+        let today = late.page?.best?.answer?.period
+        XCTAssertEqual([today?.from, today?.to], ["2026-12-18", "2026-12-18"])
+    }
+
     /// S06 "editor guards and tours": the magnifier and ⌘K start nothing while a tour is asked for
     /// or running (⌘K isn't stopped by the tour's layer, which only covers taps), and work again
     /// once it ends.
@@ -904,6 +1010,74 @@ final class SearchReleaseChecksTests: XCTestCase {
         while let work = held.takeLast() { work() }
     }
 
+    /// S13 with a hardware keyboard (the Android column's item): Escape is Back in search. The
+    /// sheet's controller has the key command, ahead of the field being typed in and of the
+    /// system, except while an input method composes there or something (a menu, a form) is shown
+    /// over search. Each press is one step: open Related
+    /// links, then an expanded group, then Close, which gives back the screen it was opened over.
+    func testS13EscapeFromAKeyboardIsBack() async throws {
+        let controller = SearchSheetController(rootView: AnyView(EmptyView()))
+        var escaped = 0
+        controller.onEscape = { escaped += 1 }
+        let command = try XCTUnwrap(controller.keyCommands?.first { $0.input == UIKeyCommand.inputEscape })
+        XCTAssertEqual(command.modifierFlags, [])
+        XCTAssertTrue(command.wantsPriorityOverSystemBehavior, "ahead of the field being typed in")
+        let action = try XCTUnwrap(command.action)
+        XCTAssertTrue(controller.canPerformAction(action, withSender: command))
+        controller.perform(action)
+        XCTAssertEqual(escaped, 1)
+        // Marked text an input method is composing keeps its Escape.
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 400))
+        let field = UITextField(frame: CGRect(x: 0, y: 0, width: 300, height: 44))
+        window.addSubview(field)
+        window.isHidden = false
+        XCTAssertFalse(SearchSheetController.composing(in: window))
+        if field.becomeFirstResponder() {
+            field.setMarkedText("こう", selectedRange: NSRange(location: 2, length: 0))
+            XCTAssertTrue(SearchSheetController.composing(in: window), "composing")
+            field.unmarkText()
+            XCTAssertFalse(SearchSheetController.composing(in: window))
+            field.resignFirstResponder()
+        }
+        window.isHidden = true
+        // Something shown over search (a menu, a form) keeps its Escape.
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        let shown = scene.map { UIWindow(windowScene: $0) } ?? UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 800))
+        shown.rootViewController = controller
+        shown.isHidden = false
+        let over = expectation(description: "shown over search")
+        controller.present(UIViewController(), animated: false) { over.fulfill() }
+        await fulfillment(of: [over], timeout: 10)
+        XCTAssertNotNil(controller.presentedViewController)
+        XCTAssertFalse(controller.canPerformAction(action, withSender: command), "not under something shown over search")
+        let gone = expectation(description: "gone")
+        controller.dismiss(animated: false) { gone.fulfill() }
+        await fulfillment(of: [gone], timeout: 10)
+        XCTAssertTrue(controller.canPerformAction(action, withSender: command), "again once it's gone")
+        shown.isHidden = true
+
+        let (environment, _, _) = try await open(Self.sample, scene: "s13-escape")
+        let host = SearchHost(service: service)
+        host.environment = { environment }
+        XCTAssertTrue(host.begin(page: "budget"))
+        defer { host.session.close() }
+        try await ready(host.session)
+        host.session.text = "maple"
+        try await until("maple") { host.session.page?.request == host.session.request }
+        host.session.toggleRelated("transaction:small")
+        host.session.expand(.transactions)
+        host.escape()
+        XCTAssertTrue(host.session.relatedOpen.isEmpty, "Related closes first")
+        XCTAssertEqual(host.session.expanded, .transactions)
+        XCTAssertEqual(host.session.phase, .open)
+        host.escape()
+        XCTAssertNil(host.session.expanded, "then the expanded group")
+        XCTAssertEqual(host.session.phase, .open)
+        XCTAssertEqual(host.session.text, "maple", "the words stay")
+        host.escape()
+        XCTAssertEqual(host.session.phase, .closed, "then search closes")
+    }
+
     // MARK: S14 Privacy
 
     /// S14: hiding amounts while a query is on its way: the page goes at once, the next one has no
@@ -996,6 +1170,38 @@ final class SearchReleaseChecksTests: XCTestCase {
                                          sources: [SearchSourceStatus(source: .app, state: .complete), SearchSourceStatus(source: .budget, state: .unavailable)])
         XCTAssertEqual(unavailable.unanswered(budgetOpen: open.budgetOpen).map(\.source), [.budget], "an open budget that couldn't be read still says so")
         XCTAssertEqual(unavailable.unanswered(budgetOpen: false), [])
+    }
+
+    /// S06 on Welcome (the Android column's item): with no budget open there's nothing under
+    /// Transactions or Budget (the engine lists no scopes and no rows there), so the sheet's chip
+    /// row offers All, Go to and Learn only; with a budget open, every scope.
+    func testS06WelcomeOffersOnlyTheScopesThatCanHoldSomething() async throws {
+        let (environment, _, _) = try await open(Self.sample, scene: "s06-welcome-scopes-open")
+        var none = environment
+        none.scene = "s06-welcome-scopes"
+        none.access = .noBudget
+        none.budgetId = nil
+        none.token = ""
+        let welcome = SearchSession(service: service)
+        welcome.start(origin: SearchOrigin(tab: .budget, page: "welcome"), environment: none)
+        defer { welcome.close() }
+        XCTAssertEqual(SearchSheet.scopes(budgetOpen: welcome.budgetOpen), [.all, .goTo, .learn])
+        // What the two left out would have shown: nothing (asked in a scene of its own, as the
+        // session above holds this one).
+        none.scene = "s06-welcome-scopes-engine"
+        let empty = try service.open(context: none.context(handlers: SearchRoutes.handlerInfo), sources: nil, expectedToken: nil)
+        defer { try? service.close(session: empty.session) }
+        for scope in [SearchScope.transactions, .budget] {
+            for text in ["", "maple", "groceries", "add"] {
+                let page = try ask(empty, none, text, scope: scope)
+                XCTAssertTrue(page.groups.filter { $0.kind.scope == scope }.allSatisfy(\.hits.isEmpty), "\(scope) \(text)")
+                XCTAssertFalse(hits(page).contains { $0.kind == .transaction || $0.kind == .category || $0.kind == .account }, "\(scope) \(text)")
+            }
+        }
+        let open = SearchSession(service: service)
+        open.start(origin: SearchOrigin(tab: .budget, page: "budget"), environment: environment)
+        defer { open.close() }
+        XCTAssertEqual(SearchSheet.scopes(budgetOpen: open.budgetOpen), SearchScope.allCases)
     }
 
     // MARK: S15 Performance
@@ -1142,8 +1348,31 @@ private final class HeldWork: @unchecked Sendable {
     private var work: [@Sendable () -> Void] = []
     func add(_ item: @escaping @Sendable () -> Void) { lock.lock(); work.append(item); lock.unlock() }
     func takeLast() -> (@Sendable () -> Void)? { lock.lock(); defer { lock.unlock() }; return work.popLast() }
+    func takeFirst() -> (@Sendable () -> Void)? { lock.lock(); defer { lock.unlock() }; return work.isEmpty ? nil : work.removeFirst() }
     var count: Int { lock.lock(); defer { lock.unlock() }; return work.count }
     var isEmpty: Bool { count == 0 }
+}
+
+/// The engine's search, counting the session's refreshes.
+private final class RefreshCount: SearchService, @unchecked Sendable {
+    let inner: SearchService
+    private let lock = NSLock()
+    private var count = 0
+    init(_ inner: SearchService) { self.inner = inner }
+    var refreshes: Int { lock.withLock { count } }
+    func open(context: SearchContextWire, sources: SearchClientSources?, expectedToken: String?) throws -> SearchOpened {
+        try inner.open(context: context, sources: sources, expectedToken: expectedToken)
+    }
+    func query(context: SearchContextWire, request: SearchRequestWire) throws -> SearchPageWire { try inner.query(context: context, request: request) }
+    func refresh(session: String, context: SearchContextWire, expectedToken: String?) throws -> SearchOpened {
+        lock.withLock { count += 1 }
+        return try inner.refresh(session: session, context: context, expectedToken: expectedToken)
+    }
+    func sources(session: String, sources: SearchClientSources) throws -> String { try inner.sources(session: session, sources: sources) }
+    func resolve(session: String, context: SearchContextWire, destination: SearchDestinationWire) throws -> SearchResolved {
+        try inner.resolve(session: session, context: context, destination: destination)
+    }
+    func close(session: String) throws { try inner.close(session: session) }
 }
 
 /// Accounts' shape for `testS12AResultPushedFromADrillDownLeavesTheStackAtRest`: a tab whose root

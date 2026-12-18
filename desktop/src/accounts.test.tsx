@@ -359,3 +359,13 @@ it("shows a card's credit left beside its balance", () => {
   register(card(), -154500);
   expect(screen.queryByText("Credit left")).toBeNull();
 });
+
+it("starts in the notes when search opens an account's note (Request 57, window follow-up 5)", () => {
+  const a = account({ kind: "cash", accountType: "checking", note: "Joint account" });
+  render(<AccountForm initial={a} focusNote close={() => {}} save={vi.fn()} />);
+  expect(document.activeElement).toBe(screen.getByLabelText("Account notes"));
+  cleanup();
+  // Otherwise the form starts at the account's name, as before.
+  render(<AccountForm initial={a} close={() => {}} save={vi.fn()} />);
+  expect(document.activeElement).toBe(screen.getByLabelText("Account name"));
+});

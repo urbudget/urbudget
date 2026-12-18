@@ -952,6 +952,16 @@ private struct TargetEditor: View {
         .navigationTitle(page == .new ? "Change from a later month" : hasTarget ? "Edit target" : "Create target")
         .inlineTitle()
         .toolbar {
+            // The new change's title whole, on two lines if it needs them, a size smaller before it's
+            // cut: between Back and Save in an iPad's column it was "Change from a later m…".
+            if page == .new {
+                ToolbarItem(placement: .principal) {
+                    Text("Change from a later month").font(.headline).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .dynamicTypeSize(...DynamicTypeSize.large)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
             // The tour is the target's page's: the fields of a change's are the same ones.
             if tour != nil && shown {
                 ToolbarItem(placement: .trailingBar) { GuideFormHelpButton { startTour() }.lockedWhileSaving(saving) }

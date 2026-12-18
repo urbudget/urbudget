@@ -249,6 +249,31 @@ pub fn title(ix: &BudgetIndex, s: &SubjectRef) -> String {
     }
 }
 
+/// A subject's title as a row shows it: [`title`], and a schedule with no payee named as the
+/// register and the Schedules page name it, in the request's language ([`schedule_name`]).
+pub fn shown_title(ix: &BudgetIndex, s: &SubjectRef, ctx: &SearchContext) -> String {
+    match s {
+        SubjectRef::Schedule { schedule_id } => ix.schedules.iter().find(|s| &s.id == schedule_id).map(|s| schedule_name(ix, s, ctx)).unwrap_or_default(),
+        _ => title(ix, s),
+    }
+}
+
+/// A schedule's name: its payee, or for one with none the words the register and the Schedules
+/// page use, from the engine's own catalog. A transfer is "Transfer: {account}" everywhere; any
+/// other is the desktop's Scheduled list's "No payee", and the phones' Schedules page's
+/// "Scheduled transaction".
+pub fn schedule_name(ix: &BudgetIndex, s: &super::index::ScheduleEntry, ctx: &SearchContext) -> String {
+    if !s.payee.is_empty() {
+        return s.payee.clone();
+    }
+    let peer = s.transfer_account_id.as_deref().filter(|p| !p.is_empty());
+    crate::i18n::with_language(ctx.language(), || match (peer, ctx.platform) {
+        (Some(peer), _) => crate::t!("Transfer: {account}", account = ix.account(peer).map(|a| a.name.clone()).unwrap_or_default()),
+        (None, Platform::Desktop) => crate::i18n::tr("No payee").to_owned(),
+        (None, _) => crate::i18n::tr("Scheduled transaction").to_owned(),
+    })
+}
+
 /// The fields that place a subject (its path, account, ordinal among duplicates).
 pub fn subject_fields(ix: &BudgetIndex, s: &SubjectRef) -> HitFields {
     let mut f = HitFields::default();
@@ -352,7 +377,7 @@ pub fn choices(ask: &Ask, intent: IntentKey, list: &[SubjectRef], period: Option
             key: subject_key(s),
             kind: hit_kind(s),
             reason: MatchReason::Intent,
-            title: title(ask.index, s),
+            title: shown_title(ask.index, s, ask.ctx),
             fields: subject_fields(ask.index, s),
             answer: None,
             choices: vec![],
@@ -385,7 +410,7 @@ fn answer_hit(ask: &Ask, intent: IntentKey, subject: Option<&SubjectRef>, answer
         key: format!("answer:{name}:{}", subject.map(subject_key).unwrap_or_default()),
         kind: HitKind::Answer,
         reason: MatchReason::Intent,
-        title: subject.map(|s| title(ask.index, s)).unwrap_or_default(),
+        title: subject.map(|s| shown_title(ask.index, s, ask.ctx)).unwrap_or_default(),
         fields,
         answer: Some(answer),
         choices: vec![],
@@ -799,7 +824,8 @@ fn bill_paid(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, Strin
         .filter(|(due, _)| due.as_str() <= today.as_str())
         .max_by(|a, b| a.0.cmp(&b.0));
     let due_now = s.next_date.as_deref().filter(|d| !s.paused && *d <= today.as_str());
-    let mut rel = vec![related("payeeHistory", to("payees.history", DestinationArgs { payee: Some(s.payee.clone()), ..Default::default() }))];
+    // A payee's history only for a schedule that names one.
+    let mut rel: Vec<Related> = (!s.payee.is_empty()).then(|| related("payeeHistory", to("payees.history", DestinationArgs { payee: Some(s.payee.clone()), ..Default::default() }))).into_iter().collect();
     rel.push(related("schedule", to("schedules.template", DestinationArgs { schedule_id: Some(schedule_id.clone()), ..Default::default() })));
     let (summary, date, destination) = match (due_now, &posted) {
         (None, Some((due, t))) => (
@@ -984,7 +1010,7 @@ fn attention(ask: &Ask) -> Result<SearchHit, String> {
             (_, Some(handle)) => DestinationArgs { handle: Some(handle.clone()), ..Default::default() },
             (AttentionKind::Overspent | AttentionKind::Underfunded, None) => DestinationArgs { month: Some(read.month.clone()), ..Default::default() },
             // Counted through the as-of day: the list ends there too (later entries aren't counted).
-            (AttentionKind::NeedsCategory, None) => DestinationArgs { to: Some(read.as_of_date.clone()), ..Default::default() },
+            (AttentionKind::NeedsCategory | AttentionKind::Unapproved | AttentionKind::Flagged, None) => DestinationArgs { to: Some(read.as_of_date.clone()), ..Default::default() },
             _ => DestinationArgs::default(),
         };
         let d = SearchDestination { key: DestinationKey(g.destination.clone()), args };
