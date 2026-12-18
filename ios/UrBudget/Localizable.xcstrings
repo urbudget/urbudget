@@ -269634,6 +269634,58 @@
           }
         }
       }
+    },
+    "Change from a later month…": {},
+    "Change from a later month": {},
+    "Changes ahead": {},
+    "A change sets the target from its month on, and the months before it keep theirs. An older UrBudget shows the earlier target in those months.": {},
+    "Remove this change": {},
+    "Remove the target?": {},
+    "Choose a month after %@.": {},
+    "The target already changes from %@. Open that change under Changes ahead to edit it.": {},
+    "Enter a target amount.": {},
+    "Enter a target amount, or remove this change.": {},
+    "Set the %@ target from %@ to %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Set the %1$@ target from %2$@ to %3$@."
+          }
+        }
+      }
+    },
+    "Removed the %@ target change from %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "new",
+            "value": "Removed the %1$@ target change from %2$@."
+          }
+        }
+      }
+    },
+    "The %lld changes ahead go with it. You can undo this.": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The change ahead goes with it. You can undo this."
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "The %lld changes ahead go with it. You can undo this."
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "version": "1.0"
