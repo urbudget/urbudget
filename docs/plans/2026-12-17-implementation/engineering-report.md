@@ -644,7 +644,7 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 | --- | --- | --- | --- |
 | 50393258673 | App validation | `e0a267b5` | Shared UI failed only in `catalog.test.ts` (26 failed, 13 languages × 2, expected); 141 files passed. Desktop skipped by the workflow while Shared UI fails (§4.3); the Tauri tests and release build ran locally (§4.1b). No desktop or shared code changed after `e0a267b5`. |
 | 50393270644 | Sync protocol validation | `e0a267b5` | Passed. |
-| (pending) | Native iOS | `c6ac37ec`'s docs tip | Dispatched after the push; recorded in the tracker's log when it finishes. |
+| 50396402711 | Native iOS (Xcode 26.6) | `2792e6d5` (code identical to `c6ac37ec`) | Bridge (`cargo test -p urbudget-ios`) passed; "Test on the iOS Simulator", "Every string the code uses is in its catalog" and "Build for devices (unsigned)" passed. Only "Every string is translated" failed (expected). |
 
 `android-native` was not dispatched: on `workflow_dispatch` it uploads APKs. Android ran locally (§4.1b). A first iOS run at `e0a267b5` (50393265111) waited for a runner and was cancelled once `c6ac37ec` changed iOS.
 

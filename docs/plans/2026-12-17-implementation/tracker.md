@@ -144,6 +144,7 @@ When a PR exists, add its link to each request's details.
 | 2026-12-18 | Search checks merged: iPhone/iPad `96124228`, Android `9be810bb`, engine follow-ups `79212495`, desktop window `482b9288`, window follow-ups `91b9a35b` | `search.test.tsx` (kept both tests) | Search tracker's R, D, I and A columns. |
 | 2026-12-19 | iOS follow-ups and target-change captures `a930d491`; desktop register and search timing `f5ec11f0` | None | iPhone and iPad 132 tests in 15 classes; S05 and S15 pass on the desktop with release builds (p50 17–18 vs December's 22–23 ms). |
 | 2026-12-19 | Final candidate: Android fixes `ff7ae4e3` (PageLoadingGuardTest reason for Search's midnight wait; lint `RememberReturnType`), iPhone target-change keys `c6ac37ec` (`target.change.from`, `target.change.fromLabel`) | None | Engineering report §4.1b: every failure is a translation check waiting for Gemini. Candidate **`c6ac37ec`**. |
+| 2026-12-19 | GitHub CI at the final candidate: App validation 50393258673 and Sync 50393270644 at `e0a267b5`; Native iOS 50396402711 at `2792e6d5` | None | App: only `catalog.test.ts` fails (expected). Sync passed. iOS: simulator tests, catalog coverage and the unsigned device build passed; only "Every string is translated" failed (expected). `android-native` not dispatched (it uploads APKs). |
 
 ## Decisions and discrepancies
 
