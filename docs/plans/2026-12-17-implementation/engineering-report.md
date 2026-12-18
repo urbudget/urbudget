@@ -1,4 +1,6 @@
-# Engineering report · December 2026 release candidate (Requests 35, 36)
+# Engineering report · December 2026 release candidate (Requests 35, 36, 57, 58, 59)
+
+> **18–19 Dec 2026:** the release now also carries Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59); §2 has a section for each and §6 the storage note. §1, §3, §4 and §8 are refreshed at the final candidate.
 
 [Tracker](tracker.md) · [Plan](2026-12-17-urbudget-implementation-plan.md) · [Release checks](reports/release-checks.md) · [Gemini handoff](gemini-handoff.md) · [Post-localization checklist](post-localization-checklist.md)
 
@@ -221,6 +223,28 @@ Merges and their dates are in the tracker's [integration log](tracker.md#integra
   - `web/scripts/sync-v2-checks.mjs`, with `--old` builds of the released apps.
 - **What its first run found:** X13 failed and sync merge was 28–44% slower. Both were fixed (§6).
 - **Report:** [qa-tooling](reports/qa-tooling.md).
+
+### Search UrBudget (Request 57)
+
+Built on `lead/search` and merged into `lead/merge` when the owner decided on 18 Dec 2026 that everything releases together. The [Search tracker](../2026-12-17-search-review/tracker.md) holds the S01–S15 matrix with the engine (R), desktop (D), iPhone/iPad (I) and Android (A) columns; each column's report is in `docs/plans/2026-12-17-search-review/reports/` (`checks-engine.md`, `checks-desktop.md`, `checks-desktop-window.md`, `checks-ios.md`, `checks-android.md`).
+
+- **One matcher.** The register's search on every client and app-wide search use the engine's matcher (`search/matcher.rs`) and its index; the 64 shared cases in `shared/fixtures/search-register.json` run on all four.
+- **Fixes from the checks:** the engine's named-account reading, Did you mean on free words only, `requiredOn`/`withoutBudget` in the registry, groups' totals counting a lifted best match, dated attention links (Needs a category, Unapproved, Flagged), snooze and forecast treatment with a category, unnamed scheduled payments; desktop answers, links and anchors, the Budget page's state after a trip; iOS's hang from a drill-down, newer saved views, language switches in order, Back keeping the page, Escape; Android's midnight, the focused receipt through the shared matcher, Ctrl+K over an editor, Escape, Due within, typing after coming back.
+- **Saved views:** a view with fields or chip kinds a client doesn't know is a newer version's on every client: listed, never sent to the matcher, never rewritten (`register-contract.md` §4).
+- **Open:** see §8 and the Search tracker (S05/S15 on the desktop, the 12 locales, screen readers, thumb reach).
+
+### Start month on the Mac (Request 58)
+
+The desktop target editor's Start month uses the month field (`desktop/src/ui/MonthInput.tsx`), so a target can start in a later month and earlier months aren't flagged. Request 59 covers the other half.
+
+### Target changes from a later month (Request 59)
+
+Design: [target-changes.md](target-changes.md). Reports: `reports/target-changes-{engine,desktop,ios,android}.md`.
+
+- **Engine:** an optional `targetChanges` list on the category, advisory like F11's `forecastTreatment` (no schema raise); `target_changes::for_month` gives each month its version, and every read of a target for a month goes through it (the engine report lists each read); the month row's `targetChange`; the `setTargetChange` and `removeTargetChange` workflow actions; the assistant reads and sets the month's version. `shared/fixtures/target-changes.json` (9 cases) runs on the engine and all three apps.
+- **Apps:** each editor edits the version in effect in the month shown ("From January 2027", Remove this change), lists Changes ahead, and adds a change from a later month; Remove target takes the changes with it and says how many. Not offered on linked loan goals or card payments.
+- **Checked on screen:** the desktop review copy (December keeps 1,650.00, January asks for 1,800.00; Arabic), Android (English, Arabic) and iPhone/iPad (English, Arabic, the largest text size): `captures/target-changes-ios/` and the Android report's captures.
+- **Known limit:** two devices that each add a different month before syncing make one conflict on `category/<id>/targetChanges`, answered with one side's whole list (as F11's field).
 
 ### The lead's integration work
 
@@ -777,6 +801,7 @@ These keep checks at "partly". They need code or tests on a host, not a device:
 **Ordinary budgets stay at schema 2 / protocol 3:**
 
 - F11 alone stays 3/— (`forecast_treatment_alone_keeps_schema_2_and_protocol_3`).
+- Target changes (Request 59) are an advisory category extra the same way: `set_adds_a_later_month_sorted_with_its_creation_month` and `fresh_start_keeps_the_changes` assert schema 2. An older app keeps the list on every edit and reads the base target in later months; removing the target on an older app makes the list ignored everywhere (`an_older_app_keeps_the_list_and_removing_the_target_ignores_it`). Sync merges the list as one category field (`target_changes_merge_as_a_category_extra`); a YNAB refresh that replaces the base keeps later changes (`a_refresh_that_replaces_the_base_target_keeps_later_changes`); Fresh Start keeps them.
 - Review 7 confirmed it on a base-made QA budget: still `schemaVersion` 2 after status, memo and assignment edits.
 - Review 7 also confirmed it on a base-made phone library: saved at storage 3 and reopened by the base build.
 
