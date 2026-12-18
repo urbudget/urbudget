@@ -166,6 +166,22 @@ const release = [
   { name: 'card-payment-sources', steps: [card, 'press("Make payment")'] },
   { name: 'edit-review-upgrade', seed: 'reference', budget: 'upgrade', fresh: true, steps: [checking, 'press("Edit account")', 'clickC("Ask before reconciled entries change")', { js: 'press("Update account")', after: 2.5 }], stable: false },
   // The format review after adding a category's first subcategory from Budget, on an old-format budget.
+  // The table in its narrow layout (budget column under 700 px) with the month's inspector still docked
+  // (page over 1004 px). The window can't be resized from the page, so the sidebar is widened in the page
+  // until the column is 696 px, as dragging its edge would. A row's ⋯ shows on hover or keyboard focus; the
+  // pointer can't be moved from here, so Produce's ⋯ gets keyboard-visible focus, to show it inside the edge.
+  { name: 'budget-narrow-inspector', stable: false, steps: [budget, { js: `
+    const shell = document.querySelector('[style*="--sidebar-width"]');
+    const main = document.querySelector('.budget-main');
+    const content = () => { const cs = getComputedStyle(main); return main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); };
+    const sidebar = parseFloat(getComputedStyle(shell).getPropertyValue('--sidebar-width'));
+    shell.style.setProperty('--sidebar-width', Math.min(360, sidebar + content() - 696) + 'px');
+    await wait(800);
+    const r = rowOf("Groceries"); r.scrollIntoView({ block: "center" });
+    for (let e = r.parentElement; e; e = e.parentElement) e.scrollLeft = 0;
+    await wait(400);
+    rowOf("Produce").querySelector('button[aria-label^="Actions for"]').focus({ focusVisible: true });
+    return content();` }] },
   { name: 'edit-review-upgrade-subcategory', seed: 'reference', budget: 'upgradesub', fresh: true, stable: false, steps: [budget, 'scrollTo("Groceries")', 'actions("Groceries")', 'click("Add subcategory…")', { js: `
     await wait(400); const field = document.activeElement;
     if (!field || field.tagName !== "INPUT") throw new Error("no subcategory field");
