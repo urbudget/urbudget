@@ -63,7 +63,7 @@ Merges and their dates are in the tracker's [integration log](tracker.md#integra
   - a single format floor (`format::required`);
   - storage protocol 4 and the adoption flow;
   - update-required access;
-  - typed patches and edit review (`CONFIRM_UPGRADE:`, `STALE_PREVIEW:`);
+  - typed patches and edit review (`CONFIRM_RECONCILED:`, `STALE_PREVIEW:`; `CONFIRM_UPGRADE:` was removed on 19 Dec, when upgrades became silent: §2, "Format upgrades and the sample");
   - F05 reconciled-entry protection;
   - sync merge of labels, funding, periods, payees and rules;
   - cloud protocol 2 handling;
@@ -78,7 +78,7 @@ Merges and their dates are in the tracker's [integration log](tracker.md#integra
 - **Decisions:**
   - Schema floor source: the tracker's Decisions.
   - A budget marked mid-session (A2-F1): the lead's decision.
-  - Restore and first adoption (A2-F3): the owner chose to keep restore a trusted, silent upgrade.
+  - Restore and first adoption (A2-F3): the owner chose to keep restore a trusted, silent upgrade. On 19 Dec every upgrade became silent.
   - A declined review's message on every client: `61b51890`, `058bca24`.
 - **Rows:**
   - X13-sync: fixed in `794e6b80`.
@@ -245,6 +245,16 @@ Design: [target-changes.md](target-changes.md). Reports: `reports/target-changes
 - **Apps:** each editor edits the version in effect in the month shown ("From January 2027", Remove this change), lists Changes ahead, and adds a change from a later month; Remove target takes the changes with it and says how many. Not offered on linked loan goals or card payments.
 - **Checked on screen:** the desktop review copy (December keeps 1,650.00, January asks for 1,800.00; Arabic), Android (English, Arabic) and iPhone/iPad (English, Arabic, the largest text size): `captures/target-changes-ios/` and the Android report's captures.
 - **Known limit:** two devices that each add a different month before syncing make one conflict on `category/<id>/targetChanges`, answered with one side's whole list (as F11's field).
+
+### Format upgrades and the sample (owner's decision, 19 Dec)
+
+The owner, after seeing the sample budget ask to upgrade before its first subcategory: "just upgrade silently, and first time users should have the proper db schema." Merged at `bec4241b` (engine), `1b0ea4f8` (sample) and `8e678947` (apps and help).
+
+- **No upgrade prompt.** An edit that needs budget schema 3 / storage protocol 4 (a first subcategory, a payoff plan, protected loan metadata, reconciled-entry protection) commits without asking. It still makes and verifies a backup first and adopts the format in the same transaction; a low disk or a missing backup still leaves the old file; Undo still never downgrades. `CONFIRM_UPGRADE:`, `Needs::Upgrade` and the engine's message are gone. The review still reports `upgrade` (it is part of the preview key); the apps ignore it. The reconciled-entry approval (F05) and `STALE_PREVIEW:` are unchanged.
+- **New budgets start at 3/4.** `Budget::brand_new()` (`NEW_BUDGET_SCHEMA = 3`) for every budget made from nothing: blank, template, setup, the phones' `defaultBudget`, the sample and Practice, YNAB API and file imports, fresh start, and the desktop's `newBudget()` and Welcome. A file or budget that says no schema still reads as 2 (`ABSENT_BUDGET_SCHEMA`); existing files, downloads, restores and copies keep theirs until an edit needs 3.
+- **Apps and help.** The upgrade and "move to the new sync" parts of the edit review are removed on all three apps, with 52 English strings (desktop 17, Android 18, iPhone 17; none had translations). The assistant guide says the budget updates itself and other devices need the newer UrBudget to keep editing it. Inventory: `inventory/never-synced-upgrade.md` (engine message), `inventory/no-upgrade-prompt.md`.
+- **The sample.** Groceries has Fresh food (the weekly shop) and Pantry (a new "Spice market" purchase), with the second market trip left as No subcategory; Dining out has Dinners and Lunches (a new "Lunch near work"). Both new purchases are on the Everyday account, so every other figure, and Gifts as the one overspent category, stay as they were. Subcategory IDs start with `sc-sample-` (the engine requires `sc-`); purchase IDs keep `sample-`, which Learn uses. Inventory: `inventory/sample-subcategories.md` (six names).
+- **Consequences.** A released app on another device can only read a new or upgraded budget until it updates (`UPDATE_REQUIRED:`). A legacy sync-1 account can't upload a new budget until it moves to the new sync: `seal_budget` refuses schema 3 and its sync note says to move. The Worker stores ciphertext and never reads the schema, so no deploy is needed for this.
 
 ### The lead's integration work
 
@@ -535,7 +545,7 @@ From [review 7](reviews/area7-performance-privacy-regressions.md), at `ebdc3d75`
 - **No regression.**
 - **Deleted test lines** were read one by one; each has a reason in the plan.
 - **No new skipped tests,** apart from three benchmarks that are ignored by design.
-- **The default format is schema 2 / protocol 3** (`format.rs`).
+- **The default format is schema 2 / protocol 3** (`format.rs`). Since 19 Dec, new budgets start at schema 3 / protocol 4 and a file that says no schema still reads as 2 (§6).
 - **Older budgets open:** a base QA budget stayed `schemaVersion` 2 after edits, and a base-created phone library round-trips.
 - **Not checked by review 7:** iOS (not built), screen readers, Windows, the full Android suite and A7-F2 end to end in the Tauri app.
 
@@ -832,30 +842,31 @@ These keep checks at "partly". They need code or tests on a host, not a device:
 - **The floor:** `format::required` / `required_by_patch` is the only floor function (tracker, Decisions). `loan_records::uses_new_records` was removed (05 wave 2 merge).
 - **Cloud protocols:** sync protocols 1 and 2 are separate from these file versions.
 
-**Ordinary budgets stay at schema 2 / protocol 3:**
+**Existing budgets stay at schema 2 / protocol 3 until an edit needs more; new budgets start at 3/4** (owner, 19 Dec; §2 "Format upgrades and the sample"):
 
 - F11 alone stays 3/— (`forecast_treatment_alone_keeps_schema_2_and_protocol_3`).
-- Target changes (Request 59) are an advisory category extra the same way: `set_adds_a_later_month_sorted_with_its_creation_month` and `fresh_start_keeps_the_changes` assert schema 2. An older app keeps the list on every edit and reads the base target in later months; removing the target on an older app makes the list ignored everywhere (`an_older_app_keeps_the_list_and_removing_the_target_ignores_it`). Sync merges the list as one category field (`target_changes_merge_as_a_category_extra`); a YNAB refresh that replaces the base keeps later changes (`a_refresh_that_replaces_the_base_target_keeps_later_changes`); Fresh Start keeps them.
+- Target changes (Request 59) are an advisory category extra the same way: `set_adds_a_later_month_sorted_with_its_creation_month` asserts schema 2 on an existing budget. An older app keeps the list on every edit and reads the base target in later months; removing the target on an older app makes the list ignored everywhere (`an_older_app_keeps_the_list_and_removing_the_target_ignores_it`). Sync merges the list as one category field (`target_changes_merge_as_a_category_extra`); a YNAB refresh that replaces the base keeps later changes (`a_refresh_that_replaces_the_base_target_keeps_later_changes`); Fresh Start keeps them, and is itself a new budget at 3 (`fresh_start_keeps_the_changes`).
 - Review 7 confirmed it on a base-made QA budget: still `schemaVersion` 2 after status, memo and assignment edits.
 - Review 7 also confirmed it on a base-made phone library: saved at storage 3 and reopened by the base build.
+- A new budget is 4/3 from its first save, with the 36 triggers and no backup (`a_new_budget_is_schema_3_and_protocol_4_from_its_first_save`; `new_budgets_start_in_the_newer_format_and_an_old_one_upgrades_without_asking` in `runtime.rs`). A file or budget without a schema reads as 2 (`a_file_or_budget_without_a_schema_reads_as_schema_2`).
 
-**Schema 3 / protocol 4 only through adoption.** From [01-wave1](reports/01-wave1.md)'s case table (`format::storage` tests; notation is protocol / schema):
+**Schema 3 / protocol 4 on an existing file only by an edit that needs it, without asking.** From [01-wave1](reports/01-wave1.md)'s case table, as changed on 19 Dec (`format::storage` tests; notation is protocol / schema):
 
 | Case | Result |
 | --- | --- |
 | Ordinary legacy open | 3/—, same token and layout (`opening_a_legacy_file_changes_nothing`) |
-| No approval | 3/— unchanged, `CONFIRM_UPGRADE:` |
-| Approved (`first_adoption_asks_then_commits_with_a_verified_backup`) | 4/3, with 36 `storage_v4_*` triggers (12 tables × insert/update/delete) and one verified backup that opens as 3/— |
-| Stale approval | Unchanged, `STALE_PREVIEW:` |
-| Disk failure inside the write; backup can't be made | Unchanged |
+| First subcategory in an old file (`an_old_files_first_subcategory_commits_without_asking_after_a_verified_backup`) | 4/3, with 36 `storage_v4_*` triggers (12 tables × insert/update/delete) and one verified backup that opens as 3/—; no question |
+| Turning on reconciled-entry protection (`adopting_by_protection_asks_nothing_but_its_reconciled_entries_still_ask`) | 4/3 without asking; a later change to its reconciled entries asks (`CONFIRM_RECONCILED:`) |
+| Stale reconciled approval | Unchanged, `STALE_PREVIEW:` (`edit_review` tests) |
+| Disk failure inside the write; backup can't be made (`a_failed_write_or_a_missing_backup_leaves_the_old_file`) | Unchanged |
 | Undo, then Redo after adoption | Stays 4/3, content restored (`undo_after_adoption_restores_the_content_and_keeps_the_format`) |
 | Restore of a schema-3 backup | 4/3 with a pre-restore backup |
-| Fresh Start from a schema-3 source; a synced copy with schema-3 content | 4/3 |
+| Fresh Start from any source; a synced copy with schema-3 content | 4/3 |
 | An old open connection after adoption | Writes refused by the triggers (`an_older_app_holding_the_file_open_is_refused_once_it_is_adopted`) |
 | A newer file (protocol 5 or schema 4) | Unchanged, `read_only` (`a_file_from_a_newer_app_is_only_read`) |
 | A protocol-1 upload of schema 3 | Refused at seal (`protocol_1_refuses_to_publish_schema_3_but_syncs_the_rest`) |
 
-The labeled QA budget gives the same result: storage 4 / schema 3, refused without approval with `CONFIRM_UPGRADE:` (release-checks 2d).
+The labeled QA budget gave storage 4 / schema 3, refused without approval with `CONFIRM_UPGRADE:` (release-checks 2d, before 19 Dec); its QA scripts (`qa_labeled.rs`, `seed_apply.rs`, `check-qa-budget.mjs`) now expect the edit to commit, and `sync-v2-checks.mjs` X01/X23 expect no question (syntax-checked, not run against the Worker).
 
 **Sync and older builds:**
 
@@ -1039,6 +1050,10 @@ Captures still missing ([captures.md](visual/captures.md), "Outstanding visual c
 | Two devices add different target-change months before syncing | Sync, Request 59 | Known limit, documented in [target-changes.md](target-changes.md): one conflict on the category's `targetChanges`, answered with one side's whole list. |
 | Rows stack at accessibility text sizes | iOS, Request 59 | The shared row now puts the amount under the title at those sizes; the category sheet, loan payoff and YNAB import rows use it too and were not checked on screen. At the largest size the Due day picker shows "Last d…month" (the system picker; Request 3's row, not this change). |
 | Desktop search's first result after launch | Desktop, Request 57 | Passes (452–508 ms against 1 s). Asking again after about 100 ms instead of 300 ms in `SearchDialog.tsx` would bring it to about 0.3 s; not done. |
+| A new or upgraded budget on other devices | Sync, all clients (19 Dec decision) | By design: a released app on another device only reads it (`UPDATE_REQUIRED:`) until it updates; nothing tells the person before it happens. |
+| A new budget on a legacy sync-1 account | Sync 1 | By design: `seal_budget` refuses schema 3, so it doesn't upload until the account moves to the new sync; the sync note says so. The upgrade review's "Move to the new sync" button is gone with the prompt; Account & sync still offers the move. |
+| Release-checks step 6 and `sync-v2-checks.mjs` after 19 Dec | Sync harness | Not rerun: older builds against budgets that now start at schema 3. X01/X23 were updated and syntax-checked only. |
+| `assistant::auth::tests::a_waiting_callback_is_taken_after_the_deadline` | Services tests | Timing flake, unchanged in this release: failed once in three runs on 19 Dec (a zero deadline races the queued connection). |
 
 **Risks and decisions waiting:**
 

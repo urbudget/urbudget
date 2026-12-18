@@ -2,6 +2,13 @@
 
 **Candidate:** `c6ac37ec` on `lead/merge`. Every count below was regenerated at it, and the full suites ran at it (engineering report §4.1b).
 
+> **Candidate moved to `8e678947` (19 Dec).** Work from `8e678947` or later. The owner decided that budgets upgrade to the newer format without asking and that new budgets start in it, and the sample budget got subcategories. For you that means:
+> - **Removed:** the upgrade prompt's English, 17 desktop keys, 18 Android strings and 17 iPhone keys, none of which had translations (`inventory/no-upgrade-prompt.md`), plus the engine's "This change needs the newer budget format…" message (`inventory/never-synced-upgrade.md`).
+> - **Added:** six sample-budget names in the engine catalogs: Fresh food, Pantry, Dinners, Lunches, Spice market, Lunch near work (`inventory/sample-subcategories.md`).
+> - **Reworded:** three lines of the assistant guide (`crates/urbudget-services/src/assistant/guide.md`, English only).
+>
+> At `8e678947` the checks report 221 Rust keys, 600 desktop keys, 571 Android names (lint: 571 `MissingTranslation`) and 627 iOS keys (3,540 strings, 8,177 problems). The consolidated inventory has 2,201 rows. The per-brief table in §2.2 and the counts below it are still at `c6ac37ec`; the checks are what count.
+
 **One release, one handoff.** The owner decided on 18 Dec 2026 that everything releases together. This handoff now covers all of it in one pass: December's work (Requests 35 and 36), Search UrBudget (Request 57), the Mac's Start month field (Request 58) and target changes from a later month (Request 59). It replaces the separate Search handoff (`docs/plans/2026-12-17-search-review/gemini-handoff.md`), whose Search-only material is folded in below.
 
 [Brief](gemini-localization.md) · [Consolidated inventory](inventory/consolidated.md) · [Language guide](../../LOCALIZATION.md) · [Glossary](../../LOCALIZATION-GLOSSARY.md) · [Post-localization checklist](post-localization-checklist.md) · [Tracker](tracker.md) · [Search tracker](../2026-12-17-search-review/tracker.md) · [Target changes](target-changes.md)
