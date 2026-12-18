@@ -404,7 +404,7 @@ export function AssistantSettings({
 
       {budget && transform && <Notes budget={budget} transform={transform} />}
 
-      <section className="panel assistant-settings">
+      <section className="panel assistant-settings" data-search-anchor="settings.aiConnectors">
         <h2>{t("Use your budget in other AI apps")}</h2>
         <p className="help">
           {t("Claude Desktop and other apps that support MCP can read the open budget: months, transactions, reports and forecasts. They can't change anything. Add this to the app's MCP settings (in Claude Desktop: Settings › Developer › Edit Config).")}

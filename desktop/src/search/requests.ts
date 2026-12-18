@@ -63,6 +63,8 @@ export function focusAnchor(anchor: string, wait = 1500): Promise<boolean> {
       if (el) {
         if (target === "schedules") el.click();
         else {
+          const folded = el.closest("details");
+          if (folded && !folded.open) folded.open = true;
           el.scrollIntoView?.({ block: "center" });
           const focusable = el.matches("button, a, input, select, textarea, [tabindex]") ? el : el.querySelector<HTMLElement>("button, a, input, select, textarea, [tabindex]");
           focusable?.focus({ preventScroll: true });
