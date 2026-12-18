@@ -599,27 +599,22 @@ final class SubcategoryBudgetRowsTests: XCTestCase {
 
     // MARK: Adding one from the budget
 
-    func testAddingFromTheBudgetIsTheSettingsActionWithItsReviewAndRules() async throws {
+    func testAddingFromTheBudgetIsTheSettingsActionWithItsRules() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Rows", currency: "SAR", sample: true)
+        store.createBudget(name: "Rows", currency: "SAR", sample: true, adjust: TestLibrary.newerFormat)
         await withCheckedContinuation { done in store.afterPending { done.resume() } }
         var asked: [JSON] = []
-        var answer = EditReviewAnswer.later
-        store.answerReview = { review in asked.append(review); return answer }
+        store.answerReview = { review in asked.append(review); return .later }
         let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
         XCTAssertTrue(store.subcategories.canHaveChildren(groceries))
         XCTAssertNil(SubcategoryRows.fold(store.subcategories, categoryId: groceries, closed: [], read: .pending), "No chevron before the first")
 
-        // The first one needs the newer format: Later saves nothing, approved it's added once.
+        // The first one is added at once, with no review.
         let add = SubcategoryActions.create(id: "sc-market", categoryId: groceries, name: "Market")
         XCTAssertEqual(add, ["type": "createSubcategory", "id": "sc-market", "categoryId": .string(groceries), "name": "Market"])
-        let before = store.revision
-        do { try await store.committingWorkflow(add); XCTFail("Declined") } catch is ReviewDeclined {}
-        XCTAssertEqual(asked.last?["approvals"], ["upgrade"])
-        XCTAssertEqual(store.revision, before)
-        answer = .approve
         try await store.committingWorkflow(add)
+        XCTAssertTrue(asked.isEmpty)
         XCTAssertEqual(store.subcategories.activeChildren(groceries).map(\.name), ["Market"])
         // It opens on it, even where the device had it closed before.
         let opened: Set<String> = SubcategoryFolds.toggled([groceries], groceries)

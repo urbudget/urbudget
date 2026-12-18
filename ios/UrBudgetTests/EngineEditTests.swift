@@ -17,6 +17,9 @@ enum TestLibrary {
         _ = try await repository.start()
         return repository
     }
+
+    /// New budgets start in the newer format (budget schema 3), the owner's decision of 19 Dec 2026.
+    static let newerFormat: @Sendable (inout JSON) -> Void = { $0["schemaVersion"] = 3 }
 }
 
 /// What sync does to the open budget behind the app's back: a commit the repository hasn't seen.
@@ -541,6 +544,11 @@ final class BudgetStoreEditTests: XCTestCase {
     }
 }
 
+/// The requests a mocked engine answered, in order. The repository sends them one at a time.
+private final class MockedAnswers: @unchecked Sendable {
+    var sent: [(method: String, approval: JSON)] = []
+}
+
 private extension JSON {
     func with(_ key: String, _ value: JSON) -> JSON {
         var copy = self
@@ -549,9 +557,10 @@ private extension JSON {
     }
 }
 
-/// Brief 01 (Request 50, F05; Requests 35 and 36, first adoption): an edit, Undo or Redo that needs
-/// the person's approval is reviewed first (EditReview.swift); declined, nothing is saved or moved
-/// (checks X18, X23). F05's example: a reconciled 90 outflow edited to 112.
+/// Brief 01 (Request 50, F05): an edit, Undo or Redo that needs the person's approval is reviewed
+/// first (EditReview.swift); declined, nothing is saved or moved (checks X18, X23). F05's example: a
+/// reconciled 90 outflow edited to 112. Requests 35 and 36: a budget's move to the newer format asks
+/// nothing (the owner's decision of 19 Dec 2026).
 @MainActor
 final class EditReviewStoreTests: XCTestCase {
     private func settled(_ store: BudgetStore) async { await withCheckedContinuation { done in store.afterPending { done.resume() } } }
@@ -559,7 +568,7 @@ final class EditReviewStoreTests: XCTestCase {
     func testProtectedChangesAreReviewedFirstAndDeclinedOnesSaveNothing() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Reviewed", currency: "SAR", sample: true)
+        store.createBudget(name: "Reviewed", currency: "SAR", sample: true, adjust: TestLibrary.newerFormat)
         await settled(store)
         var asked: [JSON] = []
         var answer = EditReviewAnswer.later
@@ -571,15 +580,10 @@ final class EditReviewStoreTests: XCTestCase {
         try await store.saveTransaction(entry)
         XCTAssertTrue(asked.isEmpty, "Nothing is protected yet")
 
-        // Protection needs the newer format: Later saves nothing and keeps the old format.
+        // Turning protection on is saved at once: nothing to review.
         let protect: [(String, JSON)] = [("workflow", ["action": ["type": "setReconciledProtection", "accountId": "sample-checking", "enabled": true]])]
-        let before = store.revision
-        do { try await store.committing(protect); XCTFail("Declined") } catch is ReviewDeclined {}
-        XCTAssertEqual(asked.last?["approvals"], ["upgrade"])
-        XCTAssertEqual(store.revision, before)
-        XCTAssertNotEqual(store.budget?.long("schemaVersion"), 3)
-        answer = .approve
         try await store.committing(protect)
+        XCTAssertTrue(asked.isEmpty)
         XCTAssertEqual(store.budget?.long("schemaVersion"), 3)
         XCTAssertTrue(store.budget?.row("accounts", id: "sample-checking")?.flag("confirmReconciledChanges") ?? false)
 
@@ -679,7 +683,7 @@ final class EditReviewStoreTests: XCTestCase {
     func testABankConnectionImportNeedingApprovalIsReviewedFirst() async throws {
         let repository = try await TestLibrary.repository()
         let store = BudgetStore(repository: repository)
-        store.createBudget(name: "Loan import", currency: "USD", sample: true)
+        store.createBudget(name: "Loan import", currency: "USD", sample: true, adjust: TestLibrary.newerFormat)
         await settled(store)
         var asked: [JSON] = []
         var answer = EditReviewAnswer.approve
@@ -730,16 +734,46 @@ final class EditReviewStoreTests: XCTestCase {
         XCTAssertEqual(store.budget?.row("accounts", id: "car")?["simplefin"].text("lastSync"), "2027-01-21")
     }
 
-    func testTheOldSyncAndAnAccountChangesImpactReadAsSaid() {
-        let status: JSON = ["email": "someone@example.test", "sync": ["protocol": 1, "last": ["budgets": [
-            ["id": "home", "state": "synced"], ["id": "local", "state": "local_only"]]]]]
-        XCTAssertTrue(EditReview.oldSync(status, budget: "home"))
-        XCTAssertFalse(EditReview.oldSync(status, budget: "local"))
-        XCTAssertFalse(EditReview.oldSync(status, budget: "other"))
-        var moved = status
-        moved["sync"]["protocol"] = 2
-        XCTAssertFalse(EditReview.oldSync(moved, budget: "home"))
+    /// Requests 35 and 36 (the owner's decision of 19 Dec 2026): an edit that moves a budget to the
+    /// newer format is saved with no review. The engine's answer is mocked as it is now: the edit
+    /// isn't refused, and its review would need no approval. The reply carries its totals, as a
+    /// light edit's does, so nothing reads the real store, which hasn't changed.
+    func testAnEditMovingTheBudgetToTheNewerFormatIsSavedWithNoReview() async throws {
+        let repository = try await TestLibrary.repository()
+        let store = BudgetStore(repository: repository)
+        store.createBudget(name: "Older format", currency: "SAR", sample: true, adjust: { $0["schemaVersion"] = 2 })
+        await settled(store)
+        XCTAssertEqual(store.budget?.long("schemaVersion"), 2)
+        var asked: [JSON] = []
+        store.answerReview = { review in asked.append(review); return .later }
+        let groceries = try XCTUnwrap(store.budget?.rows("categories").first { $0.text("name") == "Groceries" }).text("id")
+        let engine = MockedAnswers()
+        NativeCore.answering = { @Sendable method, params in
+            switch method {
+            case "edit_budget":
+                engine.sent.append((method, params["approval"]))
+                let made: JSON = ["id": "sc-market", "categoryId": .string(groceries), "name": "Market", "archived": false]
+                return ["token": "after-adoption", "isNew": false, "undoAvailable": true, "redoAvailable": false,
+                        "patch": ["schemaVersion": 3, "extras": ["set": ["subcategories": [made]]]], "summary": [:]]
+            case "edit_preview", "history_peek":
+                engine.sent.append((method, .null))
+                return ["revision": 1, "summary": [:], "approvals": [], "previewKey": "unused"]
+            default:
+                return nil
+            }
+        }
+        defer { NativeCore.answering = nil }
+        try await store.committingWorkflow(SubcategoryActions.create(id: "sc-market", categoryId: groceries, name: "Market"))
+        XCTAssertTrue(asked.isEmpty, "No review is shown")
+        XCTAssertEqual(engine.sent.map(\.method), ["edit_budget"], "Sent once, with no review read")
+        XCTAssertTrue(engine.sent.first?.approval.isNull ?? false, "Sent with no review's key")
+        XCTAssertEqual(store.revision, "after-adoption")
+        XCTAssertEqual(store.budget?.long("schemaVersion"), 3)
+        XCTAssertEqual(store.subcategories.activeChildren(groceries).map(\.name), ["Market"])
+        XCTAssertNil(store.error)
+    }
 
+    func testAnAccountChangesImpactReadsAsSaid() {
         let budget: JSON = ["schedules": [["id": "s1", "transaction": ["payee": "Rent"]]]]
         let impact: JSON = ["paymentCategoryAdded": false, "loanCapableBefore": true, "loanCapableAfter": false, "loanTerms": true,
                             "schedules": ["s1"], "pausedPlans": ["p1", "p2"]]

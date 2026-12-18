@@ -702,11 +702,7 @@ final class BudgetStore {
     @ObservationIgnored var answerReview: (@MainActor (JSON) async -> EditReviewAnswer)?
     func review(_ review: JSON) async -> EditReviewAnswer {
         if let answerReview { return await answerReview(review) }
-        // A budget the old sync keeps waits for the account's move before the newer format.
-        let status = try? await Task.detached(priority: .userInitiated) { try NativeCore.service("cloud_status") }.value
-        let oldSync = status.map { EditReview.oldSync($0, budget: budgetKey ?? "") } ?? false
-        return await EditReviewPresenter.ask(review, budgetName: budget?.text("name") ?? "", currency: currency,
-                                             monthFirst: monthFirst, oldSync: oldSync)
+        return await EditReviewPresenter.ask(review, currency: currency, monthFirst: monthFirst)
     }
 
     /// Sheet teardown waits for its already queued save before clearing recovery.

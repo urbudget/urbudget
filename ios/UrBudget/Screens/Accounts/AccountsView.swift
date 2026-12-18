@@ -566,8 +566,7 @@ struct AccountForm: View {
                     let go = await withCheckedContinuation { impact = ImpactQuestion(title: title, lines: lines, answer: Once($0)) }
                     if !go { throw ReviewDeclined(answer: .later) }
                 }
-                // F05: asking before its reconciled entries change, in the same change. Turned on in a
-                // budget of the older format, saving it asks to upgrade the budget first.
+                // F05: asking before its reconciled entries change, in the same change.
                 var steps: [(String, JSON)] = change.object.count > 1 ? [("accountUpdate", change)] : []
                 if protect != original.flag("confirmReconciledChanges") {
                     steps.append(("workflow", ["action": ["type": "setReconciledProtection", "accountId": .string(original.text("id")), "enabled": .bool(protect)]]))
@@ -645,12 +644,10 @@ struct AccountForm: View {
                 Section {
                     Toggle("Ask before reconciled entries change", isOn: $protect)
                 } footer: {
-                    let upgrade = protect && !original.flag("confirmReconciledChanges") && (store.budget?.long("schemaVersion") ?? 2) < 3
                     // Older apps keep the setting but don't ask (plan 8.2).
-                    let help: [String?] = [String(localized: "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after."),
-                                String(localized: "Older UrBudget apps don't ask first."),
-                                upgrade ? String(localized: "Turning this on needs a newer budget format. You'll be asked before the budget is upgraded.") : nil]
-                    Text(help.compactMap { $0 }.joined(separator: " "))
+                    let help = [String(localized: "Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after."),
+                                String(localized: "Older UrBudget apps don't ask first.")]
+                    Text(help.joined(separator: " "))
                 }
             }
         } help: {
