@@ -1133,3 +1133,24 @@ it("edits spending that needs a category without making it choose one", async ()
   expect(saved.splits).toEqual([expect.objectContaining({ categoryId: null })]);
   expect(saved.splits[0].unassigned).toBe(false);
 });
+
+it("opens search's dated Unapproved on exactly what it counts: entered through the day, no scheduled entries (Request 57)", () => {
+  onTheFifteenth();
+  const day = today();
+  const b = produce(demoBudget(), (d) => {
+    const base = d.transactions.find((t) => t.accountId === "checking")!;
+    d.transactions.push(
+      { ...base, id: "now", date: day, payee: "Mystery shop", memo: "", approved: false } as typeof base,
+      { ...base, id: "later", date: "2999-01-01", payee: "Later shop", memo: "", approved: false } as typeof base,
+    );
+    d.schedules = [{
+      id: "gym", nextDate: day, anchorDate: day, frequency: "monthly", paused: false,
+      transaction: { ...base, id: "gym-t", payee: "Gym", amount: -3000, splits: [{ categoryId: null, amount: -3000 }] },
+    }] as typeof d.schedules;
+  });
+  const chips = [{ kind: "unapproved" as const }, { kind: "dateRange" as const, from: "", to: day }];
+  setup("all", b, { initialFilter: { transient: { text: "", chips, lines: [], entered: true } } });
+  expect(payees()).toEqual(["Mystery shop"]);
+  expect(screen.queryByText("Gym")).toBeNull();
+  expect(screen.queryByText("Later shop")).toBeNull();
+});

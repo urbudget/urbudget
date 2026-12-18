@@ -703,7 +703,9 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
           </span>
         ),
       );
-  } else if (f.path?.length) detail.push(f.path.slice(0, -1).join(" › "));
+  }
+  // A category's own place ("Snooze a target" for Rent) is under the whole of the category's path.
+  else if (f.path?.length) detail.push((hit.kind === "destination" && f.categoryId ? f.path : f.path.slice(0, -1)).join(" › "));
   // The same symbol can be held in two accounts: the account tells the rows apart.
   else if (hit.kind === "holding" && f.accountId) detail.push(names.account(f.accountId) ?? "");
   else if (hit.kind === "destination" || hit.kind === "term" || hit.kind === "lesson" || hit.kind === "tour") {

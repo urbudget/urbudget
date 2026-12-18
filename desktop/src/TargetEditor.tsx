@@ -459,9 +459,10 @@ export async function saveWithTreatment(
 
 /** The Forecast treatment's choice, or a dormant or stale one said and reset on Save. */
 export function TreatmentField({ read, treatment, onChange }: { read: ForecastTreatment | undefined; treatment: TreatmentChoice; onChange: (t: TreatmentChoice) => void }) {
+  // Search's Forecast treatment lands on it (search/routes.ts).
   if (read?.offer)
     return (
-      <label>
+      <label data-search-anchor="forecastTreatment">
         {t("Forecast treatment")}
         <select aria-label={t("Forecast treatment")} value={treatment} onChange={(e) => onChange(e.target.value as TreatmentChoice)}>
           <option value="automatic">{t("Automatic: {choice}", { choice: treatmentName(read.automatic ?? "everyday") })}</option>
@@ -473,7 +474,7 @@ export function TreatmentField({ read, treatment, onChange }: { read: ForecastTr
     );
   if (!read || !(read.stale || (read.saved && read.suppressed))) return null;
   return (
-    <div className="target-treatment" role="group" aria-label={t("Forecast treatment")}>
+    <div className="target-treatment" role="group" aria-label={t("Forecast treatment")} data-search-anchor="forecastTreatment">
       {t("Forecast treatment")}
       <span className="help">
         {read.stale

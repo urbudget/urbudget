@@ -27,7 +27,7 @@ import { useNeedsCategory } from "./needsCategory";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
-import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } from "./Guide";
+import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction, type BudgetPageState, type BudgetView } from "./Guide";
 import { JourneyCard } from "./GuideHabit";
 import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
@@ -104,7 +104,7 @@ function useAgeOfMoney(budget: Budget, month: string, enabled: boolean) {
 }
 
 type Edit = (update: (draft: Budget) => void) => void;
-type View = "all" | "underfunded" | "overfunded" | "available" | "overspent" | "snoozed";
+type View = BudgetView;
 const blank = (c: Category): CategorySummary => ({
   id: c.id,
   assigned: 0,
@@ -166,12 +166,16 @@ export function BudgetPage({
   onOpenRegister,
   onAsk,
   onSelection,
+  onState,
   onPayCard,
 }: {
   /** Opens the assistant about these categories (by name). */
   onAsk?: (names: string[]) => void;
   /** Told the category selected when it is the only one (null otherwise, and when the page is left): what's in view. */
   onSelection?: (categoryId: string | null) => void;
+  /** Told the view (its tab, an attention group's members) and the selection whenever they change:
+   * what search's Back brings back (a "restore" action). */
+  onState?: (state: BudgetPageState) => void;
   /** Pays a credit card (by account id), from its payment category in the inspector. */
   onPayCard?: (accountId: string) => void;
   /** Opens a register (an account, or "all") filtered to a category and dates, or to spending
@@ -555,6 +559,15 @@ export function BudgetPage({
     const row = c ? document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(c.id)}"] .available`) : null;
     row?.scrollIntoView?.({ block: "nearest" });
     const el = row ?? rtaButton.current;
+    // Search's Back (Request 57): the view and selection as they were, of categories still there.
+    if (action.kind === "restore") {
+      const { view: was, members: held, selected: chosen } = action.state;
+      const there = new Set(budgetRef.current.categories.map((x) => x.id));
+      setMembers(held ? { view: held.view, month: held.month, ids: new Set(held.ids) } : null);
+      setView(was);
+      setSelected(chosen.filter((id) => there.has(id)));
+      return;
+    }
     // Search's (Request 57): a view of the list, the category selected, or its Activity or moves.
     if (action.kind === "view") {
       setMembers(action.categoryIds ? { view: action.view, month: action.month ?? month, ids: new Set(action.categoryIds) } : null);
@@ -649,6 +662,9 @@ export function BudgetPage({
     onSelection?.(only);
   }, [only]);
   useEffect(() => () => onSelection?.(null), []);
+  useEffect(() => {
+    onState?.({ view, members: members && { view: members.view, month: members.month, ids: [...members.ids] }, selected });
+  }, [view, members, selected]);
   useEffect(() => {
     if (!selected.length) return;
     const key = (e: KeyboardEvent) => {
