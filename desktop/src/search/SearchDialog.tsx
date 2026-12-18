@@ -78,6 +78,11 @@ export type SearchDialogProps = {
   focusKey: number;
   /** Milliseconds between keystrokes and the query; tests use 0. */
   debounce?: number;
+  /**
+   * Whether a budget is open. Without one the budget's sources are unavailable by design (nothing
+   * to search, access `noBudget`), so they never read as results missing or offer to search again.
+   */
+  budgetOpen?: boolean;
 };
 
 type Row = {
@@ -137,7 +142,7 @@ const suggestionLabel = (s: Suggestion) => {
 };
 
 export function SearchDialog(props: SearchDialogProps) {
-  const { run, names, zero, initial, open, close, refreshKey, focusKey, debounce = 40 } = props;
+  const { run, names, zero, initial, open, close, refreshKey, focusKey, debounce = 40, budgetOpen = true } = props;
   const [text, setText] = useState(initial?.text ?? "");
   const [scope, setScope] = useState<Scope>(initial?.scope ?? "all");
   const [expanded, setExpanded] = useState<GroupKind | null>(initial?.expanded ?? null);
@@ -179,10 +184,17 @@ export function SearchDialog(props: SearchDialogProps) {
     input.current?.focus();
   }, [focusKey]);
 
+  // A change of the person's own is a new search, and an earlier notice no longer applies. The
+  // query a notice itself asks again (retry) keeps it: it says why the rows changed.
+  useEffect(
+    () => setNotice(""),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [text, scope, expanded, JSON.stringify(chips), JSON.stringify(link)],
+  );
+
   // Each change asks again: the latest request alone is shown (session.ts refuses the rest).
   const query = useRef(0);
   useEffect(() => {
-    setNotice("");
     if (empty) {
       setPage(null);
       setStatus("idle");
@@ -252,10 +264,10 @@ export function SearchDialog(props: SearchDialogProps) {
       if (g.kind === "transactions" && g.seeAll) out.push({ id: cleanId("seeAll"), key: "seeAll", section: g.kind, kind: "seeAll", destination: g.seeAll, group: g.kind });
     }
     for (const [i, s] of (page.suggestions ?? []).entries()) out.push({ id: cleanId(`suggestion:${i}`), key: `suggestion:${i}:${s.kind}`, section: "suggestions", kind: "suggestion", suggestion: s });
-    if (page.sources.some((s) => s.state === "unavailable" && (s.source === "budget" || s.source === "savedViews")))
+    if (budgetOpen && page.sources.some((s) => s.state === "unavailable" && (s.source === "budget" || s.source === "savedViews")))
       out.push({ id: cleanId("retry"), key: "retry", section: "state", kind: "retry" });
     return out;
-  }, [picking, empty, zero, scope, status, page, base, expanded, relatedOpen]);
+  }, [picking, empty, zero, scope, status, page, base, expanded, relatedOpen, budgetOpen]);
 
   // The active row: kept by its key while rows arrive; the first row when it's gone.
   const activeRow = rows.find((r) => r.key === active && r.kind !== "prompt") ?? rows.find((r) => r.kind !== "prompt") ?? null;
@@ -403,7 +415,7 @@ export function SearchDialog(props: SearchDialogProps) {
 
   const count = rows.filter((r) => r.kind === "hit" || r.kind === "choice").length;
   const sources = page?.sources ?? [];
-  const incomplete = sources.some((s) => s.state !== "complete" && (s.source === "budget" || s.source === "app" || s.source === "learn"));
+  const incomplete = sources.some((s) => s.state !== "complete" && ((s.source === "budget" && budgetOpen) || s.source === "app" || s.source === "learn"));
   const loadingSource = sources.some((s) => s.state === "loading");
   const stateLine = (): ReactNode => {
     if (picking) return t("Which account?");
@@ -670,7 +682,10 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
           <AnswerSentence hit={hit} names={names} />
           {hit.answer?.period && <span className="search-detail">{periodText(hit.answer.period)}</span>}
         </span>
-        <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts in this answer")} />
+        {/* Inside the row's cell: showing the amounts mustn't also open the result. */}
+        <span className="search-reveal" onClick={(e) => e.stopPropagation()}>
+          <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts in this answer")} />
+        </span>
       </RevealScope>
     );
   const detail: ReactNode[] = [];
@@ -689,6 +704,8 @@ function HitText({ hit, names, reveal }: { hit: SearchHit; names: Names; reveal:
         ),
       );
   } else if (f.path?.length) detail.push(f.path.slice(0, -1).join(" › "));
+  // The same symbol can be held in two accounts: the account tells the rows apart.
+  else if (hit.kind === "holding" && f.accountId) detail.push(names.account(f.accountId) ?? "");
   else if (hit.kind === "destination" || hit.kind === "term" || hit.kind === "lesson" || hit.kind === "tour") {
     const crumb = hit.destination && names.crumb?.(hit.destination.key);
     if (crumb) detail.push(crumb);

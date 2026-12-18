@@ -53,10 +53,16 @@ const RELATED_LABELS: Record<string, string> = {
   recordPayment: msg("Record a loan payment"),
   setUpPlan: msg("Set up a payoff plan"),
   schedule: msg("Scheduled transaction"),
+  occurrence: msg("Scheduled date"),
   register: msg("Open the register"),
   reimbursedBy: msg("Reimbursed by"),
   reimburses: msg("Reimburses"),
   explainCategory: msg("How it adds up"),
+  // The same words as the places they open (routes.ts), so nothing new to translate.
+  available: msg("Available"),
+  moves: msg("Movement history"),
+  payCard: msg("Pay a card"),
+  shortBills: msg("Bills to fund"),
 };
 const ATTENTION_LABELS: Record<AttentionKind, string> = {
   overspent: msg("Overspent"),
@@ -90,7 +96,9 @@ const KIND_LABELS: Partial<Record<SearchHit["kind"], string>> = {
   task: msg("Practice task"),
 };
 
-export const relatedLabel = (r: Related) => r.title ?? t(RELATED_LABELS[r.role] ?? msg("Open"));
+// An attention answer's links are its groups, named as its sentence names them.
+export const relatedLabel = (r: Related) =>
+  r.title ?? t(RELATED_LABELS[r.role] ?? ATTENTION_LABELS[r.role as AttentionKind] ?? msg("Open"));
 export const kindLabel = (hit: SearchHit) => (KIND_LABELS[hit.kind] ? t(KIND_LABELS[hit.kind]!) : "");
 
 /** A period's two endpoints, as the person reads them: "1 Dec 2026 to 31 Dec 2026". */
@@ -143,23 +151,29 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "balanceOf":
         return t("{name}: {amount}", { name, amount: amount(fig("balance")) });
       case "payeeChoice": {
-        const detail = answer.figures.find((f) => f.detail)?.detail;
-        const saved = answer.figures.filter((f) => f.subject?.kind === "category").map((f) => subjectName(f.subject, names, ""));
-        const today = saved[0] ?? "";
+        // `today` is what it gets now and why; each `saved` is a category its receipts were saved in.
+        const now = fig("today");
+        const detail = now?.detail ?? answer.figures.find((f) => f.detail)?.detail;
+        const today = now?.subject ? subjectName(now.subject, names, "") : "";
+        const receipts = [...new Set(answer.figures.filter((f) => f.role === "saved" && f.subject).map((f) => subjectName(f.subject, names, "")))].filter(Boolean);
+        // Said only when it adds something: receipts in more than the one category it gets today.
+        const saved = receipts.some((n) => n !== today) ? receipts : [];
         const first =
           detail === "savedDefault"
             ? t("Today {payee} gets {category} (its saved default).", { payee: name, category: today })
             : detail === "history"
               ? t("Today {payee} gets {category} (from its receipts).", { payee: name, category: today })
               : t("{payee} has no category yet.", { payee: name });
-        return saved.length > 1 ? `${first} ${t("Its receipts were saved in {categories}.", { categories: list(saved) })}` : first;
+        return saved.length > 0 ? `${first} ${t("Its receipts were saved in {categories}.", { categories: list(saved) })}` : first;
       }
       case "refunds": {
-        const count = answer.figures.filter((f) => f.amount !== undefined).length;
+        // The engine counts credits by transaction; a split credit has a `refund` row per line.
+        const count = fig("count")?.count ?? answer.figures.filter((f) => f.role === "refund").length;
         return tn(count, "{count} refund in {period}", "{count} refunds in {period}", { period: answer.period ? periodText(answer.period) : "" });
       }
       case "billsDue": {
-        const count = fig("count")?.count ?? 0;
+        // The engine counts the bills on its `total` figure (contract.md section 3).
+        const count = fig("total")?.count ?? fig("count")?.count ?? 0;
         return tn(count, "{count} bill due, {total} in all", "{count} bills due, {total} in all", { total: amount(fig("total")) });
       }
       case "shortBills": {
@@ -169,10 +183,15 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "noShortBills":
         // Only from a complete source (the engine's rule); a partial one never reads as all clear.
         return answer.partial ? t("Some bills couldn't be checked.") : t("No short bills in this period.");
-      case "linkedEntry":
-        return t("{date}: linked entry", { date: fig("date")?.date ? formatDate(fig("date")!.date!) : "" });
-      case "noLinkedEntry":
-        return t("No linked entry found for {date}", { date: fig("date")?.date ? formatDate(fig("date")!.date!) : "" });
+      // The due date is on the engine's `due` figure.
+      case "linkedEntry": {
+        const due = (fig("due") ?? fig("date"))?.date;
+        return t("{date}: linked entry", { date: due ? formatDate(due) : "" });
+      }
+      case "noLinkedEntry": {
+        const due = (fig("due") ?? fig("date"))?.date;
+        return t("No linked entry found for {date}", { date: due ? formatDate(due) : "" });
+      }
       case "loanPayoff": {
         const f = answer.figures.find((x) => x.date);
         const count = answer.figures.find((x) => x.count !== undefined)?.count ?? 0;
@@ -183,10 +202,11 @@ export function AnswerSentence({ hit, names }: { hit: SearchHit; names: Names })
       case "planlessLoan":
         return t("No payoff plan: the monthly requirement isn't known.");
       case "loanOwed":
+        // The totals over every loan come first; `required` and the rest are each loan's own.
         return t("{required} due this month, {arrears} overdue, {extra} optional extra", {
-          required: amount(fig("required")),
-          arrears: amount(fig("arrears")),
-          extra: amount(fig("extra")),
+          required: amount(fig("totalRequired") ?? fig("required")),
+          arrears: amount(fig("totalArrears") ?? fig("arrears")),
+          extra: amount(fig("totalExtra") ?? fig("extra")),
         });
       case "holdingValue": {
         const value = fig("value");
