@@ -69,6 +69,8 @@ UrBudget isn't affiliated with YNAB or any other product named here. It has no w
 ## Free tools
 
 - [All tools](https://urbudget.app/tools/)
+- [Retirement income calculator](https://urbudget.app/tools/retirement-calculator/) — estimate monthly income and compare it with a spending goal in today’s money
+- [Lump sum vs. dollar-cost averaging](https://urbudget.app/tools/lump-sum-vs-dollar-cost-averaging/) — compare immediate and gradual investing with interest on waiting cash
 - [Loan payoff calculator](https://urbudget.app/tools/loan-payoff-calculator/): payoff date, interest and the effect of extra payments, with the same math as UrBudget's loan planner
 - [Credit card payoff calculator](https://urbudget.app/tools/credit-card-payoff-calculator/): how long a card balance takes to pay off, paying only the minimum compared with a fixed payment, and what extra payments save
 - [Envelope budget template](https://urbudget.app/tools/envelope-budget-template/): a free spreadsheet for Excel, Google Sheets and Numbers

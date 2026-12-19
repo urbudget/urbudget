@@ -1,0 +1,131 @@
+/* Share field, table and button styles with the payoff calculators. */
+.investment {
+  max-width: 68rem;
+  margin-inline: auto;
+  display: grid;
+  gap: var(--calc-pad);
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+}
+.investment [hidden], .investment[hidden], .investment #issue:empty,
+#results:has([data-results]:not([hidden])) .invest-placeholder {
+  display: none;
+}
+.invest-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.invest-header label, .investment legend, .investment figcaption {
+  font-weight: 650;
+}
+.invest-header .input {
+  width: auto;
+  min-height: 38px;
+  padding: 0.4rem 0.65rem;
+}
+.invest-header button { margin-inline-start: auto; }
+.investment fieldset {
+  border: 0;
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  min-width: 0;
+}
+.investment legend { padding: 0 0 var(--space-2); }
+.investment .field {
+  min-width: 0;
+  align-content: end;
+}
+.investment .input {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.investment .calc-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.investment #help, .investment #issue, .investment [data-detail], .invest-placeholder {
+  font-size: var(--step--1);
+  margin-top: var(--space-3);
+  color: var(--text-2);
+}
+.investment #issue { color: var(--danger); }
+.jump-results { display: inline-block; margin-top: var(--space-3); }
+.investment #results { min-width: 0; scroll-margin-top: 6rem; }
+.invest-summary {
+  padding: var(--space-4) var(--space-5);
+  background: var(--brand-softer);
+  border: 1px solid var(--brand-line);
+  border-radius: var(--radius);
+}
+.invest-summary h2 {
+  font-size: var(--step-0);
+  letter-spacing: normal;
+  font-weight: 620;
+}
+.invest-summary strong {
+  display: block;
+  color: var(--brand-text);
+  font-size: var(--step-3);
+  letter-spacing: -0.035em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  margin: var(--space-2) 0;
+}
+.invest-summary p { font-size: var(--step--1); }
+.investment .calc-stats { margin-top: var(--space-4); }
+.investment [data-results] { overflow-wrap: anywhere; }
+.investment figure { margin: var(--space-5) 0 0; }
+.investment figure svg { width: 100%; height: 10rem; display: block; }
+.investment figure :is(path, line, polyline) { vector-effect: non-scaling-stroke; }
+.investment .gridlines { stroke: var(--border); }
+.investment [data-marker] { stroke: var(--text-3); stroke-dasharray: 3 4; }
+.investment polyline {
+  stroke: currentColor;
+  stroke-width: 2.75;
+  stroke-linejoin: round;
+}
+.investment .line-0 { color: var(--brand-text); }
+.investment .line-1 { color: var(--text-2); stroke-dasharray: 7 4; }
+.chart-key, .chart-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: var(--step--1);
+  color: var(--text-3);
+}
+.chart-key {
+  gap: var(--space-1) var(--space-3);
+  margin: var(--space-2) 0;
+}
+.chart-key span::before {
+  content: "";
+  display: inline-block;
+  vertical-align: middle;
+  width: 1.4rem;
+  margin-right: 0.4rem;
+  border-top: 3px solid currentColor;
+}
+.chart-key .line-1::before { border-top-style: dashed; }
+.chart-key .marker::before { border-top: 2px dotted currentColor; }
+.chart-scale { justify-content: space-between; }
+.investment [data-zoom], .investment [data-decline] { margin-top: var(--space-3); }
+@media (min-width: 910px) {
+  .investment { grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr); }
+  .jump-results { display: none; }
+  .invest-controls {
+    padding-inline-end: var(--calc-pad);
+    border-inline-end: 1px solid var(--border);
+  }
+}
+@media (max-width: 480px) {
+  .investment { --calc-pad: 1rem; }
+  .investment .calc-fields { gap: var(--space-2); }
+  .invest-header label { flex-basis: 100%; }
+  .invest-summary { padding: var(--space-3); }
+  .invest-summary strong { font-size: var(--step-2); }
+}
+@media (max-width: 350px) {
+  .investment .calc-fields { grid-template-columns: minmax(0, 1fr); }
+}
