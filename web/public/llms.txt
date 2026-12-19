@@ -69,6 +69,18 @@ UrBudget isn't affiliated with YNAB or any other product named here. It has no w
 ## Free tools
 
 - [All tools](https://urbudget.app/tools/)
+- [FIRE calculator](https://urbudget.app/tools/fire-calculator/) — Estimate the portfolio you would need for financial independence and see when monthly investing might get you there.
+- [Coast FIRE calculator](https://urbudget.app/tools/coast-fire-calculator/) — See how much you would need invested today to reach a retirement target without adding another contribution.
+- [Compound interest calculator](https://urbudget.app/tools/compound-interest-calculator/) — See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.
+- [Investment fee calculator](https://urbudget.app/tools/investment-fee-calculator/) — Compare two balances with identical contributions and returns to see how an annual investment fee affects the ending value.
+- [Emergency fund calculator](https://urbudget.app/tools/emergency-fund-calculator/) — Choose how many months of essentials to cover and work out a monthly deposit to close your savings gap.
+- [How long will my savings last?](https://urbudget.app/tools/savings-runway-calculator/) — Test a career break or a change in income. See how many full months of expenses your savings could cover.
+- [Rent vs. buy calculator](https://urbudget.app/tools/rent-vs-buy-calculator/) — Compare selling a home with renting and investing the upfront cash. Adjust rent, financing, ownership costs and the time you plan to stay.
+- [Invest or pay off the mortgage?](https://urbudget.app/tools/invest-vs-pay-off-mortgage-calculator/) — Compare investing spare cash each month with making extra principal payments and investing the full payment once the loan is gone.
+- [Dividend income calculator](https://urbudget.app/tools/dividend-income-calculator/) — Estimate the monthly average from a dividend yield, then see how a change in payouts or tax withholding affects your income.
+- [Inflation calculator](https://urbudget.app/tools/inflation-calculator/) — Compare the future price of today’s purchases with the buying power of a fixed sum of cash over time.
+- [Salary increase calculator](https://urbudget.app/tools/salary-increase-calculator/) — Convert a percentage raise to monthly and yearly gross pay, then check how much purchasing power remains after inflation.
+- [Net worth calculator](https://urbudget.app/tools/net-worth-calculator/) — Add up savings, investments and property, subtract debts and see how saving and paying down principal could change your net worth.
 - [Retirement income calculator](https://urbudget.app/tools/retirement-calculator/) — estimate monthly income and compare it with a spending goal in today’s money
 - [Lump sum vs. dollar-cost averaging](https://urbudget.app/tools/lump-sum-vs-dollar-cost-averaging/) — compare immediate and gradual investing with interest on waiting cash
 - [Loan payoff calculator](https://urbudget.app/tools/loan-payoff-calculator/): payoff date, interest and the effect of extra payments, with the same math as UrBudget's loan planner

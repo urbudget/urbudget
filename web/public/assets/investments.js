@@ -1,5 +1,6 @@
 import { hundredths } from "./paycheck.js";
 import { compareTiming, retirement } from "./investment-math.js";
+import { project } from "./finance-math.js";
 
 export function readNumber(raw, min, max, whole) {
   const value = raw.trim().replace(/^−/, "-");
@@ -19,16 +20,20 @@ export function checkTimeline({ age, retire, end, months, years }) {
 }
 
 function plot(root, rows, marker, period, money) {
-  const high = Math.max(...rows.flatMap(row => row.slice(1)));
+  const values = rows.flatMap(row => row.slice(1));
+  const high = Math.max(0, ...values);
+  const low = Math.min(0, ...values);
   const x = time => 4 + 492 * (time - rows[0][0]) / (rows.at(-1)[0] - rows[0][0]);
-  const y = balance => 170 - 160 * balance / (high || 1);
+  const y = balance => 170 - 160 * (balance - low) / (high - low || 1);
   root.querySelectorAll("polyline").forEach((line, i) => {
     line.setAttribute("points", rows.map(row => x(row[0]) + "," + y(row[i + 1])).join(" "));
   });
   const rule = root.querySelector("[data-marker]");
-  rule.setAttribute("x1", x(marker));
-  rule.setAttribute("x2", x(marker));
-  root.querySelector("[data-peak]").textContent = money(high);
+  if (rule) {
+    rule.setAttribute("x1", x(marker));
+    rule.setAttribute("x2", x(marker));
+  }
+  root.querySelector("[data-peak]").textContent = low < 0 ? money(low) + " to " + money(high) : money(high);
   root.querySelector("[data-start]").textContent = period(rows[0][0]);
   root.querySelector("[data-end]").textContent = period(rows.at(-1)[0]);
 }
@@ -55,6 +60,7 @@ function elapsed(months) {
 }
 
 function mount(root) {
+  const tool = root.dataset.finance;
   const isRetirement = root.dataset.invest === "retirement";
   const inputs = [...root.querySelectorAll("input")];
   const results = root.querySelector("[data-results]");
@@ -76,7 +82,7 @@ function mount(root) {
         issue = [input.id, input.labels[0].textContent + " needs " + range + " between " + min + " and " + max + "."];
       }
     }
-    issue ??= checkTimeline(values);
+    if (!tool) issue ??= checkTimeline(values);
     if (issue) {
       document.getElementById(issue[0]).setAttribute("aria-invalid", "true");
       results.hidden = true;
@@ -84,13 +90,15 @@ function mount(root) {
       return;
     }
     const currency = root.querySelector("select").value;
-    const money = new Intl.NumberFormat("en", {
+    const format = new Intl.NumberFormat("en", {
       ...(currency && { style: "currency", currency }),
       minimumFractionDigits: 2, maximumFractionDigits: 2, trailingZeroDisplay: "stripIfInteger",
     }).format;
-    const model = isRetirement ? retirement(values) : compareTiming(values);
-    if (Object.values(model).some(v => typeof v === "number" && v > 1e13) ||
-        model.series.some(row => row.some(n => !Number.isFinite(n) || n > 1e13))) {
+    const money = n => format(Math.abs(n) < 0.005 ? 0 : n);
+    const model = tool ? project(tool, values) : isRetirement ? retirement(values) : compareTiming(values);
+    const invalid = v => typeof v === "number" && (!Number.isFinite(v) || Math.abs(v) > 1e13);
+    if (Object.values(model).some(invalid) || model.stats?.some(invalid) ||
+        model.series.some(row => row.some(invalid))) {
       results.hidden = true;
       status.textContent = "The projection exceeds 10 trillion. Reduce the amounts, rates or time period.";
       return;
@@ -98,6 +106,15 @@ function mount(root) {
     results.hidden = false;
     status.textContent = "";
     const { series } = model;
+    if (tool) {
+      write("main", typeof model.main === "number" ? money(model.main) : model.main);
+      write("summary", model.summary);
+      model.stats.forEach((n, i) => write("stat" + i, money(n)));
+      const label = t => t ? (model.period ?? "Year") + " " + t : "Today";
+      plot(root, series, null, label, money);
+      table(root, series, label, money);
+      return;
+    }
     const difference = isRetirement ? model.monthly - values.goal : model.lump - model.gradual;
     const amount = money(Math.abs(difference));
     const tie = Math.abs(difference) < 0.005;
@@ -163,4 +180,4 @@ function mount(root) {
   root.hidden = false;
 }
 
-if (typeof document !== "undefined") document.querySelectorAll("[data-invest]").forEach(mount);
+if (typeof document !== "undefined") document.querySelectorAll("[data-invest], [data-finance]").forEach(mount);

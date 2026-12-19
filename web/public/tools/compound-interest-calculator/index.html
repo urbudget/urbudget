@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Compound interest calculator | UrBudget</title>
+  <meta name="description" content="See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.">
+  <link rel="canonical" href="https://urbudget.app/tools/compound-interest-calculator/">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#fbfaf7">
+  <script>(function(){var r=document.documentElement,t="light";try{if(localStorage.getItem("theme")==="dark")t="dark"}catch(e){}r.dataset.theme=t;var m=document.querySelector('meta[name="theme-color"]');if(m&&t==="dark")m.content="#0f0e14"})()</script>
+  <link rel="icon" href="/img/favicon.svg?v=40ced071" type="image/svg+xml">
+  <link rel="icon" href="/img/icon-192.png?v=a94a196d" type="image/png" sizes="192x192">
+  <link rel="apple-touch-icon" href="/img/apple-touch-icon.png?v=19f9af41">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="UrBudget">
+  <meta property="og:title" content="Compound interest calculator | UrBudget">
+  <meta property="og:description" content="See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.">
+  <meta property="og:url" content="https://urbudget.app/tools/compound-interest-calculator/">
+  <meta property="og:image" content="https://urbudget.app/img/og.png?v=93807715">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="UrBudget: Your budget, on your devices. Zero-based envelope budgeting, free and open source.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Compound interest calculator | UrBudget">
+  <meta name="twitter:description" content="See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.">
+  <meta name="twitter:image" content="https://urbudget.app/img/og.png?v=93807715">
+  <link rel="stylesheet" href="/assets/site.css?v=2">
+  <link rel="stylesheet" href="/assets/compare.css">
+  <link rel="stylesheet" href="/assets/tools.css">
+  <link rel="stylesheet" href="/assets/investments.css">
+  <script type="module" src="/assets/investments.js"></script>
+  <script type="module" src="/assets/site.js?v=2"></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "WebPage",
+    "name": "Compound interest calculator | UrBudget",
+    "description": "See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.",
+    "url": "https://urbudget.app/tools/compound-interest-calculator/",
+    "inLanguage": "en",
+    "isPartOf": {
+      "@id": "https://urbudget.app/#site"
+    },
+    "publisher": {
+      "@id": "https://urbudget.app/#org"
+    }
+  }
+  </script>
+</head>
+<body>
+
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="/">
+        <img src="/img/favicon.svg?v=40ced071" width="30" height="30" alt="">
+        <span><span class="brand-ur">Ur</span>Budget</span>
+      </a>
+      <button class="menu-button" type="button" aria-expanded="false" aria-controls="site-menu" aria-label="Menu">
+        <svg class="icon-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <svg class="icon-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="site-menu" id="site-menu">
+        <nav aria-label="Main">
+          <ul>
+            <li><a href="/#features">Features</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="/#faq">FAQ</a></li>
+            <li class="nav-group">
+              <button class="nav-group-button" type="button" aria-expanded="false" aria-controls="nav-compare">Compare<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <div class="nav-panel" id="nav-compare">
+                <ul>
+                  <li><a href="/ynab/"><b>Switch from YNAB</b><span>One-click import with a token</span></a></li>
+                  <li><a href="/vs/ynab/"><b>UrBudget vs YNAB</b><span>Free instead of paying every year</span></a></li>
+                  <li><a href="/ynab-alternatives/"><b>YNAB alternatives</b><span>The main options, compared honestly</span></a></li>
+                  <li class="nav-panel-foot"><a href="/vs/actual-budget/"><b>vs Actual Budget</b></a><a href="/vs/"><b>All comparisons</b></a></li>
+                </ul>
+              </div>
+            </li>
+            <li class="nav-group">
+              <button class="nav-group-button" type="button" aria-expanded="false" aria-controls="nav-learn">Learn<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+              <div class="nav-panel" id="nav-learn">
+                <ul>
+                  <li><a href="/getting-started/"><b>Getting started</b><span>Envelope budgeting in five steps</span></a></li>
+                  <li><a href="/guides/"><b>Budgeting guides</b><span>Credit cards, irregular income, sinking funds</span></a></li>
+                  <li><a href="/bank-sync/"><b>Bank sync with SimpleFIN</b><span>Connect supported US and Canadian banks</span></a></li>
+                  <li><a href="/import/"><b>Bank import guides</b><span>Download your transactions as a file</span></a></li>
+                  <li><a href="/tools/"><b>Free tools</b><span>Payoff calculators and a budget spreadsheet</span></a></li>
+                </ul>
+              </div>
+            </li>
+          </ul>
+        </nav>
+        <button class="theme-toggle" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch to dark mode"><svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.6 6.6 0 0 0 10.7 10.7Z"/></svg><svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/></svg><span class="theme-toggle-label">Dark mode</span></button>
+        <a class="header-github" href="https://github.com/urbudget/urbudget" aria-label="Source code on GitHub"><svg viewBox="0 0 16 16" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg><span class="header-github-label">GitHub</span></a>
+        <a class="header-signin" href="/account/">Sign in</a>
+      </div>
+      <a class="btn btn-primary btn-sm header-download" href="/download/">Download</a>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="page-head" aria-labelledby="page-title">
+      <div class="container">
+        <h1 id="page-title">Compound interest calculator</h1>
+        <p class="lead">See how a starting deposit and monthly savings could grow. Separate the money you put in from the growth it earns.</p>
+      </div>
+    </section>
+
+    <div class="container page-body">
+      <section class="calc investment" data-finance="compound" aria-label="Compound interest calculator" hidden>
+        <div class="invest-controls">
+          <div class="invest-header">
+            <label for="currency">Currency</label>
+            <select class="input" id="currency">
+              <option value="USD">USD</option>
+              <option value="SAR">SAR</option>
+              <option value="EUR">EUR</option>
+              <option value="GBP">GBP</option>
+              <option value="INR">INR</option>
+              <option value="CAD">CAD</option>
+              <option value="AUD">AUD</option>
+              <option value="AED">AED</option>
+              <option value="JPY">JPY</option>
+              <option value="">Other</option>
+            </select>
+            <button class="btn btn-sm" type="button" data-reset>Reset example</button>
+          </div>
+          <fieldset>
+            <legend>Your deposits</legend>
+            <div class="calc-fields">
+                <div class="field">
+                  <label for="start">Starting balance</label>
+                  <input class="input" type="text" inputmode="decimal" autocomplete="off" dir="ltr" id="start" data-min="0" data-max="9999999999.99" value="10000" aria-describedby="help issue">
+                </div>
+                <div class="field">
+                  <label for="add">Monthly deposit</label>
+                  <input class="input" type="text" inputmode="decimal" autocomplete="off" dir="ltr" id="add" data-min="0" data-max="9999999999.99" value="250" aria-describedby="help issue">
+                </div>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Projection</legend>
+            <div class="calc-fields">
+                <div class="field">
+                  <label for="rate">Annual return (%)</label>
+                  <input class="input" type="text" inputmode="decimal" autocomplete="off" dir="ltr" id="rate" data-min="-50" data-max="50" value="6" aria-describedby="help issue">
+                </div>
+                <div class="field">
+                  <label for="years">Years</label>
+                  <input class="input" type="text" inputmode="numeric" autocomplete="off" dir="ltr" id="years" data-min="1" data-max="80" value="20" aria-describedby="help issue">
+                </div>
+            </div>
+          </fieldset>
+          <p id="help">Use one currency without thousands separators. Changing currency only changes the labels. Your entries stay in this tab.</p>
+          <p id="issue" role="status"></p>
+          <a class="jump-results" href="#results">See results ↓</a>
+        </div>
+
+        <div id="results" tabindex="-1">
+          <p class="invest-placeholder">Correct the highlighted values to see the estimate.</p>
+          <div data-results>
+            <div class="invest-summary" aria-live="polite" aria-atomic="true">
+              <h2>Ending balance</h2>
+              <strong data-main></strong>
+              <p data-summary></p>
+            </div>
+            <dl class="calc-stats">
+              <div><dt>Total deposited</dt><dd data-stat0></dd></div>
+              <div><dt>Investment gain or loss</dt><dd data-stat1></dd></div>
+              <div><dt>Starting balance</dt><dd data-stat2></dd></div>
+              <div><dt>Monthly deposits combined</dt><dd data-stat3></dd></div>
+            </dl>
+            <figure>
+              <figcaption>What compounding adds</figcaption>
+              <div class="chart-key">
+                <span class="line-0">Balance</span>
+                <span class="line-1">Deposits</span>
+              </div>
+              <div class="chart-scale" aria-hidden="true" data-peak></div>
+              <svg viewBox="0 0 500 182" preserveAspectRatio="none" aria-hidden="true">
+                <path class="gridlines" d="M4 10H496 M4 50H496 M4 90H496 M4 130H496 M4 170H496"/>
+                <polyline class="line-0" fill="none"/>
+                <polyline class="line-1" fill="none"/>
+              </svg>
+              <div class="chart-scale" aria-hidden="true"><span data-start></span><span data-end></span></div>
+            </figure>
+            <details class="calc-schedule">
+              <summary>View the numbers behind the chart</summary>
+              <div class="calc-table-wrap" role="region" tabindex="0" aria-label="View the numbers behind the chart">
+                <table class="calc-table">
+                  <thead><tr><th scope="col">Year</th><th scope="col">Balance</th><th scope="col">Deposits</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+      <noscript>Enable JavaScript to edit the calculator. The example below also works on paper.</noscript>
+      <article class="guide">
+        <h2>Why does the timing of a deposit matter?</h2>
+        <p>With $10,000 at an effective annual return of 6%, the first year adds $600 without further deposits. In year two, the return applies to $10,600 and adds $636.</p>
+        <h2>How the estimate works</h2>
+        <p>We convert the effective annual return to an equivalent monthly rate and add deposits at month end. Returns are constant in this example. Fees, taxes and inflation are excluded. Try a lower return or a shorter period to see how much the result changes.</p>
+        <p>These examples are for illustration. <a href="https://www.investor.gov/financial-tools-calculators/calculators/compound-interest-calculator">Investor.gov’s compound interest calculator</a>.</p>
+        <p>Explore <a href="/tools/investment-fee-calculator/">Investment fee calculator</a> or browse <a href="/tools/">all free tools</a>.</p>
+        <div class="guide-cta">
+          <h2>Make room for savings each payday</h2>
+          <p>Try the <a href="/tools/paycheck-budget-calculator/">paycheck budget calculator</a> or set a monthly savings target in UrBudget. The app works offline for free.</p>
+          <div class="cta-row"><a class="btn btn-primary" href="/download/" data-download-label>Download UrBudget</a></div>
+        </div>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <a class="brand" href="/">
+          <img src="/img/favicon.svg?v=40ced071" width="30" height="30" alt="">
+          <span><span class="brand-ur">Ur</span>Budget</span>
+        </a>
+      </div>
+      <nav class="footer-nav" aria-label="Footer">
+        <div>
+          <h2>Product</h2>
+          <ul>
+            <li><a href="/download/">Download</a></li>
+            <li><a href="https://apps.apple.com/app/id6825535486">iPhone and iPad</a></li>
+            <li><a href="/android/">Android</a></li>
+            <li><a href="/pricing/">Pricing</a></li>
+            <li><a href="https://github.com/urbudget/urbudget">Source code</a></li>
+            <li><a href="/account/">Account</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Compare</h2>
+          <ul>
+            <li><a href="/ynab/">Switch from YNAB</a></li>
+            <li><a href="/ynab-alternatives/">YNAB alternatives</a></li>
+            <li><a href="/mint-alternatives/">Mint alternatives</a></li>
+            <li><a href="/vs/ynab/">UrBudget vs YNAB</a></li>
+            <li><a href="/vs/">All comparisons</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Learn</h2>
+          <ul>
+            <li><a href="/getting-started/">Getting started</a></li>
+            <li><a href="/guides/">Budgeting guides</a></li>
+            <li><a href="/bank-sync/">Bank sync with SimpleFIN</a></li>
+            <li><a href="/import/">Bank import guides</a></li>
+            <li><a href="/tools/">Free tools</a></li>
+          </ul>
+        </div>
+        <div>
+          <h2>Support</h2>
+          <ul>
+            <li><a href="mailto:support@urbudget.app">support@urbudget.app</a></li>
+            <li><a href="/#faq">FAQ</a></li>
+            <li><a href="/privacy/">Privacy</a></li>
+            <li><a href="/terms/">Terms</a></li>
+            <li><a href="/refunds/">Refunds</a></li>
+          </ul>
+        </div>
+      </nav>
+    </div>
+    <div class="container footer-bottom">
+      <p>© <span data-year>2026</span> UrBudget</p>
+    </div>
+  </footer>
+</body>
+</html>
