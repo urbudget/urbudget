@@ -6,6 +6,13 @@ UrBudget isn't affiliated with YNAB or any other product named here. It has no w
 
 ## Product
 
+- [UrBudget in Arabic](https://urbudget.app/ar/) — Arabic overview and a salary allocation example in Saudi riyals
+- [Linux](https://urbudget.app/linux/) — AppImage and Debian packages, local files and device options
+- [Android bank texts](https://urbudget.app/android/bank-sms/) — permissions, AI processing, review and removal
+- [Local AI and MCP](https://urbudget.app/guides/local-ai/) — running a model on desktop and read-only external access
+- [Budget without linking a bank](https://urbudget.app/guides/budget-without-bank-link/) — cleared balances, pending purchases and statement files
+- [Paycheck calculator](https://urbudget.app/tools/paycheck-budget-calculator/) — an interactive example that works in the browser
+
 - [Home](https://urbudget.app/): features, privacy, pricing and FAQ
 - [Pricing](https://urbudget.app/pricing/): the app is free, with nothing locked; optional $3 a month device sync; SimpleFIN and AI provider charges are separate
 - [Download](https://urbudget.app/download/): the Microsoft Store for Windows (or the Windows installer), the macOS installer, and the Linux AppImage and .deb

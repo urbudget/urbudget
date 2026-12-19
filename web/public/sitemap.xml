@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://urbudget.app/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/android/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://urbudget.app/android/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://urbudget.app/android/bank-sms/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://urbudget.app/ar/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/bank-sync/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/delete-account/</loc><lastmod>2026-11-24</lastmod></url>
-  <url><loc>https://urbudget.app/download/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/download/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/getting-started/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/guides/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/guides/budget-by-paycheck/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/guides/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://urbudget.app/guides/budget-by-paycheck/</loc><lastmod>2026-12-19</lastmod></url>
+  <url><loc>https://urbudget.app/guides/budget-without-bank-link/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/guides/credit-cards/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/guides/irregular-income/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/guides/local-ai/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/guides/overspending/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/guides/sinking-funds/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/guides/zero-based-budgeting/</loc><lastmod>2026-12-04</lastmod></url>
@@ -30,18 +34,20 @@
   <url><loc>https://urbudget.app/import/us-bank/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/import/usaa/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/import/wells-fargo/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/linux/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/mint-alternatives/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/pricing/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/privacy/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/pricing/</loc><lastmod>2026-12-18</lastmod></url>
+  <url><loc>https://urbudget.app/privacy/</loc><lastmod>2026-12-06</lastmod></url>
   <url><loc>https://urbudget.app/refunds/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/terms/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/tools/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/tools/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/tools/car-loan-payoff-calculator/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/tools/credit-card-payoff-calculator/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/tools/debt-payoff-calculator/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/tools/envelope-budget-template/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/tools/loan-payoff-calculator/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/tools/ofx-to-csv/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/tools/paycheck-budget-calculator/</loc><lastmod>2026-12-19</lastmod></url>
   <url><loc>https://urbudget.app/vs/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/vs/actual-budget/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/vs/buckets/</loc><lastmod>2026-12-04</lastmod></url>
@@ -56,9 +62,9 @@
   <url><loc>https://urbudget.app/vs/quicken/price/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/vs/ynab/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/ynab-alternatives/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/ynab/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/ynab/</loc><lastmod>2026-12-18</lastmod></url>
   <url><loc>https://urbudget.app/ynab/cancel/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://urbudget.app/ynab/export/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://urbudget.app/ynab/price/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://urbudget.app/ynab/price/</loc><lastmod>2026-12-18</lastmod></url>
   <url><loc>https://urbudget.app/ynab/ynab4/</loc><lastmod>2026-12-04</lastmod></url>
 </urlset>

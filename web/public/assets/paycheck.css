@@ -1,0 +1,55 @@
+[data-planner] {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: clamp(1rem, 4vw, 2rem);
+  margin: var(--space-5) 0;
+}
+[data-planner] label {
+  display: grid;
+  grid-template-columns: 1fr minmax(7rem, 38%);
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+[data-planner] label:first-of-type {
+  font-weight: 700;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: var(--space-4);
+  margin-bottom: var(--space-2);
+}
+[data-planner] input {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  padding: .6rem;
+}
+[data-planner] input[aria-invalid="true"] { border-color: var(--danger); }
+[data-planner] output {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-size: var(--step-1);
+  font-weight: 700;
+  color: var(--brand-text);
+  padding-top: var(--space-3);
+}
+[data-state="invalid"] output, [data-state="over"] output { color: var(--danger); }
+[data-planner] progress {
+  width: 100%;
+  accent-color: var(--brand);
+  margin: var(--space-2) 0;
+}
+[data-planner] .cta-row { margin-top: var(--space-3); }
+:lang(ar) body { font-family: "Segoe UI", Tahoma, Arial, sans-serif; }
+:lang(ar) :is(h1,h2,p,label,output,.btn) { letter-spacing: normal; line-height: 1.75; }
+:lang(ar) .guide p, :lang(ar) .lead { line-height: 1.95; }
+.lang-bar { display: flex; align-items: center; justify-content: space-between; padding-block: var(--space-4); }
+.lang-bar .brand { direction: ltr; }
+.ar-foot { display: flex; gap: 1rem; flex-wrap: wrap; justify-content: center; padding-block: 2rem; }
