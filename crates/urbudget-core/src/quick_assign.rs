@@ -23,6 +23,10 @@ pub struct UnderfundedPreview {
     pub month: String,
     /// The calendar month the calculation is referred to; the action must be applied in it.
     pub as_of_month: String,
+    /// The device's day when that month is this one: applying on another day asks for a fresh
+    /// preview (`expectedAsOfDate`), since a loan's minimum can fall due overnight.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub as_of_date: Option<String>,
     pub limit_to_available: bool,
     /// The categories it changes, as the `autoAssign` action would.
     pub changes: Vec<workflows::AssignChange>,
@@ -56,6 +60,12 @@ pub fn underfunded_preview(b: &Budget, month: &str, categories: &[String], limit
         base.extra.insert("calculationAsOfMonth".into(), json!(as_of));
     }
     let as_of_month = engine::calculation_month(&base);
+    // In this month, today's day, as the client's calculation and the apply use (funding.rs).
+    let today = crate::calendar::local_today();
+    let as_of_date = today.starts_with(&as_of_month).then_some(today);
+    if let Some(day) = &as_of_date {
+        base.extra.entry("calculationAsOfDate").or_insert_with(|| json!(day));
+    }
     let before = engine::calculate(&base, month)?;
     let capacity = engine::assignment_capacity(&base, month, &before);
     let after_budget = workflows::apply(base.clone(), &json!({
@@ -80,6 +90,7 @@ pub fn underfunded_preview(b: &Budget, month: &str, categories: &[String], limit
     };
     Ok(UnderfundedPreview {
         month: month.into(),
+        as_of_date: engine::calculation_day(&base, &as_of_month),
         as_of_month,
         limit_to_available: limit,
         assigned: changes.iter().map(|c| c.after - c.before).sum(),
@@ -91,6 +102,29 @@ pub fn underfunded_preview(b: &Budget, month: &str, categories: &[String], limit
         capacity,
         protected: (before.ready_to_assign - capacity).max(0),
     })
+}
+
+/// A confirmed preview's day (`expectedAsOfDate`): refused once the device's day has moved on,
+/// since a loan's minimum can fall due overnight (funding.rs); otherwise the action's
+/// calculations use that day. Returns what `calculationAsOfDate` was, for `restore_day`.
+pub(crate) fn accept_day(b: &mut Budget, action: &Value) -> Result<Option<Option<Value>>, String> {
+    let Some(day) = action.get("expectedAsOfDate").and_then(Value::as_str) else { return Ok(None) };
+    let changed = || t!("The date changed. Refresh the preview before applying it.");
+    let context = crate::calendar::CalculationContext::new(&engine::calculation_month(b), day).map_err(|_| changed())?;
+    if context.as_of_month != engine::calculation_month(b) {
+        return Err(changed());
+    }
+    crate::calendar::ensure_current(&context, &crate::calendar::local_today())?;
+    Ok(Some(b.extra.insert("calculationAsOfDate".into(), json!(day))))
+}
+
+/// Puts back what `accept_day` replaced.
+pub(crate) fn restore_day(b: &mut Budget, original: Option<Option<Value>>) {
+    match original {
+        Some(Some(value)) => { b.extra.insert("calculationAsOfDate".into(), value); }
+        Some(None) => { b.extra.remove("calculationAsOfDate"); }
+        None => {}
+    }
 }
 
 /// At commit, a confirmed preview (`expectedAsOfMonth`) applies only to categories that still

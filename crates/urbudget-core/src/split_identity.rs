@@ -32,6 +32,26 @@ pub const LINE_LINKS: &[&str] = &[
 /// every line a reimbursement allocates names the same expense.
 const UNIQUE_PER_TRANSACTION: &[&str] = &["id", LEG, "bankImportIds", "loanAllocations", "loanCharge"];
 
+/// A transaction's own match and occurrence metadata: the installments it pays, the charge it
+/// is and the schedule occurrence it entered. A copy has none of them (plan 9.6, "Strip match
+/// and occurrence metadata from duplicates"): it pays nothing until someone matches it, and a
+/// copied charge row is a charge whose period nobody has said.
+pub const MATCH_LINKS: &[&str] = &[
+    "scheduleId",
+    "scheduledDate",
+    crate::loan_records::keys::LOAN_ALLOCATIONS,
+    crate::loan_records::keys::LOAN_CHARGE,
+    "loanInterest",
+];
+
+/// Takes a transaction's match and occurrence metadata off it ([`MATCH_LINKS`]), for a copy.
+/// Its lines keep theirs until [`forget`] takes them.
+pub fn forget_match(t: &mut Transaction) {
+    for key in MATCH_LINKS {
+        t.extra.remove(*key);
+    }
+}
+
 /// Takes a line's identity and links off it, leaving what it says.
 pub fn forget(s: &mut Split) {
     for key in LINE_LINKS {
@@ -100,6 +120,44 @@ pub fn keep_unique(t: &mut Transaction) {
             }
         }
     }
+}
+
+/// The loan evidence a line or a header can own (loan-records.md, "One owner for each payment
+/// and cost").
+const LOAN_EVIDENCE: &[&str] = &[crate::loan_records::keys::LOAN_ALLOCATIONS, crate::loan_records::keys::LOAN_CHARGE];
+
+/// Refuses an edit that would move or drop a transaction's loan evidence by reshaping its lines:
+/// a header allocation whose whole transfer becomes split legs, or a line owning an allocation or
+/// a cost that a collapse or a removal takes away. Moving that evidence needs 05's remap preview,
+/// so until an editor offers it the edit is refused instead of silently moving or losing it.
+/// Other edits (amount, payee, memo, category, a new category line beside a whole transfer) pass,
+/// and so does adding evidence.
+pub fn check_loan_lines(before: &Transaction, after: &Transaction) -> Result<(), String> {
+    let present = |v: Option<&Value>| v.is_some_and(|v| !v.is_null());
+    let refused = || Err(crate::t!("This entry records a loan payment, so its lines can't be split or combined here. Use Review payment lines on the payment in the loan's register."));
+    for key in LOAN_EVIDENCE {
+        if present(before.extra.get(*key)) {
+            if !present(after.extra.get(*key)) {
+                return refused();
+            }
+            if *key == crate::loan_records::keys::LOAN_ALLOCATIONS
+                && before.transfer_account_id.is_some() && after.transfer_account_id.is_none()
+            {
+                return refused();
+            }
+        }
+        for line in &before.splits {
+            let Some(evidence) = line.extra.get(*key).filter(|v| !v.is_null()) else { continue };
+            let leg = line.extra.get(LEG).filter(|v| !v.is_null());
+            let kept = after.splits.iter().any(|s| {
+                s.extra.get(*key) == Some(evidence) && leg.is_none_or(|leg| s.extra.get(LEG) == Some(leg))
+            });
+            if !kept {
+                return refused();
+            }
+        }
+    }
+    Ok(())
 }
 
 /// A `legId` no line of `t` has: `lg-` and an opaque ID.
@@ -171,6 +229,51 @@ mod tests {
         let moved = rebuild(&receipt(), [Line { from: Some(1), category_id: Some("dining".into()), amount: -5000 }]);
         assert!(moved[0].extra.get(subcategories::REFERENCE).is_none());
         assert_eq!(moved[0].extra.get("id"), Some(&json!("ynab-sub-2")));
+    }
+
+    #[test]
+    fn reshaping_a_loan_payments_lines_is_refused_until_a_remap_is_reviewed() {
+        let allocation = json!([{"version":1,"loanAccountId":"loan","kind":"installment","amount":45000,"dueDate":"2026-10-01"}]);
+        // A whole transfer owning its allocation on the header.
+        let mut whole = purchase();
+        whole.transfer_account_id = Some("loan".into());
+        whole.extra.insert("loanAllocations".into(), allocation.clone());
+        whole.splits = vec![line(json!({}), "food", -45000)];
+        // Editing the amount, memo or category, or adding a category line, keeps the owner.
+        let mut edited = whole.clone();
+        edited.splits = vec![line(json!({"memo":"car"}), "food", -40000), line(json!({}), "food", -5000)];
+        assert!(check_loan_lines(&whole, &edited).is_ok());
+        // Turning the whole transfer into split legs moves the header's allocation: refused.
+        let mut legs = whole.clone();
+        legs.transfer_account_id = None;
+        legs.splits = vec![
+            line(json!({"transferAccountId":"loan"}), "food", -39000),
+            line(json!({}), "food", -6000),
+        ];
+        let message = check_loan_lines(&whole, &legs).unwrap_err();
+        assert!(message.contains("loan payment"), "{message}");
+        // Dropping the header allocation is refused too.
+        let mut dropped = whole.clone();
+        dropped.extra.remove("loanAllocations");
+        assert!(check_loan_lines(&whole, &dropped).is_err());
+
+        // A split transfer leg and its sibling cost: collapsing takes the cost away.
+        let mut split = purchase();
+        split.splits = vec![
+            line(json!({"legId":"lg-p","transferAccountId":"loan","loanAllocations":allocation}), "food", -39000),
+            line(json!({"legId":"lg-i","loanCharge":{"version":1,"loanAccountId":"loan","dueDate":"2026-10-01","source":"sibling","interest":6000,"fees":0,"escrow":0,"unclassified":0}}), "food", -6000),
+        ];
+        let mut collapsed = split.clone();
+        collapsed.splits.truncate(1);
+        collapsed.splits[0].amount = -45000;
+        assert!(check_loan_lines(&split, &collapsed).is_err());
+        // Reordering the lines keeps every owner.
+        let mut reordered = split.clone();
+        reordered.splits.reverse();
+        assert!(check_loan_lines(&split, &reordered).is_ok());
+        // A transaction without loan evidence is never refused, and adding evidence is fine.
+        let plain = purchase();
+        assert!(check_loan_lines(&plain, &whole).is_ok());
     }
 
     #[test]

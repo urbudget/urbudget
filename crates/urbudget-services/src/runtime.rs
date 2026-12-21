@@ -1,6 +1,6 @@
 //! Native host command router. SQLite and the service state live for the process lifetime so
 //! sync, bank imports and assistant edits all observe the same saved revision and draft.
-use crate::{assistant, budgets, cloud, commands, domain, engine, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
+use crate::{assistant, budgets, cloud, commands, domain, fresh_start, host, ibkr, simplefin, store::Store, t, vault, ynab_capture, Database, Library};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -24,7 +24,11 @@ pub struct Runtime {
     pub data_dir: PathBuf,
     /// The phones' anonymous usage counts (usage.rs); the desktop keeps its own in its window.
     pub usage: crate::usage::Usage,
+    /// Search sessions (search.rs): read independently of the command queue.
+    pub search: crate::search::Sessions,
     history: Mutex<HashMap<String, History>>,
+    /// The register's prepared indexes (`register_*`; search::register, Request 57).
+    pub register: urbudget_core::search::register::RegisterReads,
     commands: tokio::sync::Mutex<()>,
     bank_commands: tokio::sync::Mutex<()>,
 }
@@ -32,6 +36,7 @@ pub struct Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine;
     fn call(runtime: &Runtime, method: &str, p: Value) -> Result<Value, String> { crate::block_on(runtime.dispatch(method, p)) }
 
     #[test]
@@ -179,6 +184,52 @@ mod tests {
         assert_eq!(call(&runtime, "simplefin_holdings", json!({})).unwrap()["token"], before["token"]);
     }
 
+    /// A bank connection's import that would change a protected reconciled entry (here the
+    /// lender's statement replacing a reconciled estimate) comes back as its review with nothing
+    /// saved (F05); imported again with the review's key, it saves. A brokerage's import takes the
+    /// same path (`save_reviewed`).
+    #[test]
+    fn a_bank_connection_import_needing_approval_returns_its_review_and_saves_with_its_key() {
+        use urbudget_core::bank_import::{review, BankTransaction};
+        use urbudget_core::domain::{Budget, Cleared};
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let initial = runtime.load().unwrap();
+        let b: Budget = serde_json::from_value(json!({
+            "schemaVersion": 2, "name": "Loan", "currency": "USD", "transactions": [], "assignments": [],
+            "accounts": [{"id": "cash", "name": "Checking", "kind": "cash", "openingBalance": 5_000_000, "archived": false},
+                {"id": "car", "name": "Car loan", "kind": "tracking", "openingBalance": -1_200_000, "archived": false, "simplefin": {"id": "sf-car"}}],
+            "categories": [{"id": "auto", "name": "Auto", "group": "Bills", "target": 0, "goal": {"goal_type": "LOAN", "loanAccountIds": ["car"]}}],
+            "loans": [{"accountId": "car", "categoryId": "auto", "annualRateBasisPoints": 600, "monthlyPayment": 35000, "monthlyFees": 0, "rateHistory": [],
+                "payoffPlan": {"version": 1, "effectiveMonth": "2027-01", "firstDueDate": "2027-01-20", "dueDay": 20, "mode": "monthly",
+                    "acceptedMonthly": 45000, "fundFromCategory": true, "sourceAccountId": "cash"}}]
+        })).unwrap();
+        let mut b = urbudget_core::commands::apply(b, "loanRecordPayment", &json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash",
+            "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20"})).unwrap().budget;
+        for t in b.transactions.iter_mut() {
+            t.status = Cleared::Reconciled;
+            if t.transfer_account_id.is_some() { t.transfer_status = Some(Cleared::Reconciled); }
+        }
+        urbudget_core::reconciled::set(b.accounts.iter_mut().find(|a| a.id == "car").unwrap(), true);
+        let saved = call(&runtime, "save_budget", json!({"budget": b, "expectedToken": initial["token"]})).unwrap();
+        let rows = review(&b, "car", vec![BankTransaction { fit: "int".into(), date: "2027-01-21".into(), payee: "INTEREST".into(),
+            memo: String::new(), amount: -6000, transfer_account_id: None }]).unwrap();
+        assert!(rows[0].statement_charge.is_some());
+        let mut p = json!({"account": "car", "through": "2027-01-21", "expectedToken": saved["token"],
+            "choices": [{"row": rows[0], "action": "new", "matchId": null}]});
+        let asked = call(&runtime, "simplefin_import", p.clone()).unwrap();
+        let key = asked["review"]["previewKey"].as_str().unwrap().to_owned();
+        assert!(!asked["review"]["reconciled"].is_null());
+        assert_eq!(runtime.load().unwrap()["token"], saved["token"], "nothing saved");
+        p["approval"] = json!({"previewKey": key});
+        let imported = call(&runtime, "simplefin_import", p).unwrap();
+        assert_ne!(imported["token"], saved["token"]);
+        let charges: Vec<&Value> = imported["budget"]["transactions"].as_array().unwrap().iter()
+            .filter(|t| t["accountId"] == "car" && t["amount"] == -6000).collect();
+        assert_eq!(charges.len(), 1);
+        assert_eq!(charges[0]["loanCharge"]["source"], "statement");
+    }
+
     #[test]
     fn assignment_and_schedule_extensions_survive_native_save_reopen_and_scheduled_posting() {
         let folder = tempfile::tempdir().unwrap();
@@ -231,6 +282,30 @@ mod tests {
         let redone = call(&runtime, "redo_budget", json!({"expectedToken":undone["token"]})).unwrap();
         assert_eq!(redone["budget"]["name"], "Edited");
         assert_eq!(redone["budget"]["sourceExport"]["data"]["server_knowledge"], 7);
+    }
+
+    #[test]
+    fn a_native_save_that_changes_heavy_extras_still_checks_subcategory_choices() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        budget.categories.push(serde_json::from_value(json!({"id":"fun","name":"Fun","group":"Living","target":0})).unwrap());
+        budget.extra.insert("subcategories".into(), json!([{"id":"sc-games","categoryId":"fun","name":"Games"}]));
+        budget.extra.insert("sourceExport".into(), json!({"data":{"server_knowledge":7}}));
+        budget.transactions.push(urbudget_core::test_support::purchase());
+        call(&runtime, "save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
+        let token = runtime.load().unwrap()["token"].as_str().unwrap().to_owned();
+        // A crossed pair (Food with Fun's child) in a save that also changes the heavy extras.
+        let mut crossed = budget.clone();
+        crossed.extra.insert("sourceExport".into(), json!({"data":{"server_knowledge":8}}));
+        crossed.transactions[0].splits[0].extra.insert("subcategoryId".into(), json!("sc-games"));
+        let refused = call(&runtime, "save_budget", json!({"budget":crossed,"expectedToken":token,"ackOnly":true})).unwrap_err();
+        assert_eq!(refused, t!("This subcategory isn't available here. Choose another or clear it."));
+        assert_eq!(runtime.load().unwrap()["token"], token.as_str(), "nothing was saved");
+        // The same save with a valid choice goes through.
+        let mut valid = crossed.clone();
+        valid.transactions[0].splits[0].extra.remove("subcategoryId");
+        call(&runtime, "save_budget", json!({"budget":valid,"expectedToken":token,"ackOnly":true})).unwrap();
     }
 
     #[test]
@@ -327,6 +402,55 @@ mod tests {
         }
     }
 
+    /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
+    /// at schema 3 / storage protocol 4 from creation. A copy keeps its schema 2, and its first
+    /// subcategory commits without asking, after a verified backup, in one transaction.
+    #[test]
+    fn new_budgets_start_in_the_newer_format_and_an_old_one_upgrades_without_asking() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let file = |path: &Value| {
+            let c = rusqlite::Connection::open_with_flags(path.as_str().unwrap(), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            let fences: i64 = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'storage_v4_%'", [], |r| r.get(0)).unwrap();
+            (storage, schema, fences)
+        };
+        let backups = |path: &Value| -> Vec<PathBuf> {
+            std::fs::read_dir(Path::new(path.as_str().unwrap()).with_file_name("backups"))
+                .map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default()
+        };
+        let sample = urbudget_core::test_support::sample();
+        let mut new = domain::Budget::brand_new();
+        new.name = "New".into();
+        new.accounts = sample.accounts.clone();
+        new.categories = sample.categories.clone();
+        let id = call(&runtime, "create_budget", json!({"budget":new,"localOnly":true})).unwrap();
+        let opened = call(&runtime, "library_open", json!({"id":id})).unwrap();
+        assert_eq!(opened["budget"]["schemaVersion"], 3);
+        assert_eq!(file(&opened["databasePath"]), (4, Some(3), 36));
+        assert!(backups(&opened["databasePath"]).is_empty(), "nothing to back up before the first save");
+
+        // A copy of an existing budget keeps its schema.
+        let id = call(&runtime, "create_budget", json!({"budget":sample})).unwrap();
+        let old = call(&runtime, "library_open", json!({"id":id})).unwrap();
+        assert_eq!(old["budget"]["schemaVersion"], 2);
+        assert_eq!(file(&old["databasePath"]), (3, None, 0));
+        let steps = json!([{"method":"workflow","params":{"action":{"type":"createSubcategory","id":"sc-coffee","categoryId":"food","name":"Coffee"}}}]);
+        let review = call(&runtime, "edit_preview", json!({"steps":steps,"expectedToken":old["token"],"asOfMonth":"2026-10"})).unwrap();
+        assert_eq!(review["approvals"], json!([]));
+        assert_eq!((&review["upgrade"]["from"], &review["upgrade"]["to"]), (&json!(2), &json!(3)));
+        let edited = call(&runtime, "edit_budget", json!({"steps":steps,"expectedToken":old["token"],"month":"2026-10","asOfMonth":"2026-10"})).unwrap();
+        assert_ne!(edited["token"], old["token"]);
+        assert_eq!(file(&old["databasePath"]), (4, Some(3), 36));
+        assert_eq!(saved_budget(&runtime)["schemaVersion"], 3);
+        // The backup is the file as it was, and it opens.
+        let [backup] = backups(&old["databasePath"]).try_into().unwrap();
+        let before = Store::read_only(&backup, "", true).unwrap();
+        assert_eq!((before.storage, before.schema, before.update_required), (3, 2, false));
+        assert!(before.budget.unwrap().extra.get("subcategories").is_none());
+    }
+
     fn status_edit(id: &str, status: &str, token: &Value) -> Value {
         json!({"steps":[{"method":"workflow","params":{"action":{"type":"bulk","ids":[id],"operation":"status","value":status,"accountId":"all"}}}],
             "expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"})
@@ -416,12 +540,13 @@ mod tests {
         let amount = || saved_budget(&runtime)["transactions"].as_array().unwrap().iter().find(|t| t["id"] == "tx").unwrap()["amount"].clone();
         let refused = |result: Result<Value, String>, code: &str| { let e = result.unwrap_err(); assert!(e.starts_with(code), "{e}"); };
 
-        // Protection adopts the newer format: reviewed like any edit.
+        // Protection adopts the newer format, which asks nothing (the owner's decision of
+        // 19 December 2026): the review says so and the edit commits as it is.
         let protect = json!([{"method":"workflow","params":{"action":{"type":"setReconciledProtection","accountId":"cash","enabled":true}}}]);
-        refused(edit(&protect, &token, None), "CONFIRM_UPGRADE:");
         let review = preview(&protect, &token);
-        assert_eq!(review["approvals"], json!(["upgrade"]));
-        let protected = edit(&protect, &token, Some(&review["previewKey"])).unwrap();
+        assert_eq!(review["approvals"], json!([]));
+        assert_eq!(review["upgrade"]["to"], 3);
+        let protected = edit(&protect, &token, None).unwrap();
         // 50 becomes 62.
         groceries.amount = -6_200;
         groceries.splits[0].amount = -6_200;
@@ -475,6 +600,70 @@ mod tests {
     fn saved_budget(runtime: &Runtime) -> Value {
         call(runtime, "saved_budget", json!({})).unwrap()["budget"].clone()
     }
+    /// Brief 01 wave 2a's case table (history depth): a sync's save (another connection, as the
+    /// sync engine writes) clears Undo and Redo and carries the floor; a sync with nothing new
+    /// writes nothing and keeps them.
+    #[test]
+    fn a_sync_save_clears_history_and_an_unchanged_sync_keeps_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        budget.transactions.push(urbudget_core::test_support::purchase());
+        call(&runtime, "save_budget", json!({"budget":budget,"expectedToken":""})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        let once = call(&runtime, "edit_budget", memo_edit("One", &token)).unwrap();
+        call(&runtime, "edit_budget", memo_edit("Two", &once["token"])).unwrap();
+        let path = runtime.db.store().unwrap().status().unwrap().database_path;
+        let id = runtime.db.store().unwrap().id().to_owned();
+        let depth = || { let h = runtime.history.lock().unwrap(); (h[&id].undo.len(), h[&id].redo.len()) };
+        let file = || {
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            (storage, schema)
+        };
+        assert_eq!((depth(), file()), ((2, 0), (3, None)));
+        // Unchanged: nothing is written, history stays.
+        let before = runtime.load().unwrap()["token"].clone();
+        assert_eq!((depth(), runtime.load().unwrap()["token"].clone()), ((2, 0), before));
+        // The sync engine saves a merged version that brought labels.
+        let mut other = urbudget_core::store::Store::open_budget(std::path::Path::new(&path), &id).unwrap();
+        let (mut merged, status) = other.saved().unwrap();
+        merged.extra.insert("subcategories".into(), json!([{"id":"sc-coffee","categoryId":"food","name":"Coffee"}]));
+        merged.transactions[0].splits[0].extra.insert("subcategoryId".into(), json!("sc-coffee"));
+        merged.schema_version = 3;
+        other.save_synced(&merged, &status.token, 7, &merged).unwrap();
+        runtime.load().unwrap();
+        assert_eq!((depth(), file()), ((0, 0), (4, Some(3))));
+    }
+
+    /// Request 35: the phones make their sample (and Learn's practice budget) with `create_budget`,
+    /// and it has subcategories. It's written at schema 3 and storage protocol 4 at once, with no
+    /// review, and the next subcategory needs none either.
+    #[test]
+    fn the_phones_sample_is_created_at_schema_3_with_no_review() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = Runtime::new(folder.path()).unwrap();
+        let mut sample = serde_json::to_value(urbudget_core::guide::practice::sample_budget("2026-10", Some("2026-10-20"), Some("Sample".into()), None).unwrap()).unwrap();
+        sample["sample"] = json!({});
+        let practice = urbudget_core::guide::practice::practice_budget("2026-10", "2026-10-20", None).unwrap();
+        for (name, budget) in [("sample", sample), ("practice", serde_json::to_value(practice).unwrap())] {
+            let id = call(&runtime, "create_budget", json!({"budget":budget,"localOnly":true})).unwrap();
+            let opened = call(&runtime, "library_open", json!({"id":id})).unwrap();
+            assert_eq!(opened["budget"]["schemaVersion"], 3, "{name}");
+            assert_eq!(opened["budget"]["subcategories"].as_array().map(Vec::len), Some(4), "{name}");
+            let path = runtime.db.store().unwrap().status().unwrap().database_path;
+            let c = rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+            let storage: u32 = c.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+            let schema: Option<u32> = c.query_row("SELECT budget_schema FROM metadata WHERE id=1", [], |r| r.get(0)).ok();
+            assert_eq!((storage, schema), (4, Some(3)), "{name}");
+            let add = json!({"steps":[{"method":"workflow","params":{"action":{"type":"createSubcategory","id":"sc-treats","categoryId":"sample-coffee","name":"Treats"}}}],
+                "expectedToken":opened["token"],"month":"2026-10","asOfMonth":"2026-10"});
+            call(&runtime, "edit_budget", add).unwrap();
+            assert_eq!(saved_budget(&runtime)["subcategories"].as_array().map(Vec::len), Some(5), "{name}");
+        }
+    }
+
     fn memo_edit(memo: &str, token: &Value) -> Value {
         json!({"steps":[{"method":"workflow","params":{"action":{"type":"bulk","ids":["tx"],"operation":"memo","value":memo}}}],
             "expectedToken":token,"month":"2026-10","asOfMonth":"2026-10"})
@@ -557,7 +746,7 @@ mod tests {
             assert_eq!(undone[key], runtime.native_status().unwrap()[key], "{key}");
         }
         let store = serde_json::from_value::<domain::Budget>(before.clone()).unwrap();
-        assert_eq!(undone["summary"], value(totals(&store, "2026-10", Some("2026-10")).unwrap()).unwrap());
+        assert_eq!(undone["summary"], value(totals(&store, "2026-10", Some("2026-10"), None).unwrap()).unwrap());
 
         let redone = patch_step(&runtime, "redo_budget", &undone["token"]).unwrap();
         assert_eq!(redone["patch"]["transactions"]["upsert"][0]["memo"], "Edited");
@@ -896,6 +1085,95 @@ mod tests {
         });
     }
 
+    fn search_context(id: &str, token: &Value, access: &str) -> Value {
+        json!({"scene":"main","budget":{"id":id,"token":token},"access":access,"platform":"ios","language":"en",
+            "calculation":{"viewMonth":"2026-10","asOfMonth":"2026-10","asOfDate":"2026-10-20"}})
+    }
+
+    /// Request 57: search reads its own index, never behind the command queue, never a budget
+    /// the context doesn't name, and nothing private from one that needs a newer UrBudget.
+    #[test]
+    fn search_is_independent_and_withholds_what_it_may_not_show() {
+        use urbudget_core::search::contract::{errors, CONTRACT_VERSION};
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let id = runtime.db.store().unwrap().id().to_owned();
+        let ctx = search_context(&id, &token, "open");
+        assert!(call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION + 1,"context":ctx})).unwrap_err().starts_with(errors::VERSION));
+        let registry = call(&runtime, "search_registry", json!({})).unwrap();
+        assert_eq!(registry["contract"], CONTRACT_VERSION);
+        crate::block_on(async {
+            let _commit_queue = runtime.commands.lock().await;
+            let short = std::time::Duration::from_secs(5);
+            let opened = tokio::time::timeout(short, runtime.dispatch("search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"expectedToken":token})))
+                .await.expect("search_open waited for the command queue").unwrap();
+            let session = opened["session"].as_str().unwrap().to_owned();
+            assert_eq!(runtime.search.wait(&session, short).unwrap(), urbudget_core::search::contract::SourceState::Complete);
+            let page = tokio::time::timeout(short, runtime.dispatch("search_query", json!({"context":ctx,"request":{"session":session,"request":1,"text":"shop"}})))
+                .await.expect("search_query waited for the command queue").unwrap();
+            let mut keys = vec![page["best"]["key"].clone()];
+            keys.extend(page["groups"].as_array().unwrap().iter().flat_map(|g| g["hits"].as_array().unwrap()).map(|h| h["key"].clone()));
+            assert!(keys.contains(&json!("transaction:tx")), "{page}");
+            tokio::time::timeout(short, runtime.dispatch("search_close", json!({"session":session}))).await.unwrap().unwrap();
+        });
+        // Searching wrote nothing: the same saved revision and rows, no draft, nothing to undo.
+        assert_eq!(runtime.native_status().unwrap()["token"], token);
+        assert_eq!(runtime.native_status().unwrap()["undoAvailable"], false);
+        assert!(!runtime.db.store().unwrap().has_unsaved_draft());
+        // Another budget's identity: nothing read.
+        let other = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":search_context("someone-else", &token, "open")})).unwrap();
+        assert_eq!(other["budget"], "unavailable");
+        // A budget a newer UrBudget made: no private rows even when the client says Open.
+        runtime.library.lock().set_update_required(&id, true).unwrap();
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":ctx})).unwrap();
+        assert_eq!(opened["budget"], "unavailable");
+        let page = call(&runtime, "search_query", json!({"context":ctx,"request":{"session":opened["session"],"request":1,"text":"shop"}})).unwrap();
+        assert!(!page.to_string().contains("transaction:tx"), "{page}");
+        runtime.library.lock().set_update_required(&id, false).unwrap();
+        // A practice budget kept in the library (the desktop's) is the open budget: read as for Open.
+        let kept = search_context(&id, &token, "practice");
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":kept,"expectedToken":token})).unwrap();
+        let session = opened["session"].as_str().unwrap().to_owned();
+        assert_eq!(runtime.search.wait(&session, std::time::Duration::from_secs(5)).unwrap(), urbudget_core::search::contract::SourceState::Complete);
+        let page = call(&runtime, "search_query", json!({"context":kept,"request":{"session":session,"request":1,"text":"shop"}})).unwrap();
+        assert!(page.to_string().contains("transaction:tx"), "{page}");
+        // New sources answer with the session's context key (contract section 1).
+        let set = call(&runtime, "search_sources", json!({"session":session,"sources":{"savedViews":[]}})).unwrap();
+        assert_eq!(set, json!({"contextKey": opened["contextKey"]}));
+        // A practice budget that lives in the client comes with the request; nothing is read from the store.
+        let practice = urbudget_core::guide::practice::practice_budget("2026-10", "2026-10-20", None).unwrap();
+        let ctx = search_context("practice", &json!("practice"), "practice");
+        let opened = call(&runtime, "search_open", json!({"contract":CONTRACT_VERSION,"context":ctx,"budget":practice})).unwrap();
+        assert_ne!(opened["budget"], "unavailable");
+        assert_eq!(call(&runtime, "search_registry", json!({"platform":"android"})).unwrap()["contract"], CONTRACT_VERSION);
+    }
+
+    #[test]
+    fn register_reads_are_independent_of_the_commands_queue() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        crate::block_on(async {
+            let _commit_queue = runtime.commands.lock().await;
+            let wait = std::time::Duration::from_secs(1);
+            let prepared = tokio::time::timeout(wait, runtime.dispatch("register_prepare", json!({"expectedToken": token})))
+                .await.expect("register_prepare waited for the command queue").unwrap();
+            assert_eq!(prepared["revision"], json!(token));
+            let ids = prepared["ids"].as_array().unwrap().clone();
+            assert!(!ids.is_empty());
+            let params = json!({"handle": prepared["handle"], "query": {"text": ""}, "account": "", "today": "2026-12-17"});
+            let all = tokio::time::timeout(wait, runtime.dispatch("register_query", params))
+                .await.expect("register_query waited for the command queue").unwrap();
+            assert_eq!(all["count"], json!(ids.len()));
+            tokio::time::timeout(wait, runtime.dispatch("register_release", json!({"all": true})))
+                .await.expect("register_release waited for the command queue").unwrap();
+            assert_eq!(runtime.register.open_handles(), 0);
+        });
+        // A stale revision is refused, as query_budget refuses it.
+        let saved = call(&runtime, "edit_budget", memo_edit("Moved on", &token)).unwrap();
+        assert_eq!(call(&runtime, "register_prepare", json!({"expectedToken": token})).unwrap_err(), STALE);
+        call(&runtime, "register_prepare", json!({"expectedToken": saved["token"]})).unwrap();
+    }
+
     #[test]
     fn query_refuses_a_stale_expected_token() {
         let folder = tempfile::tempdir().unwrap();
@@ -995,8 +1273,9 @@ fn usage_site() -> Option<String> {
 }
 /// An apply path's optional `approval`: the key of the review the person saw (`edit_review`).
 fn approval(p: &Value) -> Result<Option<crate::edit_review::Approval>, String> { optional(p, "approval") }
-fn totals(b: &domain::Budget, month: &str, as_of: Option<&str>) -> Result<domain::Summary, String> {
-    match as_of { Some(a) => engine::calculate_at(b, month, a), None => engine::calculate(b, month) }
+/// A reply's totals: seen on the request's `asOfDate` when it sends one, else by its month.
+fn totals(b: &domain::Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<domain::Summary, String> {
+    crate::store::edit_totals(b, month, as_of, day)
 }
 
 impl Runtime {
@@ -1014,7 +1293,9 @@ impl Runtime {
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
             usage,
+            search: crate::search::Sessions::default(),
             history: Mutex::default(),
+            register: Default::default(),
             commands: tokio::sync::Mutex::new(()),
             bank_commands: tokio::sync::Mutex::new(()),
         })
@@ -1087,7 +1368,8 @@ impl Runtime {
             (edit.status, changed.then_some(edit.inverse))
         } else {
             let (before, _) = store.saved()?;
-            let saved = store.save_reviewed(budget, expected)?;
+            // A new edit, so its choices are checked as `edit_whole` checks them.
+            let saved = store.save_checked(budget, expected)?;
             (saved, (&before != budget).then(|| crate::patch::Patch::diff(budget, &before)))
         }))?;
         // Return the revision acknowledged by this transaction, while its Store/history locks
@@ -1131,11 +1413,13 @@ impl Runtime {
         let expected = field::<String>(p, "expectedToken")?;
         let month = field::<String>(p, "month")?;
         let as_of = optional::<String>(p, "asOfMonth")?;
+        // The reply's totals are seen on this day when it's sent, as `calculate`'s are.
+        let day = optional::<String>(p, "asOfDate")?;
         let steps = field::<Vec<commands::Step>>(p, "steps")?;
         // One guard from the token check to the reply. Sync can close the budget at any moment.
         let mut store = self.db.store()
             .map_err(|_| t!("CONFLICT: The budget changed. Reload it before saving your edit."))?;
-        let (edit, summary) = store.approved(approval(p)?, |s| s.edit_steps(&expected, steps, &month, as_of.as_deref()))?;
+        let (edit, summary) = store.approved(approval(p)?, |s| s.edit_steps_on(&expected, steps, &month, as_of.as_deref(), day.as_deref()))?;
         let changed = !edit.patch.is_empty();
         let (undo, redo) = self.record(&store, &expected, changed.then_some(edit.inverse), &edit.status);
         let mut reply = Self::ack(&edit.status, undo, redo);
@@ -1198,6 +1482,7 @@ impl Runtime {
     fn undo_redo_patch(&self, redo: bool, p: &Value) -> Result<Value, String> {
         let (expected, month) = (field::<String>(p, "expectedToken")?, field::<String>(p, "month")?);
         let as_of = optional::<String>(p, "asOfMonth")?;
+        let day = optional::<String>(p, "asOfDate")?;
         let conflict = || t!("CONFLICT: The budget changed after that edit. Review the current budget before undoing.");
         let mut store = self.db.store().map_err(|_| conflict())?;
         let status = store.status()?;
@@ -1223,11 +1508,30 @@ impl Runtime {
         drop(histories);
         self.tell_card(moved);
         // Committed: failed totals must not read as a failed undo. Null tells the app to ask.
-        let summary = store.read_draft(None, |b| totals(b, &month, as_of.as_deref())).ok();
+        let summary = store.read_draft(None, |b| totals(b, &month, as_of.as_deref(), day.as_deref())).ok();
         let mut reply = Self::ack(&saved, undo, redo_left);
         reply["patch"] = Self::patch_reply(patch, p)?;
         reply["summary"] = value(summary)?;
         Ok(reply)
+    }
+
+    /// An import's save (bank connection, brokerage): the snapshot once saved, or, when the change
+    /// needs the person's approval (the newer budget format, protected reconciled entries), its
+    /// review with nothing saved: `{review}`. The app shows it and imports again with its key as
+    /// `approval`.
+    fn save_reviewed(&self, budget: domain::Budget, token: &str, approved: Option<crate::edit_review::Approval>) -> Result<Value, String> {
+        match self.save_approved(&budget, token, approved) {
+            Ok(_) => self.load(),
+            Err(error) if Self::needs_review(&error) => Ok(json!({"review": value(self.db.store()?.preview_budget(token, budget)?)?})),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// A refusal the person can answer by reviewing the edit (`edit_review`): one without an
+    /// approval it needs, or with one given for another review.
+    fn needs_review(error: &str) -> bool {
+        [crate::edit_review::CONFIRM_RECONCILED, crate::edit_review::STALE_PREVIEW]
+            .iter().any(|code| error.starts_with(code))
     }
 
     /// The review of the next Undo (or Redo) without doing it: a read-only peek at the head of that
@@ -1288,18 +1592,33 @@ impl Runtime {
         Ok(json!({"summary":summary,"transactions":upsert}))
     }
 
+    fn search_open(&self, p: &Value) -> Result<Value, String> {
+        use urbudget_core::search::contract::{errors, ClientSources, SearchContext, CONTRACT_VERSION};
+        if field::<u32>(p, "contract")? != CONTRACT_VERSION {
+            return Err(format!("{} This version of search expects contract {CONTRACT_VERSION}.", errors::VERSION));
+        }
+        let context: SearchContext = field(p, "context")?;
+        let sources: ClientSources = optional(p, "sources")?.unwrap_or_default();
+        let expected = optional::<String>(p, "expectedToken")?;
+        // Read on this private path; the store lock ends before indexing starts.
+        let copy = crate::search::copy_for(&self.db, &self.library, &context, optional(p, "budget")?, |s| s.working_copy(expected.as_deref()))?;
+        value(self.search.open(&context, sources, copy)?)
+    }
+
     pub async fn dispatch(&self, method: &str, p: Value) -> Result<Value, String> {
         // Preserve command order across JNI worker threads. Polling and stop remain responsive
         // during network work; assistant background jobs only create proposals, never edits.
         // Sync owns its own operation lock and checks Store revisions after every download.
         // Do not hold the UI command queue over that network wait: an offline sync must never
         // make local budgeting wait for the HTTP timeout.
-        let independent = method.starts_with("account_") || method.starts_with("billing_") || method.starts_with("sync_") || method.starts_with("library_") || method.starts_with("editor_") || matches!(method,
+        let independent = method.starts_with("account_") || method.starts_with("billing_") || method.starts_with("sync_") || method.starts_with("library_") || method.starts_with("editor_") || method.starts_with("register_") || matches!(method,
             "set_language" | "host_events" | "native_budget_status" | "query_budget" | "database_status" | "cloud_status" | "sync_status" | "assistant_stop" | "assistant_cancel_sign_in" | "assistant_status" | "assistant_thread" | "assistant_threads" |
             "assistant_sign_in" | "assistant_sign_out" | "assistant_foreground" | "assistant_settings" | "assistant_set_key" | "assistant_forget_key" | "assistant_models" | "assistant_report_reply" | "assistant_sms_poll" | "assistant_sms_cancel" | "assistant_sms_lanes" | "assistant_phone_reply" |
             "simplefin_status" | "simplefin_connect" | "simplefin_accounts" | "simplefin_disconnect" | "simplefin_open" | "simplefin_sync" |
             "ibkr_status" | "ibkr_connect" | "ibkr_fetch" | "ibkr_file" | "ibkr_disconnect" | "ibkr_open" |
-            "ynab_tokens" | "ynab_plans" | "forget_ynab_token" | "list_budgets" | "list_backups" | "backup_retention" | "usage_report");
+            "ynab_tokens" | "ynab_plans" | "forget_ynab_token" | "list_budgets" | "list_backups" | "backup_retention" | "usage_report" |
+            // Search reads its own prepared index (search.rs): never behind an edit.
+            "search_open" | "search_query" | "search_refresh" | "search_sources" | "search_resolve" | "search_close" | "search_registry");
         let _command = if independent {
             None
         } else { Some(self.commands.lock().await) };
@@ -1336,6 +1655,35 @@ impl Runtime {
             "edit_preview" => self.edit_preview(&p),
             "history_peek" => self.history_peek(p["redo"].as_bool().unwrap_or(false), &p),
             "query_budget" => self.query_budget(&p),
+            // The register's matcher (docs/plans/2026-12-17-search-review/register-contract.md):
+            // an index per revision, read outside the store's lock and the command queue.
+            "register_prepare" => {
+                let expected = optional::<String>(&p, "expectedToken")?;
+                // The guard ends with this statement: indexing never holds up an edit.
+                let (budget, token) = {
+                    let mut store = self.db.store()?;
+                    let budget = store.working_copy(expected.as_deref())?;
+                    (budget, store.status()?.token)
+                };
+                Ok(self.register.prepare(&budget, &token))
+            }
+            "register_query" => self.register.query(&p),
+            "register_release" => { self.register.release(&p); Ok(Value::Null) }
+            "search_open" => self.search_open(&p),
+            "search_query" => value(self.search.query(&field(&p, "context")?, &field(&p, "request")?)?),
+            "search_refresh" => {
+                let context: urbudget_core::search::contract::SearchContext = field(&p, "context")?;
+                let expected = optional::<String>(&p, "expectedToken")?;
+                let practice = optional(&p, "budget")?;
+                let opened = self.search.refresh(&text("session")?, &context, optional(&p, "patch")?, optional::<String>(&p, "baseToken")?.as_deref(),
+                    || crate::search::copy_for(&self.db, &self.library, &context, practice, |s| s.working_copy(expected.as_deref())))?;
+                value(opened)
+            }
+            "search_sources" => value(self.search.set_sources(&text("session")?, field(&p, "sources")?)?),
+            "search_resolve" => value(self.search.resolve(&text("session")?, &field(&p, "context")?, field(&p, "destination")?)?),
+            "search_close" => { self.search.close(&text("session")?); Ok(Value::Null) }
+            // `platform` is accepted; the whole registry comes back and each entry names its platforms.
+            "search_registry" => value(crate::search::registry_export()),
             // The rows as stored, heavy extras and all. `load_budget` resets the draft, which would
             // hide any drift between the two from a test looking for it.
             "saved_budget" => {
@@ -1389,7 +1737,15 @@ impl Runtime {
                 if !result["patch"].is_null() {
                     let patch = serde_json::from_value(result["patch"].clone()).map_err(|e| e.to_string())?;
                     let budget = self.db.store()?.full_draft(Some(patch))?;
-                    self.save(&budget, &token)?;
+                    // A change that needs the person's approval (the newer budget format, or
+                    // protected reconciled entries) comes back as its review, with the card as it
+                    // was and nothing saved: the app shows it and applies again with its key.
+                    if let Err(error) = self.save_approved(&budget, &token, approval(&p)?) {
+                        if !Self::needs_review(&error) { return Err(error); }
+                        result["review"] = value(self.db.store()?.preview_budget(&token, budget)?)?;
+                        result["patch"] = Value::Null;
+                        return Ok(result);
+                    }
                     result["proposal"] = assistant::assistant_mark(&self.db, &self.assistant, text("threadId")?, text("proposalId")?, assistant::proposals::Status::Applied, None)?;
                     let snapshot = self.load()?;
                     let changed = snapshot["token"].as_str() != Some(&token);
@@ -1414,7 +1770,14 @@ impl Runtime {
                 });
                 if !permitted { return Err(t!("The budget changed after this proposal. Use the budget's undo history to review later changes.")); }
                 assistant::verify_undo_proposal(&self.db, &self.assistant, &thread, &proposal)?;
-                let snapshot = self.undo_redo(false, Some(expected), approval(&p)?)?;
+                // As for applying it: an Undo that needs approval comes back as its review
+                // (`history_peek`), with nothing moved, to be made again with its key.
+                let snapshot = match self.undo_redo(false, Some(expected.clone()), approval(&p)?) {
+                    Err(error) if Self::needs_review(&error) => {
+                        return Ok(json!({"review": self.history_peek(false, &json!({"expectedToken": expected}))?}));
+                    }
+                    other => other?,
+                };
                 let marked = assistant::dispatch("assistant_mark", json!({"threadId":thread,"proposalId":proposal,"status":"undone"}), &self.db, &self.assistant, &self.simplefin, &self.cloud).await?;
                 Ok(json!({"snapshot":snapshot,"proposal":marked}))
             }
@@ -1583,10 +1946,10 @@ impl Runtime {
             "simplefin_import" => {
                 let token = optional::<String>(&p, "expectedToken")?.unwrap_or(self.db.store()?.status()?.token);
                 if self.db.store()?.status()?.token != token { return Err(t!("CONFLICT: The budget changed. Refresh the bank review before importing.")); }
+                let approved = approval(&p)?;
                 let patch = simplefin::dispatch(method, p, &self.db, &self.simplefin).await?;
                 let budget = self.db.store()?.full_draft(Some(serde_json::from_value(patch).map_err(|e| e.to_string())?))?;
-                self.save(&budget, &token)?;
-                self.load()
+                self.save_reviewed(budget, &token, approved)
             }
             "simplefin_sync" => {
                 let expected = optional::<String>(&p, "expectedToken")?;
@@ -1616,12 +1979,12 @@ impl Runtime {
             "ibkr_apply" | "ibkr_import" => {
                 let token = optional::<String>(&p, "expectedToken")?.unwrap_or(self.db.store()?.status()?.token);
                 if self.db.store()?.status()?.token != token { return Err(t!("CONFLICT: The budget changed. Sync with Interactive Brokers again.")); }
+                let approved = approval(&p)?;
                 let patch: crate::patch::Patch = serde_json::from_value(ibkr::dispatch(method, p, &self.db, &self.ibkr).await?).map_err(|e| e.to_string())?;
                 // A sync that brought nothing new saves nothing.
                 if patch.is_empty() { return self.load(); }
                 let budget = self.db.store()?.full_draft(Some(patch))?;
-                self.save(&budget, &token)?;
-                self.load()
+                self.save_reviewed(budget, &token, approved)
             }
             m if m.starts_with("ibkr_") => ibkr::dispatch(m, p, &self.db, &self.ibkr).await,
             "ynab_tokens" | "forget_ynab_token" | "ynab_plans" | "sync_ynab" | "accept_ynab_import" | "resolve_ynab" => ynab_capture::dispatch(method, p, &self.db, &self.pending_import).await,

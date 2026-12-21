@@ -150,7 +150,24 @@ pub fn set_language(code: &str) {
 }
 
 pub fn language() -> Language {
-    Language::from_u8(LANGUAGE.load(Ordering::Relaxed))
+    SCOPED.with(|s| s.get()).unwrap_or_else(|| Language::from_u8(LANGUAGE.load(Ordering::Relaxed)))
+}
+
+thread_local! {
+    static SCOPED: std::cell::Cell<Option<Language>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` with `language` as this thread's language, leaving the process language and every
+/// other thread alone (Search builds Learn and answers in the request's language this way).
+pub fn with_language<T>(language: Language, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Language>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPED.with(|s| s.set(self.0));
+        }
+    }
+    let _restore = Restore(SCOPED.with(|s| s.replace(Some(language))));
+    f()
 }
 
 fn table_for(lang: Language) -> Option<&'static HashMap<&'static str, &'static str>> {

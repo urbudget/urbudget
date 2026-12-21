@@ -2,12 +2,22 @@
 //! the open budget on a day, worked out here so both phones show the same figures, the same share
 //! of a category for each day left, and the same nudges. The apps put the amounts and words in the
 //! budget's format and language; this decides what they are.
+//!
+//! Bills come from the engine's one timeline (plan 8.5): `occurrences::read` lists what is due
+//! (schedules' occurrences, missed ones included, and planned loan installments) and
+//! `funding::reserve` allocates each category's money to them once, in due order, with later
+//! months' carry, assignments and earlier claims. Coming up, Next bill, the short-bill nudges and
+//! the bill calendar all read that one result.
+use crate::calendar::CalculationContext;
 use crate::domain::{AccountKind, Budget, CategorySummary, Summary, Transaction};
+use crate::funding::{self, Reservation, Status};
+use crate::occurrences::{self, Key, Source};
 use crate::schedules::Schedule;
-use crate::{engine, ledger, schedules, t};
+use crate::subcategories::{Index, Lines};
+use crate::{engine, ledger, payee_rules, schedules, t};
 use chrono::{Datelike, Duration, Months, NaiveDate};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 
 /// How far ahead Coming up looks, whatever the phone's warning window.
@@ -19,8 +29,8 @@ pub const DEFAULT_BILL_NUDGE_DAYS: u32 = 7;
 /// Most bills Coming up lists, and occurrences of one schedule it lists.
 const MOST_BILLS: usize = 8;
 const MOST_OCCURRENCES: usize = 4;
-/// Most occurrences of one schedule worked out, missed ones included: a bound on the work, far
-/// past what the window holds (a daily bill's 15) so a year of missed days still counts.
+/// Most bills of one schedule or loan, missed ones included, the earliest first: a bound on the
+/// work, far past what the window holds (a daily bill's 15) so a year of missed days still counts.
 const MOST_OCCURRENCE_WORK: usize = 400;
 /// How far back Quick add looks for the payees used most, and how many it offers.
 const PAYEE_DAYS: i64 = 90;
@@ -156,9 +166,14 @@ pub struct WidgetCategory {
     /// Bought from several times lately, with no bill of its own and no saving target: one of the
     /// categories Safe to spend adds up when none are chosen.
     pub everyday: bool,
-    /// What its target asks for and what it has of that, like for like (0 with no target).
+    /// What its target asks for and what it has of that, like for like (0 with no target). A
+    /// linked loan goal's are its effective target's (funding.rs), as Budget shows them.
     pub target_required: i64,
     pub target_funded: i64,
+    /// A linked loan goal's envelope (plan 9.9): its money is held for the loan's payments, so it
+    /// has no share for the day and isn't everyday spending. Absent when false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub loan: bool,
 }
 
 /// An account and its balance.
@@ -188,6 +203,9 @@ pub struct Recent {
     /// Its one category's name; none for a split, a transfer or money left for Unassigned.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_name: Option<String>,
+    /// That line's subcategory, as saved (archived too), for the row to show the path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_name: Option<String>,
     /// The other account's name, when it moves money between two.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transfer_account: Option<String>,
@@ -228,18 +246,30 @@ pub struct Usual {
     /// What it costs (positive).
     pub amount: i64,
     pub account_id: String,
+    /// The category it was last entered with: the parent, whatever subcategory that purchase had.
     pub category_id: String,
     pub category_name: String,
+    /// The subcategory the payee's explicit rule or saved default gives under exactly that
+    /// category, when it's active (plan 3.6, A22): never one learned from earlier purchases. A tap
+    /// checks it again (`usual_child_request`) and saves the category alone if it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_name: Option<String>,
     pub count: usize,
 }
 
-/// A scheduled payment due soon: one occurrence of it.
+/// A payment due soon: one occurrence of a schedule, or a planned loan installment's payment.
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Bill {
-    /// The schedule it's an occurrence of; none for an obligation with no schedule (a loan's).
+    /// The schedule it's an occurrence of; none for an obligation with no schedule (a loan
+    /// plan's payment outside any schedule, opened in the loan's account).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule_id: Option<String>,
+    /// The loan it pays: a plan's own payment, or a schedule linked to the plan.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_account_id: Option<String>,
     /// The day it sorts by: its due date, or today for one that's late (legacy, clamped).
     pub date: String,
     /// The day it was due, which `date` moves to today once it's late: overdue when it's before
@@ -262,6 +292,10 @@ pub struct Bill {
     /// What it's short of (0 when funded); none when that isn't known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shortfall: Option<i64>,
+    /// Of `amount`, what is only a voluntary extra (a loan plan's unscheduled extra): a shortfall
+    /// within it isn't a short bill to warn about, since only required amounts can fall behind.
+    #[serde(skip)]
+    optional: i64,
 }
 
 /// A payee for Quick add: the one most used lately, with what it usually is.
@@ -362,15 +396,53 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     snapshot_with(b, today, Options::default())
 }
 
+/// `month`'s summary as `engine::calculate_in` gives it, taken from the history the reservations
+/// read: the same walk, with later months' assignments then held back. Only Reduce Overfunding's
+/// removable surplus, which no widget shows, is left out: the history works it out for its last
+/// month alone. A budget whose first transaction or assignment is after `month` has no `month` in
+/// the history, so it is calculated on its own.
+fn month_summary(b: &Budget, history: &funding::History, month: &str, context: &CalculationContext) -> Result<Summary, String> {
+    match history.months().get(month) {
+        Some(summary) => engine::hold_back_future(b, month, &context.as_of_month, summary.clone()),
+        None => engine::calculate_in(b, month, context),
+    }
+}
+
 /// The budget on `today` (YYYY-MM-DD), in that day's month, as `options` ask.
 pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapshot, String> {
+    snapshot_from(b, today, options, Walk::Shared)
+}
+
+/// How the snapshot reads the budget's history: once, shared by this month's figures and the
+/// bills' reservations, or (only for the test that proves the two agree) once for each.
+#[derive(Clone, Copy)]
+enum Walk {
+    Shared,
+    #[cfg(test)]
+    Separate,
+}
+
+fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Result<Snapshot, String> {
     let day = parse(today)?;
     let month = today[..7].to_owned();
     let first = day.with_day(1).ok_or_else(|| t!("Invalid date"))?;
     let next_month = first.checked_add_months(Months::new(1)).ok_or_else(|| t!("Invalid date"))?;
     let days_in_month = (next_month - first).num_days() as u32;
     let days_left = days_in_month - day.day() + 1;
-    let summary = engine::calculate_at(b, &month, &month)?;
+    // With the day, as Budget calculates: a linked loan goal's effective target knows what's overdue.
+    let context = CalculationContext::new(&month, today)?;
+    // The calendar's last day. The bills' reservations read every month's summary through it, and
+    // this month's figures come from the same walk of the budget's history (plan 10: index once).
+    let through = (day + Duration::days(AGENDA_DAYS - 1)).to_string();
+    let history = match walk {
+        Walk::Shared => Some(funding::History::read(b, &context, &through)?),
+        #[cfg(test)]
+        Walk::Separate => None,
+    };
+    let summary = match &history {
+        Some(history) => month_summary(b, history, &month, &context)?,
+        None => engine::calculate_in(b, &month, &context)?,
+    };
     let totals: HashMap<&str, &CategorySummary> = summary.categories.iter().map(|c| (c.id.as_str(), c)).collect();
     let sides = Sides::new(b);
 
@@ -447,11 +519,15 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
             .then(|| running_out(day, days_in_month, available, spent_month, bought))
             .flatten();
         let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
-        let saving = c.extra.get("goal").and_then(|g| g.get("goal_type")).and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
+        // This month's target: the base, or a change from a later month (target_changes.rs).
+        let saving = crate::targets::for_month(c, &month).extra.get("goal").and_then(|g| g.get("goal_type"))
+            .and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
+        let loan = funding::is_linked(c);
         let everyday = !hidden
             && !payment.contains(c.id.as_str())
             && !billed.contains(c.id.as_str())
             && !saving
+            && !loan
             && bought_lately.get(c.id.as_str()).copied().unwrap_or(0) >= EVERYDAY_FROM_COUNT;
         categories.push(WidgetCategory {
             id: c.id.clone(),
@@ -465,7 +541,7 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
             status: status.into(),
             needed: if status == "underfunded" { needed } else { 0 },
             progress: total.and_then(|s| s.target_progress),
-            daily: (available > 0 && !payment.contains(c.id.as_str())).then(|| available / i64::from(days_left)),
+            daily: (available > 0 && !payment.contains(c.id.as_str()) && !loan).then(|| available / i64::from(days_left)),
             spent: spent_month,
             spent_week: spent_week.get(c.id.as_str()).copied().unwrap_or(0).max(0),
             purchases: bought.len(),
@@ -474,17 +550,21 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
             everyday,
             target_required: period.map_or(0, |p| p.total),
             target_funded: period.map_or(0, |p| p.funded),
+            loan,
         });
     }
 
     let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
-    // Every bill of the fortnight with its money worked out, then what Coming up and the nudges
-    // show of them, each counting what it leaves out.
-    let due = bills(&scheduled, day, &month, &categories, &names)?;
+    // What's due through the calendar's last day, funded once by the shared reservations; then
+    // every bill of the fortnight, and what Coming up and the nudges show of them, each counting
+    // what it leaves out.
+    let owed = owed(b, &scheduled, &context, history.as_ref(), &through)?;
+    let due = bills(&owed, day, &month, &names);
     let (upcoming, more_bills) = coming_up(&due);
     let warnings = bill_warnings(&due, day, options.bill_nudge_days);
     let payees = quick_payees(b, day, &sides, &names);
-    let needs = sides.needs_category(b, today);
+    // The one Needs-a-category set (attention.rs): its payees, newest first.
+    let needs = needs_payees(b, &crate::attention::needs_category(b, today)?);
     let spending = Spending {
         assigned: categories.iter().filter(|c| !c.payment).map(|c| c.assigned).sum(),
         spent: days.last().copied().unwrap_or(0),
@@ -495,7 +575,7 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
     let nudges = nudges(summary.ready_to_assign, &month, day, &categories, &warnings, &needs);
     let (accounts, cash) = accounts(b, &summary, &sides);
     let income = income(b, &scheduled, day, &sides);
-    let agenda = agenda(&scheduled, day, &due, income.as_ref())?;
+    let agenda = agenda(&owed, day, income.as_ref());
     Ok(Snapshot {
         today: today.into(),
         month,
@@ -527,6 +607,25 @@ pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapsh
         more_bills,
         more_bill_warnings: warnings.len().saturating_sub(MOST_BILL_NUDGES),
     })
+}
+
+/// The payee of each transaction in the Needs-a-category set, in the set's order (Request 57,
+/// review 7 A7-F3). One pass over the transactions finds them all: a search per entry read the
+/// whole budget once for each, so the widget grew with transactions × entries. An id saved twice
+/// gives its first transaction's payee, as that search did.
+fn needs_payees(b: &Budget, needs: &crate::attention::NeedsCategory) -> Vec<String> {
+    let mut payees: HashMap<&str, Option<&str>> = needs.transactions.iter().map(|n| (n.transaction_id.as_str(), None)).collect();
+    let mut left = payees.len();
+    for t in &b.transactions {
+        if left == 0 {
+            break;
+        }
+        if let Some(payee @ None) = payees.get_mut(t.id.as_str()) {
+            *payee = Some(t.payee.as_str());
+            left -= 1;
+        }
+    }
+    needs.transactions.iter().filter_map(|n| payees.get(n.transaction_id.as_str()).copied().flatten().map(str::to_owned)).collect()
 }
 
 /// The accounts that aren't archived with their balances, and the budget's own added up.
@@ -563,15 +662,17 @@ fn recent(b: &Budget, today: &str, names: &HashMap<&str, &str>) -> Vec<Recent> {
         .filter(|(_, t)| t.date.as_str() <= today && !ledger::starting_balance(t))
         .collect();
     found.sort_by(|a, b| b.1.date.cmp(&a.1.date).then(b.0.cmp(&a.0)));
+    let (index, lines) = (Index::new(b), Lines::new(b));
     found
         .into_iter()
         .take(MOST_RECENT)
         .map(|(_, t)| {
             let peer = t.transfer_account_id.as_deref().filter(|p| !p.is_empty());
-            let category = match t.splits.as_slice() {
-                [only] if peer.is_none() => only.category_id.as_deref().filter(|c| !c.is_empty()),
+            let line = match t.splits.as_slice() {
+                [only] if peer.is_none() => Some(only).filter(|s| s.category_id.as_deref().is_some_and(|c| !c.is_empty())),
                 _ => None,
             };
+            let category = line.and_then(|s| s.category_id.as_deref());
             Recent {
                 id: t.id.clone(),
                 date: t.date.clone(),
@@ -580,6 +681,7 @@ fn recent(b: &Budget, today: &str, names: &HashMap<&str, &str>) -> Vec<Recent> {
                 account_id: t.account_id.clone(),
                 account_name: accounts.get(t.account_id.as_str()).map(|n| (*n).to_owned()).unwrap_or_default(),
                 category_name: category.and_then(|c| names.get(c)).map(|n| (*n).to_owned()),
+                subcategory_name: line.and_then(|s| index.line_child(&lines, t, s)).map(|d| d.name.clone()),
                 transfer_account: peer.and_then(|p| accounts.get(p)).map(|n| (*n).to_owned()),
                 split: t.splits.len() > 1,
             }
@@ -657,37 +759,34 @@ fn estimated_income(b: &Budget, day: NaiveDate, sides: &Sides) -> Option<Income>
     best.map(|(date, t)| Income { date: date.to_string(), payee: t.payee.trim().to_owned(), amount: t.amount, schedule_id: None, estimated: true })
 }
 
-/// What's scheduled for each of the next 35 days, earliest first: payments and money coming in
-/// (a payday worked out from earlier ones too), with the payments Coming up found short marked.
-fn agenda(scheduled: &[Schedule], day: NaiveDate, bills: &[Bill], income: Option<&Income>) -> Result<Vec<Due>, String> {
+/// What's scheduled for each of the next 35 days, earliest first: payments (a loan plan's too) and
+/// money coming in (a payday worked out from earlier ones too), each missed one on today, and the
+/// payments the reservations find short marked. At most 35 of one schedule or loan, the earliest.
+fn agenda(owed: &[Owed], day: NaiveDate, income: Option<&Income>) -> Vec<Due> {
     let today = day.to_string();
     let through = (day + Duration::days(AGENDA_DAYS - 1)).to_string();
+    let mut per_source: HashMap<(Option<&str>, Option<&str>), usize> = HashMap::new();
     let mut found = Vec::new();
-    for s in scheduled {
-        if s.paused || s.transaction.amount == 0 || moves_between_accounts(&s.transaction) {
+    for o in owed.iter().filter(|o| o.due_date <= through) {
+        let count = per_source.entry((o.schedule_id.as_deref(), o.loan_account_id.as_deref())).or_default();
+        if *count == AGENDA_DAYS as usize {
             continue;
         }
-        let Some(mut date) = s.next_date.clone() else { continue };
-        let mut guard = 0;
-        while date.as_str() <= through.as_str() && guard < AGENDA_DAYS {
-            let on = date.clone().max(today.clone());
-            // The occurrence by its schedule and its own due date: several late ones all sort to today.
-            let short = s.transaction.amount < 0
-                && bills.iter().any(|b| b.schedule_id.as_deref() == Some(s.id.as_str()) && b.due_date.as_deref() == Some(date.as_str()) && b.funding_status == "short");
-            found.push(Due { date: on, payee: s.transaction.payee.trim().to_owned(), amount: s.transaction.amount.abs(), income: s.transaction.amount > 0, short });
-            guard += 1;
-            match schedules::next(&date, &s.anchor_date, &s.frequency)? {
-                Some(next) => date = next,
-                None => break,
-            }
-        }
+        *count += 1;
+        found.push(Due {
+            date: o.due_date.clone().max(today.clone()),
+            payee: o.payee.trim().to_owned(),
+            amount: o.amount,
+            income: o.income,
+            short: matches!(o.funding, Funding::Short(_)),
+        });
     }
     if let Some(expected) = income.filter(|i| i.estimated && i.date <= through) {
         found.push(Due { date: expected.date.clone(), payee: expected.payee.clone(), amount: expected.amount, income: true, short: false });
     }
     found.sort_by(|a, b| a.date.cmp(&b.date).then(b.income.cmp(&a.income)).then(b.amount.cmp(&a.amount)).then(a.payee.cmp(&b.payee)));
     found.truncate(MOST_AGENDA);
-    Ok(found)
+    found
 }
 
 /// When `available` runs out at the pace spent so far this month, if that's at least two days
@@ -744,97 +843,219 @@ impl Sides {
         }
     }
 
-    /// Whether a line with no category was left for Unassigned on purpose (income).
-    fn left_unassigned(t: &Transaction, split: &serde_json::Map<String, Value>, single: bool) -> bool {
-        if let Some(marked) = split.get("unassigned").and_then(Value::as_bool) {
-            return marked;
-        }
-        let source = split
-            .get("source")
-            .filter(|s| s.is_object())
-            .or_else(|| single.then(|| t.extra.get("source")).flatten().filter(|s| s.is_object()));
-        let name = source.and_then(|s| s.get("category_name")).and_then(Value::as_str).unwrap_or("");
-        name == "Inflow: Ready to Assign" || name == "Inflow: To be Budgeted" || t.payee == "Reconciliation adjustment"
-    }
-
-    /// The payees of entered transactions that spend money with no category, newest first.
-    fn needs_category(&self, b: &Budget, today: &str) -> Vec<String> {
-        let mut found: Vec<(&str, &str)> = b
-            .transactions
-            .iter()
-            .filter(|t| t.date.as_str() <= today)
-            .filter(|t| {
-                let single = t.splits.len() == 1;
-                t.splits.iter().any(|s| {
-                    if !self.budget_amount(t, &s.extra, s.amount).is_some_and(|a| a < 0) {
-                        return false;
-                    }
-                    match s.category_id.as_deref().filter(|c| !c.is_empty()) {
-                        Some(category) => self.placeholders.contains(category),
-                        None => !Self::left_unassigned(t, &s.extra, single),
-                    }
-                })
-            })
-            .map(|t| (t.date.as_str(), t.payee.as_str()))
-            .collect();
-        found.sort_by(|a, b| b.0.cmp(a.0));
-        found.into_iter().map(|(_, payee)| payee.to_owned()).collect()
-    }
 }
 
-/// Every scheduled payment due in the next two weeks, earliest first, and how each one's money
-/// stands: missed ones too (from today, with the day they were due), and every occurrence of a
-/// schedule, not only the four Coming up lists, since the fifth may be the one that's short.
-/// Nothing here is cut for display: `coming_up` and `bill_warnings` take theirs from all of it.
-fn bills(scheduled: &[Schedule], day: NaiveDate, month: &str, categories: &[WidgetCategory], names: &HashMap<&str, &str>) -> Result<Vec<Bill>, String> {
-    let through = (day + Duration::days(UPCOMING_DAYS)).to_string();
-    let today = day.to_string();
-    let mut found = Vec::new();
-    for s in scheduled {
-        if s.paused || s.transaction.amount >= 0 || moves_between_accounts(&s.transaction) {
-            continue;
+/// One occurrence the bill widgets show, with its money as the shared reservations decide it.
+struct Owed {
+    schedule_id: Option<String>,
+    loan_account_id: Option<String>,
+    /// The day it was due: a missed one's own, never today's.
+    due_date: String,
+    payee: String,
+    /// What's still to pay, or to come in (positive): a partly paid occurrence's rest.
+    amount: i64,
+    income: bool,
+    /// The one category it's paid from; none for a split or an uncategorized one.
+    category_id: Option<String>,
+    funding: Funding,
+    /// Of `amount`, what is only a voluntary extra.
+    optional: i64,
+}
+
+/// What an occurrence is of: the schedule's template, or the loan.
+struct Of {
+    schedule_id: Option<String>,
+    loan_account_id: Option<String>,
+    payee: String,
+    category_id: Option<String>,
+    income: bool,
+}
+
+impl Of {
+    /// A schedule's occurrence. A direct transfer between two accounts isn't a bill; a schedule
+    /// linked to a loan plan is: it pays that loan.
+    fn schedule(s: &Schedule, source: Source, accounts: &HashMap<&str, &str>) -> Option<Of> {
+        let linked = source == Source::LoanSchedule;
+        if !linked && moves_between_accounts(&s.transaction) {
+            return None;
         }
-        let Some(mut date) = s.next_date.clone() else { continue };
+        let loan = s.transaction.transfer_account_id.clone().filter(|l| linked && !l.is_empty());
         let category = match s.transaction.splits.as_slice() {
             [only] => only.category_id.clone().filter(|c| !c.is_empty()),
             _ => None,
         };
-        let mut worked = 0;
-        // A missed occurrence is still due: it sorts from today, and keeps the day it was due.
-        while date.as_str() <= through.as_str() && worked < MOST_OCCURRENCE_WORK {
-            found.push(Bill {
-                schedule_id: Some(s.id.clone()),
-                date: date.clone().max(today.clone()),
-                due_date: Some(date.clone()),
-                payee: s.transaction.payee.clone(),
-                amount: -s.transaction.amount,
-                category_name: category.as_deref().and_then(|c| names.get(c)).map(|n| (*n).to_owned()),
-                category_id: category.clone(),
-                status: String::new(),
-                short: 0,
-                funding_status: String::new(),
-                shortfall: None,
-            });
-            worked += 1;
-            match schedules::next(&date, &s.anchor_date, &s.frequency)? {
-                Some(next) => date = next,
-                None => break,
-            }
+        Some(Of {
+            schedule_id: Some(s.id.clone()),
+            payee: payee_or_loan(&s.transaction.payee, loan.as_deref(), accounts),
+            loan_account_id: loan,
+            category_id: category,
+            income: !linked && s.transaction.amount > 0,
+        })
+    }
+
+    /// A planned loan installment's payment outside any schedule, from the loan's category.
+    fn loan(loan: &str, category: Option<&str>, accounts: &HashMap<&str, &str>) -> Of {
+        Of {
+            schedule_id: None,
+            loan_account_id: Some(loan.to_owned()),
+            payee: payee_or_loan("", Some(loan), accounts),
+            category_id: category.filter(|c| !c.is_empty()).map(str::to_owned),
+            income: false,
         }
     }
-    // Earliest first; of one day's, the one due longest ago, then the largest, then by schedule.
-    found.sort_by(|a, b| {
-        a.date.cmp(&b.date).then(a.due_date.cmp(&b.due_date)).then(b.amount.cmp(&a.amount)).then(a.schedule_id.cmp(&b.schedule_id))
-    });
-    let funded = funding(&found, month, categories);
-    for (bill, funding) in found.iter_mut().zip(funded) {
-        bill.set_funding(funding, month);
+
+    fn owed(&self, due_date: &str, amount: i64, funding: Funding, optional: i64) -> Owed {
+        Owed {
+            schedule_id: self.schedule_id.clone(),
+            loan_account_id: self.loan_account_id.clone(),
+            due_date: due_date.to_owned(),
+            payee: self.payee.clone(),
+            amount,
+            income: self.income,
+            category_id: self.category_id.clone(),
+            // Money in, or out of no one category (a split, none), has nothing to check: unknown.
+            funding: if self.income || self.category_id.is_none() { Funding::Unknown } else { funding },
+            optional,
+        }
     }
-    Ok(found)
+}
+
+/// A payment's payee as written, or the loan's name when it has none.
+fn payee_or_loan(payee: &str, loan: Option<&str>, accounts: &HashMap<&str, &str>) -> String {
+    match loan.and_then(|l| accounts.get(l)) {
+        Some(name) if payee.trim().is_empty() => (*name).to_owned(),
+        _ => payee.to_owned(),
+    }
+}
+
+/// Everything due from the day's missed occurrences through `through`, as one walk of the
+/// schedules and loan plans (`occurrences::read`) and one allocation of each category's money
+/// (`funding::reserve`, plan 8.5): due order, a later month's carry, assignments and postings,
+/// earlier claims once. Nothing is posted or reserved by reading.
+///
+/// - A missed occurrence stays a bill of its own on its own due date; the money its group's
+///   reservation holds goes to the oldest first.
+/// - A schedule linked to a loan plan is a payment of that loan; a planned installment's part
+///   outside any schedule is one too, with no schedule. A missed installment's voluntary extra,
+///   which stays open until its month ends, joins that installment's missed minimum as one bill:
+///   it can't fall behind, so a shortfall within it never warns.
+/// - Money in is listed (the calendar shows it) and never funded.
+///
+/// `history` is the one this month's figures came from ([`funding::History::read`] through the
+/// same day); without one, the reservations read their own.
+fn owed(b: &Budget, scheduled: &[Schedule], context: &CalculationContext, history: Option<&funding::History>, through: &str)
+    -> Result<Vec<Owed>, String> {
+    let occ = occurrences::read(b, context, through)?;
+    let funded = match history {
+        Some(history) => funding::reserve_with(b, context, &occ, history)?,
+        None => funding::reserve(b, context, &occ)?,
+    };
+    let schedules: HashMap<&str, &Schedule> = scheduled.iter().map(|s| (s.id.as_str(), s)).collect();
+    let accounts: HashMap<&str, &str> = b.accounts.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
+    let of = |source: Source, schedule: Option<&str>, loan: Option<&str>, category: Option<&str>| match (schedule, loan) {
+        (Some(id), _) => schedules.get(id).and_then(|s| Of::schedule(s, source, &accounts)),
+        (None, Some(loan)) => Some(Of::loan(loan, category, &accounts)),
+        (None, None) => None,
+    };
+    let mut out: Vec<Owed> = Vec::new();
+    // A missed installment's bill, by loan and due date, for its extra to join.
+    let mut missed_installments: HashMap<(String, String), usize> = HashMap::new();
+    for group in &funded.arrears {
+        let a = &group.arrears;
+        let Some(what) = of(a.source, a.schedule_id.as_deref(), a.loan_account_id.as_deref(), a.category_id.as_deref()) else { continue };
+        let mut held = group.reserved;
+        for missed in &a.missed {
+            let funding = match group.status {
+                Status::Unknown => Funding::Unknown,
+                _ => {
+                    let take = missed.remaining.min(held);
+                    held -= take;
+                    if take >= missed.remaining { Funding::Funded } else { Funding::Short(missed.remaining - take) }
+                }
+            };
+            if let (Source::LoanPlan, Some(loan)) = (a.source, &a.loan_account_id) {
+                missed_installments.insert((loan.clone(), missed.due_date.clone()), out.len());
+            }
+            out.push(what.owed(&missed.due_date, missed.remaining, funding, 0));
+        }
+    }
+    let reserved: HashMap<&Key, &Reservation> = funded.items.iter().map(|r| (&r.key, r)).collect();
+    for item in occ.items.iter().filter(|i| i.remaining > 0) {
+        let (schedule, loan) = match &item.key {
+            Key::Schedule { schedule_id, .. } => (Some(schedule_id.as_str()), None),
+            Key::Loan { loan_account_id, .. } => (None, Some(loan_account_id.as_str())),
+        };
+        let optional = if item.source == Source::LoanPlan { (item.remaining - item.required).max(0) } else { 0 };
+        let Some(what) = of(item.source, schedule, loan, item.category_id.as_deref()) else { continue };
+        let funding = match reserved.get(&item.key) {
+            Some(r) if r.status == Status::Funded => Funding::Funded,
+            Some(r) if r.status == Status::Short => Funding::Short(r.shortfall.unwrap_or(r.remaining - r.reserved)),
+            _ => Funding::Unknown,
+        };
+        let owed = what.owed(&item.due_date, item.remaining, funding, optional);
+        let joins = loan.filter(|_| item.source == Source::LoanPlan && item.due_date < context.as_of_date)
+            .and_then(|l| missed_installments.get(&(l.to_owned(), item.due_date.clone())));
+        match joins {
+            Some(&at) => {
+                let bill = &mut out[at];
+                bill.amount += owed.amount;
+                bill.optional += owed.optional;
+                bill.funding = bill.funding.and(owed.funding);
+            }
+            None => out.push(owed),
+        }
+    }
+    Ok(out)
+}
+
+/// Every payment due in the next two weeks, earliest first, and how each one's money stands:
+/// missed ones too (from today, with the day they were due), and every occurrence of a schedule,
+/// not only the four Coming up lists, since the fifth may be the one that's short. Nothing here is
+/// cut for display: `coming_up` and `bill_warnings` take theirs from all of it. At most 400 of one
+/// schedule or loan, the earliest.
+fn bills(owed: &[Owed], day: NaiveDate, month: &str, names: &HashMap<&str, &str>) -> Vec<Bill> {
+    let through = (day + Duration::days(UPCOMING_DAYS)).to_string();
+    let today = day.to_string();
+    let mut per_source: HashMap<(Option<&str>, Option<&str>), usize> = HashMap::new();
+    let mut found = Vec::new();
+    for o in owed.iter().filter(|o| !o.income && o.due_date <= through) {
+        let count = per_source.entry((o.schedule_id.as_deref(), o.loan_account_id.as_deref())).or_default();
+        if *count == MOST_OCCURRENCE_WORK {
+            continue;
+        }
+        *count += 1;
+        let mut bill = Bill {
+            schedule_id: o.schedule_id.clone(),
+            loan_account_id: o.loan_account_id.clone(),
+            // A missed occurrence is still due: it sorts from today, and keeps the day it was due.
+            date: o.due_date.clone().max(today.clone()),
+            due_date: Some(o.due_date.clone()),
+            payee: o.payee.clone(),
+            amount: o.amount,
+            category_name: o.category_id.as_deref().and_then(|c| names.get(c)).map(|n| (*n).to_owned()),
+            category_id: o.category_id.clone(),
+            status: String::new(),
+            short: 0,
+            funding_status: String::new(),
+            shortfall: None,
+            optional: o.optional,
+        };
+        bill.set_funding(o.funding, month);
+        found.push(bill);
+    }
+    // Earliest first; of one day's, the one due longest ago, then the largest, then by schedule and loan.
+    found.sort_by(|a, b| {
+        a.date.cmp(&b.date).then(a.due_date.cmp(&b.due_date)).then(b.amount.cmp(&a.amount))
+            .then(a.schedule_id.cmp(&b.schedule_id)).then(a.loan_account_id.cmp(&b.loan_account_id))
+    });
+    found
 }
 
 /// How a bill's money stands (plan 8.5): known to be there, known to be short by a positive
-/// amount (partly funded included), or not known from what the budget says.
+/// amount (partly funded included), or not known from what the budget says. Decided by the
+/// shared reservations (`funding::reserve`), never here: a bill whose month has no funding
+/// evidence yet, one with no single category or a category the budget doesn't have, and money
+/// coming in are unknown, which is never a shortfall.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Funding {
     Funded,
@@ -842,28 +1063,16 @@ pub enum Funding {
     Unknown,
 }
 
-/// How each of `bills` (in due order) is funded, one result per bill. The one place the widgets
-/// decide it, so the shared reservation result (brief 07: a later month's own assignments, carry
-/// and earlier claims, B07) can take this function's place without changing what reads it.
-///
-/// For now: this month's bills share their category's Available in due order, each unit once. A
-/// bill due in a later month can't be judged from this month's money (B07), and one with no single
-/// category, or a category the budget doesn't have, has nothing to check: both are unknown, which
-/// is never a shortfall.
-fn funding(bills: &[Bill], month: &str, categories: &[WidgetCategory]) -> Vec<Funding> {
-    let mut left: HashMap<&str, i64> = categories.iter().map(|c| (c.id.as_str(), c.available.max(0))).collect();
-    bills
-        .iter()
-        .map(|bill| {
-            let Some(have) = bill.category_id.as_deref().and_then(|c| left.get_mut(c)) else { return Funding::Unknown };
-            if !bill.date.starts_with(month) {
-                return Funding::Unknown;
-            }
-            let gap = bill.amount - *have;
-            *have = (*have - bill.amount).max(0);
-            if gap > 0 { Funding::Short(gap) } else { Funding::Funded }
-        })
-        .collect()
+impl Funding {
+    /// Two parts of one bill: short by what either is short of, else unknown if either is.
+    fn and(self, other: Funding) -> Funding {
+        match (self, other) {
+            (Funding::Short(a), Funding::Short(b)) => Funding::Short(a.saturating_add(b)),
+            (Funding::Short(a), _) | (_, Funding::Short(a)) => Funding::Short(a),
+            (Funding::Unknown, _) | (_, Funding::Unknown) => Funding::Unknown,
+            _ => Funding::Funded,
+        }
+    }
 }
 
 impl Bill {
@@ -905,10 +1114,47 @@ fn coming_up(bills: &[Bill]) -> (Vec<Bill>, usize) {
 }
 
 /// The short bills a nudge warns about: known to be short and due within `days` (the last day
-/// included; a late one counts from today), earliest first. Funded and unknown ones never are.
+/// included; a late one counts from today), earliest first. Funded and unknown ones never are,
+/// nor a loan payment short only of its voluntary extra.
 fn bill_warnings(bills: &[Bill], day: NaiveDate, days: u32) -> Vec<&Bill> {
     let soon = (day + Duration::days(i64::from(days))).to_string();
-    bills.iter().filter(|b| b.funding_status == "short" && b.date <= soon).collect()
+    bills.iter().filter(|b| b.funding_status == "short" && b.date <= soon && b.short > b.optional).collect()
+}
+
+/// Every bill a short-bill nudge would warn about on `today` within `days` (3, 7 or 14), before
+/// the nudges' display limit: Search's "Which bills are short?" reads this same list (Request
+/// 57). With it, whether the read was complete (no bill's funding unknown).
+pub fn short_bills(b: &Budget, today: &str, days: u32) -> Result<(Vec<Bill>, bool), String> {
+    let day = parse(today)?;
+    let month = today[..7].to_owned();
+    let context = CalculationContext::new(&month, today)?;
+    let scheduled = schedules::read(b)?;
+    let names: HashMap<&str, &str> = b.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+    let owed = owed(b, &scheduled, &context, None, &(day + Duration::days(AGENDA_DAYS - 1)).to_string())?;
+    let due = bills(&owed, day, &month, &names);
+    let soon = (day + Duration::days(i64::from(days))).to_string();
+    let complete = !due.iter().any(|b| b.date <= soon && b.funding_status == "unknown");
+    Ok((bill_warnings(&due, day, days).into_iter().cloned().collect(), complete))
+}
+
+/// `widgetUsualChild`: whether The usual's subcategory, as the widget showed it, still holds when
+/// it's tapped (plan 3.6, A22). Params `{payee, categoryId, accountId, subcategoryId?}`; the answer
+/// is `{"subcategoryId": id}` when the payee's explicit rule or saved default still gives exactly
+/// that active child under that category on a line in that account, and `{"subcategoryId": null}`
+/// otherwise, when the purchase is saved under the category alone and never under another child.
+pub fn usual_child_request(b: &Budget, p: &Value) -> Result<Value, String> {
+    let payee: String = crate::commands::required(p, "payee")?;
+    let category: String = crate::commands::required(p, "categoryId")?;
+    let account: String = crate::commands::required(p, "accountId")?;
+    let intended: Option<String> = crate::commands::optional(p, "subcategoryId")?;
+    Ok(json!({"subcategoryId": usual_child(b, &payee, &category, &account, intended.as_deref())}))
+}
+
+/// The child The usual saves: the one the widget showed (`intended`), only while the payee's
+/// configured pair still gives it under `category`.
+pub fn usual_child(b: &Budget, payee: &str, category: &str, account: &str, intended: Option<&str>) -> Option<String> {
+    let intended = intended.filter(|i| !i.is_empty())?;
+    (payee_rules::usual_child(b, payee.trim(), category, account).as_deref() == Some(intended)).then(|| intended.to_owned())
 }
 /// The payees bought from most in the last 90 days, with the last purchase's account, category
 /// and amount, for Quick add to fill in.
@@ -949,6 +1195,7 @@ fn usuals(b: &Budget, day: NaiveDate, sides: &Sides, names: &HashMap<&str, &str>
     ranked.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.date.cmp(&a.1.date)).then(a.1.payee.cmp(&b.1.payee)).then(a.1.amount.cmp(&b.1.amount)));
     let mut seen: HashSet<String> = HashSet::new();
     let mut found = Vec::new();
+    let index = Index::new(b);
     for (count, t) in ranked {
         let category = match t.splits.as_slice() {
             [only] => only.category_id.as_deref().filter(|c| !c.is_empty() && !sides.placeholders.contains(*c)),
@@ -959,12 +1206,17 @@ fn usuals(b: &Budget, day: NaiveDate, sides: &Sides, names: &HashMap<&str, &str>
         if !seen.insert(t.payee.trim().to_lowercase()) {
             continue;
         }
+        // Only an explicit rule's or saved default's child for exactly this category: never the
+        // child the purchases themselves had.
+        let child = payee_rules::usual_child(b, t.payee.trim(), category, &t.account_id);
         found.push(Usual {
             payee: t.payee.trim().to_owned(),
             amount: -t.amount,
             account_id: t.account_id.clone(),
             category_id: category.to_owned(),
             category_name: (*name).to_owned(),
+            subcategory_name: child.as_deref().and_then(|id| index.get(id)).map(|d| d.name.clone()),
+            subcategory_id: child,
             count,
         });
         if found.len() == MOST_USUALS {
@@ -1074,7 +1326,6 @@ fn nudges(ready: i64, month: &str, day: NaiveDate, categories: &[WidgetCategory]
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     fn budget(value: Value) -> Budget {
         serde_json::from_value(value).unwrap()
@@ -1191,6 +1442,91 @@ mod tests {
         let nudge = s.nudges.iter().find(|n| n.kind == "needsCategory").unwrap();
         assert_eq!(nudge.count, Some(2));
         assert_eq!(nudge.payees, vec!["Fuel stop".to_owned(), "Hardware store".to_owned()]);
+    }
+
+    /// Every budget in shared/fixtures (needs-category.json's cases among them), and the search
+    /// sample, by name.
+    fn shared_budgets() -> Vec<(String, Budget)> {
+        fn walk(v: &Value, path: String, out: &mut Vec<(String, Budget)>) {
+            match v {
+                Value::Object(o) => {
+                    if ["transactions", "categories", "accounts"].iter().all(|k| o.get(*k).is_some_and(Value::is_array)) {
+                        if let Ok(b) = serde_json::from_value::<Budget>(v.clone()) {
+                            out.push((path.clone(), b));
+                        }
+                    }
+                    for (k, x) in o {
+                        walk(x, format!("{path}/{k}"), out);
+                    }
+                }
+                Value::Array(a) => a.iter().enumerate().for_each(|(i, x)| walk(x, format!("{path}/{i}"), out)),
+                _ => {}
+            }
+        }
+        let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+        let mut files: Vec<_> = std::fs::read_dir(format!("{root}/shared/fixtures")).unwrap()
+            .map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
+        files.push(format!("{root}/docs/plans/2026-12-17-search-review/search-sample.json").into());
+        files.sort();
+        let mut out = Vec::new();
+        for file in files {
+            let value: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+            walk(&value, file.file_name().unwrap().to_string_lossy().into_owned(), &mut out);
+        }
+        out
+    }
+
+    /// Request 57 (review 7, A7-F3): the payees come from one pass over the transactions, and
+    /// the snapshot says exactly what a search of the transactions for each entry said: on every
+    /// shared fixture and on a larger budget kept out of date order. An id saved twice (which the
+    /// snapshot refuses) still gives its first transaction's payee, as that search did.
+    #[test]
+    fn needs_a_category_payees_match_a_search_per_entry_on_the_shared_fixtures() {
+        // The widget's lookup before the fix.
+        let searched = |b: &Budget, needs: &crate::attention::NeedsCategory| -> Vec<String> {
+            needs.transactions.iter()
+                .filter_map(|n| b.transactions.iter().find(|t| t.id == n.transaction_id).map(|t| t.payee.clone()))
+                .collect()
+        };
+        let mut budgets = shared_budgets();
+        let fixture_cases = budgets.iter().filter(|(name, _)| name.starts_with("needs-category.json/cases/")).count();
+        assert_eq!(fixture_cases, 11, "needs-category.json's cases are all read");
+        let mut twice = base();
+        twice["transactions"][10]["id"] = json!("u1");
+        budgets.push(("one id saved twice".into(), budget(twice)));
+        let mut larger = base();
+        let rows = larger["transactions"].as_array_mut().unwrap();
+        for n in 0..600 {
+            let category = (n % 3 != 0).then_some("groceries");
+            rows.push(tx(&format!("x{n}"), &format!("2026-{:02}-{:02}", 1 + n % 12, 1 + (n * 7) % 28), "checking", &format!("Payee {}", n % 7), -100 - n as i64, category));
+        }
+        budgets.push(("600 more, out of date order".into(), budget(larger)));
+
+        let (mut read, mut cases, mut entries) = (0, 0, 0);
+        for (name, b) in &budgets {
+            let mut days = vec!["2026-12-17".to_owned()];
+            days.extend(b.transactions.iter().map(|t| t.date.clone()).max().filter(|d| d != "2026-12-17"));
+            for day in &days {
+                let needs = crate::attention::needs_category(b, day).unwrap();
+                let expected = searched(b, &needs);
+                assert_eq!(needs_payees(b, &needs), expected, "{name} on {day}");
+                let Ok(s) = snapshot(b, day) else { continue };
+                read += 1;
+                assert_eq!(s.needs_category, expected.len(), "{name} on {day}");
+                let nudge = |all: &[Nudge]| all.iter().find(|n| n.kind == "needsCategory").cloned();
+                let before = nudges(0, &s.month, parse(day).unwrap(), &[], &[], &expected);
+                assert_eq!(nudge(&s.nudges), nudge(&before), "{name} on {day}");
+                if name.starts_with("needs-category.json/") && day == "2026-12-17" {
+                    cases += 1;
+                }
+                entries += expected.len();
+            }
+        }
+        assert_eq!(cases, fixture_cases, "every needs-category.json case has a snapshot");
+        assert!(read > fixture_cases && entries > 300, "{read} snapshots, {entries} entries");
+        let (_, twice) = &budgets[budgets.len() - 2];
+        assert!(snapshot(twice, "2026-12-17").is_err());
+        assert_eq!(needs_payees(twice, &crate::attention::needs_category(twice, "2026-12-17").unwrap()), ["Fuel stop", "Fuel stop"]);
     }
 
     #[test]
@@ -1661,6 +1997,390 @@ mod tests {
         assert_eq!((nudge["scheduleId"].as_str(), nudge["date"].as_str(), nudge["dueDate"].as_str()), (Some("short"), Some("2026-12-19"), Some("2026-12-19")));
     }
 
+    /// `billed`, with December's 100.00 for bills and these schedules added: (id, due date, amount, category).
+    fn with_january(december: i64, january: Option<i64>, payments: &[(&str, &str, i64, &str)]) -> Value {
+        let mut value = billed(december, payments);
+        if let Some(amount) = january {
+            value["assignments"].as_array_mut().unwrap().push(json!({"month":"2027-01","categoryId":"bills","amount":amount}));
+        }
+        value
+    }
+
+    fn standing<'a>(s: &'a Snapshot, id: &str) -> (&'a str, &'a str, i64, Option<i64>) {
+        let b = s.upcoming.iter().find(|b| b.schedule_id.as_deref() == Some(id)).unwrap();
+        (b.status.as_str(), b.funding_status.as_str(), b.short, b.shortfall)
+    }
+
+    #[test]
+    fn b07_a_january_bill_seen_on_december_30_is_known_partial_or_unknown() {
+        // Plan 8.5: 100 left in December, a pending 70 December claim (due the 31st, not
+        // entered) and a 90 bill due 1 January, all from Bills, seen on 30 December.
+        let payments = [("dec", "2026-12-31", 7000, "bills"), ("jan", "2027-01-01", 9000, "bills")];
+        // No January funding yet: the 30 left after December's claim is held, but whether January
+        // has the rest isn't known. Unknown, no shortfall, no nudge.
+        let value = with_january(10000, None, &payments);
+        let b = budget(value.clone());
+        let s = with_days(&value, "2026-12-30", 7);
+        assert_eq!(standing(&s, "dec"), ("funded", "funded", 0, Some(0)));
+        assert_eq!(standing(&s, "jan"), ("later", "unknown", 0, None));
+        assert!(warned(&s).is_empty());
+        let context = CalculationContext::new("2026-12", "2026-12-30").unwrap();
+        let shared = funding::reservations(&b, &context, "2027-01-31").unwrap();
+        let jan = shared.schedule("jan", "2027-01-01").unwrap();
+        assert_eq!((jan.reserved, jan.status), (3000, Status::Unknown));
+        // January assigns 20: 100 carried plus 20, less the 70 claim, leaves 50 for the bill: 40 short.
+        let s = with_days(&with_january(10000, Some(2000), &payments), "2026-12-30", 7);
+        assert_eq!(standing(&s, "jan"), ("short", "short", 4000, Some(4000)));
+        let nudge = s.nudges.iter().find(|n| n.kind == "billShort").unwrap();
+        assert_eq!((nudge.schedule_id.as_deref(), nudge.amount, nudge.due_date.as_deref()), (Some("jan"), Some(4000), Some("2027-01-01")));
+        // An assignment of 60 instead covers it.
+        let s = with_days(&with_january(10000, Some(6000), &payments), "2026-12-30", 7);
+        assert_eq!(standing(&s, "jan"), ("funded", "funded", 0, Some(0)));
+        assert!(warned(&s).is_empty());
+        // Carry alone covering it is funded with no January evidence: 200 less 70 leaves 130.
+        let s = with_days(&with_january(20000, None, &payments), "2026-12-30", 7);
+        assert_eq!(standing(&s, "jan"), ("funded", "funded", 0, Some(0)));
+        // Reading enters nothing and reserves nothing.
+        let before = budget(with_january(10000, Some(2000), &payments));
+        let after = before.clone();
+        snapshot(&after, "2026-12-30").unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[test]
+    fn x17_on_december_30_warnings_and_counts_follow_the_shared_funding() {
+        // December: 100 for Bills, a 70 claim on the 31st. January: 20 more for Bills and 5 for
+        // Other. A 90 Bills bill on 1 January, five bills from Spare (no January money yet) on the
+        // 2nd, and nine 10 bills from Other on the 5th.
+        let mut payments: Vec<(String, String, i64, &str)> = vec![
+            ("dec".into(), "2026-12-31".into(), 7000, "bills"), ("jan".into(), "2027-01-01".into(), 9000, "bills"),
+        ];
+        payments.extend((1..=5).map(|i| (format!("spare{i}"), "2027-01-02".into(), 1000, "spare")));
+        payments.extend((1..=9).map(|i| (format!("other{i}"), "2027-01-05".into(), 1000, "other")));
+        let borrowed: Vec<(&str, &str, i64, &str)> = payments.iter().map(|(i, d, a, c)| (i.as_str(), d.as_str(), *a, *c)).collect();
+        let mut value = with_january(10000, Some(2000), &borrowed);
+        value["categories"].as_array_mut().unwrap().push(json!({"id":"spare","name":"Spare","group":"Bills","target":0}));
+        value["assignments"].as_array_mut().unwrap().push(json!({"month":"2027-01","categoryId":"other","amount":500}));
+        let three = with_days(&value, "2026-12-30", 3);
+        let seven = with_days(&value, "2026-12-30", 7);
+        let fourteen = with_days(&value, "2026-12-30", 14);
+        // The five unknown bills on the 2nd come before the shortfalls and never crowd them out.
+        assert!(seven.upcoming.iter().filter(|b| b.category_id.as_deref() == Some("spare")).all(|b| b.funding_status == "unknown"));
+        // Through 2 January: the 40 short January bill alone.
+        assert_eq!((warned(&three), three.more_bill_warnings), (vec!["jan"], 0));
+        // Through 6 January: it and the nine Other bills (5 of the first, 10 of each other).
+        assert_eq!((warned(&seven), seven.more_bill_warnings), (vec!["jan", "other1", "other2"], 7));
+        let amounts: Vec<Option<i64>> = seven.nudges.iter().filter(|n| n.kind == "billShort").map(|n| n.amount).collect();
+        assert_eq!(amounts, vec![Some(4000), Some(500), Some(1000)]);
+        assert_eq!((warned(&fourteen), fourteen.more_bill_warnings), (vec!["jan", "other1", "other2"], 7));
+        // Coming up is the same fortnight whatever the window: 16 bills, 8 listed and 8 more.
+        for s in [&three, &seven, &fourteen] {
+            assert_eq!((s.upcoming.len(), s.more_bills), (8, 8));
+            assert_eq!(s.upcoming, seven.upcoming);
+        }
+    }
+
+    #[test]
+    fn missed_occurrences_share_their_groups_money_oldest_first() {
+        // November's and December's 90 rent were never entered; Bills holds 120.
+        let mut value = billed(12000, &[]);
+        value["schedules"] = json!([{"id":"m","nextDate":"2026-11-18","anchorDate":"2026-01-18","frequency":"monthly","paused":false,
+            "transaction": tx("tm", "2026-11-18", "checking", "Rent", -9000, Some("bills"))}]);
+        let s = with_days(&value, "2026-12-19", 7);
+        let rows: Vec<(Option<&str>, &str, Option<i64>)> = s.upcoming.iter().map(|b| (b.due_date.as_deref(), b.funding_status.as_str(), b.shortfall)).collect();
+        assert_eq!(rows, vec![(Some("2026-11-18"), "funded", Some(0)), (Some("2026-12-18"), "short", Some(6000))]);
+        // The calendar shows both today, the second short.
+        let days: Vec<(&str, bool)> = s.agenda.iter().filter(|d| d.payee == "Rent").map(|d| (d.date.as_str(), d.short)).collect();
+        assert_eq!(days[..2], [("2026-12-19", false), ("2026-12-19", true)]);
+    }
+
+    /// The car loan of `loan_records::tests` (12,000.00 at 6%, a 350.00 minimum on the 20th from
+    /// January 2027, a 450.00 plan funded from Auto), with `january` assigned to Auto.
+    fn car(january: i64) -> Budget {
+        let mut b = crate::loan_records::tests::planned(crate::loan_records::tests::plan());
+        b.categories.retain(|c| c.id != "food");
+        b.assignments = vec![crate::domain::Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "auto".into(), amount: january }];
+        b
+    }
+
+    #[test]
+    fn a_planned_loan_payment_is_a_bill_with_its_planned_amount_and_due_date() {
+        let s = snapshot_with(&car(40000), "2027-01-15", Options { bill_nudge_days: 7 }).unwrap();
+        let loan: Vec<&Bill> = s.upcoming.iter().filter(|b| b.loan_account_id.is_some()).collect();
+        assert_eq!(loan.len(), 1);
+        let bill = loan[0];
+        // No schedule: it opens in the loan's account. Its payee is the loan's name.
+        assert_eq!((bill.schedule_id.as_deref(), bill.loan_account_id.as_deref(), bill.payee.as_str()), (None, Some("car"), "Car loan"));
+        assert_eq!((bill.date.as_str(), bill.due_date.as_deref(), bill.amount), ("2027-01-20", Some("2027-01-20"), 45000));
+        assert_eq!((bill.category_id.as_deref(), bill.category_name.as_deref()), (Some("auto"), Some("Auto")));
+        // 400 of the 450: short 50, all of it the voluntary extra, so no nudge.
+        assert_eq!((bill.funding_status.as_str(), bill.shortfall), ("short", Some(5000)));
+        assert!(warned(&s).is_empty() && s.nudges.iter().all(|n| n.kind != "billShort"));
+        // 300 leaves the minimum 50 short as well: a nudge for the whole 150.
+        let s = snapshot_with(&car(30000), "2027-01-15", Options { bill_nudge_days: 7 }).unwrap();
+        let nudge = s.nudges.iter().find(|n| n.kind == "billShort").unwrap();
+        assert_eq!((nudge.payee.as_deref(), nudge.amount, nudge.due_date.as_deref(), nudge.schedule_id.as_deref()), (Some("Car loan"), Some(15000), Some("2027-01-20"), None));
+        // The calendar has it once, short (February's is past its five weeks).
+        let days: Vec<(&str, &str, i64, bool)> = s.agenda.iter().map(|d| (d.date.as_str(), d.payee.as_str(), d.amount, d.short)).collect();
+        assert_eq!(days.iter().filter(|d| d.1 == "Car loan").count(), 1);
+        assert_eq!(days[0], ("2027-01-20", "Car loan", 45000, true));
+        // The loan's envelope is held for it: no share for the day, not everyday spending.
+        let auto = category(&s, "auto");
+        assert_eq!((auto.loan, auto.daily, auto.everyday), (true, None, false));
+        let json = serde_json::to_value(&s).unwrap();
+        let auto = json["categories"].as_array().unwrap().iter().find(|c| c["id"] == "auto").unwrap();
+        assert_eq!(auto["loan"], json!(true));
+        assert!(json["categories"].as_array().unwrap().iter().filter(|c| c["id"] != "auto").all(|c| c.get("loan").is_none()));
+    }
+
+    #[test]
+    fn a_missed_installment_is_one_bill_with_its_open_extra() {
+        // The 20 January payment wasn't made; on the 25th Auto has 400. The missed 350 minimum is
+        // held first and is funded; the 100 extra, open until January ends, has 50: one 450 bill,
+        // short 50, all of it the extra, so no nudge.
+        let s = snapshot_with(&car(40000), "2027-01-25", Options { bill_nudge_days: 7 }).unwrap();
+        let rows: Vec<(&str, Option<&str>, i64, &str, Option<i64>)> = s.upcoming.iter().filter(|b| b.loan_account_id.is_some())
+            .map(|b| (b.date.as_str(), b.due_date.as_deref(), b.amount, b.funding_status.as_str(), b.shortfall)).collect();
+        assert_eq!(rows, vec![("2027-01-25", Some("2027-01-20"), 45000, "short", Some(5000))]);
+        assert!(warned(&s).is_empty());
+        // With 300 the minimum is 50 short too: a nudge for 150.
+        let s = snapshot_with(&car(30000), "2027-01-25", Options { bill_nudge_days: 7 }).unwrap();
+        let nudge = s.nudges.iter().find(|n| n.kind == "billShort").unwrap();
+        assert_eq!((nudge.amount, nudge.due_date.as_deref()), (Some(15000), Some("2027-01-20")));
+    }
+
+    #[test]
+    fn a_linked_schedule_and_the_plans_extra_are_each_one_bill() {
+        // A 350 schedule on the 18th linked to the 450 plan: the schedule's 350, and the 100 extra
+        // outside it, once each; a direct transfer to savings still isn't a bill.
+        let mut b = car(40000);
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"]["linkedScheduleId"] = json!("car-transfer");
+        b.extra.get_mut("loans").unwrap()[0]["payoffPlan"]["firstScheduleDate"] = json!("2027-01-18");
+        let mut saving = crate::loan_records::tests::transfer("save", "2027-01-17", 5000);
+        saving.transfer_account_id = Some("card".into());
+        saving.splits[0].category_id = None;
+        b.extra.insert("schedules".into(), json!([
+            {"id": "car-transfer", "nextDate": "2027-01-18", "anchorDate": "2027-01-18", "frequency": "monthly", "paused": false,
+             "transaction": crate::loan_records::tests::transfer("template", "2027-01-18", 35000)},
+            {"id": "save", "nextDate": "2027-01-17", "anchorDate": "2027-01-17", "frequency": "monthly", "paused": false, "transaction": saving},
+        ]));
+        let s = snapshot_with(&b, "2027-01-15", Options { bill_nudge_days: 7 }).unwrap();
+        let rows: Vec<(Option<&str>, Option<&str>, &str, Option<&str>, i64, &str, Option<i64>)> = s.upcoming.iter()
+            .map(|b| (b.schedule_id.as_deref(), b.loan_account_id.as_deref(), b.payee.as_str(), b.due_date.as_deref(), b.amount, b.funding_status.as_str(), b.shortfall))
+            .collect();
+        assert_eq!(rows, vec![
+            // The schedule's 350 comes first from Auto's 400, being scheduled; the extra has 50 of its 100.
+            (Some("car-transfer"), Some("car"), "Car loan", Some("2027-01-18"), 35000, "funded", Some(0)),
+            (None, Some("car"), "Car loan", Some("2027-01-20"), 10000, "short", Some(5000)),
+        ]);
+        assert!(warned(&s).is_empty());
+        assert!(s.agenda.iter().all(|d| d.payee != "" && d.amount != 5000));
+    }
+
+    #[test]
+    fn x06_a_missed_december_bill_and_loan_payment_agree_with_the_forecast_target_and_reservations() {
+        // The loan's first 350 minimum (450 plan) fell due 20 December and a 90 power bill 18
+        // December; neither was paid. On 2 January, January has 500 for Auto and 90 for Power.
+        let mut plan = crate::loan_records::tests::plan();
+        plan["effectiveMonth"] = json!("2026-12");
+        plan["firstDueDate"] = json!("2026-12-20");
+        let mut b = crate::loan_records::tests::planned(plan);
+        b.categories.retain(|c| c.id != "food");
+        b.categories.push(crate::domain::Category { extra: Default::default(), id: "power".into(), name: "Power".into(), group: "Bills".into(), target: 0 });
+        let mut power = crate::loan_records::tests::transfer("power-template", "2026-12-18", 9000);
+        (power.transfer_account_id, power.transfer_status, power.payee) = (None, None, "Power company".into());
+        power.splits[0].category_id = Some("power".into());
+        b.extra.insert("schedules".into(), json!([
+            {"id": "power", "nextDate": "2026-12-18", "anchorDate": "2026-12-18", "frequency": "monthly", "paused": false, "transaction": power}
+        ]));
+        b.assignments = vec![
+            crate::domain::Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "auto".into(), amount: 50000 },
+            crate::domain::Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "power".into(), amount: 9000 },
+        ];
+        let today = "2027-01-02";
+        let s = snapshot_with(&b, today, Options { bill_nudge_days: 14 }).unwrap();
+        // Coming up: each missed one on today with its own due date and its own occurrence key.
+        let rows: Vec<(Option<&str>, Option<&str>, &str, Option<&str>, i64, &str)> = s.upcoming.iter()
+            .map(|b| (b.schedule_id.as_deref(), b.loan_account_id.as_deref(), b.date.as_str(), b.due_date.as_deref(), b.amount, b.funding_status.as_str()))
+            .collect();
+        assert_eq!(rows, vec![
+            (Some("power"), None, today, Some("2026-12-18"), 9000, "funded"),
+            (None, Some("car"), today, Some("2026-12-20"), 35000, "funded"),
+        ]);
+        // The shared reservations say the same of both, and of January's own (on the calendar).
+        let context = CalculationContext::new("2027-01", today).unwrap();
+        let shared = funding::reservations(&b, &context, "2027-02-05").unwrap();
+        let group = |id: &str| shared.arrears.iter().find(|a| a.arrears.schedule_id.as_deref() == Some(id) || a.arrears.loan_account_id.as_deref() == Some(id)).unwrap();
+        assert_eq!((group("power").status, group("power").reserved), (Status::Funded, 9000));
+        assert_eq!((group("car").status, group("car").reserved, group("car").arrears.earliest.as_str()), (Status::Funded, 35000, "2026-12-20"));
+        let jan_power = shared.schedule("power", "2027-01-18").unwrap();
+        let jan_loan = shared.items.iter().find(|r| r.key == Key::Loan { loan_account_id: "car".into(), due_date: "2027-01-20".into() }).unwrap();
+        assert_eq!((jan_power.status, jan_power.shortfall), (Status::Short, Some(9000)));
+        assert_eq!((jan_loan.status, jan_loan.reserved, jan_loan.shortfall), (Status::Short, 15000, Some(30000)));
+        let calendar: Vec<(&str, &str, i64, bool)> = s.agenda.iter().map(|d| (d.date.as_str(), d.payee.as_str(), d.amount, d.short)).collect();
+        assert_eq!(calendar, vec![
+            (today, "Car loan", 35000, false), (today, "Power company", 9000, false),
+            ("2027-01-18", "Power company", 9000, true), ("2027-01-20", "Car loan", 45000, true),
+        ]);
+        // Both January payments are short, but after the fortnight's warning window: no nudge yet.
+        let warning: Vec<(Option<&str>, Option<i64>)> = s.nudges.iter().filter(|n| n.kind == "billShort").map(|n| (n.due_date.as_deref(), n.amount)).collect();
+        assert_eq!(warning, vec![]);
+        // The Forecast's due-now groups have the same original dates and amounts, counted once on
+        // the next day.
+        let forecast = crate::reports::forecast_for_accounts(&b, today, "2027-01-31", &[]).unwrap();
+        let due: Vec<(&str, Option<&str>, Option<&str>, i64, &str, Option<&str>)> = forecast.due_now.iter()
+            .map(|d| (d.kind, d.schedule_id.as_deref(), d.loan_account_id.as_deref(), d.amount, d.due_date.as_str(), d.date.as_deref()))
+            .collect();
+        assert_eq!(due, vec![
+            ("schedule", Some("power"), None, -9000, "2026-12-18", Some("2027-01-03")),
+            ("loan", None, Some("car"), -35000, "2026-12-20", Some("2027-01-03")),
+        ]);
+        // The target asks for the same: December's 350 in arrears, January's 350 minimum and 100
+        // extra; of the 500 assigned, 350 holds the arrears and 150 the January payment.
+        let auto = engine::calculate_in(&b, "2027-01", &context).unwrap().categories.into_iter().find(|c| c.id == "auto").unwrap();
+        let target = auto.effective_target.unwrap();
+        assert_eq!((target.arrears, target.required, target.unscheduled_extra), (35000, 35000, 10000));
+        assert_eq!((target.unmet_required, target.unmet_optional), (20000, 10000));
+        let widget_auto = category(&s, "auto");
+        assert_eq!((widget_auto.needed, widget_auto.target_required), (auto.needed, auto.target_period.map_or(0, |p| p.total)));
+    }
+
+    /// The Forecast's B02 fixture (shared/fixtures/forecast-due-now.json, which the iOS widget
+    /// tests read through the engine too) with December's money: 100 for Phone, 1,000 for Rent and
+    /// 200 for Auto, seen on 17 December.
+    fn forecast_fixture(assigned: bool) -> Budget {
+        let fixture: Value = serde_json::from_str(include_str!("../../../shared/fixtures/forecast-due-now.json")).unwrap();
+        let mut value = fixture["budget"].clone();
+        if assigned {
+            value["assignments"] = json!([{"month":"2026-12","categoryId":"phone","amount":10000},
+                {"month":"2026-12","categoryId":"rent","amount":100000},{"month":"2026-12","categoryId":"auto","amount":20000}]);
+        }
+        budget(value)
+    }
+
+    #[test]
+    fn x06_the_shared_forecast_fixture_on_the_widgets() {
+        let s = snapshot_with(&forecast_fixture(true), "2026-12-17", Options { bill_nudge_days: 7 }).unwrap();
+        type Row<'a> = (Option<&'a str>, Option<&'a str>, &'a str, Option<&'a str>, i64, &'a str, &'a str, Option<i64>);
+        let rows: Vec<Row> = s.upcoming.iter().map(|b| (b.schedule_id.as_deref(), b.loan_account_id.as_deref(), b.date.as_str(),
+            b.due_date.as_deref(), b.amount, b.status.as_str(), b.funding_status.as_str(), b.shortfall)).collect();
+        assert_eq!(rows, vec![
+            // Three missed phone bills on today, each with its own due date: 100 covers the two oldest.
+            (Some("phone"), None, "2026-12-17", Some("2026-10-10"), 5000, "funded", "funded", Some(0)),
+            (Some("phone"), None, "2026-12-17", Some("2026-11-10"), 5000, "funded", "funded", Some(0)),
+            (Some("phone"), None, "2026-12-17", Some("2026-12-10"), 5000, "short", "short", Some(5000)),
+            (Some("rent"), None, "2026-12-17", Some("2026-12-17"), 100000, "funded", "funded", Some(0)),
+            // The linked 350 schedule pays the loan, and the plan's 100 extra is one bill of its own.
+            (Some("car-transfer"), Some("car"), "2026-12-20", Some("2026-12-20"), 35000, "short", "short", Some(15000)),
+            (None, Some("car"), "2026-12-20", Some("2026-12-20"), 10000, "short", "short", Some(10000)),
+        ]);
+        assert!(s.upcoming.iter().all(|b| b.payee != "" && b.payee != "Employer"));
+        // The salary is money in and the move to savings a direct transfer: neither is a bill.
+        let nudges: Vec<(Option<&str>, Option<&str>, Option<i64>)> = s.nudges.iter().filter(|n| n.kind == "billShort")
+            .map(|n| (n.schedule_id.as_deref(), n.due_date.as_deref(), n.amount)).collect();
+        // The extra short of all of itself never warns.
+        assert_eq!(nudges, vec![(Some("phone"), Some("2026-12-10"), Some(5000)), (Some("car-transfer"), Some("2026-12-20"), Some(15000))]);
+        let calendar: Vec<(&str, &str, i64, bool, bool)> = s.agenda.iter().map(|d| (d.date.as_str(), d.payee.as_str(), d.amount, d.income, d.short)).collect();
+        assert_eq!(calendar, vec![
+            ("2026-12-17", "Employer", 300000, true, false), ("2026-12-17", "Landlord", 100000, false, false),
+            ("2026-12-17", "Phone Co", 5000, false, false), ("2026-12-17", "Phone Co", 5000, false, false),
+            ("2026-12-17", "Phone Co", 5000, false, true),
+            ("2026-12-20", "Car loan", 35000, false, true), ("2026-12-20", "Car loan", 10000, false, true),
+            ("2027-01-10", "Phone Co", 5000, false, false), ("2027-01-15", "Employer", 300000, true, false),
+            ("2027-01-17", "Landlord", 100000, false, false),
+            ("2027-01-20", "Car loan", 35000, false, false), ("2027-01-20", "Car loan", 10000, false, false),
+        ]);
+        // The Forecast lists the same missed phone bills from 10 October and the same loan payments.
+        let forecast = crate::reports::forecast_for_accounts(&forecast_fixture(true), "2026-12-17", "2027-01-31", &[]).unwrap();
+        let phone = forecast.due_now.iter().find(|d| d.schedule_id.as_deref() == Some("phone")).unwrap();
+        assert_eq!((phone.count, phone.due_date.as_str(), phone.latest.as_str(), phone.amount), (3, "2026-10-10", "2026-12-10", -15000));
+        // With no money anywhere yet (no assignments or transactions at all), December's bills are
+        // known to be short, as before the shared reservations: not unknown.
+        let bare = snapshot_with(&forecast_fixture(false), "2026-12-17", Options { bill_nudge_days: 7 }).unwrap();
+        assert!(bare.upcoming.iter().all(|b| b.funding_status == "short" && b.shortfall == Some(b.amount)));
+        // Three phone bills, the rent and the loan's 350: five warnings, three shown and two more.
+        assert_eq!(bare.nudges.iter().filter(|n| n.kind == "billShort").count(), 3);
+        assert_eq!(bare.more_bill_warnings, 2);
+    }
+
+    #[test]
+    fn the_usual_takes_only_the_explicit_active_pair_and_a_tap_checks_it_again() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../shared/fixtures/subcategories.json")).unwrap();
+        let mut value = fixture["budget"].clone();
+        // Three 4.50 coffees at Blue Bottle on the card, entered with a child the rule doesn't give
+        // (Groceries), and three at Kiosk with Coffee, which nothing configures.
+        let line = |id: &str, date: &str, payee: &str, child: &str| json!({"id":id,"date":date,"accountId":"card","payee":payee,"memo":"",
+            "amount":-450,"status":"cleared","splits":[{"categoryId":"food","subcategoryId":child,"amount":-450}],"transferAccountId":null,"transferStatus":null});
+        value["transactions"] = json!([
+            line("b1", "2026-10-02", "Blue Bottle", "sc-groceries"), line("b2", "2026-10-09", "Blue Bottle", "sc-groceries"),
+            line("b3", "2026-10-16", "Blue Bottle", "sc-groceries"),
+            line("k1", "2026-10-03", "Kiosk", "sc-coffee"), line("k2", "2026-10-10", "Kiosk", "sc-coffee"), line("k3", "2026-10-17", "Kiosk", "sc-coffee"),
+        ]);
+        value["payeeRules"] = json!([{"id":"r","match":"blue bottle","payee":"Blue Bottle","categoryId":"food","subcategoryId":"sc-coffee"}]);
+        let usual = |value: &Value, payee: &str| -> Usual {
+            snapshot(&budget(value.clone()), "2026-10-20").unwrap().usuals.into_iter().find(|u| u.payee == payee).unwrap()
+        };
+        // The rule's pair, under the category the purchases had: Coffee, not their Groceries.
+        let blue = usual(&value, "Blue Bottle");
+        assert_eq!((blue.category_id.as_str(), blue.subcategory_id.as_deref(), blue.subcategory_name.as_deref()), ("food", Some("sc-coffee"), Some("Coffee")));
+        // Nothing configured for Kiosk: the category alone, whatever its purchases had.
+        let kiosk = usual(&value, "Kiosk");
+        assert_eq!((kiosk.subcategory_id.as_deref(), kiosk.subcategory_name.as_deref()), (None, None));
+        let json = serde_json::to_value(&kiosk).unwrap();
+        assert!(json.get("subcategoryId").is_none() && json.get("subcategoryName").is_none());
+        // Quick add stays parent-only: its payees carry no subcategory at all.
+        let quick = serde_json::to_value(snapshot(&budget(value.clone()), "2026-10-20").unwrap().payees).unwrap();
+        assert!(quick.as_array().unwrap().iter().all(|p| p.get("subcategoryId").is_none() && p["categoryId"] == "food"));
+        // A rule for another category gives this usual no child.
+        let mut elsewhere = value.clone();
+        elsewhere["payeeRules"][0]["categoryId"] = json!("dining");
+        elsewhere["payeeRules"][0]["subcategoryId"] = json!("sc-lunch");
+        assert_eq!(usual(&elsewhere, "Blue Bottle").subcategory_id, None);
+
+        // At the tap: the child shown holds only while the rule still gives exactly it.
+        let tap = |value: &Value, intended: Value| crate::commands::read(&budget(value.clone()), "widgetUsualChild",
+            &json!({"payee":"Blue Bottle","categoryId":"food","accountId":"card","subcategoryId":intended})).unwrap()["subcategoryId"].clone();
+        assert_eq!(tap(&value, json!("sc-coffee")), json!("sc-coffee"));
+        // Shown without one: saved without one, even though one is configured now.
+        assert_eq!(tap(&value, Value::Null), Value::Null);
+        // Archived before the tap: the category alone.
+        let mut archived = value.clone();
+        archived["subcategories"][1]["archived"] = json!(true);
+        assert_eq!(usual(&archived, "Blue Bottle").subcategory_id, None);
+        assert_eq!(tap(&archived, json!("sc-coffee")), Value::Null);
+        // Changed to another child before the tap: the category alone, never the new child.
+        let mut changed = value.clone();
+        changed["payeeRules"][0]["subcategoryId"] = json!("sc-groceries");
+        assert_eq!(tap(&changed, json!("sc-coffee")), Value::Null);
+        // A child of another category is never taken.
+        assert_eq!(tap(&value, json!("sc-lunch")), Value::Null);
+        // The saved default's pair counts the same way when no rule names a category.
+        let mut by_default = value.clone();
+        by_default["payeeRules"] = json!([]);
+        by_default["payees"] = json!([{"id":"p","name":"Blue Bottle","categoryId":"food","subcategoryId":"sc-groceries"}]);
+        assert_eq!(usual(&by_default, "Blue Bottle").subcategory_id.as_deref(), Some("sc-groceries"));
+        assert_eq!(tap(&by_default, json!("sc-groceries")), json!("sc-groceries"));
+        // A missing parameter is refused.
+        assert!(crate::commands::read(&budget(value), "widgetUsualChild", &json!({"payee":"Blue Bottle"})).is_err());
+    }
+
+    #[test]
+    fn recent_shows_a_lines_own_subcategory() {
+        let fixture: Value = serde_json::from_str(include_str!("../../../shared/fixtures/subcategories.json")).unwrap();
+        let mut value = fixture["budget"].clone();
+        let line = |id: &str, category: &str, child: Option<&str>| json!({"id":id,"date":"2026-10-05","accountId":"card","payee":"Shop","memo":"",
+            "amount":-100,"status":"cleared","splits":[{"categoryId":category,"subcategoryId":child,"amount":-100}],"transferAccountId":null,"transferStatus":null});
+        value["transactions"] = json!([line("plain", "food", None), line("coffee", "food", Some("sc-coffee")), line("old", "food", Some("sc-old"))]);
+        let s = snapshot(&budget(value), "2026-10-20").unwrap();
+        let rows: Vec<(&str, Option<&str>, Option<&str>)> = s.recent.iter().map(|r| (r.id.as_str(), r.category_name.as_deref(), r.subcategory_name.as_deref())).collect();
+        // Newest first; an archived child is still the one the purchase was saved with.
+        assert_eq!(rows, vec![
+            ("old", Some("Food & Drinks"), Some("Old label")),
+            ("coffee", Some("Food & Drinks"), Some("Coffee")),
+            ("plain", Some("Food & Drinks"), None),
+        ]);
+    }
+
     #[test]
     fn the_command_takes_the_phones_window() {
         let b = budget(billed(0, &[("d10", "2026-12-11", 1000, "bills")]));
@@ -1677,5 +2397,124 @@ mod tests {
             let error = ask(json!({"today":"2026-12-01","billNudgeDays":wrong})).unwrap_err();
             assert!(error.contains("billNudgeDays"), "{error}");
         }
+    }
+
+    /// Every budget in the shared fixtures (each file under shared/fixtures that holds one), and
+    /// this module's own, on days before, through and after its history.
+    fn shared_fixture_budgets() -> Vec<(String, Budget)> {
+        const FILES: &[(&str, &str)] = &[
+            ("accounts", include_str!("../../../shared/fixtures/accounts.json")),
+            ("forecast-due-now", include_str!("../../../shared/fixtures/forecast-due-now.json")),
+            ("investments-report", include_str!("../../../shared/fixtures/investments-report.json")),
+            ("investments-report-legacy", include_str!("../../../shared/fixtures/investments-report-legacy.json")),
+            ("loan-funding-x14", include_str!("../../../shared/fixtures/loan-funding-x14.json")),
+            ("loan-payoff", include_str!("../../../shared/fixtures/loan-payoff.json")),
+            ("loan-writes", include_str!("../../../shared/fixtures/loan-writes.json")),
+            ("native-roundtrip", include_str!("../../../shared/fixtures/native-roundtrip.json")),
+            ("patch-cases", include_str!("../../../shared/fixtures/patch-cases.json")),
+            ("payee-choices", include_str!("../../../shared/fixtures/payee-choices.json")),
+            ("subcategories", include_str!("../../../shared/fixtures/subcategories.json")),
+        ];
+        fn budgets_in(path: String, v: &Value, out: &mut Vec<(String, Value)>) {
+            match v {
+                Value::Object(o) => {
+                    if o.get("accounts").is_some_and(Value::is_array) && o.get("transactions").is_some_and(Value::is_array) {
+                        out.push((path.clone(), v.clone()));
+                    }
+                    for (k, x) in o {
+                        budgets_in(format!("{path}.{k}"), x, out);
+                    }
+                }
+                Value::Array(a) => {
+                    for (i, x) in a.iter().enumerate() {
+                        budgets_in(format!("{path}[{i}]"), x, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut found = vec![];
+        for (file, text) in FILES {
+            budgets_in(file.to_string(), &serde_json::from_str(text).unwrap(), &mut found);
+        }
+        let mut out: Vec<(String, Budget)> = found.into_iter()
+            .filter_map(|(path, raw)| serde_json::from_value::<Budget>(raw).ok().map(|b| (path, b)))
+            .filter(|(_, b)| crate::domain::validate(b).is_ok())
+            .collect();
+        out.push(("widgets.base".into(), budget(base())));
+        out.push(("widgets.forecast_fixture(assigned)".into(), forecast_fixture(true)));
+        out
+    }
+
+    /// Days to look at a budget on: before its first month, in its first, middle and last months
+    /// (first, middle and last days), the month after, and a year's turn.
+    fn days_for(b: &Budget) -> Vec<String> {
+        let mut months: Vec<String> = b.transactions.iter().map(|t| t.date[..7].to_owned())
+            .chain(b.assignments.iter().map(|a| a.month.clone()))
+            .collect();
+        months.sort();
+        months.dedup();
+        let mut days: Vec<String> = vec!["2026-12-17".into(), "2026-12-31".into(), "2027-01-01".into()];
+        if let (Some(first), Some(last)) = (months.first(), months.last()) {
+            let first = parse(&format!("{first}-01")).unwrap();
+            let last = parse(&format!("{last}-01")).unwrap();
+            let middle = parse(&format!("{}-01", months[months.len() / 2])).unwrap();
+            let end = |d: NaiveDate| d.checked_add_months(Months::new(1)).unwrap() - Duration::days(1);
+            for d in [first - Duration::days(20), first, first + Duration::days(14), end(first), middle + Duration::days(9),
+                last, last + Duration::days(14), end(last), end(last) + Duration::days(1)] {
+                days.push(d.to_string());
+            }
+        }
+        days.sort();
+        days.dedup();
+        days
+    }
+
+    /// Review 7 (A7-F1): the snapshot reads the budget's history once, for this month's figures
+    /// and the bills' reservations alike, and shows exactly what it showed when each read its own:
+    /// every snapshot field, every month summary field but Reduce Overfunding's removable surplus
+    /// (no widget shows it), and every reservation.
+    #[test]
+    fn one_walk_of_the_history_gives_the_same_snapshot_as_two_on_every_shared_fixture() {
+        let (mut shown, mut compared, mut linked, mut before_history) = (0, 0, 0, 0);
+        for (path, b) in shared_fixture_budgets() {
+            let has_linked = b.categories.iter().any(funding::is_linked);
+            for today in days_for(&b) {
+                for nudge in BILL_NUDGE_CHOICES {
+                    let options = Options { bill_nudge_days: nudge };
+                    let shared = snapshot_from(&b, &today, options, Walk::Shared);
+                    let separate = snapshot_from(&b, &today, options, Walk::Separate);
+                    assert_eq!(shared, separate, "{path} on {today}, {nudge} days");
+                    shown += usize::from(shared.is_ok() && nudge == DEFAULT_BILL_NUDGE_DAYS);
+                }
+                let month = &today[..7];
+                let context = CalculationContext::new(month, &today).unwrap();
+                let through = (parse(&today).unwrap() + Duration::days(AGENDA_DAYS - 1)).to_string();
+                let Ok(history) = funding::History::read(&b, &context, &through) else { continue };
+                before_history += usize::from(!history.months().contains_key(month));
+                // This month's summary, with the surplus only the month asked for has left out.
+                let strip = |mut s: Summary| {
+                    for c in &mut s.categories {
+                        if let Some(e) = c.effective_target.as_mut() {
+                            e.removable_surplus = None;
+                        }
+                    }
+                    serde_json::to_value(s).unwrap()
+                };
+                let alone = engine::calculate_in(&b, month, &context).map(strip);
+                assert_eq!(month_summary(&b, &history, month, &context).map(strip), alone, "{path} on {today}");
+                let json = |r: funding::Reservations| serde_json::to_value(r).unwrap();
+                let shared = occurrences::read(&b, &context, &through)
+                    .and_then(|occ| funding::reserve_with(&b, &context, &occ, &history)).map(json);
+                assert_eq!(shared, funding::reservations(&b, &context, &through).map(json), "{path} on {today}");
+                compared += 1;
+                linked += usize::from(has_linked);
+            }
+        }
+        // Every shared fixture budget on several days, linked loan goals among them, and days
+        // before a budget's first month (which the history doesn't hold).
+        assert!(shown >= 300 && compared >= 300, "only {shown} snapshots and {compared} days compared");
+        assert!(linked >= 20, "only {linked} days with a linked loan goal");
+        assert!(before_history >= 20, "only {before_history} days before a budget's history");
     }
 }

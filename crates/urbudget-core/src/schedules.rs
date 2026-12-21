@@ -392,9 +392,19 @@ pub fn apply(
     let asked = selected.is_some() || only.is_some();
     let index = crate::subcategories::Index::new(b);
     let lines = crate::subcategories::Lines::new(b);
+    // A plan-linked schedule posts only what its occurrence still holds, read again with what this
+    // call has entered so far (`loan_writes::linked_occurrence`).
+    let mut work: Option<Budget> = None;
+    let linked_ids = crate::loan_writes::linked_schedules(b);
     for s in &mut schedules {
         if selected.is_some_and(|id| id != s.id) || only.is_some_and(|id| id != s.id) || (!asked && s.paused) {
             continue;
+        }
+        let linked = linked_ids.contains(&s.id);
+        if linked && work.is_none() {
+            let mut copy = b.clone();
+            copy.transactions.extend(posted.iter().cloned());
+            work = Some(copy);
         }
         let mut iterations = 0;
         while let Some(due) = s.next_date.clone() {
@@ -410,7 +420,29 @@ pub fn apply(
                 return Err(t!("More than 10,000 occurrences are due. Adjust the schedule’s next date first."));
             }
             if !skip {
-                let mut t = occurrence(s, &due, if selected.is_some() { through } else { &due });
+                let date = if selected.is_some() { through } else { &due };
+                let mut t = occurrence(s, &due, date);
+                if let Some(current) = work.as_ref().filter(|_| linked) {
+                    let automatic = (!asked).then_some(through);
+                    match crate::loan_writes::linked_occurrence(current, s, &due, date, crate::loan_writes::Portion::Residual, automatic) {
+                        crate::loan_writes::Linked::Full => {}
+                        crate::loan_writes::Linked::Post(residual) => t = residual,
+                        crate::loan_writes::Linked::Covered => {
+                            s.next_date = next(&due, &s.anchor_date, &s.frequency)?;
+                            if selected.is_some() {
+                                break;
+                            }
+                            continue;
+                        }
+                        // A question about the installment is open: the schedule waits at this occurrence.
+                        crate::loan_writes::Linked::Hold => break,
+                        crate::loan_writes::Linked::PaidOff => {
+                            s.paused = true;
+                            s.extra.insert(crate::loan_records::keys::LOAN_PAUSE_REASON.into(), json!("payoff"));
+                            break;
+                        }
+                    }
+                }
                 // A child that no longer holds stays off the new entry; an archived one recurs.
                 crate::subcategories::keep_valid(&index, &lines, &mut t);
                 t.set_created_at(&now);
@@ -420,6 +452,9 @@ pub fn apply(
                     if b.transactions.len() + posted.len() >= 200_000
                         || split_count > MAX_TRANSACTION_SPLITS || ledger_entries > MAX_LEDGER_ENTRIES {
                         return Err(t!("Posting these schedules would exceed the supported transaction size. Adjust the schedules' next dates first."));
+                    }
+                    if let Some(current) = work.as_mut() {
+                        current.transactions.push(t.clone());
                     }
                     posted.push(t);
                 }

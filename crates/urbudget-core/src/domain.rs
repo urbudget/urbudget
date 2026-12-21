@@ -8,7 +8,7 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use crate::t;
 
-const MAX_AMOUNT: i64 = 1_000_000_000_000;
+pub(crate) const MAX_AMOUNT: i64 = 1_000_000_000_000;
 pub(crate) const MAX_SAFE_TOTAL: i64 = 9_000_000_000_000_000;
 pub(crate) const MAX_LEDGER_ENTRIES: usize = 500_000;
 pub(crate) const MAX_TRANSACTION_SPLITS: usize = 1_000_000;
@@ -26,10 +26,26 @@ pub struct Budget {
     pub transactions: Vec<Transaction>,
     pub assignments: Vec<Assignment>,
 }
+/// The schema of a budget the app makes from nothing: a blank or template budget, setup's, an
+/// import from YNAB, a fresh start (Request 35, the owner's decision of 19 December 2026).
+pub const NEW_BUDGET_SCHEMA: u32 = crate::format::NEW_BUDGET_SCHEMA;
+/// The schema of a budget whose file or copy doesn't say one: what every budget had before.
+pub const ABSENT_BUDGET_SCHEMA: u32 = crate::format::DEFAULT_BUDGET_SCHEMA;
+
+impl Budget {
+    /// An empty budget the app is making from nothing, at [`NEW_BUDGET_SCHEMA`]: its file is at
+    /// schema 3 / storage protocol 4 from its first save. Not for a copy of an existing budget,
+    /// which keeps the schema it says.
+    pub fn brand_new() -> Self {
+        Self { schema_version: NEW_BUDGET_SCHEMA, ..Self::default() }
+    }
+}
+/// An empty budget value at [`ABSENT_BUDGET_SCHEMA`], as one that doesn't say its schema is read.
+/// A budget the app makes from nothing starts from [`Budget::brand_new`] instead.
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            schema_version: crate::format::DEFAULT_BUDGET_SCHEMA,
+            schema_version: ABSENT_BUDGET_SCHEMA,
             extra: Map::new(),
             name: "My budget".into(),
             currency: "SAR".into(),
@@ -389,6 +405,13 @@ pub struct CategorySummary {
     /// When this month's target funding is due, for the target text ("needed by the 31st").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_due: Option<TargetDue>,
+    /// The target when the stored amount can't say it: a linked loan goal (funding.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_target: Option<crate::funding::EffectiveTarget>,
+    /// The change from a later month this month's target comes from, when it does (Request 59,
+    /// `target_changes.rs`): its month, amount and goal, so the apps show this month's target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_change: Option<crate::targets::TargetChange>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TargetPeriod {

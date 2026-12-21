@@ -106,7 +106,7 @@ pub fn build(answers: &Answers) -> Result<Budget, String> {
 
 /// `build` with the templates and the added categories' group given, whatever the language.
 fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) -> Result<Budget, String> {
-    let mut budget = Budget { currency: answers.currency.trim().to_owned(), ..Budget::default() };
+    let mut budget = Budget { currency: answers.currency.trim().to_owned(), ..Budget::brand_new() };
     if !answers.name.trim().is_empty() {
         budget.name = answers.name.trim().to_owned();
     }

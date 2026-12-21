@@ -1957,6 +1957,7 @@ dependencies = [
  "csv",
  "encoding_rs",
  "flate2",
+ "icu_normalizer",
  "libc",
  "rusqlite",
  "serde",

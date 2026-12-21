@@ -1,0 +1,2126 @@
+{
+ "format": "urbudget-search-register",
+ "version": 1,
+ "today": "2026-12-17",
+ "about": "Synthetic. The search review's sample budget (docs/plans/2026-12-17-search-review/search-sample.json), plus a Wallet with money back (Request 57: a dinner of 90.00 paid back in full and a hotel of 120.00 paid back 40.00, both by one deposit of 130.00, so the first two say Reimbursed and the deposit Reimbursement), and what the shared matcher returns for each query on 17 December 2026: matching receipts in the budget's order with their matched line keys, receiving rows on split-leg sides and schedule templates by their next date (Electricity, 45.00 out of Checking, uncleared and waiting for approval as the desktop lists upcoming entries). Checked by crates/urbudget-core/src/search/matcher.rs and desktop/src/registerQuery.test.ts.",
+ "budget": {
+  "schemaVersion": 2,
+  "name": "Synthetic search review",
+  "currency": "SAR",
+  "accounts": [
+   {
+    "id": "checking",
+    "name": "Checking",
+    "kind": "cash",
+    "openingBalance": 100000,
+    "archived": false
+   },
+   {
+    "id": "savings",
+    "name": "Savings",
+    "kind": "cash",
+    "openingBalance": 0,
+    "archived": false
+   },
+   {
+    "id": "wallet",
+    "name": "Wallet",
+    "kind": "cash",
+    "openingBalance": 20000,
+    "archived": false
+   }
+  ],
+  "categories": [
+   {
+    "id": "food",
+    "name": "Groceries",
+    "group": "Everyday",
+    "target": 0
+   },
+   {
+    "id": "home",
+    "name": "Household",
+    "group": "Everyday",
+    "target": 0
+   },
+   {
+    "id": "power",
+    "name": "Electricity",
+    "group": "Bills",
+    "target": 0
+   },
+   {
+    "id": "trip",
+    "name": "Travel",
+    "group": "Everyday",
+    "target": 0
+   }
+  ],
+  "assignments": [
+   {
+    "month": "2026-12",
+    "categoryId": "food",
+    "amount": 20000
+   },
+   {
+    "month": "2026-12",
+    "categoryId": "home",
+    "amount": 5000
+   }
+  ],
+  "transactions": [
+   {
+    "id": "other",
+    "date": "2026-11-28",
+    "accountId": "checking",
+    "payee": "Maple Market Express",
+    "memo": "Café",
+    "amount": -1000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "home",
+      "amount": -1000
+     }
+    ]
+   },
+   {
+    "id": "small",
+    "date": "2026-12-05",
+    "accountId": "checking",
+    "payee": "Maple Market",
+    "memo": "بَقَّالَة",
+    "amount": -2000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": -2000
+     }
+    ]
+   },
+   {
+    "id": "mixed",
+    "date": "2026-12-12",
+    "accountId": "checking",
+    "payee": "Maple Market",
+    "memo": "Saturday",
+    "amount": -7240,
+    "status": "cleared",
+    "approved": false,
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": -5420,
+      "memo": "apples"
+     },
+     {
+      "categoryId": "home",
+      "amount": -1820,
+      "memo": "soap",
+      "payee": "Elm counter"
+     }
+    ]
+   },
+   {
+    "id": "credit",
+    "date": "2026-12-13",
+    "accountId": "checking",
+    "payee": "Grove refund",
+    "memo": "Returned goods",
+    "amount": 1000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "food",
+      "amount": 1000
+     }
+    ]
+   },
+   {
+    "id": "legs",
+    "date": "2026-12-14",
+    "accountId": "checking",
+    "payee": "Move funds",
+    "memo": "Source side",
+    "amount": -5000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": null,
+      "amount": -2000,
+      "transferAccountId": "savings",
+      "transferStatus": "cleared",
+      "transferSource": {
+       "memo": "Vault",
+       "flag_color": "blue"
+      }
+     },
+     {
+      "categoryId": null,
+      "amount": -3000,
+      "transferAccountId": "savings",
+      "transferStatus": "uncleared",
+      "transferSource": {
+       "memo": "Reserve",
+       "flag_color": "red"
+      }
+     }
+    ]
+   },
+   {
+    "id": "dinner",
+    "date": "2026-12-15",
+    "accountId": "wallet",
+    "payee": "Harbor Bistro",
+    "memo": "Team dinner",
+    "amount": -9000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "trip",
+      "amount": -9000
+     }
+    ]
+   },
+   {
+    "id": "hotel",
+    "date": "2026-12-15",
+    "accountId": "wallet",
+    "payee": "Lakeside Inn",
+    "memo": "Two nights",
+    "amount": -12000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "trip",
+      "amount": -12000
+     }
+    ]
+   },
+   {
+    "id": "payback",
+    "date": "2026-12-16",
+    "accountId": "wallet",
+    "payee": "Office payback",
+    "memo": "Expense claim",
+    "amount": 13000,
+    "status": "cleared",
+    "splits": [
+     {
+      "categoryId": "trip",
+      "amount": 9000,
+      "reimburses": "dinner",
+      "reimbursementDeposit": true
+     },
+     {
+      "categoryId": "trip",
+      "amount": 4000,
+      "reimburses": "hotel",
+      "reimbursementDeposit": true
+     }
+    ]
+   }
+  ],
+  "schedules": [
+   {
+    "id": "electric",
+    "nextDate": "2026-12-17",
+    "anchorDate": "2026-12-17",
+    "frequency": "monthly",
+    "paused": false,
+    "transaction": {
+     "id": "power-template",
+     "date": "2026-12-17",
+     "accountId": "checking",
+     "payee": "Electricity",
+     "memo": "",
+     "amount": -4500,
+     "status": "uncleared",
+     "splits": [
+      {
+       "categoryId": "power",
+       "amount": -4500
+      }
+     ]
+    }
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "Groceries filter plus soap",
+   "account": "",
+   "query": {
+    "text": "soap",
+    "terms": [
+     {
+      "field": "category",
+      "value": "Groceries",
+      "id": "food"
+     }
+    ]
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Market Maple: both words, any order",
+   "account": "",
+   "query": {
+    "text": "Market Maple",
+    "terms": []
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Elm counter: the Household split's own payee",
+   "account": "",
+   "query": {
+    "text": "Elm counter",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Checking as plain text",
+   "account": "",
+   "query": {
+    "text": "Checking",
+    "terms": []
+   },
+   "expect": {
+    "count": 5,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   },
+   "check": "README"
+  },
+  {
+   "name": "cafe finds Café",
+   "account": "",
+   "query": {
+    "text": "cafe",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Arabic memo without its vowel marks",
+   "account": "",
+   "query": {
+    "text": "بقالة",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "72.40: one receipt, two contributing lines",
+   "account": "",
+   "query": {
+    "text": "72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Arabic-Indic digits and decimal separator",
+   "account": "",
+   "query": {
+    "text": "٧٢٫٤٠",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "apples: the grocery line only",
+   "account": "",
+   "query": {
+    "text": "apples",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   },
+   "check": "README"
+  },
+  {
+   "name": "Savings: one receipt with both incoming legs",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 2,
+    "schedules": []
+   },
+   "check": "README, S01, S02"
+  },
+  {
+   "name": "Savings · Reserve: the 30 leg only",
+   "account": "savings",
+   "query": {
+    "text": "Reserve",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 1,
+    "schedules": []
+   },
+   "check": "S02"
+  },
+  {
+   "name": "Savings · Vault: the 20 leg only",
+   "account": "savings",
+   "query": {
+    "text": "Vault",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0"
+      ]
+     }
+    ],
+    "receivingRows": 1,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Savings · blue · uncleared: nothing",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "flag",
+      "value": "blue"
+     },
+     {
+      "field": "status",
+      "value": "uncleared"
+     }
+    ]
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Savings · blue: the cleared 20 leg",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "flag",
+      "value": "blue"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0"
+      ]
+     }
+    ],
+    "receivingRows": 1,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Savings · uncleared: the red 30 leg",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "status",
+      "value": "uncleared"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 1,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Savings · 50 is the side's total",
+   "account": "savings",
+   "query": {
+    "text": "50",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 2,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Savings · amount 30 finds the 30 leg by its amount",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": "=",
+      "value": 3000,
+      "scope": "split"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 1,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Checking · Vault: the sending side keeps the receipt's memo",
+   "account": "checking",
+   "query": {
+    "text": "Vault",
+    "terms": []
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Split amount 54.20",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": "=",
+      "value": 5420,
+      "scope": "split"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Receipt amount 72.40 plus Groceries",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": "=",
+      "value": 7240
+     },
+     {
+      "field": "category",
+      "value": "Groceries",
+      "id": "food"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Split amount 18.20 plus Groceries: nothing",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": "=",
+      "value": 1820,
+      "scope": "split"
+     },
+     {
+      "field": "category",
+      "value": "Groceries",
+      "id": "food"
+     }
+    ]
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "54.20 typed: the grocery line",
+   "account": "",
+   "query": {
+    "text": "54.20",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "18.20 typed: the household line",
+   "account": "",
+   "query": {
+    "text": "18.20",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": ">72.40 is strict",
+   "account": "",
+   "query": {
+    "text": ">72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": ">=72.40 includes it",
+   "account": "",
+   "query": {
+    "text": ">=72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 4,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "≥72.40 includes it",
+   "account": "",
+   "query": {
+    "text": "≥72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 4,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "<72.40 is strict",
+   "account": "",
+   "query": {
+    "text": "<72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 4,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "<=72.40 includes it",
+   "account": "",
+   "query": {
+    "text": "<=72.40",
+    "terms": []
+   },
+   "expect": {
+    "count": 5,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Strict chip at 72.40",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": ">",
+      "value": 7240
+     }
+    ]
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Inclusive chip at 72.40",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": ">=",
+      "value": 7240
+     }
+    ]
+   },
+   "expect": {
+    "count": 4,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Between 20 and 50, inclusive",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": ">=",
+      "value": 2000
+     },
+     {
+      "field": "amount",
+      "op": "<=",
+      "value": 5000
+     }
+    ]
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Between 20 and 50, strict",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "amount",
+      "op": ">",
+      "value": 2000
+     },
+     {
+      "field": "amount",
+      "op": "<",
+      "value": 5000
+     }
+    ]
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Payee is Maple Market: exact, the split's own payee wins",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "payee",
+      "value": "Maple Market",
+      "exact": true
+     }
+    ]
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Payee contains Maple Market",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "payee",
+      "value": "Maple Market"
+     }
+    ]
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Payee is Elm counter",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "payee",
+      "value": "Elm counter",
+      "exact": true
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "payee: prefix with a quoted name",
+   "account": "",
+   "query": {
+    "text": "payee:\"Maple Market Express\"",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Two payees widen",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "payee",
+      "value": "Maple Market",
+      "exact": true
+     },
+     {
+      "field": "payee",
+      "value": "Grove refund",
+      "exact": true
+     }
+    ]
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Quoted text is one phrase",
+   "account": "",
+   "query": {
+    "text": "\"Maple Market Express\"",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Quoted text keeps its order",
+   "account": "",
+   "query": {
+    "text": "\"Market Maple\"",
+    "terms": []
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Unknown prefix stays text",
+   "account": "",
+   "query": {
+    "text": "foo:bar",
+    "terms": []
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Money in",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "kind",
+      "value": "inflow"
+     }
+    ]
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Money out",
+   "account": "",
+   "query": {
+    "text": "is:outflow",
+    "terms": []
+   },
+   "expect": {
+    "count": 6,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     },
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Money in on Savings",
+   "account": "savings",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "kind",
+      "value": "inflow"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 2,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Split receipts",
+   "account": "",
+   "query": {
+    "text": "is:split",
+    "terms": []
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Transfers",
+   "account": "",
+   "query": {
+    "text": "is:transfer",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Waiting for approval",
+   "account": "",
+   "query": {
+    "text": "is:unapproved",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Needs a category: none in the sample",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "categorization",
+      "value": "needed"
+     }
+    ]
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Account chip: the legs reach Savings",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "account",
+      "value": "Savings",
+      "id": "savings"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "legs",
+      "lines": [
+       "legs:0",
+       "legs:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Category chip: Groceries lines",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "category",
+      "value": "Groceries",
+      "id": "food"
+     }
+    ]
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Two categories widen",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "category",
+      "value": "Groceries",
+      "id": "food"
+     },
+     {
+      "field": "category",
+      "value": "Household",
+      "id": "home"
+     }
+    ]
+   },
+   "expect": {
+    "count": 4,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "category: prefix by name",
+   "account": "",
+   "query": {
+    "text": "category:household",
+    "terms": []
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Memo text on a line",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "memo",
+      "value": "SOAP"
+     }
+    ]
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Days 1–13 December",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [],
+    "dates": {
+     "preset": "custom",
+     "from": "2026-12-01",
+     "to": "2026-12-13"
+    }
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "small",
+      "lines": [
+       "small:0"
+      ]
+     },
+     {
+      "id": "mixed",
+      "lines": [
+       "mixed:0",
+       "mixed:1"
+      ]
+     },
+     {
+      "id": "credit",
+      "lines": [
+       "credit:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Last month",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [],
+    "dates": {
+     "preset": "lastMonth"
+    }
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "other",
+      "lines": [
+       "other:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "The schedule's next payment",
+   "account": "",
+   "query": {
+    "text": "Electricity",
+    "terms": []
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": [
+     {
+      "id": "electric",
+      "lines": [
+       "electric:0"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "name": "Reimbursed: spending with money back, in full (dinner) or in part (hotel)",
+   "account": "",
+   "query": {
+    "text": "Reimbursed",
+    "terms": []
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Reimbursement: the deposit that pays them back",
+   "account": "",
+   "query": {
+    "text": "Reimbursement",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "reimb: a prefix of both words finds both kinds, never a row that is neither",
+   "account": "",
+   "query": {
+    "text": "reimb",
+    "terms": []
+   },
+   "expect": {
+    "count": 3,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     },
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "REIMBURSED folds like any field, on the Wallet's register",
+   "account": "wallet",
+   "query": {
+    "text": "REIMBURSED",
+    "terms": []
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Reimbursed and a payee: every word in any field",
+   "account": "",
+   "query": {
+    "text": "bistro reimbursed",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Reimbursement and one line's amount: only that line",
+   "account": "",
+   "query": {
+    "text": "Reimbursement 40.00",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "payback",
+      "lines": [
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "\"Reimbursement\" as a phrase",
+   "account": "",
+   "query": {
+    "text": "\"reimbursement\"",
+    "terms": []
+   },
+   "expect": {
+    "count": 1,
+    "hits": [
+     {
+      "id": "payback",
+      "lines": [
+       "payback:0",
+       "payback:1"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Reimbursed as a text chip",
+   "account": "",
+   "query": {
+    "text": "",
+    "terms": [
+     {
+      "field": "text",
+      "value": "reimbursed"
+     }
+    ]
+   },
+   "expect": {
+    "count": 2,
+    "hits": [
+     {
+      "id": "dinner",
+      "lines": [
+       "dinner:0"
+      ]
+     },
+     {
+      "id": "hotel",
+      "lines": [
+       "hotel:0"
+      ]
+     }
+    ],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  },
+  {
+   "name": "Reimbursed in Checking: nothing there has money back",
+   "account": "checking",
+   "query": {
+    "text": "Reimbursed",
+    "terms": []
+   },
+   "expect": {
+    "count": 0,
+    "hits": [],
+    "receivingRows": 0,
+    "schedules": []
+   }
+  }
+ ]
+}

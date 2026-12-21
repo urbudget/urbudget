@@ -10,14 +10,23 @@
 //! A budget's schema is its *floor*: the largest of what the file already says, what an incoming
 //! copy says and what its content requires. It never goes down, through a patch, a merge, a
 //! backup, an undo or by removing the last record that needed it.
+//!
+//! A budget the app makes from nothing starts at [`NEW_BUDGET_SCHEMA`] (a blank or template
+//! budget, setup's, an import from YNAB, a fresh start). A file or copy that doesn't say its schema
+//! is at [`DEFAULT_BUDGET_SCHEMA`], and keeps it until an edit needs the newer one: then the edit
+//! adopts it without asking, after a verified backup (the owner's decision of 19 December 2026).
 use crate::domain::{Account, Budget, Category, Split, Transaction};
 use crate::patch::Patch;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
 
-/// The schema of a budget that needs nothing newer, and of every budget before this release.
+/// The schema of a budget that doesn't say one (a file without the metadata column), of every
+/// budget before this release, and what content that needs nothing newer requires.
 pub const DEFAULT_BUDGET_SCHEMA: u32 = 2;
+/// The schema a budget the app makes from nothing starts at: its file is at storage protocol 4
+/// from its first save. Copies, restores and cloud downloads keep the schema they say.
+pub const NEW_BUDGET_SCHEMA: u32 = 3;
 /// The newest schema this build reads and writes.
 pub const MAX_BUDGET_SCHEMA: u32 = 3;
 /// The storage protocol of a file whose budget needs nothing newer.
@@ -104,7 +113,8 @@ fn account(a: &Account, r: &mut Requirement) {
     }
 }
 fn category(c: &Category, r: &mut Requirement) {
-    // `forecastTreatment` (F11) is read the same way by every app and never raises the schema.
+    // `forecastTreatment` (F11) and `targetChanges` (Request 59) are advisory: every app keeps them
+    // and they never raise the schema.
     if c.extra.get("goal").and_then(|g| g.get("goal_type")).and_then(Value::as_str) == Some("LOAN") {
         r.add(Reason::LoanPlans);
     }
@@ -160,6 +170,27 @@ fn extras_in<'a>(get: impl Fn(&str) -> Option<&'a Value>, r: &mut Requirement) {
     if present(get("freshStartHistory").and_then(|h| h.get("loanPeriods"))) {
         r.add(Reason::LoanHistory);
     }
+}
+
+/// The schema `budget`'s content requires, as [`required`] says, without the reasons: it stops at
+/// the first record that needs the newer one, the budget-level extras first.
+pub fn required_schema(budget: &Budget) -> u32 {
+    let mut r = Requirement::default();
+    extras_in(|k| budget.extra.get(k), &mut r);
+    let newer = |r: &Requirement| r.schema >= MAX_BUDGET_SCHEMA;
+    for a in &budget.accounts {
+        if newer(&r) { return r.schema; }
+        account(a, &mut r);
+    }
+    for c in &budget.categories {
+        if newer(&r) { return r.schema; }
+        category(c, &mut r);
+    }
+    for t in &budget.transactions {
+        if newer(&r) { return r.schema; }
+        transaction(t, &mut r);
+    }
+    r.schema
 }
 
 /// The schema `budget`'s content requires, and why. Reads every record: callers keep the answer
@@ -231,6 +262,14 @@ pub fn check_storage(protocol: u32) -> Result<(), String> {
 pub fn update_required() -> String {
     format!("{UPDATE_REQUIRED} {}", crate::t!("This database was created by a newer UrBudget version."))
 }
+/// `UPDATE_REQUIRED:` for a budget whose cloud copy a newer UrBudget made: this device's copy is
+/// readable but kept as it is until this build can read the cloud's (plan 5.4).
+pub fn newer_cloud_copy() -> String {
+    format!(
+        "{UPDATE_REQUIRED} {}",
+        crate::t!("A newer UrBudget changed this budget on another device. Update UrBudget on this device to edit it.")
+    )
+}
 /// Whether `error` says the budget needs a newer UrBudget.
 pub fn is_update_required(error: &str) -> bool {
     error.starts_with(UPDATE_REQUIRED)
@@ -280,6 +319,7 @@ mod tests {
             let mut b = plain();
             edit(&mut b);
             assert_eq!(required(&b).schema, 3, "{name}");
+            assert_eq!(required_schema(&b), 3, "{name}: the early answer agrees");
             assert_eq!(reasons(&b), vec![reason], "{name}");
             // The same record written by a patch says the same.
             let patch = Patch::diff(&plain(), &b);
@@ -299,6 +339,7 @@ mod tests {
         b.categories[0].extra.insert("forecastTreatment".into(), json!("setAside"));
         b.categories[0].extra.insert("goal".into(), json!({"goal_type":"NEED"}));
         assert_eq!(required(&b), Requirement::default());
+        assert_eq!(required_schema(&b), 2);
         assert_eq!(required_by_patch(&Patch::diff(&sample(), &b)), Requirement::default());
     }
 
@@ -324,7 +365,7 @@ mod storage {
     use super::*;
     use crate::commands::Step;
     use crate::domain::tests::sample;
-    use crate::edit_review::{Approval, Needs, CONFIRM_UPGRADE, STALE_PREVIEW};
+    use crate::edit_review::{Approval, Needs, CONFIRM_RECONCILED};
     use crate::store::Store;
     use rusqlite::{Connection, OpenFlags};
     use serde_json::json;
@@ -363,10 +404,13 @@ mod storage {
     fn edit(store: &mut Store, token: &str, steps: Vec<Step>, approval: Option<Approval>) -> Result<crate::store::Edit, String> {
         store.approved(approval, |s| s.edit_steps(token, steps, "2026-10", None)).map(|(edit, _)| edit)
     }
-    /// Adopts schema 3 by turning on reconciled-entry protection, approved.
+    /// A first subcategory under Food.
+    fn subcategory() -> Vec<Step> {
+        vec![Step::Command { method: "workflow".into(), params: json!({"action": {"type": "createSubcategory", "id": "sc-coffee", "categoryId": "food", "name": "Coffee"}}) }]
+    }
+    /// Adopts schema 3 by turning on reconciled-entry protection, which needs no approval.
     fn adopt(store: &mut Store, token: &str) -> crate::store::Edit {
-        let review = store.preview_steps(token, protect(), None).unwrap();
-        edit(store, token, protect(), Some(Approval { preview_key: review.preview_key })).unwrap()
+        edit(store, token, protect(), None).unwrap()
     }
 
     #[test]
@@ -399,23 +443,24 @@ mod storage {
         assert_eq!(store.saved().unwrap().0.schema_version, 2);
     }
 
+    /// The owner's decision of 19 December 2026: an old file's first edit that needs the newer
+    /// format commits without asking, after a verified backup, in one transaction.
     #[test]
-    fn first_adoption_asks_then_commits_with_a_verified_backup() {
+    fn an_old_files_first_subcategory_commits_without_asking_after_a_verified_backup() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.sqlite3");
         let (mut store, token) = saved(&path, &sample());
-        let refused = edit(&mut store, &token, protect(), None).unwrap_err();
-        assert!(refused.starts_with(CONFIRM_UPGRADE), "{refused}");
-        assert_eq!(file(&path), (3, None, 0, 1), "cancelled: the old file, untouched");
-        assert!(backups(&path).is_empty() && !store.has_unsaved_draft());
-        assert_eq!(store.status().unwrap().token, token);
-
-        let review = store.preview_steps(&token, protect(), None).unwrap();
-        assert_eq!(review.approvals, vec![Needs::Upgrade]);
+        assert_eq!(file(&path), (3, None, 0, 1));
+        // The review says what it adopts and why, and asks for nothing.
+        let review = store.preview_steps(&token, subcategory(), None).unwrap();
+        assert!(review.approvals.is_empty());
         let upgrade = review.upgrade.clone().unwrap();
         assert_eq!((upgrade.from, upgrade.to, upgrade.storage_from, upgrade.storage_to), (2, 3, 3, 4));
-        assert_eq!(upgrade.reasons, vec![Reason::ReconciledProtection]);
-        let adopted = edit(&mut store, &token, protect(), Some(Approval { preview_key: review.preview_key })).unwrap();
+        assert_eq!(upgrade.reasons, vec![Reason::Subcategories]);
+        assert_eq!(file(&path), (3, None, 0, 1), "a preview writes nothing");
+        assert!(backups(&path).is_empty());
+
+        let adopted = edit(&mut store, &token, subcategory(), None).unwrap();
         assert_eq!(adopted.patch.schema_version, Some(3), "clients learn the new schema with the change");
         assert_eq!(adopted.inverse.schema_version, None, "undo never lowers it");
         assert_eq!(file(&path), (4, Some(3), 36, 2));
@@ -424,37 +469,55 @@ mod storage {
         assert_eq!(file(&backup), (3, None, 0, 1));
         let restored = Store::read_only(&backup, "b", true).unwrap();
         assert!(!restored.update_required);
-        assert_eq!(restored.budget.unwrap().accounts, sample().accounts);
+        assert_eq!(restored.budget.unwrap().categories, sample().categories);
         // Reopened, it is the adopted budget, and opening changes nothing more.
         drop(store);
         let shape = layout(&path);
         let reopened = Store::open_budget(&path, "b").unwrap().load().unwrap().budget;
         assert_eq!(reopened.schema_version, 3);
-        assert!(crate::reconciled::protected(&reopened.accounts[0]));
+        assert_eq!(reopened.extra["subcategories"][0]["name"], "Coffee");
         assert_eq!(layout(&path), shape);
     }
 
+    /// Protection on, adopted without asking; a change to a reconciled entry it protects still asks.
     #[test]
-    fn a_stale_approval_a_failed_write_or_a_missing_backup_leaves_the_old_file() {
+    fn adopting_by_protection_asks_nothing_but_its_reconciled_entries_still_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut start = sample();
+        let mut reconciled = crate::domain::tests::purchase();
+        reconciled.account_id = "cash".into();
+        reconciled.status = crate::domain::Cleared::Reconciled;
+        start.transactions.push(reconciled.clone());
+        let (mut store, token) = saved(&path, &start);
+        let adopted = edit(&mut store, &token, protect(), None).unwrap();
+        assert_eq!(file(&path), (4, Some(3), 36, 2));
+        assert_eq!(backups(&path).len(), 1);
+        let token = adopted.status.token;
+        reconciled.amount = -6_200;
+        reconciled.splits[0].amount = -6_200;
+        let change = vec![Step::Command { method: "saveTransaction".into(), params: json!({"transaction": reconciled}) }];
+        let refused = edit(&mut store, &token, change.clone(), None).unwrap_err();
+        assert!(refused.starts_with(CONFIRM_RECONCILED), "{refused}");
+        assert_eq!(store.status().unwrap().token, token);
+        let review = store.preview_steps(&token, change.clone(), None).unwrap();
+        assert_eq!(review.approvals, vec![Needs::Reconciled]);
+        assert!(review.upgrade.is_none());
+        edit(&mut store, &token, change, Some(Approval { preview_key: review.preview_key })).unwrap();
+        assert_eq!(store.saved().unwrap().0.transactions.iter().find(|t| t.id == "tx").unwrap().amount, -6_200);
+    }
+
+    #[test]
+    fn a_failed_write_or_a_missing_backup_leaves_the_old_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.sqlite3");
         let (mut store, token) = saved(&path, &sample());
-        let review = store.preview_steps(&token, protect(), None).unwrap();
-        let approval = Approval { preview_key: review.preview_key };
-        // Another edit since the review: its approval is stale.
-        let mut renamed = sample();
-        renamed.name = "Renamed".into();
-        let token = store.edit_whole(&token, renamed).unwrap().status.token;
-        let stale = edit(&mut store, &token, protect(), Some(approval)).unwrap_err();
-        assert!(stale.starts_with(STALE_PREVIEW), "{stale}");
-        assert_eq!(file(&path), (3, None, 0, 2));
 
         // The disk fills while the upgrade is being written: all of it rolls back.
-        let review = store.preview_steps(&token, protect(), None).unwrap();
         store.connection.execute_batch("CREATE TEMP TRIGGER disk_full BEFORE UPDATE ON accounts BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END;").unwrap();
-        let failed = edit(&mut store, &token, protect(), Some(Approval { preview_key: review.preview_key.clone() })).unwrap_err();
+        let failed = edit(&mut store, &token, protect(), None).unwrap_err();
         assert!(failed.contains("disk is full"), "{failed}");
-        assert_eq!(file(&path), (3, None, 0, 2));
+        assert_eq!(file(&path), (3, None, 0, 1));
         assert!(Store::open_budget(&path, "b").unwrap().load().unwrap().budget.accounts.iter().all(|a| !crate::reconciled::protected(a)));
         store.connection.execute_batch("DROP TRIGGER temp.disk_full").unwrap();
 
@@ -466,10 +529,10 @@ mod storage {
         std::fs::write(path.with_file_name("backups"), b"not a folder").unwrap();
         let mut store = Store::open_budget(&path, "b").unwrap();
         let token = store.status().unwrap().token;
-        let review = store.preview_steps(&token, protect(), None).unwrap();
-        let missing = edit(&mut store, &token, protect(), Some(Approval { preview_key: review.preview_key })).unwrap_err();
+        let missing = edit(&mut store, &token, subcategory(), None).unwrap_err();
         assert!(missing.contains("backup"), "{missing}");
-        assert_eq!(file(&path), (3, None, 0, 2));
+        assert_eq!(file(&path), (3, None, 0, 1));
+        assert!(Store::open_budget(&path, "b").unwrap().load().unwrap().budget.extra.get("subcategories").is_none());
     }
 
     #[test]
@@ -531,6 +594,64 @@ mod storage {
         let mut budget = other.load().unwrap();
         budget.budget.name = "This build".into();
         other.edit_whole(&budget.token, budget.budget).unwrap();
+    }
+
+    /// Plan 5.4 (review A2-F1): while the library holds a budget because a newer UrBudget made its
+    /// cloud copy, the store still reads it, but every write is refused with `UPDATE_REQUIRED:`
+    /// and leaves the file as it was, and scheduled posting waits. Once the hold goes, the same
+    /// store writes again.
+    #[test]
+    fn a_budget_held_for_a_newer_cloud_copy_is_read_but_never_written() {
+        use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut start = sample();
+        // Dated ahead: what scheduled posting would move into a schedule.
+        let mut ahead = crate::domain::tests::purchase();
+        ahead.id = "ahead".into();
+        ahead.date = "2999-01-01".into();
+        start.transactions.push(ahead);
+        let (store, token) = saved(&path, &start);
+        let hold = Arc::new(AtomicBool::new(true));
+        let mut store = store.with_update_hold(hold.clone());
+        assert!(store.update_held());
+        let before = (file(&path), layout(&path));
+        let mut renamed = start.clone();
+        renamed.name = "Edited on a stale copy".into();
+        let rename = crate::patch::Patch::diff(&start, &renamed);
+        let refusals: Vec<(&str, Result<(), String>)> = vec![
+            ("apply_patch", store.apply_patch(rename.clone()).map(drop)),
+            ("replace_draft", store.replace_draft(renamed.clone()).map(drop)),
+            ("commit", store.commit(&token).map(drop)),
+            ("save", store.save(&renamed, &token).map(drop)),
+            ("save_reviewed", store.save_reviewed(&renamed, &token).map(drop)),
+            ("save_checked", store.save_checked(&renamed, &token).map(drop)),
+            ("edit_whole", store.edit_whole(&token, renamed.clone()).map(drop)),
+            ("edit_patch", store.edit_patch(&token, rename.clone()).map(drop)),
+            ("edit_steps", edit(&mut store, &token, vec![Step::Patch { patch: rename.clone() }], None).map(drop)),
+            ("restore_backup", store.restore_backup(&renamed, &token).map(drop)),
+            ("save_synced", store.save_synced(&renamed, &token, 1, &renamed).map(drop)),
+        ];
+        for (path, refused) in refusals {
+            let error = refused.expect_err(path);
+            assert_eq!(error, newer_cloud_copy(), "{path}");
+            assert!(is_update_required(&error), "{path}");
+        }
+        // Upkeep posts nothing and says nothing went wrong.
+        let posted = store.run_schedules(&token, "2026-10-19").unwrap();
+        assert_eq!(posted.token, token);
+        assert!(posted.budget.transactions.iter().any(|t| t.id == "ahead"));
+        // Read as it was saved, and the file is untouched.
+        assert!(!store.has_unsaved_draft());
+        assert_eq!(store.load().unwrap().budget.name, start.name);
+        assert_eq!((file(&path), layout(&path)), before);
+        assert_eq!(store.status().unwrap().token, token);
+
+        // This build can read the cloud copy again: the library lets go, and the store writes.
+        hold.store(false, Ordering::SeqCst);
+        let edited = store.edit_whole(&token, renamed).unwrap();
+        assert_eq!(store.load().unwrap().budget.name, "Edited on a stale copy");
+        assert_ne!(edited.status.token, token);
     }
 
     #[test]
@@ -595,5 +716,55 @@ mod storage {
         let token = store.status().unwrap().token;
         store.save_synced(&sample(), &token, 2, &sample()).unwrap();
         assert_eq!(store.saved().unwrap().0.schema_version, 3);
+    }
+
+    /// Request 35, the owner's decision of 19 December 2026: a budget the app makes from nothing is
+    /// at schema 3 / storage protocol 4, fenced, from its first save, with nothing to back up.
+    #[test]
+    fn a_new_budget_is_schema_3_and_protocol_4_from_its_first_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        let mut new = Budget::brand_new();
+        assert_eq!(new.schema_version, NEW_BUDGET_SCHEMA);
+        new.name = "Fresh".into();
+        new.accounts = sample().accounts;
+        new.categories = sample().categories;
+        let (mut store, token) = saved(&path, &new);
+        assert_eq!(file(&path), (4, Some(3), 36, 1));
+        assert!(backups(&path).is_empty(), "nothing was saved before it");
+        assert_eq!(store.saved().unwrap().0.schema_version, 3);
+        // Its first subcategory adopts nothing, so it makes no backup either.
+        let review = store.preview_steps(&token, subcategory(), None).unwrap();
+        assert!(review.upgrade.is_none() && review.approvals.is_empty());
+        let edit = edit(&mut store, &token, subcategory(), None).unwrap();
+        assert_eq!(edit.patch.schema_version, None);
+        assert_eq!(file(&path), (4, Some(3), 36, 2));
+        assert!(backups(&path).is_empty());
+        // An older app is refused at its first write.
+        let old = Connection::open(&path).unwrap();
+        old.create_scalar_function("urbudget_storage_protocol", 0, rusqlite::functions::FunctionFlags::SQLITE_UTF8, |_| Ok(3i64)).unwrap();
+        let refused = old.execute("UPDATE metadata SET name='Old app' WHERE id=1", []).unwrap_err().to_string();
+        assert!(refused.contains("requires a newer UrBudget storage writer"), "{refused}");
+    }
+
+    /// A file that doesn't say its schema, as every file before this release, is schema 2: read,
+    /// opened and loaded without a change, and a whole budget value that doesn't say one is too.
+    #[test]
+    fn a_file_or_budget_without_a_schema_reads_as_schema_2() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("budget.sqlite3");
+        drop(saved(&path, &sample()));
+        let c = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let columns: Vec<String> = c.prepare("SELECT name FROM pragma_table_info('metadata')").unwrap()
+            .query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert!(!columns.iter().any(|c| c == "budget_schema"), "{columns:?}");
+        drop(c);
+        let access = Store::read_only(&path, "b", true).unwrap();
+        assert_eq!((access.storage, access.schema), (3, DEFAULT_BUDGET_SCHEMA));
+        assert_eq!(access.budget.unwrap().schema_version, 2);
+        assert_eq!(Store::open_budget(&path, "b").unwrap().load().unwrap().budget.schema_version, 2);
+        assert_eq!(Budget::default().schema_version, crate::domain::ABSENT_BUDGET_SCHEMA);
+        assert_eq!(crate::domain::ABSENT_BUDGET_SCHEMA, 2);
+        assert_eq!(crate::domain::NEW_BUDGET_SCHEMA, 3);
     }
 }

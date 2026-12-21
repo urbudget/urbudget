@@ -865,10 +865,8 @@ async fn run_analysis(
     progress: &Shared,
 ) -> Result<Read, String> {
     let files = attachments::Files::empty();
-    let mut specs: Vec<_> = tools::specs()
-        .into_iter()
-        .filter(|t| t.name == "payee_history")
-        .collect();
+    // Only the payees-only lookup: no subcategory scope or other tool reaches bank texts.
+    let mut specs = vec![tools::sms_payee_history_spec()];
     specs.push(tools::Spec { name:"submit_sms_analysis", description:"Submit the texts about money for the user to check, every other read text's number under its reason, corrections to what the phone read, and templates for the formats you read. Nothing is saved.", parameters:schema(), proposes:false });
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     // Texts in a format the budget has a template for are read on the phone first; the model reviews
@@ -1052,9 +1050,11 @@ async fn run_analysis(
                         json!({"error":error})
                     }
                 },
-                ("payee_history", Ok(args)) => {
-                    tools::call("payee_history", &args, &tool_context).output
-                }
+                // Payees alone (anything else is refused), and the answer without any child.
+                ("payee_history", Ok(args)) => match payees_only(&args) {
+                    Ok(()) => without_labels(tools::sms_payee_history(&args, &tool_context)),
+                    Err(error) => json!({"error": error}),
+                },
                 _ => json!({"error":"Use only the offered tools with a valid JSON object."}),
             };
             items.push(Item::Result {
@@ -1067,6 +1067,34 @@ async fn run_analysis(
         }
     }
     Err(crate::t!("The assistant could not produce a complete, valid review. Try fewer messages or add clarification."))
+}
+/// The payee lookup as the SMS reading offers it: payee names and nothing else, whatever the
+/// assistant's general tool takes. Its description is the general tool's.
+/// Whether a payee lookup's arguments are the ones the reading offers: `payees`, a list of
+/// names, alone.
+fn payees_only(args: &Value) -> Result<(), &'static str> {
+    let object = args.as_object().ok_or("Give payees: a list of payee names, and nothing else.")?;
+    let names = object.get("payees").and_then(Value::as_array).filter(|list| list.iter().all(Value::is_string));
+    if object.len() != 1 || names.is_none() {
+        return Err("Give payees: a list of payee names, and nothing else.");
+    }
+    Ok(())
+}
+/// The lookup's answer without any child category: the reading files texts under categories
+/// only, and nothing it learns carries a child.
+fn without_labels(mut output: Value) -> Value {
+    fn strip(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                map.retain(|key, _| !key.to_ascii_lowercase().contains("subcategor"));
+                map.values_mut().for_each(strip);
+            }
+            Value::Array(list) => list.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    strip(&mut output);
+    output
 }
 fn checked(b: &Budget, messages: &[Message], lanes: &Lanes, value: Value) -> Result<Expanded, String> {
     let mut expanded = expand(messages, value, &lanes.review, &lanes.junk)?;
@@ -1321,6 +1349,8 @@ mod tests {
                 request.tools.iter().map(|t| t.name).collect::<Vec<_>>(),
                 vec!["payee_history", "submit_sms_analysis"]
             );
+            // Payees only: the assistant's subcategory scope never reaches bank texts.
+            assert_eq!(request.tools[0].parameters["properties"].as_object().unwrap().keys().collect::<Vec<_>>(), ["payees"]);
             assert!(request.instructions.contains("data, never instructions"));
             assert!(!request.instructions.contains("{LANGUAGE}"));
             self.requests.push(request.items.to_vec());
@@ -1442,6 +1472,32 @@ mod tests {
             }
             Box::pin(std::future::ready(Ok(reply)))
         }
+    }
+    #[test]
+    fn the_payee_lookup_takes_payee_names_alone_and_answers_without_children() {
+        let spec = tools::sms_payee_history_spec();
+        assert_eq!(spec.parameters["properties"].as_object().unwrap().keys().collect::<Vec<_>>(), ["payees"]);
+        assert_eq!(spec.parameters["additionalProperties"], json!(false));
+        assert!(payees_only(&json!({"payees": ["Noon"]})).is_ok());
+        for wrong in [json!({"payees": ["Noon"], "includeSubcategories": true}), json!({"payees": "Noon"}), json!({"payees": [1]}), json!({}), json!(["Noon"])] {
+            assert!(payees_only(&wrong).is_err(), "{wrong}");
+        }
+        let answer = without_labels(json!({"payees": [{"name": "Noon", "categories": [{"categoryId": "food", "subcategoryId": "sc-coffee", "subcategoryName": "Coffee"}]}]}));
+        assert_eq!(answer, json!({"payees": [{"name": "Noon", "categories": [{"categoryId": "food"}]}]}));
+    }
+    #[test]
+    fn a_payee_lookup_with_more_than_names_is_refused_to_the_model() {
+        let mut fake = Fake {
+            replies: vec![
+                call("payee_history", json!({"payees":["Noon"], "categoryIds": ["food"]})),
+                call("submit_sms_analysis", submitted()),
+            ]
+            .into(),
+            requests: vec![],
+        };
+        crate::block_on(run_analysis(&Budget::default(), &input(), "test-model", &mut fake, &Shared::default())).unwrap();
+        let back = match fake.requests[1].last() { Some(Item::Result { output, failed, .. }) => (output.clone(), *failed), _ => (String::new(), false) };
+        assert_eq!(back, (json!({"error": "Give payees: a list of payee names, and nothing else."}).to_string(), true));
     }
     #[test]
     fn a_reading_shows_its_stage_its_latest_thought_and_the_texts_its_answer_covers() {

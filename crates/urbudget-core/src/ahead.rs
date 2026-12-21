@@ -18,16 +18,42 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
-/// A bill from a target on its due date, or income on payday.
-#[derive(Serialize, Debug, PartialEq)]
+/// What a planned event is.
+#[derive(Serialize, Debug, PartialEq, Eq, Clone, Copy, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum PlannedKind {
+    /// A bill from a target.
+    #[default]
+    Bill,
+    /// Income on payday.
+    Income,
+    /// A planned loan payment: what entered and scheduled payments leave of an installment.
+    Loan,
+}
+
+/// A bill from a target on its due date, income on payday, or a planned loan payment.
+#[derive(Serialize, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedEvent {
+    /// When the cash moves: the due date, or the first future day for one already due.
     pub date: String,
     /// Negative for a bill, positive for income.
     pub amount: i64,
-    /// The category whose target the bill is; none for income.
+    /// The category whose target the bill is, or that funds the loan; none for income.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category_id: Option<String>,
+    pub kind: PlannedKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loan_account_id: Option<String>,
+    /// The original due date when `date` isn't it (the earliest, for several).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub due_date: Option<String>,
+    /// The budget account a loan payment comes from, when its plan names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_account_id: Option<String>,
+    /// How many installments it stands for, when more than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
 }
 
 #[derive(Serialize, Debug)]
@@ -90,6 +116,8 @@ pub(crate) struct Known<'a> {
     /// The three full months before today's, then today's, as Reports count them for `ids`.
     pub months: &'a [Month],
     pub entries: &'a [Cow<'a, Transaction>],
+    /// Planned loan payments for these accounts (funding.rs), already due ones included.
+    pub loans: &'a [crate::funding::LoanPayment],
 }
 
 /// Words for saving that people name a group with, lowercase, beyond the names the apps give:
@@ -168,6 +196,49 @@ pub(crate) fn suggestion(history_months: u32, from_history: i64, target_spending
     }
 }
 
+/// What each of the history months paid planned loans, by category, as Reports count it: each
+/// payment to a loan (a transfer to it, or a split's leg to it) and an interest or fee line split
+/// beside one (`loanCharge` from a sibling). Identified by the payment, not by category, so other
+/// spending in a loan's category, fuel beside the car payment, stays everyday spending (plan 9.8).
+fn loan_payments(b: &Budget, k: &Known, past: &[Month], loans: &HashSet<String>) -> Vec<HashMap<String, i64>> {
+    let mut out = vec![HashMap::<String, i64>::new(); past.len()];
+    if loans.is_empty() || past.is_empty() {
+        return out;
+    }
+    let index: HashMap<&str, usize> = past.iter().enumerate().map(|(i, m)| (m.month.as_str(), i)).collect();
+    let on_budget: HashMap<&str, bool> = b.accounts.iter().map(|a| (a.id.as_str(), a.on_budget())).collect();
+    let on = |id: &str| on_budget.get(id).copied().unwrap_or(false);
+    let payment_categories: HashSet<&str> = b.categories.iter().filter(|c| c.payment_account().is_some()).map(|c| c.id.as_str()).collect();
+    let charge_for_loan = |p: &Split| p.extra.get(crate::loan_records::keys::LOAN_CHARGE)
+        .is_some_and(|c| c["source"] == "sibling" && c["loanAccountId"].as_str().is_some_and(|l| loans.contains(l)));
+    for t in k.entries {
+        let Some(&month) = t.date.get(..7).and_then(|m| index.get(m)) else { continue };
+        // The entry's budget side and the sign it sees, as Spending's (`spending::Scope::side`).
+        let here = on(&t.account_id);
+        let (side, direction) = match t.transfer_account_id.as_deref() {
+            Some(peer) if on(peer) == here => continue,
+            Some(_) if here => (t.account_id.as_str(), 1),
+            Some(peer) => (peer, -1),
+            None if here => (t.account_id.as_str(), 1),
+            None => continue,
+        };
+        if !k.ids.contains(side) {
+            continue;
+        }
+        let to_loan = t.transfer_account_id.as_deref().is_some_and(|peer| loans.contains(peer) || loans.contains(t.account_id.as_str()));
+        for p in t.splits.iter().filter(|p| to_loan || charge_for_loan(p)) {
+            let amount = p.amount * direction;
+            let category = match ledger::classify(t, p, amount) {
+                ledger::Flow::Expense(c) if !payment_categories.contains(c) => c,
+                ledger::Flow::Uncategorized => ledger::UNCATEGORIZED_CATEGORY,
+                _ => continue,
+            };
+            *out[month].entry(category.to_owned()).or_default() -= amount;
+        }
+    }
+    out
+}
+
 /// The average a month over `months`, or 0 with none.
 fn average_of(months: &[Month], pick: impl Fn(&Month) -> i64) -> i64 {
     if months.is_empty() { 0 } else { months.iter().map(pick).sum::<i64>() / months.len() as i64 }
@@ -183,7 +254,11 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let events: Vec<&ForecastEvent> = k.events.iter()
         .filter(|e| k.ids.contains(&e.account_id) && !e.peer_id.as_ref().is_some_and(|p| k.ids.contains(p)))
         .collect();
-    let scheduled_spending: i64 = events.iter().filter(|e| e.schedule_id.is_some()).map(|e| e.spending).sum();
+    // A planned loan's schedule is part of its history below, which comes off once.
+    let schedules = forecast_treatment::schedules(b)?;
+    let loans = &schedules.planned;
+    let scheduled_spending: i64 = events.iter()
+        .filter(|e| e.schedule_id.as_ref().is_some_and(|s| !loans.schedules.contains(s))).map(|e| e.spending).sum();
     let scheduled_income: i64 = events.iter().filter(|e| e.schedule_id.is_some()).map(|e| e.income).sum();
     let this_key = this_month.format("%Y-%m").to_string();
     let scheduled_income_this_month: i64 = events.iter().filter(|e| e.schedule_id.is_some() && e.date.starts_with(&this_key)).map(|e| e.income).sum();
@@ -203,9 +278,9 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let (history_spending, history_income) = (average_of(past, |m| m.spending), average_of(past, |m| m.income));
 
     // The plan: targets that are spending, each as a bill on its due dates or spread over the month.
-    // A schedule that repeats in a category already says what it costs and when; a one-off one is
-    // part of its month's bill, as anything entered is, and of a spread target's months.
-    let schedules = forecast_treatment::schedules(b)?;
+    // A schedule that repeats in a category already says what it costs and when, as a planned
+    // loan's plan does for the category it pays from; a one-off one is part of its month's bill,
+    // as anything entered is, and of a spread target's months.
     let mut one_off: HashMap<String, i64> = HashMap::new();
     for e in &events {
         if let (Some(schedule), Some(category)) = (&e.schedule_id, &e.category_id) {
@@ -218,27 +293,39 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
     let mut treatments = vec![];
     let mut bill_categories: Vec<&str> = vec![];
     let mut planned = vec![];
-    for c in b.categories.iter().filter(|_| whole) {
+    // A bill: a need with dates of its own, not spread over the month, counted on its due days.
+    let bill = |c: &Category| -> Option<serde_json::Map<String, Value>> {
+        if forecast_treatment::shape(c).is_some() || c.target <= 0 || c.payment_account().is_some() || hidden(c)
+            || schedules.covers(&c.id).is_some() {
+            return None;
+        }
+        // Savings builders and balances stay in the accounts; debt payments are for later.
+        c.extra.get("goal").and_then(Value::as_object).filter(|g| g.get("goal_type").and_then(Value::as_str).unwrap_or("MF") == "NEED").cloned()
+    };
+    for base in b.categories.iter().filter(|_| whole) {
+        // Each month reads the target in effect then: the base, or a change from a later month
+        // (target_changes.rs). The everyday figure is one a month, this month's.
+        let current = targets::for_month(base, &this_key);
         // A target spread over the month counts as its Forecast treatment says: by default a plain
         // one is spending unless its group is savings, and a need is spending.
-        if let Some(part) = forecast_treatment::contribution(c, &schedules, &one_off)? {
+        if let Some(part) = forecast_treatment::contribution(&current, &schedules, &one_off)? {
             target_spending = target_spending.saturating_add(part.amount);
             treatments.push(part);
-            continue;
         }
-        if c.target <= 0 || c.payment_account().is_some() || hidden(c) || schedules.repeating.contains(&c.id) {
-            continue;
+        if bill(&current).is_some() {
+            bill_categories.push(&base.id);
         }
-        let Some(goal) = c.extra.get("goal").filter(|g| g.is_object()) else { continue };
-        // Savings builders and balances stay in the accounts; debt payments are for later.
-        if goal["goal_type"].as_str().unwrap_or("MF") != "NEED" { continue; }
-        bill_categories.push(&c.id);
-        let created = goal["goal_creation_month"].as_str().and_then(|s| s.get(..7)).unwrap_or("");
         for month in &ahead_months {
             let key = month.format("%Y-%m").to_string();
-            if key.as_str() < created || goal["goal_snoozed_at"].as_str().is_some_and(|d| d.starts_with(&key)) { continue; }
+            let version = targets::for_month(base, &key);
+            let c = &*version;
+            let Some(goal) = bill(c) else { continue };
+            let created = goal.get("goal_creation_month").and_then(Value::as_str).and_then(|s| s.get(..7)).unwrap_or("");
+            if key.as_str() < created || goal.get("goal_snoozed_at").and_then(Value::as_str).is_some_and(|d| d.starts_with(&key)) { continue; }
             let Some(due) = targets::target_due(c, &key) else { continue };
-            let Ok(date) = NaiveDate::parse_from_str(&due.date, "%Y-%m-%d") else { continue };
+            let Ok(due) = NaiveDate::parse_from_str(&due.date, "%Y-%m-%d") else { continue };
+            // A bill due today is still to come: counted tomorrow, so today stays the actual balance.
+            let Some(date) = (if due == k.today { k.today.succ_opt() } else { Some(due) }) else { continue };
             if date < k.today || date > k.through { continue; }
             // What's spent or entered in the category that month is part of the bill.
             let already = if *month == this_month {
@@ -248,17 +335,39 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
             };
             let amount = (c.target - already.max(0)).max(0);
             if amount > 0 {
-                planned.push(PlannedEvent { date: date.to_string(), amount: -amount, category_id: Some(c.id.clone()) });
+                planned.push(PlannedEvent { date: date.to_string(), amount: -amount, category_id: Some(c.id.clone()),
+                    due_date: (date != due).then(|| due.to_string()), ..Default::default() });
             }
         }
     }
-    // What the history months spent in those categories, which the bills now stand for. (Their
-    // bills themselves can't stand in: they're less what's already spent, and a yearly one would
-    // count as if it came every month.)
-    let history_bills = average_of(past, |m| bill_categories.iter().map(|id| m.categories.get(*id).copied().unwrap_or(0)).sum());
+    // Planned loans' payments in the history months, which the plans now stand for: loans paid off
+    // in the window included, other spending in a loan's category not.
+    let paid = loan_payments(b, k, past, &loans.accounts);
+    let months_back = (past.len() as i64).max(1);
+    // What the history months spent in those categories, which the bills now stand for, less any
+    // loan payment in them, which comes off once below. (Their bills themselves can't stand in:
+    // they're less what's already spent, and a yearly one would count as if it came every month.)
+    let history_bills = past.iter().zip(&paid).map(|(m, loan)| bill_categories.iter()
+        .map(|id| m.categories.get(*id).copied().unwrap_or(0) - loan.get(*id).copied().unwrap_or(0)).sum::<i64>())
+        .sum::<i64>() / months_back;
+    let history_loans = paid.iter().map(|loan| loan.values().sum::<i64>()).sum::<i64>() / months_back;
+    let today_text = k.today.to_string();
+    let through_text = k.through.to_string();
+    for p in k.loans.iter().filter(|p| p.date.as_str() <= through_text.as_str() && p.date.as_str() > today_text.as_str()) {
+        planned.push(PlannedEvent {
+            date: p.date.clone(),
+            amount: -p.amount,
+            category_id: p.category_id.clone(),
+            kind: PlannedKind::Loan,
+            loan_account_id: Some(p.loan_account_id.clone()),
+            due_date: (p.due_date != p.date).then(|| p.due_date.clone()),
+            source_account_id: p.source_account_id.clone(),
+            count: (p.count > 1).then_some(p.count),
+        });
+    }
 
     // Everyday spending: from the targets at first, then a third more from each month of history.
-    let covered = scheduled_spending / span + history_bills.max(0);
+    let covered = scheduled_spending / span + history_bills.max(0) + history_loans.max(0);
     let from_history = (history_spending - covered).max(0);
     let (suggested, source) = suggestion(history_months, from_history, target_spending);
     // Typed for the whole budget: some of its accounts go by their own history alone.
@@ -291,7 +400,7 @@ pub(crate) fn ahead(b: &Budget, k: &Known) -> Result<Ahead, String> {
                 if date < k.today || date > k.through { continue; }
                 let amount = if *month == this_month { rest_of_month } else { income };
                 if amount > 0 {
-                    planned.push(PlannedEvent { date: date.to_string(), amount, category_id: None });
+                    planned.push(PlannedEvent { date: date.to_string(), amount, kind: PlannedKind::Income, ..Default::default() });
                 }
             }
         }
@@ -526,9 +635,15 @@ mod tests {
 
     #[test]
     fn a_bill_due_today_is_still_to_come_and_a_one_off_schedule_is_part_of_its_months_bill() {
+        // B02: today is the actual balance; a bill due today counts on the first future day,
+        // with its original due date.
         let f = forecast(&new_budget(), "2026-12-25", "2027-01-25").unwrap();
-        assert_eq!(planned(&f)[0], ("2026-12-25", -150_000, Some("rent")));
-        assert_eq!(f.ahead.change[0], -150_000);
+        assert_eq!(planned(&f)[0], ("2026-12-26", -150_000, Some("rent")));
+        assert_eq!(f.ahead.planned[0].due_date.as_deref(), Some("2026-12-25"));
+        assert_eq!(f.ahead.change[0], 0);
+        assert!(f.ahead.change[1] <= -150_000);
+        // A forecast that ends today has no future day to count it on.
+        assert!(forecast(&new_budget(), "2026-12-25", "2026-12-25").unwrap().ahead.planned.iter().all(|e| e.category_id.as_deref() != Some("rent")));
         let mut b = new_budget();
         b.extra.insert("schedules".into(), serde_json::to_value(vec![crate::schedules::Schedule { extra: Default::default(),
             id: "deposit".into(), next_date: Some("2027-01-10".into()), anchor_date: "2027-01-10".into(), frequency: "never".into(), paused: false,
@@ -619,8 +734,141 @@ mod tests {
     fn the_plan_reaches_the_apps_as_json() {
         let json = serde_json::to_value(forecast(&new_budget(), "2026-12-06", "2027-01-06").unwrap()).unwrap();
         assert_eq!(json["ahead"]["everydaySource"], "targets");
-        assert_eq!(json["ahead"]["planned"][0], json!({"date":"2026-12-25","amount":-150_000,"categoryId":"rent"}));
-        assert_eq!(json["ahead"]["planned"][1], json!({"date":"2026-12-28","amount":400_000}));
+        assert_eq!(json["ahead"]["planned"][0], json!({"date":"2026-12-25","amount":-150_000,"categoryId":"rent","kind":"bill"}));
+        assert_eq!(json["ahead"]["planned"][1], json!({"date":"2026-12-28","amount":400_000,"kind":"income"}));
+        assert_eq!(json["dueNow"], json!([]));
         assert_eq!(json["ahead"]["change"].as_array().unwrap().len(), 32);
+    }
+}
+
+/// B02 on the shared fixture (`shared/fixtures/forecast-due-now.json`): today is the actual
+/// balance; what is due and not entered counts once on the first future day with its original due
+/// date; backlog is grouped; income already due is listed, never counted; a planned loan adds only
+/// what its schedule leaves; each side of a transfer belongs to its own account.
+#[cfg(test)]
+mod due_now {
+    use crate::domain::Budget;
+    use crate::reports::{forecast, forecast_for_accounts, Forecast};
+    use serde_json::{json, Value};
+
+    const FIXTURE: &str = include_str!("../../../shared/fixtures/forecast-due-now.json");
+
+    fn fixture() -> (Value, Budget) {
+        let f: Value = serde_json::from_str(FIXTURE).unwrap();
+        let b = serde_json::from_value(f["budget"].clone()).unwrap();
+        crate::domain::validate(&b).unwrap();
+        (f, b)
+    }
+
+    /// (opening, first future point, closing) of the known transactions, as the clients add them.
+    fn known(f: &Forecast, ids: &[&str], first: &str) -> (i64, i64, i64) {
+        let mine = |id: &str| ids.contains(&id);
+        let opening: i64 = f.balances.iter().filter(|(id, _)| mine(id)).map(|(_, n)| n).sum();
+        let events = f.events.iter().filter(|e| mine(&e.account_id) && !e.peer_id.as_deref().is_some_and(mine));
+        let (mut by_first, mut closing) = (opening, opening);
+        for e in events {
+            closing += e.amount;
+            if e.date.as_str() <= first { by_first += e.amount; }
+        }
+        (opening, by_first, closing)
+    }
+
+    #[test]
+    fn the_forecast_counts_what_is_due_now_once_on_the_first_future_day() {
+        let (fx, b) = fixture();
+        let (today, through) = (fx["today"].as_str().unwrap(), fx["through"].as_str().unwrap());
+        let e = &fx["expected"];
+        let f = forecast(&b, today, through).unwrap();
+        let first = e["firstFutureDay"].as_str().unwrap();
+        assert_eq!(known(&f, &["cash", "savings"], first),
+            (e["opening"].as_i64().unwrap(), e["firstFuturePoint"].as_i64().unwrap(), e["knownClosing"].as_i64().unwrap()));
+        // Nothing is dated today or before: point zero is the actual balance.
+        assert!(f.events.iter().all(|e| e.date.as_str() > today));
+        assert_eq!(f.ahead.change[0], 0);
+        let due: Vec<Value> = f.due_now.iter().map(|d| json!({"kind": d.kind, "scheduleId": d.schedule_id, "dueDate": d.due_date,
+            "latest": d.latest, "count": d.count, "amount": d.amount, "date": d.date})).collect();
+        assert_eq!(Value::Array(due), e["dueNow"]);
+        // The backlog is one event with its count and earliest due date.
+        let phone: Vec<_> = f.events.iter().filter(|e| e.schedule_id.as_deref() == Some("phone")).collect();
+        assert_eq!(phone.iter().map(|e| (e.date.as_str(), e.amount, e.due_date.as_deref(), e.count)).collect::<Vec<_>>(),
+            vec![(first, -15000, Some("2026-10-10"), Some(3)), ("2027-01-10", -5000, None, None)]);
+        // A 350 schedule and a 450 plan: 100 more each month, once.
+        let loans: Vec<Value> = f.ahead.planned.iter().filter(|p| p.kind == super::PlannedKind::Loan)
+            .map(|p| json!({"date": p.date, "amount": p.amount})).collect();
+        assert_eq!(Value::Array(loans), e["plannedLoan"]);
+        let forecast_closing = f.closing_balances.values().sum::<i64>() + f.ahead.change.last().unwrap();
+        assert_eq!(forecast_closing, e["forecastClosing"].as_i64().unwrap());
+        // The engine's output is the fixture's, for the clients' own projections.
+        // UPDATE_FIXTURES=1 writes it after a deliberate change.
+        if std::env::var_os("UPDATE_FIXTURES").is_some() {
+            let mut updated = fx.clone();
+            updated["forecast"] = serde_json::to_value(&f).unwrap();
+            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shared/fixtures/forecast-due-now.json");
+            std::fs::write(path, serde_json::to_string_pretty(&updated).unwrap() + "\n").unwrap();
+            return;
+        }
+        assert_eq!(serde_json::to_value(&f).unwrap(), fx["forecast"], "regenerate `forecast` in the fixture");
+    }
+
+    #[test]
+    fn each_side_of_a_due_transfer_belongs_to_its_own_account() {
+        let (fx, b) = fixture();
+        let (today, through) = (fx["today"].as_str().unwrap(), fx["through"].as_str().unwrap());
+        let first = fx["expected"]["firstFutureDay"].as_str().unwrap();
+        for (id, key) in [("cash", "cashOnly"), ("savings", "savingsOnly")] {
+            let e = &fx["expected"][key];
+            let f = forecast_for_accounts(&b, today, through, &[id.into()]).unwrap();
+            assert_eq!(known(&f, &[id], first),
+                (e["opening"].as_i64().unwrap(), e["firstFuturePoint"].as_i64().unwrap(), e["knownClosing"].as_i64().unwrap()), "{id}");
+            let mv = f.due_now.iter().find(|d| d.schedule_id.as_deref() == Some("move")).unwrap();
+            assert_eq!((mv.account_id.as_str(), mv.amount), (id, if id == "cash" { -20000 } else { 20000 }));
+            // A loan paid from checking is planned only where checking is.
+            assert_eq!(f.ahead.planned.iter().any(|p| p.kind == super::PlannedKind::Loan), id == "cash");
+            assert!(f.due_now.iter().all(|d| d.schedule_id.as_deref() != Some("phone") || id == "cash"));
+        }
+    }
+
+    #[test]
+    fn a_forecast_ending_today_lists_what_is_due_without_counting_it() {
+        let (fx, b) = fixture();
+        let today = fx["today"].as_str().unwrap();
+        let f = forecast(&b, today, today).unwrap();
+        assert!(f.events.is_empty());
+        assert_eq!(f.due_now.len(), 4);
+        assert!(f.due_now.iter().all(|d| d.date.is_none()));
+        assert_eq!(f.closing_balances, f.balances);
+    }
+
+    #[test]
+    fn the_first_future_day_rolls_over_the_month_and_year() {
+        let (_, mut b) = fixture();
+        b.extra.insert("schedules".into(), json!([{"id": "rent", "nextDate": "2026-12-31", "anchorDate": "2026-01-31",
+            "frequency": "monthly", "paused": false, "transaction": {"id": "rent-t", "date": "2026-12-31", "accountId": "cash",
+            "payee": "Landlord", "memo": "", "amount": -100000, "status": "uncleared", "splits": [{"categoryId": "rent", "amount": -100000}]}}]));
+        b.extra.remove("loans");
+        b.categories.retain(|c| c.id != "auto");
+        let f = forecast(&b, "2026-12-31", "2027-02-28").unwrap();
+        assert_eq!(f.events.iter().map(|e| (e.date.as_str(), e.due_date.as_deref())).collect::<Vec<_>>(),
+            vec![("2027-01-01", Some("2026-12-31")), ("2027-01-31", None), ("2027-02-28", None)]);
+    }
+
+    #[test]
+    fn historical_loan_payments_leave_the_everyday_estimate_once() {
+        let (_, mut b) = fixture();
+        b.extra.remove("schedules");
+        b.extra["loans"][0]["payoffPlan"].as_object_mut().unwrap().remove("linkedScheduleId");
+        b.extra["loans"][0]["payoffPlan"].as_object_mut().unwrap().remove("firstScheduleDate");
+        let entry = |id: &str, date: &str, category: &str, amount: i64, peer: Option<&str>| -> crate::domain::Transaction {
+            serde_json::from_value(json!({"id": id, "date": date, "accountId": "cash", "payee": "", "memo": "", "amount": -amount,
+                "status": "cleared", "splits": [{"categoryId": category, "amount": -amount}], "transferAccountId": peer,
+                "transferStatus": peer.map(|_| "cleared")})).unwrap()
+        };
+        for (n, month) in ["2026-09", "2026-10", "2026-11"].iter().enumerate() {
+            b.transactions.push(entry(&format!("loan{n}"), &format!("{month}-20"), "auto", 45000, Some("car")));
+            b.transactions.push(entry(&format!("phone{n}"), &format!("{month}-01"), "phone", 5000, None));
+        }
+        let a = forecast(&b, "2026-12-17", "2027-03-17").unwrap().ahead;
+        // 500 a month was spent; the loan's 450 is planned on its own dates, so 50 is everyday.
+        assert_eq!((a.history_months, a.history_spending, a.everyday), (3, 50000, 5000));
     }
 }

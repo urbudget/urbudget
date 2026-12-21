@@ -109,6 +109,19 @@ pub fn changes_budget(method: &str) -> bool {
             | "cardPayment"
             | "accountCreate"
             | "accountUpdate"
+            | "loanSavePlan"
+            | "loanRecordPayment"
+            | "loanAllocate"
+            | "loanRematch"
+            | "loanWaive"
+            | "loanRestoreWaiver"
+            | "loanRepairCharge"
+            | "loanConfirmPayoff"
+            | "loanPause"
+            | "loanResume"
+            | "loanPostResidual"
+            | "loanReshapePayment"
+            | "loanKeepCoverage"
     )
 }
 
@@ -119,6 +132,10 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
     // Subcategory choices are checked against the ones before (`workflows::apply` does its own).
     let touched = crate::subcategories::Touched::all();
     let before = (method != "workflow").then(|| crate::subcategories::Before::capture(&budget, &touched));
+    // Loan records are checked against the ones before, whichever method wrote them (A3-3). The
+    // typed loan writes and a transaction save check their own.
+    let loans = (method != "saveTransaction" && !crate::loan_writes::METHODS.contains(&method))
+        .then(|| crate::loan_records::Baseline::of(&budget));
     match method {
         "workflow" => {
             let (changed, month) = apply_workflow(budget, p, &engine::current_month())?;
@@ -218,12 +235,30 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         "accountUpdate" => {
             budget = accounts::update(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?)?;
         }
+        // Typed loan writes (`loan_writes`): each changes a copy and ends in
+        // `loan_records::validate_write`; the wire shapes are in reports/05-wave2.md.
+        "loanSavePlan" => budget = crate::loan_writes::save_plan(budget, p)?,
+        "loanRecordPayment" => budget = crate::loan_writes::record_payment(budget, p)?,
+        "loanAllocate" => budget = crate::loan_writes::allocate(budget, p)?,
+        "loanRematch" => budget = crate::loan_writes::rematch(budget, p)?,
+        "loanWaive" => budget = crate::loan_writes::waive(budget, p)?,
+        "loanRestoreWaiver" => budget = crate::loan_writes::restore_waiver(budget, p)?,
+        "loanRepairCharge" => budget = crate::loan_writes::repair_charge(budget, p)?,
+        "loanConfirmPayoff" => budget = crate::loan_writes::confirm_payoff(budget, p)?,
+        "loanKeepCoverage" => budget = crate::loan_writes::keep_coverage(budget, p)?,
+        "loanPause" => budget = crate::loan_writes::pause_schedule(budget, p)?,
+        "loanResume" => budget = crate::loan_writes::resume_schedule(budget, p)?,
+        "loanPostResidual" => budget = crate::loan_writes::post_residual(budget, p)?,
+        "loanReshapePayment" => budget = crate::loan_writes::reshape(budget, p)?,
         _ => return Err(format!("Unknown engine method: {method}")),
     }
     if let Some(before) = before {
         crate::subcategories::settle(&before, &mut budget, &touched)?;
     }
     domain::validate(&budget)?;
+    if let Some(loans) = loans {
+        loans.check(&budget)?;
+    }
     Ok(Outcome { budget, count, reference })
 }
 
@@ -233,6 +268,11 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "validate" => Ok(Value::Null),
         "calculate" => {
             let month: String = required(p, "month")?;
+            // With a day (`asOfDate` or `context`), day rules apply too (funding.rs).
+            if p.get("asOfDate").is_some_and(|v| !v.is_null()) || p.get("context").is_some_and(|v| !v.is_null()) {
+                let context = crate::calendar::CalculationContext::from_params(p, None)?;
+                return encode(engine::calculate_in(budget, &month, &context)?);
+            }
             match optional::<String>(p, "asOfMonth")? {
                 Some(as_of) => encode(engine::calculate_at(budget, &month, &as_of)?),
                 None => encode(engine::calculate(budget, &month)?),
@@ -240,12 +280,16 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         }
         "ledger" => encode(ledger::transactions(budget)),
         "editPreview" => encode(crate::edit_review::preview(budget, p)?),
-        "reportDetails" => encode(reports::details(
+        "reportDetails" => encode(reports::details_of(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
             &required::<String>(p, "dimension")?,
             &required::<String>(p, "key")?,
+            crate::spending::LineSelector::read(p, &required::<String>(p, "key")?)?.as_ref(),
         )?),
+        // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
+        "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
+        "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
         "reportCsv" => encode(reports::csv(budget, &reports::calculate(budget, &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?)?)?),
         "reports" => encode(reports::calculate(
             budget,
@@ -279,11 +323,26 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "today")?,
             optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
         )?),
+        // Each outflow's funding through `through`: funded, short or unknown, with its evidence (funding.rs).
+        "fundingReservations" => encode(crate::funding::reservations(
+            budget,
+            &crate::calendar::CalculationContext::from_params(p, None)?,
+            &required::<String>(p, "through")?,
+        )?),
         "schedules" => encode(schedules::read(budget)?),
         // Which category each editor fills in for a payee (B01, B04).
         "payeeChoices" => encode(crate::payee_choice::projection(budget)),
+        // What a payee rule edit and running the rules again would change (payee_rules.rs).
+        "payeeRulePreview" => crate::payee_rules::preview(budget, p),
+        // What deleting a category into a replacement would do (category_replace.rs).
+        "categoryReplacementPreview" => crate::category_replace::preview(budget, p),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
         "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
+        // Whether The usual's subcategory still holds when its widget button is tapped (widgets.rs).
+        "widgetUsualChild" => crate::widgets::usual_child_request(budget, p),
+        // What needs a category through the local day, and what needs attention (attention.rs).
+        "needsCategory" => encode(crate::attention::needs_category_request(budget, p)?),
+        "attention" => encode(crate::attention::attention_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
         "guideTip" => encode(crate::guide::tip(
             budget,
@@ -292,9 +351,14 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &optional::<Vec<String>>(p, "seen")?.unwrap_or_default(),
         )?),
         // How a number on Budget adds up: Unassigned, or a category's Available (guide/explain.rs).
+        // `month` is the one shown, seen on `today` (or `asOfDate`, or a `context`); without a day,
+        // the device's local day.
         "guideExplain" => encode(crate::guide::explain::explain(
             budget,
-            &required::<String>(p, "month")?,
+            &crate::calendar::CalculationContext::from_params(
+                &json!({"month": required::<String>(p, "month")?, "today": p.get("today"), "asOfDate": p.get("asOfDate"), "context": p.get("context")}),
+                Some(&crate::calendar::local_today()),
+            )?,
             &required::<crate::guide::explain::Subject>(p, "subject")?,
         )?),
         // Which practice tasks the budget shows done (guide/practice.rs). `month` is today's.
@@ -325,6 +389,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
         "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
         "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
+        "loanSchedule" | "loanPlanSetup" | "loanCompare" | "loanUncharged" | "loanReshapeSetup" | "loanStatementSetup" | "loanRepairChoices" => crate::loan_views::read(budget, method, p),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,
@@ -402,6 +467,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // What `reimburse` would write for the same request (reimburse.rs, plan 3.4).
+        "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
         // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
         // touches; a card payment's sources and figures; where an ordinary purchase starts.
         "accountView" => encode(accounts::view(budget)?),
@@ -430,9 +497,11 @@ pub fn apply_steps(mut budget: Budget, steps: Vec<Step>) -> Result<Budget, Strin
             Step::Patch { patch } => {
                 let touched = crate::subcategories::Touched::patch(&patch);
                 let before = crate::subcategories::Before::capture(&budget, &touched);
+                let loans = crate::loan_records::Baseline::of(&budget);
                 patch.apply(&mut budget);
                 crate::subcategories::settle(&before, &mut budget, &touched)?;
                 domain::validate(&budget)?;
+                loans.check(&budget)?;
                 budget
             }
             Step::Command { method, params } => apply(budget, &method, &params)?.budget,
@@ -486,13 +555,18 @@ mod tests {
 
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"] {
+        let typed_loan_writes = crate::loan_writes::METHODS;
+        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"].into_iter().chain(typed_loan_writes) {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
+            // Every read has an arm here, so mobile and the desktop's loan_read reach it.
+            if let Err(e) = read(&sample(), method, &json!({})) {
+                assert_ne!(e, format!("Unknown engine method: {method}"));
+            }
         }
     }
 

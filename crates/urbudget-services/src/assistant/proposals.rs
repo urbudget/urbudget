@@ -759,7 +759,7 @@ impl Change {
                         if parts.is_empty() || total != t.amount {
                             return Err(t!("The parts for {payee} on {date} add up to {total}, not {amount}.", payee = t.payee, date = t.date, total = money(total), amount = money(t.amount)));
                         }
-                        t.splits = parts.iter().map(|(category, amount, memo)| part(category, *amount, memo)).collect();
+                        t.splits = reparted(&t.splits, parts);
                         unassigned_rest(t);
                     }
                     if let Some(date) = &e.date {
@@ -783,6 +783,7 @@ impl Change {
                             }
                             Some(_) => {}
                             None if !inside => t.splits.iter_mut().for_each(|s| {
+                                urbudget_core::subcategories::set_child(s, None);
                                 s.category_id = None;
                                 s.extra.remove("unassigned");
                             }),
@@ -793,7 +794,8 @@ impl Change {
                         if t.transfer_account_id.is_some() || t.splits.len() != 1 || ledger::transfer(&t.splits[0]).is_some() {
                             return Err(t!("{payee} on {date} is now a split or a transfer.", payee = t.payee, date = t.date));
                         }
-                        ledger::set_category(&mut t.splits[0], category.clone());
+                        // A new parent drops the old one's subcategory; the same parent keeps it.
+                        urbudget_core::subcategories::restate(&mut t.splits[0], category.clone());
                     }
                     if let Some(p) = &e.payee {
                         t.payee = p.clone();
@@ -960,13 +962,21 @@ impl Change {
                             }
                             match amount {
                                 None => {
+                                    // The whole target goes, with its changes from later months.
                                     c.target = 0;
                                     c.extra.remove("goal");
+                                    c.extra.remove(urbudget_core::target_changes::KEY);
                                 }
                                 Some(amount) => {
+                                    // A change from a later month in effect in `since` is the target
+                                    // then, so that's the one set, as the apps' editors do on that month.
+                                    let change = urbudget_core::target_changes::in_effect(c, since);
                                     // The goal as the apps' own target editor writes it: an amount in
                                     // thousandths, the month it was set, and how it's funded.
-                                    let mut goal = c.extra.get("goal").and_then(Value::as_object).cloned().unwrap_or_default();
+                                    let mut goal = match &change {
+                                        Some(change) => change.goal.as_ref().and_then(Value::as_object).cloned().unwrap_or_default(),
+                                        None => c.extra.get("goal").and_then(Value::as_object).cloned().unwrap_or_default(),
+                                    };
                                     let (kind_of, whole) = match kind.as_str() {
                                         "refill" => ("NEED", json!(false)),
                                         "balance" => ("TB", Value::Null),
@@ -986,8 +996,15 @@ impl Change {
                                         None => goal.remove("goal_target_date"),
                                     };
                                     goal.remove("goal_snoozed_at");
-                                    c.target = *amount;
-                                    c.extra.insert("goal".into(), Value::Object(goal));
+                                    match change {
+                                        Some(change) => {
+                                            b = workflows::apply(b, &json!({ "type": "setTargetChange", "categoryId": id, "from": change.from, "target": amount, "goal": goal }))?;
+                                        }
+                                        None => {
+                                            c.target = *amount;
+                                            c.extra.insert("goal".into(), Value::Object(goal));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -999,7 +1016,12 @@ impl Change {
                     match op {
                         ScheduleOp::Add { schedule } => {
                             let list = b.extra.entry("schedules").or_insert(json!([]));
-                            list.as_array_mut().ok_or_else(|| t!("Invalid schedules: {error}", error = "not a list"))?.push(schedule.clone());
+                            // Proposals stay parent-only: a subcategory is the person's to choose.
+                            let mut schedule = schedule.clone();
+                            if let Some(transaction) = schedule.get_mut("transaction") {
+                                urbudget_core::subcategories::strip_json(transaction);
+                            }
+                            list.as_array_mut().ok_or_else(|| t!("Invalid schedules: {error}", error = "not a list"))?.push(schedule);
                         }
                         ScheduleOp::Change { id, amount, payee, category, frequency, next_date } => {
                             let s = schedule_mut(&mut b, id)?;
@@ -1024,6 +1046,7 @@ impl Change {
                             }
                             if let Some(category) = category {
                                 // Ready to Assign chosen is marked, as `ledger::set_category` marks it.
+                                urbudget_core::subcategories::restate_json(&mut s["transaction"]["splits"][0], category.as_deref());
                                 s["transaction"]["splits"][0]["categoryId"] = json!(category);
                                 s["transaction"]["splits"][0]["unassigned"] = json!(category.is_none());
                             }
@@ -1074,6 +1097,8 @@ impl Change {
                     // One brought in since (in the app's own review, say) is simply done.
                     let Some(row) = rows.iter().find(|r| r.id == p.row) else { continue };
                     let mut row = row.clone();
+                    // The assistant's pick, read against the review as it is now: a choice, not a suggestion taken.
+                    row.suggested_action.clear();
                     if row.transfer_account_id.is_none() && p.matching.is_none() {
                         row.transfer_account_id = p.other.clone();
                     }
@@ -1110,6 +1135,45 @@ fn part(category: &Option<String>, amount: i64, memo: &str) -> Split {
         category_id: category.clone(),
         amount,
     }
+}
+
+/// An existing transaction's lines made again from a proposal's parts, keeping each line's
+/// identity (`split_identity::rebuild`): a part continues the first unused line with its category,
+/// else the unused line in its place. Bank evidence, reimbursement links, loan facts and a
+/// subcategory of a line that keeps its category stay with it; new parts start clean. Each part
+/// says its own memo.
+fn reparted(original: &[Split], parts: &[(Option<String>, i64, String)]) -> Vec<Split> {
+    use urbudget_core::split_identity::{rebuild, Line};
+    let open = |j: usize, used: &HashSet<usize>| j < original.len() && !used.contains(&j) && ledger::transfer(&original[j]).is_none();
+    let mut used = HashSet::new();
+    // First the parts that keep a line's category, then the rest by place.
+    let mut from: Vec<Option<usize>> = parts
+        .iter()
+        .map(|(category, _, _)| {
+            let j = (0..original.len()).find(|j| open(*j, &used) && original[*j].category_id == *category)?;
+            used.insert(j);
+            Some(j)
+        })
+        .collect();
+    for (i, line) in from.iter_mut().enumerate() {
+        if line.is_none() && open(i, &used) {
+            used.insert(i);
+            *line = Some(i);
+        }
+    }
+    let plan = parts.iter().zip(from).map(|((category, amount, _), from)| Line { from, category_id: category.clone(), amount: *amount });
+    let mut splits = rebuild(original, plan);
+    for (split, (category, _, memo)) in splits.iter_mut().zip(parts) {
+        if category.is_some() {
+            split.extra.remove("unassigned");
+        }
+        if memo.is_empty() {
+            split.extra.remove("memo");
+        } else {
+            split.extra.insert("memo".into(), json!(memo));
+        }
+    }
+    splits
 }
 
 /// A proposal's part with no category is Ready to Assign (the card says so, and choosing it on a
@@ -2665,6 +2729,36 @@ mod tests {
         let Some(Change::Edits { edits, .. }) = &r.change else { panic!() };
         assert_eq!(edits[1].category, Some(None));
         assert_eq!(row(&r, "t:t2").edit.as_ref().unwrap().category_id, None);
+    }
+
+    #[test]
+    fn splitting_an_existing_transaction_keeps_its_line_identity() {
+        let mut b = sample();
+        // The saved line carries a bank row, a stable leg and a memo of its own.
+        let line = &mut b.transactions[0].splits[0];
+        line.extra.insert("bankImportIds".into(), json!(["bank-1"]));
+        line.extra.insert("legId".into(), json!("lg-1"));
+        line.extra.insert("memo".into(), json!("dinner"));
+        let parts = vec![(Some("coffee".into()), -4000, "tip".to_string()), (Some("dining".into()), -120000, String::new())];
+        let p = build(Change::Edits {
+            edits: vec![Edit { id: "t1".into(), splits: Some(parts), ..Default::default() }],
+            rules: vec![],
+        }, "Split the dinner".into(), &b).unwrap();
+        let after = applied(&p, &b);
+        let splits = &after.transactions[0].splits;
+        assert_eq!(splits.len(), 2);
+        // The dining part continues the dining line, wherever it stands: it keeps its identity.
+        assert_eq!((splits[1].category_id.as_deref(), splits[1].amount), (Some("dining"), -120000));
+        assert_eq!(splits[1].extra.get("bankImportIds"), Some(&json!(["bank-1"])));
+        assert_eq!(splits[1].extra.get("legId"), Some(&json!("lg-1")));
+        // A part says its own memo: none here.
+        assert!(splits[1].extra.get("memo").is_none());
+        // The new part starts clean, with its memo.
+        assert_eq!((splits[0].category_id.as_deref(), splits[0].amount), (Some("coffee"), -4000));
+        assert!(splits[0].extra.get("bankImportIds").is_none() && splits[0].extra.get("legId").is_none());
+        assert_eq!(splits[0].extra.get("memo"), Some(&json!("tip")));
+        // Applying it again on the same budget is the same change.
+        assert!(matches!(recheck(&p, &b), Recheck::Same(_)));
     }
 
     fn amount_edit(b: &Budget, amount: i64) -> Proposal {

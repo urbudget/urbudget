@@ -88,6 +88,9 @@ pub struct Budgets {
     connection: Connection,
     current: String,
     local_leases: std::collections::HashMap<String, std::fs::File>,
+    /// Each budget's hold while a newer UrBudget's cloud copy needs the update, shared with the
+    /// stores opened for it (`update_hold`).
+    holds: std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 /// Whether a library was ever kept in `data_dir`: its catalog since 1.0.11 (`library.sqlite3`),
 /// the one before (`budgets.json`) or the single budget from before that (`budget.sqlite3`).
@@ -1775,6 +1778,7 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS sync_hints(local_budget_id TEXT PRIMARY KEY,data TEXT NOT NULL CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS device_only(local_budget_id TEXT PRIMARY KEY);
    CREATE TABLE IF NOT EXISTS update_required(local_budget_id TEXT PRIMARY KEY);
+   CREATE TABLE IF NOT EXISTS cloud_update_required(local_budget_id TEXT PRIMARY KEY);
   ").map_err(error)?;
         let tx = c
             .transaction_with_behavior(TransactionBehavior::Immediate)
@@ -1825,6 +1829,7 @@ impl Budgets {
             connection: c,
             current: current.unwrap_or_default(),
             local_leases: Default::default(),
+            holds: Default::default(),
         };
         library.recover_managed_files(initializing)?;
         library.recover_late_legacy_creations()?;
@@ -2204,7 +2209,7 @@ impl Budgets {
         if path == root || !path.starts_with(&root) {
             return Err("Migrate legacy storage before deleting this budget.".into());
         }
-        for table in ["lifecycle_jobs", "sync_hints", "device_only", "update_required"] {
+        for table in ["lifecycle_jobs", "sync_hints", "device_only", "update_required", "cloud_update_required"] {
             tx.execute(
                 &format!("DELETE FROM {table} WHERE local_budget_id=?1"),
                 [id],
@@ -2460,18 +2465,55 @@ impl Budgets {
     /// Whether this budget was found to need a newer UrBudget (its file or its cloud copy).
     pub fn update_required(&self, id: &str) -> Result<bool> {
         self.connection
-            .query_row("SELECT EXISTS(SELECT 1 FROM update_required WHERE local_budget_id=?1)", [id], |r| r.get(0))
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM update_required WHERE local_budget_id=?1)
+                     OR EXISTS(SELECT 1 FROM cloud_update_required WHERE local_budget_id=?1)",
+                [id],
+                |r| r.get(0),
+            )
             .map_err(error)
     }
-    /// Remembers, or forgets, that this budget needs a newer UrBudget. Every open and sync pass
-    /// that reads it says again.
+    /// Whether a newer UrBudget made this budget's cloud copy (`set_update_required`).
+    pub fn cloud_update_required(&self, id: &str) -> Result<bool> {
+        self.connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM cloud_update_required WHERE local_budget_id=?1)", [id], |r| r.get(0))
+            .map_err(error)
+    }
+    /// Remembers, or forgets, that a newer UrBudget made this budget's cloud copy (protocol-2
+    /// sync's `UPDATE_REQUIRED`). Plan 5.4: the mark outlives restarts and local opens, so the
+    /// copy on this device, which this build can still read, never becomes writable: it isn't
+    /// opened for editing, and every store of it refuses writes while the mark stands
+    /// (`update_hold`). Only sync forgets it, once this build reads the cloud's copy.
     pub fn set_update_required(&mut self, id: &str, required: bool) -> Result<()> {
         let sql = if required {
+            "INSERT OR IGNORE INTO cloud_update_required VALUES(?1)"
+        } else {
+            "DELETE FROM cloud_update_required WHERE local_budget_id=?1"
+        };
+        self.connection.execute(sql, [id]).map_err(error)?;
+        if let Some(hold) = self.holds.get(id) {
+            hold.store(required, std::sync::atomic::Ordering::SeqCst);
+        }
+        Ok(())
+    }
+    /// Remembers, or forgets, that this budget's file was saved by a newer UrBudget. The file
+    /// says so itself, so this goes once this build can open it again.
+    pub fn set_newer_file(&mut self, id: &str, newer: bool) -> Result<()> {
+        let sql = if newer {
             "INSERT OR IGNORE INTO update_required VALUES(?1)"
         } else {
             "DELETE FROM update_required WHERE local_budget_id=?1"
         };
         self.connection.execute(sql, [id]).map(|_| ()).map_err(error)
+    }
+    /// The hold every store of this budget shares (`Store::with_update_hold`): set while a newer
+    /// UrBudget's cloud copy needs the update, as `set_update_required` says, and read again from
+    /// the library each time a store is opened.
+    pub fn update_hold(&mut self, id: &str) -> Result<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        let held = self.cloud_update_required(id)?;
+        let hold = self.holds.entry(id.to_owned()).or_default().clone();
+        hold.store(held, std::sync::atomic::Ordering::SeqCst);
+        Ok(hold)
     }
     pub fn recovery_hint(&self, id: &str) -> Result<Option<Value>> {
         read_json(

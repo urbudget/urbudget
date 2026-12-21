@@ -357,8 +357,13 @@ pub struct Impact {
     pub loan_capable_after: bool,
     /// The account has saved loan details: kept as they are.
     pub loan_terms: bool,
-    /// Schedules that move money in or out of the account (not paused or resumed by this edit).
+    /// Schedules that move money in or out of the account. An ordinary one is not paused or
+    /// resumed by this edit; a loan plan's linked one is, as `loans` says.
     pub schedules: Vec<String>,
+    /// The loan plans the account is the loan or the payment source of, and what closing or
+    /// reopening it does to each (brief 05, `loan_writes::account_effects`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub loans: Vec<crate::loan_writes::LoanEffect>,
 }
 
 /// The account and its payment category as `update` leaves them, and what else that touches.
@@ -380,6 +385,7 @@ pub fn update_impact(b: &Budget, change: &AccountUpdate) -> Result<Impact, Strin
         loan_capable_after: loan_capable(&after, after_account, balance + after_account.opening_balance - before_account.opening_balance),
         loan_terms: has_terms(b, &change.id),
         schedules: lifecycle_impact(b, &change.id)?,
+        loans: crate::loan_writes::account_effects(b, &change.id, before_account.archived, after_account.archived),
     })
 }
 
@@ -397,10 +403,22 @@ pub fn lifecycle_impact(b: &Budget, account: &str) -> Result<Vec<String>, String
 /// Edits an account in one change: a new name renames its payment category too (found by
 /// `paymentAccountId`, never by name), a cleared limit is taken away, and a type stays within the
 /// account's kind. Its kind, whether it's in the budget and keys this doesn't name stay.
-pub fn update(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
+pub fn update(b: Budget, change: AccountUpdate) -> Result<Budget, String> {
+    // A type moving into or out of the invested set changes which transfers can carry a child:
+    // drop the ones that no longer hold, on the desktop as on the phones (plan 3.6).
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = update_account(b, change)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    domain::validate(&b)?;
+    Ok(b)
+}
+
+fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
     let index = b.accounts.iter().position(|a| a.id == change.id).ok_or_else(|| t!("Account not found."))?;
     let account = &mut b.accounts[index];
     let old_name = account.name.clone();
+    let was_closed = account.archived;
     if let Some(name) = &change.name {
         let name = name.trim();
         if name.is_empty() { return Err(t!("Account data is invalid or duplicated.")); }
@@ -453,6 +471,8 @@ pub fn update(mut b: Budget, change: AccountUpdate) -> Result<Budget, String> {
         }),
         None => {}
     }
+    // Closing pauses a loan plan's linked schedule; reopening leaves it paused for review.
+    crate::loan_writes::apply_account_effects(&mut b, &id, was_closed)?;
     domain::validate(&b)?;
     Ok(b)
 }

@@ -13,6 +13,10 @@ use serde_json::{Map, Value};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 
@@ -191,12 +195,36 @@ pub struct Edit {
     pub status: Status,
 }
 
+fn day_context(month: &str, as_of: Option<&str>, day: &str) -> Result<crate::calendar::CalculationContext> {
+    let context = crate::calendar::CalculationContext::new(month, day)?;
+    if as_of.is_some_and(|m| m != context.as_of_month) {
+        return Err(t!("Invalid calculation reference month."));
+    }
+    Ok(context)
+}
+
 /// Totals for a clean draft after a successful engine edit.
 struct EditTotals {
     token: String,
     month: String,
     as_of: String,
+    /// The calendar day they were seen on, when the edit sent one (day rules such as a loan
+    /// minimum past due differ from one day to the next within a month).
+    day: Option<String>,
     summary: Summary,
+}
+
+/// The totals an edit replies with: `month` as seen on the request's `day` when it sends one, so
+/// day rules (a loan minimum past due, `effectiveTarget.overdue`) match the next full
+/// `calculate`; else by its as-of month, as before. A day must be in the as-of month.
+pub fn edit_totals(b: &Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<Summary> {
+    match day {
+        Some(day) => crate::engine::calculate_in(b, month, &day_context(month, as_of, day)?),
+        None => match as_of {
+            Some(reference) => crate::engine::calculate_at(b, month, reference),
+            None => crate::engine::calculate(b, month),
+        },
+    }
 }
 
 /// The saved budget and the window's working draft, both without heavy extras.
@@ -247,6 +275,24 @@ pub struct Store {
     approval: Option<Approval>,
     /// The as-of day the review of an edit binds, while `edit_steps` runs.
     review_day: Option<String>,
+    /// The draft `commit_history` commits is a window's Undo or Redo: its history as it was, so
+    /// lines it restores are not checked as new choices.
+    replaying: bool,
+    /// Set while a newer UrBudget's cloud copy holds this budget (`Budgets::update_hold`, plan
+    /// 5.4): shared with the library, so a sync pass that finds such a copy stops every write at
+    /// once, and the one that can read it again lets them through.
+    update_hold: Option<Arc<AtomicBool>>,
+}
+
+/// Refuses a write while `hold` is set: this budget's copy here is behind a cloud copy only a
+/// newer UrBudget can read, so nothing may change it. Checked before an edit and again under its
+/// write transaction.
+fn check_hold(hold: &Option<Arc<AtomicBool>>) -> Result<()> {
+    if hold.as_ref().is_some_and(|h| h.load(Ordering::SeqCst)) {
+        Err(format::newer_cloud_copy())
+    } else {
+        Ok(())
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -692,6 +738,8 @@ impl Store {
             backup_preferences: path.with_file_name("backup-settings.json"),
             approval: None,
             review_day: None,
+            replaying: false,
+            update_hold: None,
         })
     }
 
@@ -723,6 +771,20 @@ impl Store {
     pub fn with_backup_preferences(mut self, data_dir: &Path) -> Self {
         self.backup_preferences = data_dir.join("backup-settings.json");
         self
+    }
+
+    /// The library's hold on this budget (`Budgets::update_hold`): while it is set every write is
+    /// refused with `UPDATE_REQUIRED:` and scheduled posting waits.
+    pub fn with_update_hold(mut self, hold: Arc<AtomicBool>) -> Self {
+        self.update_hold = Some(hold);
+        self
+    }
+    /// Whether a newer UrBudget's cloud copy holds this budget now: it can be read, not changed.
+    pub fn update_held(&self) -> bool {
+        check_hold(&self.update_hold).is_err()
+    }
+    pub(crate) fn check_update_hold(&self) -> Result<()> {
+        check_hold(&self.update_hold)
     }
 
     /// Migrates the old web preference once. Later launches use the native policy even when
@@ -942,10 +1004,13 @@ impl Store {
         f: impl FnOnce(Budget) -> Result<Budget>,
     ) -> Result<Patch> {
         let mut changes = self.read_draft(patch, |before| {
+            let loans = crate::loan_records::Baseline::of(before);
             let mut after = f(before.clone())?;
             // A broker account's balance stays the broker's value whatever was just entered.
             crate::investments::settle(&mut after);
             stamp_added(before, &mut after);
+            // Refused before the window's draft takes it, whichever engine function wrote it.
+            loans.check(&after)?;
             Ok(Patch::diff(before, &after))
         })?;
         if let Some(c) = &mut changes.transactions {
@@ -1015,6 +1080,17 @@ impl Store {
         self.commit_inner(expected_token, true, None, None, None)
     }
 
+    /// `commit` of a draft a window made by stepping through its own history (Undo or Redo):
+    /// records as they were saved before, so a line restored with a choice that no longer holds
+    /// (an unknown or crossed subcategory) is put back as it was, as the native Undo replays it.
+    /// Everything else is checked as for `commit`, the review of protected entries included.
+    pub fn commit_history(&mut self, expected_token: &str) -> Result<Status> {
+        self.replaying = true;
+        let result = self.commit_inner(expected_token, true, None, None, None);
+        self.replaying = false;
+        result
+    }
+
     /// Runs `f` with `approval` for every edit it commits: the key of the review the person saw
     /// (`edit_review`). Without one, an edit that needs approval is refused and changes nothing.
     pub fn approved<T>(&mut self, approval: Option<Approval>, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
@@ -1036,7 +1112,8 @@ impl Store {
 
     /// Checks a user's edit of the saved budget (`patch`, proposing `incoming` as its schema)
     /// against the approval in scope. Refuses it if it needs one it doesn't have; otherwise says
-    /// the schema to save it at and the schema it adopts, if any.
+    /// the schema to save it at and the schema it adopts, if any. Adopting one needs no approval:
+    /// `commit_inner` makes and verifies a backup first and adopts it with the edit.
     fn review_edit(&self, patch: &Patch, incoming: u32) -> Result<(u32, Option<u32>)> {
         let cache = self.cache.as_ref().expect("cache loaded");
         let checked = crate::edit_review::enforce(&Self::basis(cache), patch, incoming, self.review_day.as_deref(), self.approval.as_ref())?;
@@ -1138,6 +1215,7 @@ impl Store {
             None => {
                 let cache = self.cache.as_mut().expect("cache loaded");
                 validate(&cache.draft)?;
+                crate::loan_records::validate_write(Some(&cache.persisted), &cache.draft)?;
                 // A restored JSON backup can carry heavy extras; they replace the stored copy.
                 for k in HEAVY_EXTRAS {
                     if let Some(v) = cache.draft.extra.remove(*k) {
@@ -1147,8 +1225,10 @@ impl Store {
                     }
                 }
                 let mut diff = Patch::diff(&cache.persisted, &cache.draft);
-                // The window's draft is refused, never changed behind it.
-                crate::subcategories::check_patch(&cache.persisted, &cache.draft, &diff, crate::subcategories::Mode::Draft)?;
+                // The window's draft is refused, never changed behind it. Its own history is replayed.
+                if !self.replaying {
+                    crate::subcategories::check_patch(&cache.persisted, &cache.draft, &diff, crate::subcategories::Mode::Draft)?;
+                }
                 let incoming = cache.draft.schema_version;
                 let (schema, adopts) = self.review_edit(&diff, incoming)?;
                 let cache = self.cache.as_mut().expect("cache loaded");
@@ -1170,6 +1250,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1181,6 +1262,7 @@ impl Store {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if patch.is_empty() && !cache.heavy_dirty {
             return Ok(current);
         }
@@ -1259,18 +1341,30 @@ impl Store {
     pub fn edit_steps(
         &mut self, expected: &str, steps: Vec<Step>, month: &str, as_of: Option<&str>,
     ) -> Result<(Edit, Summary)> {
+        self.edit_steps_on(expected, steps, month, as_of, None)
+    }
+
+    /// `edit_steps` whose reply totals are seen on `day` (the request's `asOfDate`), so day flags
+    /// such as `effectiveTarget.overdue` are right at once (brief 07's defect for 01).
+    pub fn edit_steps_on(
+        &mut self, expected: &str, steps: Vec<Step>, month: &str, as_of: Option<&str>, day: Option<&str>,
+    ) -> Result<(Edit, Summary)> {
+        if let Some(day) = day {
+            // Refused before anything runs: a day outside the as-of month is a bad request.
+            day_context(month, as_of, day)?;
+        }
         // The review of this edit binds its as-of day (`edit_review`).
-        let day = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
-        let result = self.edit_steps_reviewed(expected, steps, month, as_of);
-        self.review_day = day;
+        let review = std::mem::replace(&mut self.review_day, as_of.map(str::to_owned));
+        let result = self.edit_steps_reviewed(expected, steps, month, as_of, day);
+        self.review_day = review;
         result
     }
 
     fn edit_steps_reviewed(
-        &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>,
+        &mut self, expected: &str, mut steps: Vec<Step>, month: &str, as_of: Option<&str>, day: Option<&str>,
     ) -> Result<(Edit, Summary)> {
         let result = if let Some((index, status, summary)) =
-            self.status_change(expected, &steps, month, as_of)?
+            self.status_change_on(expected, &steps, month, as_of, day)?
         {
             // commit_inner rechecks both revision tokens under the write lock.
             self.check_sync_writable()?;
@@ -1296,24 +1390,29 @@ impl Store {
         } else {
             self.prepare_edit(expected)?;
             self.restore_steps(&mut steps)?;
-            self.edit(expected, |b| crate::commands::apply_steps(b, steps), |after| {
-                match as_of {
-                    Some(reference) => crate::engine::calculate_at(after, month, reference),
-                    None => crate::engine::calculate(after, month),
-                }
-            })?
+            self.edit(expected, |b| crate::commands::apply_steps(b, steps), |after| edit_totals(after, month, as_of, day))?
         };
         self.cache.as_mut().unwrap().totals = as_of.map(|reference| EditTotals {
             token: result.0.status.token.clone(),
             month: month.into(),
             as_of: reference.into(),
+            day: day.map(str::to_owned),
             summary: result.1.clone(),
         });
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(crate) fn status_change(
         &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>,
+    ) -> Result<Option<(usize, Cleared, Summary)>> {
+        self.status_change_on(expected, steps, month, as_of, None)
+    }
+
+    /// `status_change` whose totals are seen on `day`: the totals kept from the last edit are
+    /// reused only when they were seen on the same day.
+    pub(crate) fn status_change_on(
+        &self, expected: &str, steps: &[Step], month: &str, as_of: Option<&str>, day: Option<&str>,
     ) -> Result<Option<(usize, Cleared, Summary)>> {
         let [Step::Command { method, params }] = steps else { return Ok(None) };
         let action = &params["action"];
@@ -1349,12 +1448,13 @@ impl Store {
         // Status only partitions the account balance. Spending, reservations,
         // future plans and net worth all use the full signed amount.
         let mut summary = match &cache.totals {
-            Some(last) if last.token == expected && last.month == month && last.as_of == reference => {
+            Some(last) if last.token == expected && last.month == month && last.as_of == reference
+                && last.day.as_deref() == day => {
                 last.summary.clone()
             }
             // A first tap still needs totals, but no budget copies or diff passes.
             _ if !self.has_unsaved_draft() && !cache.draft.extra.contains_key(crate::investments::KEY) => {
-                crate::engine::calculate_at(&cache.draft, month, reference)?
+                edit_totals(&cache.draft, month, Some(reference), day)?
             }
             _ => return Ok(None),
         };
@@ -1459,6 +1559,7 @@ impl Store {
     /// failure, as a save does. False, for undo and redo: the file isn't touched at all.
     fn commit_edit(&mut self, expected_token: &str, mut after: Budget, recover: bool) -> Result<Edit> {
         validate(&after)?; // Refused before the draft changes.
+        crate::loan_records::validate_write(Some(&self.cache.as_ref().expect("cache loaded").persisted), &after)?;
         let mut patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &after);
         // So is an edit without the approvals it needs (`edit_review`).
         let (schema, upgrade) = self.review_edit(&patch, after.schema_version)?;
@@ -1527,12 +1628,28 @@ impl Store {
     /// `save` for an edit the person makes: refused without the approvals it needs, as every
     /// other edit is (`edit_review`).
     pub fn save_reviewed(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        self.save_reviewed_inner(budget, expected_token, false)
+    }
+
+    /// `save_reviewed` of a complete budget an app sends as a new edit (a native save that also
+    /// changes heavy extras): its subcategory choices are checked as `commit_edit` checks them.
+    /// Undo and Redo replay history through `save_reviewed` unchecked.
+    pub fn save_checked(&mut self, budget: &Budget, expected_token: &str) -> Result<Status> {
+        self.save_reviewed_inner(budget, expected_token, true)
+    }
+
+    fn save_reviewed_inner(&mut self, budget: &Budget, expected_token: &str, check: bool) -> Result<Status> {
         validate(budget)?;
         self.check_sync_writable()?;
         // Refused, it leaves the draft as it was, so this reloads only a cache that is behind.
         self.current(expected_token)?;
         let (light, _) = split(budget.clone());
-        let patch = Patch::diff(&self.cache.as_ref().expect("cache loaded").persisted, &light);
+        let persisted = &self.cache.as_ref().expect("cache loaded").persisted;
+        crate::loan_records::validate_write(Some(persisted), &light)?;
+        let patch = Patch::diff(persisted, &light);
+        if check {
+            crate::subcategories::check_patch(persisted, &light, &patch, crate::subcategories::Mode::Check)?;
+        }
         let (schema, _) = self.review_edit(&patch, budget.schema_version)?;
         self.save_at(budget, expected_token, schema, false)
     }
@@ -1572,6 +1689,7 @@ impl Store {
             return Err(t!("CONFLICT: The database changed. Your edits are safe in the recovery draft. Fetch the database or export your draft before continuing."));
         }
         check_versions(&tx)?;
+        check_hold(&self.update_hold)?;
         if schema > file {
             adopt(&tx, schema)?;
         }
@@ -1708,6 +1826,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1725,6 +1844,7 @@ impl Store {
             ));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if schema > file {
             adopt(&tx, schema)?;
         }
@@ -1828,6 +1948,7 @@ impl Store {
             path,
             id,
             cache,
+            update_hold,
             ..
         } = self;
         let cache = cache.as_mut().expect("cache loaded");
@@ -1843,6 +1964,7 @@ impl Store {
             ));
         }
         check_versions(&tx)?;
+        check_hold(update_hold)?;
         if tx
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')",
@@ -1937,11 +2059,16 @@ impl Store {
                 "Save your changes before posting scheduled transactions."
             ));
         }
+        // While a newer UrBudget's cloud copy holds the budget, nothing is posted (plan 5.4): what
+        // comes due waits for the update, and the window's upkeep isn't told of a refusal.
+        let held = self.update_held();
         let cache = self.cache()?;
         let mut next = cache.persisted.clone();
         // Transactions dated ahead are scheduled ones; then whatever is due is entered.
-        crate::schedules::schedule_future(&mut next, through)?;
-        crate::schedules::apply(&mut next, through, None, None, false)?;
+        if !held {
+            crate::schedules::schedule_future(&mut next, through)?;
+            crate::schedules::apply(&mut next, through, None, None, false)?;
+        }
         if next != cache.persisted {
             let previous = std::mem::replace(&mut cache.draft, next);
             match self.commit(expected_token) {
@@ -2074,6 +2201,25 @@ impl Store {
             return Ok(path.to_string_lossy().into_owned());
         }
         Err(t!("Could not reserve a unique backup filename. Try again."))
+    }
+
+    /// The recovery copy of a cloud version whose competing labels or names a merge settled for
+    /// this device (brief 01, plan 5.1): an identical copy already in Backups is reused, so a
+    /// retried merge of the same version writes none; otherwise one is written and verified by
+    /// [`Store::backup_sync_version`]. Returns the copy's path.
+    pub fn sync_recovery_copy(&self, budget: &Budget) -> Result<String> {
+        let bytes = serde_json::to_vec_pretty(budget).map_err(error)?;
+        let directory = self.folder().join("backups");
+        let existing = std::fs::read_dir(&directory).into_iter().flatten().flatten().map(|e| e.path()).find(|path| {
+            path.extension().is_some_and(|e| e == "json")
+                && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("budget-"))
+                && std::fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64)
+                && std::fs::read(path).is_ok_and(|b| b == bytes)
+        });
+        match existing {
+            Some(path) => Ok(path.to_string_lossy().into_owned()),
+            None => self.backup_sync_version(budget),
+        }
     }
 
     /// Restoring is a complete replacement, not an edit patch: omitted optional/hidden
@@ -3666,5 +3812,52 @@ mod tests {
             store.edit_whole(&token, budget.clone()).unwrap();
             assert_eq!(store.saved().unwrap().0, budget);
         }
+    }
+
+    /// Brief 07's defect, fixed in 01 wave 3: an edit's totals are seen on the request's day, so a
+    /// loan minimum past due reads overdue at once, as the next full calculation has it. The
+    /// status-only path reuses totals only when they were seen on the same day.
+    #[test]
+    fn an_edits_totals_are_seen_on_the_requests_day() {
+        use crate::loan_records::tests::{plan, planned};
+        let dir = tempfile::tempdir().unwrap();
+        let mut b = planned(plan());
+        b.assignments.clear();
+        b.transactions = vec![transaction("coffee")];
+        let (mut store, token) = saved_store(&dir.path().join("budget.db"), &b);
+        store.load_light().unwrap();
+        let step = |v: serde_json::Value| -> Step { serde_json::from_value(v).unwrap() };
+        let assign = |amount: i64| step(serde_json::json!({"method": "workflow", "params": {"action":
+            {"type": "assignAmount", "month": "2027-01", "categoryId": "auto", "amount": amount}}}));
+        let status = |value: &str| step(serde_json::json!({"method": "workflow", "params": {"action":
+            {"type": "bulk", "ids": ["coffee"], "operation": "status", "value": value, "accountId": "all"}}}));
+        let overdue = |s: &Summary| s.categories.iter().find(|c| c.id == "auto").unwrap()
+            .effective_target.as_ref().expect("a linked goal has an effective target").overdue;
+        let json = |s: &Summary| serde_json::to_value(s).unwrap();
+        let full = |store: &mut Store, day: &str| {
+            let context = crate::calendar::CalculationContext::new("2027-01", day).unwrap();
+            json(&crate::engine::calculate_in(&store.load().unwrap().budget, "2027-01", &context).unwrap())
+        };
+        // The 350.00 minimum was due on the 20th; 200.00 is assigned. On the 25th it's overdue.
+        let (edit, summary) = store.edit_steps_on(&token, vec![assign(20000)], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap();
+        assert!(overdue(&summary));
+        assert_eq!(json(&summary), full(&mut store, "2027-01-25"), "the edit's totals are the full calculation's");
+        // Before the fix, by month alone: nothing is overdue within the month.
+        let (edit, by_month) = store.edit_steps(&edit.status.token, vec![assign(20500)], "2027-01", Some("2027-01")).unwrap();
+        assert!(!overdue(&by_month));
+        // The status-only path, on the 25th and then on the 5th: totals of each day, not the last.
+        let token = edit.status.token;
+        assert!(store.status_change_on(&token, &[status("uncleared")], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap().is_some());
+        let (edit, on_25th) = store.edit_steps_on(&token, vec![status("uncleared")], "2027-01", Some("2027-01"), Some("2027-01-25")).unwrap();
+        assert!(overdue(&on_25th));
+        assert_eq!(json(&on_25th), full(&mut store, "2027-01-25"));
+        let (edit, on_5th) = store.edit_steps_on(&edit.status.token, vec![status("cleared")], "2027-01", Some("2027-01"), Some("2027-01-05")).unwrap();
+        assert!(!overdue(&on_5th));
+        assert_eq!(json(&on_5th), full(&mut store, "2027-01-05"));
+        // A day outside the as-of month is refused before anything is saved.
+        let token = edit.status.token;
+        let refused = store.edit_steps_on(&token, vec![assign(1)], "2027-01", Some("2027-01"), Some("2027-02-01")).unwrap_err();
+        assert_eq!(refused, "Invalid calculation reference month.");
+        assert_eq!(store.status().unwrap().token, token);
     }
 }

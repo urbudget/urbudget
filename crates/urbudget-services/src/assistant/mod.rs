@@ -179,7 +179,7 @@ pub struct AssistantState {
     /// The budget each waiting proposal was last made again on (`budget_stamp`), so a
     /// conversation is brought up to date once per change to the budget, not at every look.
     checked: Mutex<HashMap<String, u64>>,
-    /// What's waiting in the budget (`next_steps`), counted once per state of it and month.
+    /// What's waiting in the budget (`next_steps`), counted once per state of it, month and day.
     counted: Mutex<Option<(u64, String, [usize; 3])>>,
 }
 
@@ -822,20 +822,22 @@ fn next_steps(db: &Database, assistant: &Assistant, folder: &Path, id: &str, pat
         return Ok(vec![]);
     }
     let month = month.unwrap_or_else(|| chrono::Local::now().format("%Y-%m").to_string());
+    // The local day too: what needs a category is the app's one set through today (attention.rs).
+    let today = urbudget_core::calendar::local_today();
+    let of = format!("{month} {today}");
     let stamp = budget_stamp(db, &patch)?;
     let counts = {
         let known = lock(&assistant.counted).clone();
-        match known.filter(|(at, of, _)| *at == stamp && *of == month) {
+        match known.filter(|(at, key, _)| *at == stamp && *key == of) {
             Some((_, _, counts)) => counts,
             None => {
                 let counts = db.read(patch, |b| {
-                    let names = tools::Names::new(b);
                     let overspent = crate::engine::calculate(b, &month)?.categories.iter().filter(|c| c.available < 0).count();
-                    let uncategorized = b.transactions.iter().filter(|t| names.needs_category(t)).count();
+                    let uncategorized = urbudget_core::attention::needs_category(b, &today)?.count;
                     let unapproved = b.transactions.iter().filter(|t| t.extra.get("approved") == Some(&json!(false))).count();
                     Ok([overspent, uncategorized, unapproved])
                 })?;
-                *lock(&assistant.counted) = Some((stamp, month.clone(), counts));
+                *lock(&assistant.counted) = Some((stamp, of.clone(), counts));
                 counts
             }
         }
@@ -1955,6 +1957,61 @@ mod tests {
         assert_eq!(serde_json::to_value(assistant_settings(&runtime.assistant, read).unwrap()).unwrap()["noticeDue"], false);
         let switched: SettingsChange = serde_json::from_value(json!({ "provider": "anthropic" })).unwrap();
         assert_eq!(serde_json::to_value(assistant_settings(&runtime.assistant, switched).unwrap()).unwrap()["noticeDue"], true);
+    }
+
+    #[test]
+    fn a_proposal_that_needs_approval_comes_back_as_its_review_and_applies_with_its_key() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
+        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        // Schema 3 already, with the card protected and its purchase reconciled.
+        let mut before = urbudget_core::test_support::sample();
+        before.schema_version = 3;
+        urbudget_core::reconciled::set(&mut before.accounts[1], true);
+        let mut purchase = urbudget_core::test_support::purchase();
+        purchase.status = crate::domain::Cleared::Reconciled;
+        before.transactions.push(purchase);
+        let initial = runtime.load().unwrap();
+        call("save_budget", json!({"budget":before,"expectedToken":initial["token"]})).unwrap();
+        let token = runtime.load().unwrap()["token"].clone();
+        let proposal = proposals::build(proposals::Change::Edits {
+            edits: vec![proposals::Edit { id: "tx".into(), amount: Some(-6000), previous_amount: Some(-5000), ..Default::default() }],
+            rules: vec![],
+        }, "Correct the amount".into(), &before).unwrap();
+        let folder = runtime.db.store().unwrap().folder().to_path_buf();
+        let thread = Thread { id: "t_review".into(), title: "Synthetic proposal".into(), created: now(), updated: now(), instructions: String::new(), items: vec![], proposals: vec![proposal.clone()], ..Default::default() };
+        history::save(&folder, &thread).unwrap();
+        let request = json!({"threadId":thread.id,"proposalId":proposal.id});
+        // Not a refusal: the review, with the card as it was and nothing saved.
+        let asked = call("assistant_apply_commit", request.clone()).unwrap();
+        assert_eq!(asked["review"]["approvals"], json!(["reconciled"]));
+        assert_eq!(asked["review"]["reconciled"]["accounts"][0]["balanceAfter"].as_i64().unwrap() - asked["review"]["reconciled"]["accounts"][0]["balanceBefore"].as_i64().unwrap(), -1000);
+        assert!(asked["patch"].is_null());
+        assert_eq!(asked["proposal"]["status"], "proposed");
+        assert_eq!(runtime.load().unwrap()["token"], token);
+        // Another review's key asks again.
+        let mut stale = request.clone();
+        stale["approval"] = json!({"previewKey":"not-this-one"});
+        let again = call("assistant_apply_commit", stale).unwrap();
+        assert_eq!(again["review"]["previewKey"], asked["review"]["previewKey"]);
+        assert_eq!(runtime.load().unwrap()["token"], token);
+        // With its own key it applies once.
+        let mut approved = request.clone();
+        approved["approval"] = json!({"previewKey":asked["review"]["previewKey"]});
+        let applied = call("assistant_apply_commit", approved).unwrap();
+        assert!(applied.get("review").is_none());
+        assert_eq!(applied["proposal"]["status"], "applied");
+        assert_eq!(applied["snapshot"]["budget"]["transactions"][0]["amount"], -6000);
+        // Its Undo changes the reconciled entry back, so it is reviewed too, with nothing moved.
+        let undo = json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["snapshot"]["token"]});
+        let review = call("assistant_undo_commit", undo.clone()).unwrap();
+        assert_eq!(review["review"]["approvals"], json!(["reconciled"]));
+        assert_eq!(runtime.load().unwrap()["token"], applied["snapshot"]["token"]);
+        let mut approved = undo;
+        approved["approval"] = json!({"previewKey":review["review"]["previewKey"]});
+        let undone = call("assistant_undo_commit", approved).unwrap();
+        assert_eq!(undone["proposal"]["status"], "undone");
+        assert_eq!(undone["snapshot"]["budget"]["transactions"][0]["amount"], -5000);
     }
 
     #[test]

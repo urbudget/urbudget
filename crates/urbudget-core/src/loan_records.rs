@@ -6,10 +6,21 @@
 //!   every new structured root, omitted optionals, unknown keys kept as they arrived.
 //! - Existing records are read one at a time ([`read_loans`]): one damaged legacy loan is kept
 //!   as it is, flagged for repair and left out of automation, and its siblings still work.
-//! - [`validate_write`] is the one check for new writes. Brief 01 calls it at the command,
-//!   patch, import, restore and merge boundaries with the budget before and after the change.
-//!   It refuses records newly made invalid and any budget holding a record version this app
-//!   can't write, and tolerates damage that was already there and wasn't touched.
+//! - [`validate_write`] is the one check for new writes, and [`Baseline`] the same check for a
+//!   writer that changes its budget in place. It refuses records newly made invalid and any
+//!   budget holding a record version this app can't write, and tolerates damage that was already
+//!   there and wasn't touched. Every writer runs it (review 3, A3-3):
+//!   - the typed loan writes (`loan_writes::finish`) and category replacement;
+//!   - a transaction save (`workflows::upsert_transaction_through`), every other changing engine
+//!     method and patch step (`commands::apply`, `commands::apply_steps`), so bank, SMS and
+//!     other imports too;
+//!   - the store, on every user edit it commits (the window's draft, an edit's steps, a whole
+//!     budget, Undo and Redo) and on each change to the desktop's draft (`Store::change_draft`);
+//!   - a YNAB refresh before it saves, and a sync merge through [`validate_merge`].
+//!
+//!   An ordinary edit that changes the cents of a payment matched to an installment is refused
+//!   (`AllocationSum`): plan 9.5 "Evidence and edits" asks for an explicit reassignment or
+//!   removal, or no change.
 use crate::domain::{valid_date, valid_month, AccountKind, Budget, Split, Transaction};
 use crate::{calendar, t};
 use serde::de::DeserializeOwned;
@@ -52,19 +63,8 @@ pub mod keys {
     pub const ADJUSTMENT_PREFIX: &str = "adj-";
 }
 
-/// Whether any record in the budget uses a key that only the loan payoff release writes.
-/// Brief 01's schema floor uses this to decide that a budget needs schema 3.
-pub fn uses_new_records(b: &Budget) -> bool {
-    use keys::*;
-    let loans = b.extra.get(LOANS).and_then(Value::as_array).into_iter().flatten();
-    let has = |extra: &crate::domain::Extra| extra.contains_key(LOAN_ALLOCATIONS) || extra.contains_key(LOAN_CHARGE);
-    loans.clone().any(|l| l.get(PAYOFF_PLAN).is_some() || l.get(PERIOD_ADJUSTMENTS).is_some())
-        || b.transactions.iter().any(|t| has(&t.extra) || t.splits.iter().any(|s| has(&s.extra) || s.extra.contains_key(LEG_ID)))
-        || b.extra.get("freshStartHistory").and_then(|h| h.get(LOAN_PERIODS)).is_some()
-        || b.categories.iter().any(|c| c.extra.get("goal").is_some_and(|g| g["goal_type"] == GOAL_TYPE_LOAN))
-        || b.extra.get("schedules").and_then(Value::as_array).into_iter().flatten()
-            .any(|s| s.get(LOAN_PAUSE_REASON).is_some())
-}
+// The schema floor these keys raise is `format::required`, the one source (brief 05 wave 2): a
+// `legId` alone raises nothing.
 
 // ---------- Record shapes ----------
 
@@ -1108,6 +1108,11 @@ fn message(b: &Budget, issue: &Issue) -> String {
     use IssueCode::*;
     match (issue.code, &issue.location) {
         (UnsupportedVersion, _) => t!("This budget has loan records from a newer version of UrBudget. Update the app before changing it."),
+        // A matched payment whose cents changed without its match (plan 9.5, "Evidence and
+        // edits"): the person reassigns or removes the match, or keeps the amount.
+        (AllocationSum, Location::Transaction { .. }) => {
+            t!("This loan payment is matched to its loan's plan, so its amount can't change on its own. Keep its amount, or delete it and record the payment again.")
+        }
         (_, Location::Category { id }) => {
             let name = b.categories.iter().find(|c| &c.id == id).map_or(id.as_str(), |c| c.name.as_str());
             t!("The loans funded from {name} don't match the loans its target lists.", name)
@@ -1138,19 +1143,62 @@ pub fn writable(b: &Budget) -> Result<(), String> {
 /// is legacy damage arriving from outside, so existing budgets stay readable. A record version
 /// this app can't write always refuses the write.
 pub fn validate_write(before: Option<&Budget>, after: &Budget) -> Result<(), String> {
+    match before {
+        Some(before) => Baseline::of(before).check(after),
+        None => check_after(None, after),
+    }
+}
+
+/// What a budget already had wrong, kept so a write that changes the budget in place (or a
+/// caller that has no copy of it afterwards) can be checked as [`validate_write`] checks it:
+/// `Baseline::of(&before)` before the change, `check(&after)` after it. Damage it lists stays
+/// tolerated while that record is unchanged.
+pub struct Baseline(HashSet<(IssueCode, String)>);
+
+impl Baseline {
+    pub fn of(before: &Budget) -> Self {
+        Self(inspect(before).into_iter().map(|i| (i.code, i.subject)).collect())
+    }
+
+    /// [`validate_write`] of `after` against the budget this was taken of.
+    pub fn check(&self, after: &Budget) -> Result<(), String> {
+        check_after(Some(&self.0), after)
+    }
+}
+
+fn check_after(earlier: Option<&HashSet<(IssueCode, String)>>, after: &Budget) -> Result<(), String> {
     let issues = inspect(after);
     if let Some(issue) = issues.iter().find(|i| i.severity == Severity::Unsupported) {
         return Err(message(after, issue));
     }
-    let earlier: HashSet<(IssueCode, String)> = before.map(|b| inspect(b).into_iter().map(|i| (i.code, i.subject)).collect()).unwrap_or_default();
     for issue in &issues {
-        let existed = earlier.contains(&(issue.code, issue.subject.clone()));
-        let tolerated = existed || (before.is_none() && issue.severity == Severity::Repair);
+        let existed = earlier.is_some_and(|e| e.contains(&(issue.code, issue.subject.clone())));
+        let tolerated = existed || (earlier.is_none() && issue.severity == Severity::Repair);
         if !tolerated {
             return Err(message(after, issue));
         }
     }
     Ok(())
+}
+
+/// The check for a sync merge's result (brief 01): as [`validate_write`], with an issue tolerated
+/// when either merged version already had it, or when it is legacy damage needing repair. A
+/// combination that newly breaks a record (a membership the two versions only made together, a
+/// reference the other side removed) is refused, and the merge asks for a whole version instead.
+pub fn validate_merge(sides: [&Budget; 2], after: &Budget) -> Result<(), String> {
+    let issues = inspect(after);
+    if let Some(issue) = issues.iter().find(|i| i.severity == Severity::Unsupported) {
+        return Err(message(after, issue));
+    }
+    // The sides are read only when the result has an issue that isn't a repair.
+    if issues.iter().all(|i| i.severity == Severity::Repair) {
+        return Ok(());
+    }
+    let earlier: HashSet<(IssueCode, String)> = sides.iter().flat_map(|b| inspect(b)).map(|i| (i.code, i.subject)).collect();
+    match issues.iter().find(|i| i.severity != Severity::Repair && !earlier.contains(&(i.code, i.subject.clone()))) {
+        Some(issue) => Err(message(after, issue)),
+        None => Ok(()),
+    }
 }
 
 /// Issues for one loan account, for the repair view and for read results.
@@ -1229,8 +1277,8 @@ pub(crate) mod tests {
         let plan = loan.plan().unwrap();
         assert_eq!((plan.mode, plan.accepted_monthly, plan.extra["futureKey"].clone()), (PlanMode::Monthly, 45000, json!({"kept": true})));
         assert_eq!(serde_json::to_value(plan).unwrap(), p, "camelCase, omitted optionals, unknown keys kept");
-        assert!(uses_new_records(&b));
-        assert!(!uses_new_records(&car_budget()));
+        assert!(crate::format::required(&b).reasons.contains(&crate::format::Reason::LoanPlans));
+        assert!(crate::format::required(&car_budget()).reasons.is_empty());
     }
 
     #[test]

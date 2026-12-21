@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "language": "ja",
+  "status": "pending",
+  "about": "Pending Gemini's localization pass (docs/plans/2026-12-17-search-review/inventory/engine.md). Same structure as en.json; budget names in examples stay as the fixture spells them. Until it is filled, requests in this language use the English phrases.",
+  "destinations": {},
+  "intents": {},
+  "periods": {},
+  "periodPrefixes": [],
+  "months": [],
+  "monthsShort": [],
+  "monthTemplates": [],
+  "fillers": [],
+  "slots": {},
+  "cues": {
+    "learn": [],
+    "open": []
+  }
+}

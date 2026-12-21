@@ -869,6 +869,8 @@ impl Store {
         Ok(())
     }
     pub(crate) fn check_sync_writable(&self) -> Result<()> {
+        // A newer UrBudget's cloud copy holds the budget: refused before anything is read.
+        self.check_update_hold()?;
         if self.sync_blocked()? {
             Err("This budget was removed from its account. Recover your changes as a copy before editing.".into())
         } else {
