@@ -65,6 +65,47 @@ pub fn repair_local_catalog(catalog: &mut crate::budgets::Budgets) -> Result<(),
     Ok(())
 }
 
+/// Opens a budget's store, remembering in the library whether a newer UrBudget made it. Such a
+/// file is never opened for writing: `Store::read_only` is how it's shown.
+pub fn open_store(library: &mut crate::budgets::Budgets, path: &std::path::Path, id: &str) -> Result<Store, String> {
+    match Store::open_budget(path, id) {
+        Ok(store) => {
+            if library.update_required(id)? {
+                library.set_update_required(id, false)?;
+            }
+            Ok(store.with_backup_preferences(library.data_dir()))
+        }
+        Err(error) => {
+            if crate::format::is_update_required(&error) {
+                library.set_update_required(id, true)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// The store of the budget the library had open, at launch. One a newer UrBudget made is left
+/// closed and remembered as needing the update, so the app still starts.
+pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
+    let id = library.current().to_owned();
+    if id.is_empty() {
+        return Ok(None);
+    }
+    let path = library.database(&id)?;
+    if !path.is_file() {
+        library.clear_current()?;
+        return Ok(None);
+    }
+    match open_store(library, &path, &id) {
+        Ok(store) => Ok(Some(store)),
+        Err(error) if crate::format::is_update_required(&error) => {
+            library.clear_current()?;
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// Lock order is library then Store. No guard escapes into an HTTP request.
 pub(crate) fn with_store<T>(
     db: &Database,
@@ -72,7 +113,7 @@ pub(crate) fn with_store<T>(
     id: &str,
     f: impl FnOnce(&mut Store) -> Result<T, String>,
 ) -> Result<T, String> {
-    let library = library.lock();
+    let mut library = library.lock();
     if let Ok(mut store) = db.store() {
         if store.id() == id {
             return f(&mut store);
@@ -82,7 +123,7 @@ pub(crate) fn with_store<T>(
     if !path.exists() {
         return Err("Download this budget before opening it.".into());
     }
-    let mut store = Store::open_budget(&path, id)?.with_backup_preferences(library.data_dir());
+    let mut store = open_store(&mut library, &path, id)?;
     f(&mut store)
 }
 
@@ -155,7 +196,7 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     if !path.exists() {
         return Err("Download this budget before opening it.".into());
     }
-    let mut store = Store::open_budget(&path, id)?.with_backup_preferences(library.data_dir());
+    let mut store = open_store(&mut library, &path, id)?;
     let snapshot = store.load_light()?;
     library.set_current(id)?;
     db.replace(Some(store));
@@ -336,5 +377,50 @@ mod responsiveness_tests {
             tokio::time::timeout(std::time::Duration::from_millis(500),runtime.dispatch("library_open",json!({"id":id}))).await.expect("cached open waited for network lock").unwrap();
             tokio::time::timeout(std::time::Duration::from_millis(500),runtime.dispatch("library_trash",json!({"id":id}))).await.expect("local trash waited for network lock").unwrap();
         });
+    }
+
+    /// A budget a newer UrBudget saved: the app still starts, the library remembers it needs the
+    /// update and nothing writes it; once this build can open it again, the mark goes.
+    #[test]
+    fn a_budget_from_a_newer_app_is_remembered_and_never_opened_for_writing() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        call_create(&runtime);
+        let (id, path) = {
+            let library = runtime.library.lock();
+            let id = library.current().to_owned();
+            (id.clone(), library.database(&id).unwrap())
+        };
+        drop(runtime);
+        let newer = rusqlite::Connection::open(&path).unwrap();
+        newer.pragma_update(None, "user_version", 5).unwrap();
+        let shape = |c: &rusqlite::Connection| -> Vec<String> {
+            let mut q = c.prepare("SELECT COALESCE(sql,name) FROM sqlite_master ORDER BY name").unwrap();
+            q.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        let before = shape(&newer);
+
+        let runtime = crate::runtime::Runtime::new(folder.path()).expect("the app starts");
+        assert!(runtime.db.store().is_err(), "nothing is open for writing");
+        {
+            let library = runtime.library.lock();
+            let listing = library.list().into_iter().find(|b| b.id == id).unwrap();
+            assert!(listing.update_required);
+            assert!(library.update_required(&id).unwrap());
+        }
+        let refused = crate::block_on(runtime.dispatch("library_open", json!({"id": id}))).unwrap_err();
+        assert!(crate::format::is_update_required(&refused), "{refused}");
+        assert_eq!((newer.pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0)).unwrap(), shape(&newer)), (5, before));
+        let access = Store::read_only(&path, &id, true).unwrap();
+        assert!(access.update_required && access.budget.is_some());
+
+        // Back at a version this build writes (as after a restore): opened, and the mark goes.
+        newer.pragma_update(None, "user_version", 3).unwrap();
+        crate::block_on(runtime.dispatch("library_open", json!({"id": id}))).unwrap();
+        assert!(!runtime.library.lock().update_required(&id).unwrap());
+    }
+    fn call_create(runtime: &crate::runtime::Runtime) {
+        let budget = urbudget_core::test_support::sample();
+        crate::block_on(runtime.dispatch("save_budget", json!({"budget": budget, "expectedToken": ""}))).unwrap();
     }
 }

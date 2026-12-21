@@ -50,10 +50,14 @@ pub struct AccountAnswer {
     pub name: String,
     #[serde(rename = "type")]
     pub kind: AccountType,
-    /// Today's balance in cents. For a credit card, what is owed, as a plain number: it's stored
-    /// as the negative balance the engine expects.
+    /// Today's balance in cents. Without `balanceMode`, a credit card's is what is owed, as a
+    /// plain number, and it's stored negated (the answers older apps send).
     #[serde(default)]
     pub balance: i64,
+    /// What `balance` means (`accounts::signed_opening`): `owed` or `positive` for its size as
+    /// money owed or a card's credit, `signed` as typed. New apps always send one.
+    #[serde(default, rename = "balanceMode")]
+    pub balance_mode: Option<crate::accounts::BalanceMode>,
 }
 
 /// The types the walkthrough offers, by the keys the apps keep in an account's `accountType`.
@@ -118,12 +122,13 @@ fn assemble(answers: &Answers, templates: &[BudgetTemplate], own_group: &str) ->
     let mut cards = vec![];
     for row in answers.accounts.iter().filter(|a| !a.name.trim().is_empty()) {
         let card = row.kind == AccountType::CreditCard;
+        let opening_balance = crate::accounts::signed_opening(row.balance, row.balance_mode, card)?;
         let account = Account {
             extra: Map::from_iter([("accountType".to_owned(), json!(row.kind.key())), ("onBudget".to_owned(), json!(true))]),
             id: new_id(),
             name: row.name.trim().to_owned(),
             kind: if card { AccountKind::Credit } else { AccountKind::Cash },
-            opening_balance: if card { -row.balance } else { row.balance },
+            opening_balance,
             archived: false,
         };
         if card {

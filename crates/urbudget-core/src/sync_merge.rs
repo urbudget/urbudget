@@ -331,6 +331,10 @@ impl Cx<'_> {
     }
     /// A field's value for a conflict, with ids given as names.
     fn shown(&self, kind: &str, unit: &[String], values: &[Option<Value>]) -> Value {
+        // A Forecast treatment shows as its choice, absent as Automatic (forecast_treatment.rs).
+        if kind == "category" && unit[0] == crate::forecast_treatment::KEY {
+            return json!(crate::forecast_treatment::label(values[0].as_ref()));
+        }
         if values.iter().all(Option::is_none) {
             return Value::Null;
         }
@@ -1447,6 +1451,7 @@ fn merge_inner(
         extra,
     };
     restore(&mut cx, &mut budget, local, remote);
+    crate::forecast_treatment::after_merge(&mut budget.categories, &local.categories, &remote.categories, &mut cx.notes);
     // A broker account's balance follows the holdings that won and the deposits both sides
     // entered, whichever side wrote its market changes last.
     for held in crate::investments::read(&budget) {

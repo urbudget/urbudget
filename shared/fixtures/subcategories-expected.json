@@ -1,0 +1,97 @@
+{
+  "about": "Hand-computed results for subcategories.json (Request 35, plan section 11.1). Integer cents. `spending` is money out minus refunds by child within the month; `plain` is the parent's own spending (No subcategory).",
+  "nameKeys": [
+    "coffee",
+    "eating out",
+    "café latte",
+    "tab and newline",
+    "ideographic space",
+    "line separator",
+    "next line",
+    "mixed em thin",
+    "zero﻿width",
+    "i̇stanbul",
+    "strasse ß",
+    "àéî ünïcödé"
+  ],
+  "cases": {
+    "A2": {
+      "food": {"activity": -4000, "available": 46000, "creditOverspending": 0, "indicator": "none"},
+      "cardPayment": {"available": 4000},
+      "readyToAssign": 50000,
+      "spending": {"sc-coffee": 4000}
+    },
+    "A3": {
+      "food": {"activity": -51500, "available": -1500, "creditOverspending": 1500, "indicator": "credit"},
+      "cardPayment": {"available": 5000},
+      "readyToAssign": 50000,
+      "nextMonthReadyToAssign": 50000,
+      "spending": {"sc-groceries": 45000, "sc-coffee": 6500}
+    },
+    "A3cash": {
+      "food": {"activity": -51500, "available": -1500, "creditOverspending": 0, "indicator": "cash"},
+      "cardPayment": {"available": 0},
+      "readyToAssign": 50000,
+      "nextMonthReadyToAssign": 48500,
+      "spending": {"sc-groceries": 45000, "sc-coffee": 6500}
+    },
+    "A4": {
+      "food": {"activity": -5500, "available": 44500, "creditOverspending": 0, "indicator": "none"},
+      "cardPayment": {"available": 4500},
+      "readyToAssign": 50000,
+      "spending": {"sc-groceries": 4000, "sc-coffee": 500, "plain": 1000},
+      "transactions": 3,
+      "lines": 4,
+      "byAccount": {"card": 4500, "cash": 1000},
+      "selectors": [
+        {"selector": {"categoryId": "food"}, "spending": 5500,
+         "lines": ["a4-receipt:0", "a4-receipt:1", "a4-cash:0", "a4-refund:0"]},
+        {"selector": {"categoryId": "food", "detail": "plain"}, "spending": 1000,
+         "lines": ["a4-cash:0"]},
+        {"selector": {"categoryId": "food", "detail": "child", "subcategoryId": "sc-groceries"}, "spending": 4000,
+         "lines": ["a4-receipt:0", "a4-refund:0"]},
+        {"selector": {"categoryId": "food", "detail": "child", "subcategoryId": "sc-coffee"}, "spending": 500,
+         "lines": ["a4-receipt:1"]}
+      ]
+    }
+  },
+  "lines": {
+    "resolutions": [
+      {"transaction": "r-valid", "line": 0, "eligible": true, "resolution": "valid", "subcategoryId": "sc-coffee", "archived": false, "path": ["Food & Drinks", "Coffee"]},
+      {"transaction": "r-archived", "line": 0, "eligible": true, "resolution": "valid", "subcategoryId": "sc-old", "archived": true, "path": ["Food & Drinks", "Old label"]},
+      {"transaction": "r-plain", "line": 0, "eligible": true, "resolution": "plain"},
+      {"transaction": "r-null", "line": 0, "eligible": true, "resolution": "plain"},
+      {"transaction": "r-unknown", "line": 0, "eligible": true, "resolution": "unavailable", "reason": "unknown"},
+      {"transaction": "r-ambiguous", "line": 0, "eligible": true, "resolution": "unavailable", "reason": "ambiguous"},
+      {"transaction": "r-other-parent", "line": 0, "eligible": true, "resolution": "unavailable", "reason": "otherParent"},
+      {"transaction": "r-tracking", "line": 0, "eligible": false, "resolution": "unavailable", "reason": "ineligible"},
+      {"transaction": "r-boundary", "line": 0, "eligible": true, "resolution": "valid", "subcategoryId": "sc-coffee", "archived": false, "path": ["Food & Drinks", "Coffee"]},
+      {"transaction": "r-invested", "line": 0, "eligible": false, "resolution": "unavailable", "reason": "ineligible"},
+      {"transaction": "r-same-side", "line": 0, "eligible": false, "resolution": "unavailable", "reason": "ineligible"},
+      {"transaction": "r-placeholder", "line": 0, "eligible": false, "resolution": "unavailable", "reason": "ineligible"},
+      {"transaction": "r-split", "line": 0, "eligible": true, "resolution": "valid", "subcategoryId": "sc-groceries", "archived": false, "path": ["Food & Drinks", "Groceries"]},
+      {"transaction": "r-split", "line": 1, "eligible": true, "resolution": "plain"},
+      {"transaction": "r-split", "line": 2, "eligible": false, "resolution": "unavailable", "reason": "otherParent"}
+    ],
+    "categories": [
+      {"categoryId": "food", "canHaveChildren": true, "children": [
+        {"id": "sc-groceries", "name": "Groceries", "archived": false, "ordinal": 1, "path": ["Food & Drinks", "Groceries"]},
+        {"id": "sc-coffee", "name": "Coffee", "archived": false, "ordinal": 1, "path": ["Food & Drinks", "Coffee"]},
+        {"id": "sc-old", "name": "Old label", "archived": true, "ordinal": 1, "path": ["Food & Drinks", "Old label"]}
+      ]},
+      {"categoryId": "dining", "canHaveChildren": true, "children": [
+        {"id": "sc-snacks-b", "name": "Snacks", "archived": false, "ordinal": 2, "path": ["Dining Out", "Snacks"]},
+        {"id": "sc-snacks-a", "name": "snacks ", "archived": false, "ordinal": 1, "path": ["Dining Out", "snacks "]}
+      ]},
+      {"categoryId": "uncat", "canHaveChildren": false, "children": [
+        {"id": "sc-stray", "name": "Stray", "archived": false, "ordinal": 1, "path": ["Uncategorized", "Stray"]}
+      ]},
+      {"categoryId": "card-payment", "canHaveChildren": false, "children": []}
+    ],
+    "defaults": [
+      {"list": "payees", "id": "p-cafe", "resolution": "valid", "subcategoryId": "sc-coffee"},
+      {"list": "payees", "id": "p-stale", "resolution": "unavailable", "reason": "otherParent"},
+      {"list": "payeeRules", "id": "rule-cafe", "resolution": "valid", "subcategoryId": "sc-coffee"}
+    ]
+  }
+}

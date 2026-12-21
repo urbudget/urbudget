@@ -1,5 +1,5 @@
 use crate::{i18n::tr, t};
-use crate::{domain::*, ledger, schedules};
+use crate::{domain::*, ledger, schedules, spending};
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -90,33 +90,40 @@ pub struct Contribution {
     pub memo: String,
     /// Spending is positive and refunds negative, exactly as in the report totals.
     pub amount: i64,
+    /// The contributing line within this revision: the saved record's id and the split's position
+    /// in it (`spending::Line::line_key`). An edit can move lines, so it names nothing across revisions.
+    pub line_key: String,
+    /// The line's subcategory as saved, left out when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subcategory_id: Option<String>,
 }
-/// Drilldowns visit the same accounting-filtered parts as totals, including split
-/// transfers, refunds, payment exclusions and the original saved record identity.
-/// Ordinary reports avoid allocating these rows.
+impl Contribution {
+    fn of(line: &spending::Line) -> Self {
+        Contribution {
+            transaction_id: line.saved_id.into(), date: line.entry.date.clone(), account_id: line.account_id.into(),
+            category_id: line.category_id.into(), payee: line.payee().into(), memo: line.memo().into(), amount: line.amount,
+            line_key: line.line_key(), subcategory_id: line.subcategory_id().map(Into::into),
+        }
+    }
+}
+/// Drilldowns visit the same accounting-filtered parts as totals (`spending::visit`), including
+/// split transfers, refunds, payment exclusions and the original saved record identity, and only
+/// the entries in the filter's months.
 pub fn details(b: &Budget, f: &Filter, dimension: &str, key: &str) -> Result<Vec<Contribution>, String> {
     if !matches!(dimension, "category" | "payee" | "day") {
         return Err(t!("Choose a category, payee or day for the report detail."));
     }
     let mut rows = vec![];
-    calculate_with(b, f, |t, saved_id, account_id, part, category_id, amount| {
-        let payee = ledger::split_payee(t, part);
-        let matches = match dimension { "category" => category_id == key, "payee" => payee == key, _ => t.date == key };
-        if matches && amount != 0 {
-            rows.push(Contribution {
-                transaction_id: saved_id.into(), date: t.date.clone(), account_id: account_id.into(),
-                category_id: category_id.into(), payee: payee.into(),
-                memo: part.extra.get("memo").and_then(serde_json::Value::as_str).unwrap_or(&t.memo).into(), amount,
-            });
+    spending::visit(b, f, |line| {
+        let matches = match dimension { "category" => line.category_id == key, "payee" => line.payee() == key, _ => line.entry.date == key };
+        if matches && line.amount != 0 {
+            rows.push(Contribution::of(line));
         }
     })?;
     Ok(rows)
 }
-pub fn calculate(b: &Budget, f: &Filter) -> Result<Report, String> {
-    calculate_with(b, f, |_, _, _, _, _, _| {})
-}
 /// The first day of a filter's first and last months, once both are months and in order.
-fn span(f: &Filter) -> Result<(NaiveDate, NaiveDate), String> {
+pub(crate) fn span(f: &Filter) -> Result<(NaiveDate, NaiveDate), String> {
     let date = |s: &str| -> Result<NaiveDate, &str> {
         if s.len() != 7 { return Err(tr("Choose valid months.")); }
         let date = NaiveDate::parse_from_str(&format!("{s}-01"), "%Y-%m-%d")
@@ -140,33 +147,13 @@ pub(crate) fn months_in(f: &Filter) -> Result<Vec<String>, String> {
     }
     Ok(months)
 }
-/// Whether a part counts under a report's categories (`Filter::category_ids`, empty for all).
-/// The filter chooses spending: a part in a category, or one that needs a category. Income, money
-/// to or from Unassigned, has no category to leave out, so it always counts, in cash flow as in
-/// `income`; leaving out one category of spending never takes the income out of Money in.
-fn counts_under(cats: &HashSet<&str>, flow: ledger::Flow) -> bool {
-    match flow {
-        ledger::Flow::Income => true,
-        ledger::Flow::Opening => false,
-        _ if cats.is_empty() => true,
-        ledger::Flow::Expense(c) => cats.contains(c),
-        ledger::Flow::Uncategorized => cats.contains(ledger::UNCATEGORIZED_CATEGORY),
-    }
-}
-fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transaction, &str, &str, &Split, &str, i64)) -> Result<Report, String> {
-    validate(b)?;
+/// The whole report from one pass over the ledger: balances and cash age beside the spending,
+/// income and investing each entry is (`spending::Scope`).
+pub fn calculate(b: &Budget, f: &Filter) -> Result<Report, String> {
+    let scope = spending::Scope::new(b, f)?;
     let (mut current, end) = span(f)?;
-    let selected: HashSet<_> = f.account_ids.iter().map(String::as_str).collect();
-    let cats: HashSet<_> = f.category_ids.iter().map(String::as_str).collect();
-    let include = |id: &str| selected.is_empty() || selected.contains(id);
-    let month_count = ((end.year() - current.year()) * 12 + end.month() as i32 - current.month() as i32 + 1) as usize;
-    let category_count = b.categories.iter().filter(|c| cats.is_empty() || cats.contains(c.id.as_str())).count()
-        + usize::from(cats.is_empty() || cats.contains(ledger::UNCATEGORIZED_CATEGORY));
-    validate_history_workload(month_count, category_count, b.accounts.iter().filter(|a| include(&a.id)).count(), 0)?;
+    let include = |id: &str| scope.includes(id);
     let accounts: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.as_str(), a)).collect();
-    let payment_categories: HashSet<_> = b.categories.iter().filter(|c| c.payment_account().is_some())
-        .map(|c| c.id.as_str()).collect();
-    let investment_accounts = crate::investments::invested_accounts(b);
     let mut entries = ledger::transactions(b);
     // Share the chronological ledger with cash aging, and visit each entry only once
     // for period totals and running balances instead of rescanning history each month.
@@ -241,82 +228,39 @@ fn calculate_with(b: &Budget, f: &Filter, mut contribution: impl FnMut(&Transact
                     *n -= t.amount;
                 }
             }
-            let a = accounts[t.account_id.as_str()];
-            let mut direction = 1;
-            // Money moved between the budget and an investment account: in neither spending
-            // nor income, but in `invested`.
-            let mut investing = false;
-            let budget_id = if let Some(peer) = t.transfer_account_id.as_ref() {
-                let other = accounts[peer.as_str()];
-                if a.on_budget() == other.on_budget() {
-                    continue;
-                }
-                if a.on_budget() {
-                    investing = investment_accounts.contains(peer.as_str());
-                    &t.account_id
-                } else {
-                    direction = -1;
-                    investing = investment_accounts.contains(t.account_id.as_str());
-                    peer
-                }
-            } else {
-                if !a.on_budget() {
-                    continue;
-                }
-                &t.account_id
-            };
-            if !include(budget_id) {
-                continue;
-            }
+            let Some(side) = scope.side(t) else { continue };
             // Starting balances initialize the ledger rather than period cash flow.
-            let flow: i64 = if ledger::starting_balance(t) { 0 } else if cats.is_empty() {
-                t.amount * direction
-            } else {
-                t.splits.iter().filter(|p| counts_under(&cats, ledger::classify(t, p, p.amount * direction)))
-                    .map(|p| p.amount * direction).sum()
-            };
+            let flow = scope.cash_flow(t, &side);
             if flow > 0 {
                 row.inflow += flow;
             } else {
                 row.outflow -= flow;
             }
             for part in &t.splits {
-                let amount = part.amount * direction;
                 let payee_name = ledger::split_payee(t, part);
-                let flow = ledger::classify(t, part, amount);
-                if !counts_under(&cats, flow) { continue; }
-                let category = match flow {
-                    // Taken out of investments to be assigned: whatever the category filter, as income would be.
-                    ledger::Flow::Income if investing => {
-                        row.invested -= amount;
+                let (category, amount) = match scope.part(t, &side, part) {
+                    spending::Part::Skipped => continue,
+                    spending::Part::Invested(amount) => {
+                        row.invested += amount;
                         continue;
                     }
-                    ledger::Flow::Income => {
+                    spending::Part::Income(amount) => {
                         row.income += amount;
                         *row.income_sources.entry(payee_name.to_owned()).or_default() += amount;
                         continue;
                     }
-                    ledger::Flow::Opening => continue,
-                    ledger::Flow::Uncategorized => ledger::UNCATEGORIZED_CATEGORY,
-                    ledger::Flow::Expense(category) => category,
+                    spending::Part::Spending { category, amount } => (category, amount),
                 };
-                if payment_categories.contains(category) { continue; }
-                // Filtered by category as spending is, and kept out of it, its drill-downs and its counts.
-                if investing {
-                    row.invested -= amount;
-                    continue;
-                }
-                contribution(t, ledger::saved_id(t), budget_id, part, category, -amount);
-                *row.categories.entry(category.to_owned()).or_default() -= amount;
-                row.spending -= amount;
+                *row.categories.entry(category.to_owned()).or_default() += amount;
+                row.spending += amount;
                 if amount != 0 {
                     let payee = payees.entry(payee_name.to_owned()).or_default();
-                    payee.amount -= amount;
-                    *payee.by_category.entry(category.to_owned()).or_default() -= amount;
+                    payee.amount += amount;
+                    *payee.by_category.entry(category.to_owned()).or_default() += amount;
                     let parent = ledger::saved_id(t).to_owned();
                     payee_transactions.entry(payee_name.to_owned()).or_default().insert(parent.clone());
                     spending_transactions.insert(parent);
-                    *days.entry(t.date.clone()).or_default() -= amount;
+                    *days.entry(t.date.clone()).or_default() += amount;
                 }
             }
         }
@@ -772,6 +716,8 @@ pub fn csv(budget: &Budget, report: &Report) -> Result<String, String> {
     }
     String::from_utf8(w.into_inner().map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
+#[cfg(test)]
+pub(crate) mod visitor_oracle;
 #[cfg(test)]
 mod tests {
     use super::*;

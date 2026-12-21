@@ -2,7 +2,7 @@
 //! `edit_budget` both run these, so one command can't behave differently on the two paths.
 use crate::domain::{self, Budget, Summary};
 use crate::patch::Patch;
-use crate::{bank_csv, bank_import, bank_statement, engine, ledger, loans, reimburse, reports, schedules, sms_import, t, workflows, ynab};
+use crate::{accounts, bank_csv, bank_import, bank_statement, engine, ledger, loans, reimburse, reports, schedules, sms_import, t, workflows, ynab};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -106,6 +106,9 @@ pub fn changes_budget(method: &str) -> bool {
             | "smsBatchApply"
             | "reimburse"
             | "unreimburse"
+            | "cardPayment"
+            | "accountCreate"
+            | "accountUpdate"
     )
 }
 
@@ -113,6 +116,9 @@ pub fn changes_budget(method: &str) -> bool {
 pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, String> {
     let mut count = None;
     let mut reference = None;
+    // Subcategory choices are checked against the ones before (`workflows::apply` does its own).
+    let touched = crate::subcategories::Touched::all();
+    let before = (method != "workflow").then(|| crate::subcategories::Before::capture(&budget, &touched));
     match method {
         "workflow" => {
             let (changed, month) = apply_workflow(budget, p, &engine::current_month())?;
@@ -120,8 +126,10 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
             reference = Some(month);
         }
         "saveTransaction" => {
-            budget = workflows::upsert_transaction(budget, required(p, "transaction")?)?;
-            if let Some(through) = optional::<String>(p, "through")? {
+            // Whether a future payment becomes a schedule is decided before any loan charge.
+            let through = optional::<String>(p, "through")?;
+            budget = workflows::upsert_transaction_through(budget, required(p, "transaction")?, through.as_deref())?;
+            if let Some(through) = through {
                 schedules::schedule_future(&mut budget, &through)?;
             }
         }
@@ -152,20 +160,24 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 &required::<String>(p, "through")?,
             )?);
         }
+        // `through`, the caller's today (the local day when absent): a payment for a later day
+        // becomes a one-time schedule and posts its charge when it is entered.
         "loanRecord" => {
-            loans::record(
+            loans::record_through(
                 &mut budget,
                 &required(p, "terms")?,
                 &required::<String>(p, "from")?,
                 required(p, "amount")?,
                 &required::<String>(p, "date")?,
                 &required::<String>(p, "id")?,
+                &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
             )?;
         }
         "applyLoanPayments" => {
-            loans::apply_new_payments(
+            loans::apply_new_payments_through(
                 &mut budget,
                 &required::<std::collections::HashSet<String>>(p, "ids")?,
+                &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
             )?;
         }
         // With `remember`, the account keeps how this file read for its next one.
@@ -194,7 +206,22 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
             budget = reimburse::reverse(budget, &required::<String>(p, "transactionId")?, &required::<String>(p, "expenseId")?,
                 optional::<bool>(p, "deleteTransaction")?)?;
         }
+        // A card paid from a budget cash account, as one transfer (`accounts::card_payment`).
+        "cardPayment" => {
+            let payment = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid card payment: {error}"))?;
+            budget = accounts::card_payment(budget, payment)?;
+        }
+        // An account with its payment category, and an edit to one with it (`accounts::create`, `update`).
+        "accountCreate" => {
+            budget = accounts::create(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account: {error}"))?)?;
+        }
+        "accountUpdate" => {
+            budget = accounts::update(budget, serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?)?;
+        }
         _ => return Err(format!("Unknown engine method: {method}")),
+    }
+    if let Some(before) = before {
+        crate::subcategories::settle(&before, &mut budget, &touched)?;
     }
     domain::validate(&budget)?;
     Ok(Outcome { budget, count, reference })
@@ -212,6 +239,7 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "ledger" => encode(ledger::transactions(budget)),
+        "editPreview" => encode(crate::edit_review::preview(budget, p)?),
         "reportDetails" => encode(reports::details(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
@@ -236,9 +264,26 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<Vec<String>>(p, "categories")?,
             optional(p, "limitToAvailable")?.unwrap_or(true),
         )?),
+        // Selected Underfunded with or without the limit to free money, in figures (quick_assign.rs).
+        "underfundedPreview" => encode(crate::quick_assign::underfunded_preview(
+            budget,
+            &required::<String>(p, "month")?,
+            &required::<Vec<String>>(p, "categories")?,
+            required(p, "limitToAvailable")?,
+            optional::<String>(p, "asOfMonth")?.as_deref(),
+        )?),
+        // How the Forecast counts a category's target, for the target editors (forecast_treatment.rs).
+        "forecastTreatment" => encode(crate::forecast_treatment::read(
+            budget,
+            &required::<String>(p, "categoryId")?,
+            &required::<String>(p, "today")?,
+            optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
+        )?),
         "schedules" => encode(schedules::read(budget)?),
+        // Which category each editor fills in for a payee (B01, B04).
+        "payeeChoices" => encode(crate::payee_choice::projection(budget)),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
-        "widgetSnapshot" => encode(crate::widgets::snapshot(budget, &required::<String>(p, "today")?)?),
+        "widgetSnapshot" => encode(crate::widgets::snapshot_request(budget, p)?),
         // The tip a new budget is at today, for the card on Budget (guide.rs).
         "guideTip" => encode(crate::guide::tip(
             budget,
@@ -277,6 +322,9 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             let filter = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?;
             encode(crate::investment_stats::csv(budget, &crate::investment_stats::portfolio_on(budget, &filter, optional::<String>(p, "today")?.as_deref())?)?)
         }
+        "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
+        "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
+        "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,
@@ -354,6 +402,23 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
+        // touches; a card payment's sources and figures; where an ordinary purchase starts.
+        "accountView" => encode(accounts::view(budget)?),
+        "accountUpdatePreview" => encode(accounts::update_impact(
+            budget,
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?,
+        )?),
+        "cardPaymentPreview" => encode(accounts::card_payment_preview(
+            budget,
+            &required::<String>(p, "cardId")?,
+            optional::<String>(p, "fromId")?.as_deref(),
+            optional::<String>(p, "month")?.as_deref(),
+        )?),
+        "purchaseAccount" => encode(accounts::purchase_account(
+            budget,
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid purchase context: {error}"))?,
+        )),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
@@ -363,7 +428,10 @@ pub fn apply_steps(mut budget: Budget, steps: Vec<Step>) -> Result<Budget, Strin
     for step in steps {
         budget = match step {
             Step::Patch { patch } => {
+                let touched = crate::subcategories::Touched::patch(&patch);
+                let before = crate::subcategories::Before::capture(&budget, &touched);
                 patch.apply(&mut budget);
+                crate::subcategories::settle(&before, &mut budget, &touched)?;
                 domain::validate(&budget)?;
                 budget
             }
@@ -418,11 +486,11 @@ mod tests {
 
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse"] {
+        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"] {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement"] {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview"] {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
         }

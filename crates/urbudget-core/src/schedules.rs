@@ -342,6 +342,13 @@ pub fn occurrence(s: &Schedule, due: &str, date: &str) -> Transaction {
     t.transfer_status = t.transfer_account_id.as_ref().map(|_| Cleared::Uncleared);
     for part in &mut t.splits {
         part.extra.remove("bankImportIds");
+        // A new line: the template line's legId and loan facts aren't its own. Its provider ID
+        // stays: an imported schedule's occurrences are read by it (`ynab::normalize_import_metadata`).
+        for key in [crate::split_identity::LEG, "loanAllocations", "loanCharge"] {
+            if part.extra.contains_key(key) {
+                part.extra.remove(key);
+            }
+        }
         if crate::ledger::transfer(part).is_some() {
             part.extra
                 .insert("transferStatus".into(), json!("uncleared"));
@@ -383,6 +390,8 @@ pub fn apply(
     let mut occurrences = 0usize;
     let now = stamp_now();
     let asked = selected.is_some() || only.is_some();
+    let index = crate::subcategories::Index::new(b);
+    let lines = crate::subcategories::Lines::new(b);
     for s in &mut schedules {
         if selected.is_some_and(|id| id != s.id) || only.is_some_and(|id| id != s.id) || (!asked && s.paused) {
             continue;
@@ -402,6 +411,8 @@ pub fn apply(
             }
             if !skip {
                 let mut t = occurrence(s, &due, if selected.is_some() { through } else { &due });
+                // A child that no longer holds stays off the new entry; an archived one recurs.
+                crate::subcategories::keep_valid(&index, &lines, &mut t);
                 t.set_created_at(&now);
                 if !existing.contains(t.id.as_str()) {
                     split_count = split_count.saturating_add(t.splits.len());
@@ -442,28 +453,53 @@ fn future_schedule_id(transaction_id: &str, attempt: u32) -> String {
     if attempt == 0 { base } else { format!("{base}:{attempt}") }
 }
 
+/// Whether `schedule_future` moves `t` to a one-time schedule: entered by hand for a day after
+/// `through`, still uncleared, and neither imported, an entered occurrence nor a loan charge.
+fn movable(t: &Transaction, through: &str, ids: &HashSet<String>, templates: &HashSet<String>) -> bool {
+    let uncleared = t.status == Cleared::Uncleared
+        && t.transfer_status.is_none_or(|s| s == Cleared::Uncleared)
+        && t.splits.iter().all(|s| {
+            crate::ledger::transfer(s).is_none() || crate::ledger::status(s) == Cleared::Uncleared
+        });
+    t.date.as_str() > through && uncleared
+        && !t.extra.contains_key("bankImportIds") && !t.extra.contains_key("source")
+        && !t.id.starts_with("scheduled:") && !crate::loan_charges::is_charge(t)
+        && !ids.contains(&t.id) && (t.id.len() <= 64 || !templates.contains(&t.id))
+}
+
+/// Whether saving `t` with `through` as today makes it a one-time schedule rather than a ledger
+/// entry (`schedule_future`). Decided before anything is posted for it: a loan payment that
+/// becomes a schedule posts its charge when it is entered, never before.
+pub fn becomes_schedule(b: &Budget, t: &Transaction, through: &str) -> bool {
+    if t.date.as_str() <= through {
+        return false;
+    }
+    let schedules = read(b).unwrap_or_default();
+    let ids: HashSet<_> = schedules.iter().map(|s| s.id.clone()).collect();
+    let templates: HashSet<_> = schedules.iter().map(|s| s.transaction.id.clone()).collect();
+    movable(t, through, &ids, &templates)
+}
+
 /// A transaction dated after `through` is a scheduled transaction: each one entered by hand
 /// becomes a one-time schedule, entered on its date like any other, and leaves the ledger until
-/// then. Imported ones (a bank's or YNAB's), ones already cleared, loan interest and entered
+/// then. Imported ones (a bank's or YNAB's), ones already cleared, loan charges and entered
 /// occurrences stay as they are. Returns how many moved.
 pub fn schedule_future(b: &mut Budget, through: &str) -> Result<usize, String> {
+    schedule_future_matching(b, through, |_| true)
+}
+
+/// `schedule_future` for the one transaction `id` (Record payment for a later day).
+pub fn schedule_future_one(b: &mut Budget, through: &str, id: &str) -> Result<usize, String> {
+    schedule_future_matching(b, through, |t| t.id == id)
+}
+
+fn schedule_future_matching(b: &mut Budget, through: &str, chosen: impl Fn(&Transaction) -> bool) -> Result<usize, String> {
     date(through)?;
-    let uncleared = |t: &Transaction| {
-        t.status == Cleared::Uncleared
-            && t.transfer_status.is_none_or(|s| s == Cleared::Uncleared)
-            && t.splits.iter().all(|s| {
-                crate::ledger::transfer(s).is_none()
-                    || crate::ledger::status(s) == Cleared::Uncleared
-            })
-    };
     let mut schedules = read(b)?;
     let mut scheduled_ids: HashSet<_> = schedules.iter().map(|s| s.id.clone()).collect();
     let mut templates: HashSet<_> = schedules.iter().map(|s| s.transaction.id.clone()).collect();
     let movable = |t: &Transaction, ids: &HashSet<String>, templates: &HashSet<String>| {
-        t.date.as_str() > through && uncleared(t)
-            && !t.extra.contains_key("bankImportIds") && !t.extra.contains_key("source")
-            && !t.id.starts_with("scheduled:") && !crate::fresh_start::is_interest(t)
-            && !ids.contains(&t.id) && (t.id.len() <= 64 || !templates.contains(&t.id))
+        chosen(t) && movable(t, through, ids, templates)
     };
     // Preflight before taking any ledger records: a rejected conversion leaves the
     // caller's budget intact and never builds/serializes an oversized schedule tree.
