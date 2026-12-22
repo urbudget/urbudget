@@ -58,7 +58,7 @@ pub(super) const SERVER: &[(&str, &str)] = &[
 
 /// The engine's own messages, as the code writes them with `t!` and `tr`.
 pub(super) const MESSAGES: &[(&str, &str)] = &[
-    ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "تعذّر دمج تغييرك في “{name}” مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجعه، وأعد التغيير إن كنت لا تزال بحاجة إليه."),
+    ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "تعذّر دمج تغييرك في «{name}» مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجعه، وأعد التغيير إن كنت لا تزال بحاجة إليه."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "تعذّر دمج أحد تغييراتك مع تغيير من جهاز آخر، لذلك لم يُحفظ. راجع آخر ما غيّرته في هذه الميزانية."),
     ("Update UrBudget to open this budget.", "حدّث UrBudget لفتح هذه الميزانية."),
     ("You're offline. Your changes are saved on this device and will sync when you're back online.", "أنت غير متصل بالإنترنت. تغييراتك محفوظة على هذا الجهاز وستُزامَن عند عودة الاتصال."),
@@ -75,7 +75,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Sign in to the account that owns this budget.", "سجّل الدخول إلى الحساب الذي يملك هذه الميزانية."),
     ("Unlock sync on this device first.", "افتح قفل المزامنة على هذا الجهاز أولًا."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "لا يستطيع هذا الجهاز حفظ مفتاح المزامنة بأمان، لذلك لا يمكن إعداد المزامنة أو إعادة تعيينها هنا."),
-    ("Restore this budget or recover it as a copy before opening it.", "استعد هذه الميزانية أو استعدها كنسخة قبل فتحها."),
+    ("Restore this budget or recover it as a copy before opening it.", "استعد هذه الميزانية أو استرجعها كنسخة قبل فتحها."),
     ("This budget isn't ready to open yet. Sync, then try again.", "هذه الميزانية غير جاهزة للفتح بعد. زامِن ثم حاول مرة أخرى."),
     ("Download this budget before opening it.", "نزّل هذه الميزانية قبل فتحها."),
     ("Sync this budget and finish what you're editing in it before removing its download.", "زامِن هذه الميزانية وأكمل ما تعدّله فيها قبل إزالة التنزيل."),
@@ -172,13 +172,13 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Two entries claim the same bank transaction.", "يشير قيدان إلى المعاملة البنكية نفسها."),
     ("The budget is short for {month}.", "يوجد عجز في ميزانية {month}."),
     ("Combining both devices' changes left {month} short. Check that month's budget.", "ترك دمج تغييرات الجهازين عجزًا في {month}. راجع ميزانية ذلك الشهر."),
-    ("Combining both devices' entries changed what is reconciled in “{name}”. Check it the next time you reconcile.", "غيّر دمج قيود الجهازين ما تمت تسويته في “{name}”. راجعه في التسوية القادمة."),
-    ("The cleared balance for “{account}” on {date} changed. Keep this reconciliation adjustment?", "تغيّر الرصيد المقاص في «{account}» بتاريخ {date}. هل تريد إبقاء تسوية المطابقة هذه؟"),
-    ("Keep adjustment", "إبقاء التسوية"),
-    ("Remove adjustment", "حذف التسوية"),
-    ("A bank entry can match only one transfer. Choose one matching pair and keep the others separate.", "لا يمكن ربط حركة بنكية إلا بتحويل واحد. اختر زوجًا واحدًا وأبقِ البقية منفصلة."),
-    ("Too many possible transfer matches. Review the imports before syncing.", "هناك تطابقات محتملة كثيرة للتحويلات. راجع الحركات المستوردة قبل المزامنة."),
-    ("Both devices imported what may be the same transfer between “{from}” and “{to}”. If it is, delete one of them.", "استورد الجهازان ما قد يكون التحويل نفسه بين “{from}” و“{to}”. إن كان كذلك، فاحذف أحدهما."),
+    ("Combining both devices' entries changed what is reconciled in “{name}”. Check it the next time you reconcile.", "غيّر دمج قيود الجهازين ما تمت تسويته في «{name}». راجعه في التسوية القادمة."),
+    ("The cleared balance for “{account}” on {date} changed. Keep this reconciliation adjustment?", "تغيّر الرصيد المُقيَّد في «{account}» بتاريخ {date}. هل تريد إبقاء تعديل التسوية هذا؟"),
+    ("Keep adjustment", "إبقاء التعديل"),
+    ("Remove adjustment", "حذف التعديل"),
+    ("A bank entry can match only one transfer. Choose one matching pair and keep the others separate.", "لا يمكن ربط قيد بنكي إلا بتحويل واحد. اختر زوجًا واحدًا وأبقِ البقية منفصلة."),
+    ("Too many possible transfer matches. Review the imports before syncing.", "هناك تطابقات محتملة كثيرة للتحويلات. راجع عمليات الاستيراد قبل المزامنة."),
+    ("Both devices imported what may be the same transfer between “{from}” and “{to}”. If it is, delete one of them.", "استورد الجهازان ما قد يكون التحويل نفسه بين «{from}» و«{to}». إن كان كذلك، فاحذف أحدهما."),
     ("Invalid reconciliation balance or date.", "رصيد التسوية أو تاريخها غير صالح."),
     ("Account not found.", "الحساب غير موجود."),
     // Bank files (core/bank_import.rs, bank_csv.rs, bank_statements.rs). CSV column names, and the names the engine gives a file's

@@ -45,7 +45,7 @@
     <string name="tab_transactions">交易</string>
     <string name="tab_accounts">帳戶</string>
     <string name="tab_reports">報表</string>
-    <string name="tab_more">較多</string>
+    <string name="tab_more">更多</string>
     <string name="page_scheduled">排程交易</string>
     <string name="page_scheduled_detail">帳單、收入與重複交易</string>
     <string name="page_payees">收款人與規則</string>
@@ -401,7 +401,7 @@
     <string name="split_add_line">新增一列</string>
     <string name="split_two_lines">請至少新增兩行拆分。</string>
     <string name="split_must_equal_total">拆分金額總和必須等於交易總額。</string>
-    <string name="bulk_change">變動</string>
+    <string name="bulk_change">變更</string>
     <string name="bulk_cleared_status">入帳狀態</string>
     <string name="bulk_duplicate">複製</string>
     <string name="bulk_duplicate_help">為每筆選取的交易建立副本。</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">請更新 UrBudget 以同步此預算。</string>
     <string name="cloud_open_library">開啟預算庫</string>
     <string name="cloud_turn_on_sync">開啟同步</string>
-    <string name="cloud_more">較多</string>
+    <string name="cloud_more">更多</string>
     <string name="cloud_new_recovery_code">產生新復原碼</string>
     <string name="cloud_reset_sync">重設同步</string>
     <string name="cloud_locked_title">在此裝置解鎖同步</string>
@@ -3164,7 +3164,7 @@
     <string name="views_repair_open">移除問題項目並開啟</string>
     <string name="views_repair_delete">刪除檢視</string>
     <string name="settings_hide_amounts">在應用程式中隱藏金額</string>
-    <string name="settings_hide_amounts_help">在此裝置上以 ••• 取代金額顯示，方便分享螢幕或在公共場所使用。點擊可編輯的金額欄位即可顯示數值；變更前的檢視畫面（例如快速分配）會提供眼睛圖示，可暫時顯示金額直至畫面關閉。您自行輸入的文字（例如備註、名稱及傳給助理的訊息）仍可能顯示金額，匯出與分享的檔案亦會保留真實數值。小工具另有獨立設定。</string>
+    <string name="settings_hide_amounts_help">在此裝置上以 ••• 取代金額顯示，方便分享螢幕或在公共場所使用。點一下可編輯的金額欄位即可顯示數值；變更前的檢視畫面（例如快速分配）會提供眼睛圖示，可暫時顯示金額直至畫面關閉。您自行輸入的文字（例如備註、名稱及傳給助理的訊息）仍可能顯示金額，匯出與分享的檔案亦會保留真實數值。小工具另有獨立設定。</string>
     <string name="privacy_hide_amounts">隱藏金額</string>
     <string name="privacy_show_amounts">顯示金額</string>
     <string name="privacy_amounts_hidden_toast">此裝置上的金額已隱藏。</string>
@@ -3656,7 +3656,7 @@
         <item quantity="other">%1$s 筆明細將套用此子類別。</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="other">%1$s 筆明細將套用此子類別；%2$s 筆無法指定子類別，將保留為「%3$s」本身支出。</item>
+        <item quantity="other">%1$s 筆明細無法指定子類別，將保留為「%2$s」本身支出。</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="other">%1$s 個子類別</item>
@@ -3665,13 +3665,13 @@
         <item quantity="other">%1$s 個已封存</item>
     </plurals>
     <plurals name="target_remove_changes">
-        <item quantity="other">其後的 %1$s 項後續變更也會一併移除。</item>
+        <item quantity="other">其 %1$s 項後續變更也會一併移除。</item>
     </plurals>
     <plurals name="payoff_preview">
         <item quantity="other">預計於 %2$s 還清：共 %1$s 期還款，最後一期 %3$s，總利息 %4$s。</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="other">這 %1$s 筆費用明細（%2$s）將合併為該貸款的一筆費用並留作對帳單紀錄；還款則成為單一轉帳。</item>
+        <item quantity="other">這 %1$s 筆費用明細（%2$s）將轉為該貸款的一筆費用並留作對帳單紀錄；還款則成為單一轉帳。</item>
     </plurals>
     <plurals name="payoff_reshape_removed">
         <item quantity="other">將移除 %1$s 筆預估費用。</item>
@@ -3755,7 +3755,7 @@
     <string name="assigned_in_later_months">往後各月已分配</string>
     <string name="available_at_the_end">期末可用餘額</string>
     <string name="available_at_the_end_of_each_month_with_the">各月底的可用餘額，並以折線顯示當月目標</string>
-    <string name="available_at_the_end_of_month">%1$s月底可用金額</string>
+    <string name="available_at_the_end_of_month">%1$s月底可用餘額</string>
     <string name="available_each_month">每月可用餘額</string>
     <string name="balance_amount">餘額%1$s</string>
     <string name="balance_at_the_end">月底餘額</string>
@@ -3781,7 +3781,7 @@
     <string name="each_square_shows_the_month_s_target">每格顯示該月的目標。</string>
     <string name="each_square_shows_the_spending_in_the_month">每格顯示該月的支出。</string>
     <string name="each_square_shows_what_s_assigned_in_the_month">每格顯示該月的已分配金額。</string>
-    <string name="entered_for_a_later_date">已輸入的以後日期的交易</string>
+    <string name="entered_for_a_later_date">已記入的未來日期交易</string>
     <string name="everyday_spending_as_recent_months_went">日常支出（按最近幾個月）</string>
     <string name="expected_from_today">從今天起的預計項目</string>
     <string name="expected_income_less_everyday_spending">預期收入扣除日常支出</string>
@@ -3871,7 +3871,7 @@
     <plurals name="your_budget_accounts_balance_would_be_below_zero">
         <item quantity="other">您的預算帳戶餘額將有 %1$s 天低於零。</item>
     </plurals>
-    <string name="your_budget_starts_in_month_so_the_months_before">你的預算從%1$s開始，因此之前的月份是空的。</string>
+    <string name="your_budget_starts_in_month_so_the_months_before">您的預算從%1$s開始，因此之前的月份是空的。</string>
     <string name="plan_income_saved">已儲存預期收入</string>
     <string name="a_month">每月</string>
     <string name="a_year">每年</string>
@@ -3898,7 +3898,7 @@
     <string name="assign_it">立即分配</string>
     <string name="assigned_activity_and_available_for_each">每個類別與月份的已分配、動態與可用餘額</string>
     <string name="bank_files_name_the_same_place_in_different_ways">銀行檔案對同一商家可能使用不同寫法。只要銀行收款人包含以下任一文字（不區分大小寫與標點符號），就會命名為「%1$s」。</string>
-    <string name="bank_names">銀行名稱</string>
+    <string name="bank_names">銀行對帳單名稱</string>
     <string name="bank_payees_with_match_are_now_named_payee">包含「%1$s」的銀行收款人現在將命名為「%2$s」。</string>
     <string name="choose_which_bank_texts_to_read_when_you_re_ready">準備好時，選擇要讀取的銀行簡訊。</string>
     <string name="connect_a_bank">連線銀行</string>
@@ -3931,7 +3931,7 @@
     <string name="left_after_this">分配後剩餘</string>
     <string name="match_is_already_a_rule_change_it_on_the_import">「%1$s」已是現有規則。請至「匯入規則」分頁修改。</string>
     <string name="match_is_already_a_rule_for_payee_change_it_on">「%1$s」已是「%2$s」的規則。請至「匯入規則」分頁修改。</string>
-    <string name="match_is_already_one_of_payee_s_bank_names">「%1$s」已是「%2$s」的銀行名稱之一。</string>
+    <string name="match_is_already_one_of_payee_s_bank_names">「%1$s」已是「%2$s」的銀行對帳單名稱之一。</string>
     <string name="optional_it_lets_the_budget_say_whether_the">選填。可讓預算幫您檢視本月開銷是否符合收入。</string>
     <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">選擇您最容易持續的方法，之後隨時都能更改。</string>
     <string name="plan_exported">已匯出計畫</string>
@@ -3998,4 +3998,5 @@
     <string name="snoozed_until_month">已暫停提醒，%1$s恢復</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">已暫停「%1$s」在 %2$s 的額外還款提醒。</string>
     <string name="the_target_asks_for_nothing_until_then">在此之前，此目標不會提醒需補足。</string>
+    <string name="over_its_target_last_month">上個月超出目標</string>
 </resources>

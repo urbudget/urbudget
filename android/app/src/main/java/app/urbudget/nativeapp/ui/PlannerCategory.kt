@@ -495,7 +495,7 @@ private fun RecentMonths(view: PlannerView, category: JSONObject, usual: PlanUsu
                         val amount = view.money(usual.amount)
                         Text(amount, Modifier.spokenAmounts(amount), color = ur.text, style = MaterialTheme.typography.titleMedium.merge(Tabular), fontWeight = FontWeight.Bold)
                     }
-                }) { if (usual.overRunning > 0) Text(countText(R.plurals.over_its_target_count_months_running, usual.overRunning), color = ur.warning, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
+                }) { if (usual.overRunning > 0) Text(if (usual.overRunning == 1) stringResource(R.string.over_its_target_last_month) else countText(R.plurals.over_its_target_count_months_running, usual.overRunning), color = ur.warning, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold) }
                 if (PlannerRules.plannable(category) && view.base.addsUp(id, next) && raise > view.base.target(id, next))
                     SecondaryButton(stringResource(R.string.raise_the_target_to_amount, view.money(raise)), { view.add(PlanEdit.Target(id, next, null, raise)) }, Modifier.fillMaxWidth())
                 val label = stringResource(R.string.plan_everyday_spending)

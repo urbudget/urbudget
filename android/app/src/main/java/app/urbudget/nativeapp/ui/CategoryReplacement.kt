@@ -190,8 +190,9 @@ private fun KeepChoice(shown: JSONObject, name: String, destination: String, kee
     shown.optJSONObject("counts")?.let { counts ->
         val labeled = counts.optInt("labeled")
         val plain = counts.optInt("keptPlain")
-        Text(if (plain > 0) Words.countAs(R.plurals.category_delete_keep_lines_plain, labeled.toLong(), grouped(labeled), grouped(plain), destination)
-            else Words.countAs(R.plurals.category_delete_keep_lines, labeled.toLong(), grouped(labeled)), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+        val labeledText = Words.countAs(R.plurals.category_delete_keep_lines, labeled.toLong(), grouped(labeled))
+        val text = if (plain > 0) "$labeledText ${Words.countAs(R.plurals.category_delete_keep_lines_plain, plain.toLong(), grouped(plain), destination)}" else labeledText
+        Text(text, color = ur.muted, style = MaterialTheme.typography.bodySmall)
     }
 }
 

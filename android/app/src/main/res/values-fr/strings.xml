@@ -401,7 +401,7 @@
     <string name="split_add_line">Ajouter une ligne</string>
     <string name="split_two_lines">Ajoutez au moins deux lignes de division.</string>
     <string name="split_must_equal_total">La somme des divisions doit être égale au total de la transaction.</string>
-    <string name="bulk_change">Variation</string>
+    <string name="bulk_change">Changer</string>
     <string name="bulk_cleared_status">État de pointage</string>
     <string name="bulk_duplicate">Dupliquer</string>
     <string name="bulk_duplicate_help">Crée une copie de chaque transaction sélectionnée.</string>
@@ -3248,7 +3248,7 @@
     <string name="scheduled_band_out">%1$s en sortie</string>
     <string name="transaction_delete_message_plain">Vous pouvez annuler cette modification.</string>
     <string name="funding_targets">Objectifs</string>
-    <string name="funding_met">%1$s sur %2$s financés</string>
+    <string name="funding_met">Financés : %1$s sur %2$s</string>
     <string name="funding_bar">Objectifs financés</string>
     <string name="funding_percent">%1$s %% financé</string>
     <string name="funding_still_needed">encore nécessaires ce mois-ci</string>
@@ -3457,7 +3457,7 @@
     <string name="sms_label_change_spoken">Changer de sous-catégorie</string>
     <string name="bank_statement_charge">Frais du prêteur pour l’échéance du %1$s</string>
     <string name="bank_statement_charge_replaces">Frais du prêteur pour l’échéance du %1$s · remplace l’estimation de %2$s</string>
-    <string name="bank_option_schedule">Ajouter comme %1$s planifié du %2$s</string>
+    <string name="bank_option_schedule">Ajouter comme transaction planifiée %1$s du %2$s</string>
     <string name="bank_option_schedule_plain">Ajouter comme transaction planifiée du %1$s</string>
     <string name="activity_spending_by_subcategory">Dépenses par sous-catégorie</string>
     <string name="activity_spending_excluded">Activité inclut également %1$s transférés vers ou depuis des placements, ce que Dépenses exclut.</string>
@@ -3525,7 +3525,7 @@
     <string name="payoff_pay_by_needed">Pour rembourser d\'ici %1$s, payez %2$s par mois : %3$s de plus qu\'actuellement.</string>
     <string name="payoff_use_as_plan">Utiliser comme mon plan</string>
     <string name="payoff_set_up_like_this">Configurer un plan comme celui-ci</string>
-    <string name="payoff_what_if_note">Ceci est une simulation : rien ici ne modifie votre budget tant que vous ne l\'enregistrez pas comme votre plan. Les intérêts sont composés mensuellement et chaque frais est arrondi au centime, les chiffres de votre prêteur peuvent donc légèrement différer.</string>
+    <string name="payoff_what_if_note">Ceci est une simulation : rien ici ne modifie votre budget tant que vous ne l\'enregistrez pas comme votre plan. Les intérêts sont composés mensuellement et chaque charge est arrondie au centime, les chiffres de votre prêteur peuvent donc légèrement différer.</string>
     <string name="payoff_set_up_plan">Configurer le plan de remboursement</string>
     <string name="payoff_save_plan">Enregistrer le plan</string>
     <string name="payoff_remove_plan">Supprimer le plan</string>
@@ -3581,7 +3581,7 @@
     <string name="payoff_compare_interest">%1$s d’intérêts</string>
     <string name="payoff_all_paid_off">Tout remboursé</string>
     <string name="payoff_time">Durée</string>
-    <string name="payoff_compare_excluded">Non inclus : %1$s.</string>
+    <string name="payoff_compare_excluded">Non incluses : %1$s.</string>
     <string name="payoff_excluded_no_terms">Aucun détail de prêt pour l’instant</string>
     <string name="payoff_excluded_needs_repair">Ses détails nécessitent une réparation</string>
     <string name="payoff_excluded_newer_version">Configuré dans une version plus récente</string>
@@ -3869,9 +3869,9 @@
         <item quantity="other">%1$s lignes reçoivent la sous-catégorie.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s ligne reçoit la sous-catégorie ; %2$s ne peuvent pas en avoir et restent directement dans %3$s.</item>
-        <item quantity="many">%1$s lignes reçoivent la sous-catégorie ; %2$s ne peuvent pas en avoir et restent directement dans %3$s.</item>
-        <item quantity="other">%1$s lignes reçoivent la sous-catégorie ; %2$s ne peuvent pas en avoir et restent directement dans %3$s.</item>
+        <item quantity="one">%1$s ligne ne peut pas en avoir et reste directement dans %2$s.</item>
+        <item quantity="many">%1$s lignes ne peuvent pas en avoir et restent directement dans %2$s.</item>
+        <item quantity="other">%1$s lignes ne peuvent pas en avoir et restent directement dans %2$s.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s sous-catégorie</item>
@@ -4077,7 +4077,7 @@
     <string name="months_you_chose">Mois que vous avez choisis</string>
     <string name="name_month_state">%1$s, %2$s, %3$s.</string>
     <string name="name_month_state_target_target_assigned_assigned">%1$s, %2$s : %3$s. Objectif : %4$s, affecté : %5$s, dépenses : %6$s, Disponible : %7$s.</string>
-    <string name="name_month_state_target_target_assigned_assigned_2">%1$s, %2$s : %3$s. Objectif : %4$s, affecté : %5$s, activité : %6$s, Disponible : %7$s.</string>
+    <string name="name_month_state_target_target_assigned_assigned_2">%1$s, %2$s : %3$s. Objectif : %4$s, affecté : %5$s, activité : %6$s, Disponible : %7$s.</string>
     <string name="new_target">Nouvel objectif</string>
     <string name="next_12_months">12 prochains mois</string>
     <string name="next_category">Catégorie suivante</string>
@@ -4092,11 +4092,11 @@
     <string name="out_amount">Sorties %1$s</string>
     <string name="out_so_far">Sorties jusqu\'ici</string>
     <plurals name="over_its_target_count_months_running">
-        <item quantity="one">Au-dessus de son objectif %1$s mois de suite</item>
+        <item quantity="one">Au-dessus de son objectif depuis %1$s mois</item>
         <item quantity="other">Au-dessus de son objectif %1$s mois de suite</item>
     </plurals>
     <string name="plan_everyday_spending">Prévoir les dépenses courantes</string>
-    <string name="plan_later_months_planned">Les mois à venir sont planifiés : chaque objectif est financé, avec les opérations programmées, les factures issues des objectifs et les dépenses courantes selon les prévisions.</string>
+    <string name="plan_later_months_planned">Les mois à venir sont planifiés : chaque objectif est financé, avec les opérations programmées, les factures issues des objectifs et les dépenses courantes selon les prévisions.</string>
     <string name="plan_several_months">Plusieurs mois</string>
     <string name="plan_tap_a_square">Touchez une case pour voir son mois, modifier son objectif ou le reporter. Touchez un mois en haut pour le voir jour par jour.</string>
     <string name="plan_tap_income">Touchez les revenus de ce mois pour indiquer ce que vous pensez gagner chaque mois.</string>
@@ -4134,7 +4134,7 @@
     <string name="what_came_in_and_went_out_each_day">Ce qui est entré et sorti chaque jour.</string>
     <string name="what_happened_or_is_happening_now_targets_can">Vous voyez ici les montants passés et actuels. Les objectifs peuvent être modifiés à partir de %1$s.</string>
     <string name="what_it_costs">Ce que cela coûte</string>
-    <string name="what_it_s_saving_up_for">Ce pour quoi il épargne</string>
+    <string name="what_it_s_saving_up_for">Ce pour quoi elle épargne</string>
     <string name="which_months">Quels mois</string>
     <string name="with_targets">Avec objectifs</string>
     <string name="working_it_out">Calcul en cours…</string>
@@ -4274,4 +4274,5 @@
     <string name="snoozed_until_month">Reporté, reprise en %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">En %2$s, le paiement supplémentaire pour %1$s ne sera pas demandé.</string>
     <string name="the_target_asks_for_nothing_until_then">D\'ici là, l\'objectif ne demande rien.</string>
+    <string name="over_its_target_last_month">Au-dessus de son objectif le mois dernier</string>
 </resources>

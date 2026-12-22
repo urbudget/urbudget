@@ -288,7 +288,7 @@ private struct PlannerDraftBar: View {
                 ChangedKey().frame(width: 15, height: 13).accessibilityHidden(true)
                 Text(String(localized: "\(count) changes not applied yet", locale: .app)).font(.subheadline.weight(.semibold)).contentTransition(.numericText())
             }
-            Text(names.formatted(.list(type: .and))).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
+            Text(AppLanguage.list(names)).font(.footnote).foregroundStyle(Color.secondary).lineLimit(1)
         }
         .animation(.snappy, value: count)
     }

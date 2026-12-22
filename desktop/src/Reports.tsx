@@ -831,8 +831,8 @@ export function Reports({
   const narrowedAccounts = accountGroups.some((g) => g.items.some((i) => hidden.accounts.has(i.id)));
   const narrowedCategories = byCategory && categoryGroups.some((g) => g.items.some((i) => hidden.categories.has(i.id)));
   const inForce = [
-    shown(accountGroups, hidden.accounts, forecasting ? t("All budget accounts") : t("All accounts"), (n) => tn(n, "{count} accounts", "{count} accounts")),
-    narrowedCategories ? shown(categoryGroups, hidden.categories, "", (n) => tn(n, "{count} categories", "{count} categories")) : "",
+    shown(accountGroups, hidden.accounts, forecasting ? t("All budget accounts") : t("All accounts"), (n) => tn(n, "{count} account", "{count} accounts")),
+    narrowedCategories ? shown(categoryGroups, hidden.categories, "", (n) => tn(n, "{count} category", "{count} categories")) : "",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -910,7 +910,7 @@ export function Reports({
                 label={t("Accounts")}
                 allLabel={forecasting ? t("All budget accounts") : t("All accounts")}
                 searchLabel={t("Search accounts")}
-                countLabel={(n) => tn(n, "{count} accounts", "{count} accounts")}
+                countLabel={(n) => tn(n, "{count} account", "{count} accounts")}
                 hiddenLabel={(n) => tnc("accounts", n, "{count} hidden", "{count} hidden")}
                 groups={accountGroups}
                 hidden={hidden.accounts}
@@ -921,7 +921,7 @@ export function Reports({
                   label={t("Categories")}
                   allLabel={t("All categories")}
                   searchLabel={t("Search categories")}
-                  countLabel={(n) => tn(n, "{count} categories", "{count} categories")}
+                  countLabel={(n) => tn(n, "{count} category", "{count} categories")}
                   hiddenLabel={(n) => tnc("categories", n, "{count} hidden", "{count} hidden")}
                   groups={categoryGroups}
                   hidden={hidden.categories}

@@ -860,7 +860,7 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
             label: t("Change"),
             value:
               change !== null
-                ? tn(Math.abs(change), "{change} days", "{change} days", { change: `${change >= 0 ? "+" : ""}${change}` })
+                ? tn(Math.abs(change), "{change} day", "{change} days", { change: `${change >= 0 ? "+" : ""}${change}` })
                 : "—",
             tone: change !== null ? (change >= 0 ? "positive" : "negative") : undefined,
             note: change !== null ? t("over these months") : undefined,
@@ -875,7 +875,7 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
           const now = values[point.index], before = values[point.index - 1];
           if (now == null || before == null) return null;
           const step = now - before;
-          return ` · ${t("Change")} ${tn(Math.abs(step), "{change} days", "{change} days", { change: `${step >= 0 ? "+" : ""}${step}` })}`;
+          return ` · ${t("Change")} ${tn(Math.abs(step), "{change} day", "{change} days", { change: `${step >= 0 ? "+" : ""}${step}` })}`;
         })()}</PointControls>
         <LineChart selection={point}
           months={months}
@@ -883,7 +883,7 @@ export function AgeOfMoney({ scope }: { scope: Scope }) {
           color={SERIES(0)}
           label={t("Cash age at the end of each month, in days")}
           seriesLabel={t("Cash age")}
-          format={(v) => tn(v, "{count} days", "{count} days")}
+          format={(v) => tn(v, "{count} day", "{count} days")}
           axisFormat={(v) => t("{count}d", { count: v })}
         />
         <p className="help">

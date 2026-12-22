@@ -436,7 +436,7 @@ export function Forecast({
             note: lowest.date === start ? t("today") : formatDate(lowest.date),
           },
           {
-            label: tn(Number(ahead), "In {count} months", "In {count} months"),
+            label: tn(Number(ahead), "In {count} month", "In {count} months"),
             value: fmt(end),
             tone: end < 0 ? "negative" : undefined,
             note: t("{amount} from today", { amount: signed(end - view.opening) }),
@@ -460,7 +460,7 @@ export function Forecast({
           ]}
           label={tn(
             Number(ahead),
-            "Forecast balance of budget accounts for the next {count} months",
+            "Forecast balance of budget accounts for the next {count} month",
             "Forecast balance of budget accounts for the next {count} months",
           )}
           format={fmt}

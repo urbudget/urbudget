@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { compactMoney, compactMoneyBy, heatLevels, linear, monthTick, niceTicks, spanTicks, squarify } from "./scale";
 import { activeFormat, monthName } from "../format";
-import { list, ltr, monthNames, rtlRun, t, weekdayNames } from "../i18n";
+import { list, ltr, monthNames, rtlRun, t, tc, weekdayNames } from "../i18n";
 import { textWidth } from "../ui/columns";
 import { useChanged } from "../ui/page";
 import { ConcealedChart, useMasked } from "../ui/privacy";
@@ -938,7 +938,7 @@ function HeatLegend({ month = false }: { month?: boolean }) {
     <div className={`heat-legend${month ? " month" : ""}`} aria-hidden>
       <i className="heat-cell level-0" /> {t("No spending")}
       <span className="heat-scale">
-        {t("Less")} {[1, 2, 3, 4, 5].map((l) => <i key={l} className={`heat-cell level-${l}`} />)} {t("More")}
+        {t("Less")} {[1, 2, 3, 4, 5].map((l) => <i key={l} className={`heat-cell level-${l}`} />)} {tc("amount", "More")}
       </span>
     </div>
   );

@@ -337,7 +337,7 @@ export function BudgetInspector({
     <>
       <div className="inspector-head">
         <div>
-          <h2>{one ? one.name : tn(selected.length, "{count} categories", "{count} categories")}</h2>
+          <h2>{one ? one.name : tn(selected.length, "{count} category", "{count} categories")}</h2>
           <p>{one ? one.group : t("Selected")}</p>
         </div>
         <span className="inspector-head-actions">

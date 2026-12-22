@@ -313,7 +313,7 @@ class LoanPayoffTest {
         assertEquals("2 estimated charges are removed.", app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_removed, 2))
         assertEquals("Paid off February 2029: 1 payment, the last 12.00, with 0.40 of interest.",
             app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_preview, 1, "February 2029", "12.00", "0.40"))
-        assertTrue(app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_collapse, 1, "6.00").startsWith("Its 1 cost line (6.00) will become one charge on the loan"))
+        assertTrue(app.urbudget.nativeapp.Words.count(app.urbudget.nativeapp.R.plurals.payoff_reshape_collapse, 1, "6.00").startsWith("Its 1 cost line (6.00) becomes one charge on the loan"))
     }
 
     /** A5-08: the loan screens' day is the register's: told again at midnight, and only when it changes. */

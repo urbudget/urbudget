@@ -93,7 +93,7 @@ export function YnabFileImport({
   const kinds = (kind: string) => preview?.accounts.filter((a) => a.kind === kind) ?? [];
   const tracking = kinds("tracking");
   const months = new Set(preview?.assignments.map((a) => a.month)).size;
-  const checks = tn(preview?.importAudit?.categoryMonthChecks ?? 0, "{count} category months", "{count} category months");
+  const checks = tn(preview?.importAudit?.categoryMonthChecks ?? 0, "{count} category month", "{count} category months");
   return (
     <section className="panel">
       <h2>{t("Import YNAB's export file")}</h2>
@@ -170,7 +170,7 @@ export function YnabFileImport({
               ? t("Checked {checks} against YNAB's plan: every amount matches.", { checks })
               : t("Checked {checks} against YNAB's plan: {differences}", {
                   checks,
-                  differences: tn(differences.length, "{count} amounts differ.", "{count} amounts differ."),
+                  differences: tn(differences.length, "{count} amount differs.", "{count} amounts differ."),
                 })}
           </p>
           {differences.length > 0 && (

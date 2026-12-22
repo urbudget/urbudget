@@ -786,7 +786,7 @@ export function TransactionEditor({
       )}
       <span role="cell" data-field="Category">
         {lines ? (
-          <span className="muted">{tn(lines.length, "Split ({count} lines)", "Split ({count} lines)")}</span>
+          <span className="muted">{tn(lines.length, "Split ({count} line)", "Split ({count} lines)")}</span>
         ) : !needsCategory ? (
           <span className="muted">{transfer ? t("No Category (Transfer)") : t("No Category (Tracking)")}</span>
         ) : (

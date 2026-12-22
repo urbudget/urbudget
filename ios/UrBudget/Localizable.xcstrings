@@ -377,7 +377,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 기간에 처음 추적되어 그날의 평가 금액이 투입 자금으로 집계됩니다: %@."
+            "value": "이 기간에 처음 추적되어 그날의 평가 금액이 투입 자금으로 집계돼요: %@."
           }
         },
         "pl": {
@@ -459,7 +459,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "보유한 모든 계좌의 취득 원가를 알 수 없어 손익과 수익률을 표시하지 않습니다."
+            "value": "보유한 모든 계좌의 취득 원가를 알 수 없어 손익과 수익률을 표시하지 않아요."
           }
         },
         "pl": {
@@ -9245,7 +9245,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld need attention"
+                  "value": "%lld needs attention"
                 }
               },
               "other": {
@@ -20139,7 +20139,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld more rows"
+                  "value": "%lld more row"
                 }
               },
               "other": {
@@ -21230,7 +21230,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg payees"
+                      "value": "%arg payee"
                     }
                   },
                   "other": {
@@ -29152,7 +29152,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "+%lld days"
+                  "value": "+%lld day"
                 }
               },
               "other": {
@@ -29516,7 +29516,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "-%lld days"
+                  "value": "-%lld day"
                 }
               },
               "other": {
@@ -35513,7 +35513,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "차트에 추가합니다"
+            "value": "차트에 추가해요"
           }
         },
         "pl": {
@@ -39107,7 +39107,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg fixes"
+                      "value": "%arg fix"
                     }
                   },
                   "other": {
@@ -43941,7 +43941,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每个类别与月份的已分配、动态与可用余额"
+            "value": "每个分类与月份的已分配、动态与可用余额"
           }
         },
         "zh-Hant": {
@@ -48424,7 +48424,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "은행 이름"
+            "value": "은행 표기명"
           }
         },
         "pl": {
@@ -48454,13 +48454,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "银行名称"
+            "value": "银行账单名称"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "銀行名稱"
+            "value": "銀行對帳單名稱"
           }
         }
       }
@@ -55233,7 +55233,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cambiar"
+            "value": "Cambio"
           }
         },
         "fr": {
@@ -55245,7 +55245,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cambia"
+            "value": "Variazione"
           }
         },
         "ja": {
@@ -55263,7 +55263,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zmień"
+            "value": "Zmiana"
           }
         },
         "pt-BR": {
@@ -55281,7 +55281,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Değiştir"
+            "value": "Değişim"
           }
         },
         "zh-Hans": {
@@ -56573,7 +56573,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예측에 적용되는 지출을 변경합니다"
+            "value": "예측에 적용되는 지출을 변경해요"
           }
         },
         "pl": {
@@ -80344,7 +80344,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "YNAB'ın işlem defteri sütunlarında tüm işlemler"
+            "value": "YNAB'nin işlem defteri sütunlarında tüm işlemler"
           }
         },
         "zh-Hans": {
@@ -84698,7 +84698,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Forecast balance of budget accounts for the next %lld months"
+                  "value": "Forecast balance of budget accounts for the next %lld month"
                 }
               },
               "other": {
@@ -90779,7 +90779,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg accounts"
+                      "value": "%arg account"
                     }
                   },
                   "other": {
@@ -90799,7 +90799,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg transactions"
+                      "value": "%arg transaction"
                     }
                   },
                   "other": {
@@ -92151,7 +92151,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "In %lld months"
+                  "value": "In %lld month"
                 }
               },
               "other": {
@@ -107442,19 +107442,19 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Più"
+            "value": "Altro"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "多い"
+            "value": "その他"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "많음"
+            "value": "더 보기"
           }
         },
         "pl": {
@@ -107472,13 +107472,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Больше"
+            "value": "Ещё"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Daha fazla"
+            "value": "Diğer"
           }
         },
         "zh-Hans": {
@@ -107490,7 +107490,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "較多"
+            "value": "更多"
           }
         }
       }
@@ -119906,7 +119906,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Only the newest %lld are kept. Removed backups can't be recovered."
+                  "value": "Only the newest %lld is kept. Removed backups can't be recovered."
                 }
               },
               "other": {
@@ -126489,7 +126489,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Payment schedule with changes · %lld payments"
+                  "value": "Payment schedule with changes · %lld payment"
                 }
               },
               "other": {
@@ -126769,7 +126769,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Payment schedule · %lld payments"
+                  "value": "Payment schedule · %lld payment"
                 }
               },
               "other": {
@@ -127463,7 +127463,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已导出计画"
+            "value": "已导出计划"
           }
         },
         "zh-Hant": {
@@ -140570,7 +140570,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Review %lld import rows"
+                  "value": "Review %lld import row"
                 }
               },
               "other": {
@@ -141316,7 +141316,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "규칙이 추가되었어요. 이전 거래 %@에도 적용할까요?"
+            "value": "규칙이 추가되었어요. 이전 거래 %@건에도 적용할까요?"
           }
         },
         "pl": {
@@ -141346,7 +141346,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已新增规则。要一并应用至先前 %@ 笔交易吗？"
+            "value": "规则已添加。是否同时应用到此前 %@ 笔交易？"
           }
         },
         "zh-Hant": {
@@ -149954,7 +149954,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "월별 순자산을 표시합니다"
+            "value": "월별 순자산을 표시해요"
           }
         },
         "pl": {
@@ -150036,7 +150036,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 거래처의 거래를 표시합니다"
+            "value": "이 거래처의 거래를 표시해요"
           }
         },
         "pl": {
@@ -167348,7 +167348,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Top %lld payees"
+                  "value": "Top %lld payee"
                 }
               },
               "other": {
@@ -183356,7 +183356,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "of %lld days"
+                  "value": "of %lld day"
                 }
               },
               "other": {
@@ -184302,19 +184302,19 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Altro"
+            "value": "Più"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "その他"
+            "value": "多い"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "더 보기"
+            "value": "많음"
           }
         },
         "pl": {
@@ -184332,25 +184332,25 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ещё"
+            "value": "Больше"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diğer"
+            "value": "Daha fazla"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "更多"
+            "value": "较多"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "更多"
+            "value": "較多"
           }
         }
       }
@@ -188424,7 +188424,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@”은(는) 이미 %@의 은행 이름에 등록되어 있어요."
+            "value": "“%@”은(는) 이미 %@의 은행 표기명에 등록되어 있어요."
           }
         },
         "pl": {
@@ -188454,13 +188454,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "“%@”已是“%@”的银行名称之一。"
+            "value": "“%@”已是“%@”的银行账单名称之一。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "「%@」已是「%@」的銀行名稱之一。"
+            "value": "「%@」已是「%@」的銀行對帳單名稱之一。"
           }
         }
       }
@@ -190782,7 +190782,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ kaldır"
+            "value": "%@ öğesini kaldır"
           }
         },
         "zh-Hans": {
@@ -194271,7 +194271,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "차트에서 숨기거나 표시합니다"
+            "value": "차트에서 숨기거나 표시해요"
           }
         },
         "pl": {
@@ -194353,7 +194353,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 거래처를 선택합니다"
+            "value": "이 거래처를 선택해요"
           }
         },
         "pl": {
@@ -195501,7 +195501,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "정산 여부를 변경합니다"
+            "value": "정산 여부를 변경해요"
           }
         },
         "pl": {
@@ -195583,7 +195583,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예약 거래를 접습니다"
+            "value": "예약 거래를 접어요"
           }
         },
         "pl": {
@@ -195665,7 +195665,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예약 거래를 표시합니다"
+            "value": "예약 거래를 표시해요"
           }
         },
         "pl": {
@@ -195911,7 +195911,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "상태 아이콘은 ‘사용 가능’에 계속 표시됩니다."
+            "value": "상태 아이콘은 ‘사용 가능’에 계속 표시돼요."
           }
         },
         "pl": {
@@ -249580,7 +249580,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Repartido a lo largo del mes hasta que elijas un día de pago."
+            "value": "Repartido a lo largo del mes hasta que elijas un día de cobro."
           }
         },
         "fr": {
@@ -250260,7 +250260,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예측에 적용되는 수입과 입금일을 변경합니다"
+            "value": "예측에 적용되는 수입과 입금일을 변경해요"
           }
         },
         "pl": {
@@ -250318,7 +250318,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Día de pago"
+            "value": "Día de cobro"
           }
         },
         "fr": {
@@ -250354,7 +250354,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dia do pagamento"
+            "value": "Dia de pagamento"
           }
         },
         "ru": {
@@ -250400,7 +250400,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hasta el día de pago"
+            "value": "Hasta el día de cobro"
           }
         },
         "fr": {
@@ -250728,7 +250728,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Día de pago hoy"
+            "value": "Día de cobro hoy"
           }
         },
         "fr": {
@@ -250810,7 +250810,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Día de pago mañana"
+            "value": "Día de cobro mañana"
           }
         },
         "fr": {
@@ -250961,13 +250961,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Día de pago en %lld día"
+                  "value": "Día de cobro en %lld día"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Día de pago en %lld días"
+                  "value": "Día de cobro en %lld días"
                 }
               }
             }
@@ -253994,7 +253994,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cinco semanas de facturas y días de pago de un vistazo."
+            "value": "Cinco semanas de facturas y días de cobro de un vistazo."
           }
         },
         "fr": {
@@ -256464,7 +256464,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "투자 계좌로 이체해도 예산 잉여금은 변하지 않습니다. 분류된 대출 상환액은 잉여금을 줄일 수 있습니다."
+            "value": "투자 계좌로 이체해도 예산 잉여금은 변하지 않아요. 분류된 대출 상환액은 잉여금을 줄일 수 있어요."
           }
         },
         "it": {
@@ -256711,7 +256711,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예산 내 현금으로 예산 지출 %@개월분을 충당할 수 있습니다."
+            "value": "예산 내 현금으로 예산 지출 %@개월분을 충당할 수 있어요."
           }
         },
         "pl": {
@@ -256905,7 +256905,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "예산 내 현금으로 예산 지출 %lld개월분을 충당할 수 있습니다."
+                  "value": "예산 내 현금으로 예산 지출 %lld개월분을 충당할 수 있어요."
                 }
               }
             }
@@ -257075,7 +257075,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예산 내 현금으로 예산 지출 10년분 이상을 충당할 수 있습니다."
+            "value": "예산 내 현금으로 예산 지출 10년분 이상을 충당할 수 있어요."
           }
         },
         "pl": {
@@ -257158,7 +257158,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "계좌 잔액이 %@ 변동되어 %@의 차이가 있습니다."
+            "value": "계좌 잔액이 %@ 변동되어 %@의 차이가 있어요."
           }
         },
         "pl": {
@@ -258527,7 +258527,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ (%2$@ 예정)"
+            "value": "%1$@ (%2$@ 기한 초과)"
           }
         },
         "it": {
@@ -259469,13 +259469,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg vencido"
+                      "value": "%arg vencida"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg vencidos"
+                      "value": "%arg vencidas"
                     }
                   }
                 }
@@ -259795,13 +259795,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld geschätzte Gebühr wird entfernt."
+                  "value": "%lld geschätzte Belastung wird entfernt."
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld geschätzte Gebühren werden entfernt."
+                  "value": "%lld geschätzte Belastungen werden entfernt."
                 }
               }
             }
@@ -260401,13 +260401,13 @@
                   "many": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg بندًا لا يمكنها الحصول عليها فتبقى تابعة لفئة"
+                      "value": "%arg بندًا لا يمكنه الحصول عليها فيبقى تابعًا لفئة"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg بند لا يمكنها الحصول عليها فتبقى تابعة لفئة"
+                      "value": "%arg بند لا يمكنه الحصول عليها فيبقى تابعًا لفئة"
                     }
                   }
                 }
@@ -262388,7 +262388,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Bei einer Gebühr auf diesem Kredit fehlt der zugehörige Monat."
+            "value": "Bei einer Belastung auf diesem Kredit fehlt der zugehörige Monat."
           }
         },
         "fr": {
@@ -262931,7 +262931,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Una factura programada que vence en el próximo %lld día cuya categoría aún no tiene suficiente"
+                  "value": "Una factura programada que vence en %lld día cuya categoría aún no tiene suficiente"
                 }
               },
               "other": {
@@ -262985,7 +262985,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Uma conta agendada que vence no próximo %lld dia cuja categoria ainda não tem saldo suficiente"
+                  "value": "Uma conta agendada que vence em %lld dia cuja categoria ainda não tem saldo suficiente"
                 }
               },
               "other": {
@@ -263093,7 +263093,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Запланированный счёт к оплате в ближайший %lld день, в категории которого пока не хватает средств"
+                  "value": "Запланированный счёт к оплате в течение %lld дня, в категории которого пока не хватает средств"
                 }
               },
               "few": {
@@ -263974,7 +263974,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "سداد الجميع"
+            "value": "السداد الكامل"
           }
         },
         "es": {
@@ -264080,7 +264080,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Já correspondido a outra linha bancária: escolha novamente ou adicione como novo"
+            "value": "Já vinculada a outra linha bancária: escolha novamente ou adicione como nova"
           }
         },
         "ja": {
@@ -264724,7 +264724,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine geschätzte Gebühr für %@ wird nicht mehr benötigt."
+            "value": "Eine geschätzte Belastung für %@ wird nicht mehr benötigt."
           }
         },
         "fr": {
@@ -264806,7 +264806,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine andere Gebühr oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann."
+            "value": "Eine andere Belastung oder ein Erlass deckt sie bereits ab, sodass sie einfach entfernt werden kann."
           }
         },
         "fr": {
@@ -266528,7 +266528,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gebührenkategorie"
+            "value": "Belastungskategorie"
           }
         },
         "fr": {
@@ -266610,7 +266610,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gebührenart"
+            "value": "Belastungsart"
           }
         },
         "fr": {
@@ -269051,7 +269051,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Vence en el próximo %lld día."
+                  "value": "Vence en %lld día."
                 }
               },
               "other": {
@@ -269105,7 +269105,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Vence no próximo %lld dia."
+                  "value": "Vence em %lld dia."
                 }
               },
               "other": {
@@ -269213,7 +269213,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "К оплате в ближайший %lld день."
+                  "value": "К оплате в течение %lld дня."
                 }
               },
               "few": {
@@ -269398,7 +269398,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vadesi yaklaşan"
+            "value": "Vade süresi"
           }
         },
         "pl": {
@@ -270012,7 +270012,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cargos estimados que reemplazan estas líneas"
+            "value": "Cargos estimados reemplazados por estas líneas"
           }
         },
         "de": {
@@ -270552,7 +270552,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tylko nadpłata kapitału"
+            "value": "Tylko nadpłatę kapitału"
           }
         },
         "ru": {
@@ -271974,7 +271974,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Its %1$#@lines@ (%2$@) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."
+            "value": "Its %1$#@lines@ one charge of %2$@ on the loan, kept as the statement's record; the payment becomes one transfer."
           },
           "substitutions": {
             "lines": {
@@ -271985,13 +271985,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg cost line"
+                      "value": "%arg cost line becomes"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg cost lines"
+                      "value": "%arg cost lines become"
                     }
                   }
                 }
@@ -272082,7 +272082,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Betrag von %2$@ (%1$#@lines@) wird zu einer Gebühr auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung."
+            "value": "Der Betrag von %2$@ (%1$#@lines@) wird zu einer Belastung auf dem Kredit als Abrechnungsbeleg; die Zahlung wird zu einer Umbuchung."
           },
           "substitutions": {
             "lines": {
@@ -272188,7 +272188,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$#@lines@(%2$@)가 대출의 단일 청구 항목으로 합쳐져 명세 기록으로 유지되며, 납부는 단일 이체로 전환돼요."
+            "value": "%1$#@lines@(%2$@)가 대출의 단일 청구 항목으로 기록되어 명세 기록으로 유지되며, 납부는 단일 이체로 전환돼요."
           },
           "substitutions": {
             "lines": {
@@ -272346,7 +272346,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "其 %1$#@lines@（%2$@）將合併為貸款上的一筆費用，並保留為帳單紀錄；還款將合併為單筆轉帳。"
+            "value": "其 %1$#@lines@（%2$@）將轉為貸款上的一筆費用，並保留為帳單紀錄；還款將轉為單筆轉帳。"
           },
           "substitutions": {
             "lines": {
@@ -272368,7 +272368,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "其 %1$#@lines@（%2$@）将合并为贷款上的一笔费用，保留为对账单记录；还款将合并为一笔转账。"
+            "value": "其 %1$#@lines@（%2$@）将转为贷款上的一笔费用，保留为对账单记录；还款将转为一笔转账。"
           },
           "substitutions": {
             "lines": {
@@ -275798,7 +275798,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Non inclus : %@."
+            "value": "Non incluses : %@."
           }
         },
         "pt-BR": {
@@ -276007,7 +276007,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Sin sobregasto, y las facturas que vencen en el próximo %lld día están cubiertas."
+                  "value": "Sin sobregasto, y las facturas que vencen en %lld día están cubiertas."
                 }
               },
               "other": {
@@ -276061,7 +276061,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Nada estourado, e as contas que vencem no próximo %lld dia têm o que precisam."
+                  "value": "Nada estourado, e as contas que vencem em %lld dia têm o que precisam."
                 }
               },
               "other": {
@@ -276169,7 +276169,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Перерасхода нет, а на счета к оплате в ближайший %lld день хватает средств."
+                  "value": "Перерасхода нет, а на счета к оплате в течение %lld дня хватает средств."
                 }
               },
               "few": {
@@ -277192,7 +277192,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "開啟此貸款的交易紀錄"
+            "value": "開啟此貸款的交易明細"
           }
         },
         "zh-Hans": {
@@ -280002,7 +280002,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "重新命名「%@”…"
+            "value": "重新命名「%@」…"
           }
         },
         "zh-Hans": {
@@ -281254,7 +281254,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "نفس المبلغ مع جهة أخرى: اختر المعاملة المطابقة أو أضفها كمعاملة جديدة"
+            "value": "المبلغ نفسه مع مستفيد آخر: اختر المعاملة المطابقة أو أضفها كمعاملة جديدة"
           }
         },
         "es": {
@@ -283972,7 +283972,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Gebühr des Kreditgebers aufteilen"
+            "value": "Belastung des Kreditgebers aufteilen"
           }
         },
         "fr": {
@@ -284734,7 +284734,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "추천 월 일상 지출은 %@이 돼요."
+            "value": "추천 월 일상 지출은 %@이(가) 돼요."
           }
         },
         "it": {
@@ -286274,7 +286274,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Gebühr des Kreditgebers für die am %@ fällige Rate"
+            "value": "Die Belastung des Kreditgebers für die am %@ fällige Rate"
           }
         },
         "fr": {
@@ -286942,7 +286942,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Teilbeträge ergeben %1$@ von %2$@ Gesamtgebühr."
+            "value": "Die Teilbeträge ergeben %1$@ von %2$@ Gesamtbelastung."
           }
         },
         "fr": {
@@ -288835,7 +288835,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die Gebühren für %@ wurden erlassen."
+            "value": "Die Belastungen für %@ wurden erlassen."
           }
         },
         "fr": {
@@ -288983,7 +288983,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每周%1$@ %2$@，在此手机上提醒。"
+            "value": "每%1$@ %2$@，在此手机上提醒。"
           }
         }
       }
@@ -290549,7 +290549,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "أُنفِق ⁨%1$@⁩ عبر %2$#@transactions@"
+            "value": "أُنفِق ⁨%1$@⁩ في %2$#@transactions@"
           },
           "substitutions": {
             "transactions": {
@@ -291096,13 +291096,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Поступления «%1$@» сохранены в «%2$@»."
+            "value": "Прошлые транзакции «%1$@» сохранены в «%2$@»."
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 的收據已儲存於 %2$@。"
+            "value": "「%1$@」的過往交易紀錄歸類於 %2$@。"
           }
         },
         "zh-Hans": {
@@ -291658,7 +291658,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$#@bills@ en %2$@"
+            "value": "%1$#@bills@ (%2$@)"
           },
           "substitutions": {
             "bills": {
@@ -292324,7 +292324,7 @@
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld عامل تصفية مفعَّل"
+                  "value": "%lld عامل تصفية مفعَّلًا"
                 }
               },
               "other": {
@@ -292581,37 +292581,37 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "لا معاملات موسومة"
+                  "value": "لا معاملات بعلامة"
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "معاملة واحدة موسومة"
+                  "value": "معاملة واحدة بعلامة"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "معاملتان موسومتان"
+                  "value": "معاملتان بعلامة"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld معاملات موسومة"
+                  "value": "%lld معاملات بعلامة"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld معاملة موسومة"
+                  "value": "%lld معاملة بعلامة"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld معاملة موسومة"
+                  "value": "%lld معاملة بعلامة"
                 }
               }
             }
@@ -292659,13 +292659,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld marquée"
+                  "value": "%lld avec drapeau"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld marquées"
+                  "value": "%lld avec drapeau"
                 }
               }
             }
@@ -292785,25 +292785,25 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld с флажком"
+                  "value": "%lld с меткой"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld с флажком"
+                  "value": "%lld с меткой"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld с флажком"
+                  "value": "%lld с меткой"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld с флажком"
+                  "value": "%lld с меткой"
                 }
               }
             }
@@ -294617,13 +294617,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg reembolso"
+                      "value": "%arg devolución"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg reembolsos"
+                      "value": "%arg devoluciones"
                     }
                   }
                 }
@@ -297154,7 +297154,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rappel de suivi"
+            "value": "Rappel du point"
           }
         },
         "pt-BR": {
@@ -297166,7 +297166,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "確認リマインダー"
+            "value": "チェックインリマインダー"
           }
         },
         "ko": {
@@ -298144,7 +298144,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Filtrar"
+            "value": "Filtro"
           }
         },
         "ja": {
@@ -298694,7 +298694,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "كيف يُحسَب رصيد هذه الفئة"
+            "value": "كيف يُحتسَب رصيد هذه الفئة"
           }
         },
         "es": {
@@ -298882,7 +298882,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Inativas"
+            "value": "Inativo"
           }
         },
         "ja": {
@@ -300258,7 +300258,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No hay facturas sin cubrir en %@"
+            "value": "No hay facturas sin cubrir (%@)"
           }
         },
         "de": {
@@ -300400,7 +300400,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "此分組無符合項目，其他分組可能有符合結果。"
+            "value": "此群組無符合項目，其他群組可能有符合結果。"
           }
         },
         "zh-Hans": {
@@ -301332,7 +301332,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Budgetbibliothek öffnen"
+            "value": "Budget-Bibliothek öffnen"
           }
         },
         "fr": {
@@ -303529,7 +303529,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "搜尋所有分組"
+            "value": "搜尋所有群組"
           }
         },
         "zh-Hans": {
@@ -304041,7 +304041,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "See all %lld matching transaction"
+                  "value": "See %lld matching transaction"
                 }
               },
               "other": {
@@ -304215,7 +304215,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Eşleşen %lld işlemin tümünü gör"
+                  "value": "Eşleşen %lld işlemi gör"
                 }
               },
               "other": {
@@ -304899,7 +304899,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "No se pudieron comprobar algunas facturas en %@"
+            "value": "No se pudieron comprobar algunas facturas (%@)"
           }
         },
         "de": {
@@ -305035,7 +305035,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Часть вашего бюджета не удалось проиндексировать."
+            "value": "По части вашего бюджета выполнить поиск не удалось."
           }
         },
         "zh-Hant": {
@@ -306435,7 +306435,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆待撥款帳單"
+            "value": "待撥款帳單"
           }
         },
         "zh-Hans": {
@@ -306451,7 +306451,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "موسومة"
+            "value": "بعلامة"
           }
         },
         "es": {
@@ -306469,7 +306469,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "marquées"
+            "value": "avec drapeau"
           }
         },
         "pt-BR": {
@@ -306511,13 +306511,13 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "с флажком"
+            "value": "с меткой"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆已標記"
+            "value": "已標記"
           }
         },
         "zh-Hans": {
@@ -306599,7 +306599,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "個預測缺口"
+            "value": "預測缺口"
           }
         },
         "zh-Hans": {
@@ -306681,7 +306681,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆待檢視的貸款"
+            "value": "待檢視的貸款"
           }
         },
         "zh-Hans": {
@@ -306763,7 +306763,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆尚未分類"
+            "value": "尚未分類"
           }
         },
         "zh-Hans": {
@@ -306845,7 +306845,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆待核准"
+            "value": "待核准"
           }
         },
         "zh-Hans": {
@@ -306927,7 +306927,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆已逾期帳單"
+            "value": "已逾期帳單"
           }
         },
         "zh-Hans": {
@@ -307009,7 +307009,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "個類別超支"
+            "value": "類別超支"
           }
         },
         "zh-Hans": {
@@ -307091,7 +307091,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "個待修復的已儲存檢視"
+            "value": "待修復的已儲存檢視"
           }
         },
         "zh-Hans": {
@@ -307351,7 +307351,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆待檢視的同步"
+            "value": "待檢視的同步"
           }
         },
         "zh-Hans": {
@@ -307433,7 +307433,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "筆待檢視"
+            "value": "待檢視"
           }
         },
         "zh-Hans": {
@@ -307515,7 +307515,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "個類別資金不足"
+            "value": "類別資金不足"
           }
         },
         "zh-Hans": {
@@ -312784,7 +312784,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "每周%1$@ %2$@，在此设备上提醒。"
+            "value": "每%1$@ %2$@，在此设备上提醒。"
           }
         }
       }
@@ -313131,7 +313131,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يعرض ••• بدلًا من المبالغ على هذا الجهاز عند مشاركة الشاشة أو استخدام التطبيق في الأماكن العامة. يظهر أي مبلغ قابل للتعديل بمجرد النقر عليه، وتحتوي مراجعة ما قبل التغيير — مثل التخصيص السريع — على أيقونة عين تُظهر مبالغها حتى إغلاقها. قد يظل النص الذي تكتبه بنفسك، كالبيانات والأسماء ورسائل المساعد، يُظهر المبالغ، وتحتفظ ملفات التصدير والمشاركة بالأرقام الحقيقية. للودجات إعدادها الخاص."
+            "value": "يعرض ••• بدلًا من المبالغ على هذا الجهاز عند مشاركة الشاشة أو استخدام التطبيق في الأماكن العامة. يظهر أي مبلغ قابل للتعديل بمجرد الضغط عليه، وتحتوي مراجعة ما قبل التغيير — مثل التخصيص السريع — على أيقونة عين تُظهر مبالغها حتى إغلاقها. قد يظل النص الذي تكتبه بنفسك، كالبيانات والأسماء ورسائل المساعد، يُظهر المبالغ، وتحتفظ ملفات التصدير والمشاركة بالأرقام الحقيقية. للودجات إعدادها الخاص."
           }
         },
         "es": {
@@ -313197,7 +313197,7 @@
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "在此裝置上以 ••• 取代金額顯示，方便分享螢幕或在公共場所使用。點擊可編輯的金額欄位即可顯示數值；變更前的檢視畫面（例如快速分配）會提供眼睛圖示，可暫時顯示金額直至畫面關閉。您自行輸入的文字（例如備註、名稱及傳給助理的訊息）仍可能顯示金額，匯出與分享的檔案亦會保留真實數值。小工具另有獨立設定。"
+            "value": "在此裝置上以 ••• 取代金額顯示，方便分享螢幕或在公共場所使用。點一下可編輯的金額欄位即可顯示數值；變更前的檢視畫面（例如快速分配）會提供眼睛圖示，可暫時顯示金額直至畫面關閉。您自行輸入的文字（例如備註、名稱及傳給助理的訊息）仍可能顯示金額，匯出與分享的檔案亦會保留真實數值。小工具另有獨立設定。"
           }
         },
         "zh-Hans": {
@@ -313360,7 +313360,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Las facturas que vencen en el próximo %lld día están cubiertas."
+                  "value": "Las facturas que vencen en %lld día están cubiertas."
                 }
               },
               "other": {
@@ -313414,7 +313414,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "As contas que vencem no próximo %lld dia têm o que precisam."
+                  "value": "As contas que vencem em %lld dia têm o que precisam."
                 }
               },
               "other": {
@@ -313522,7 +313522,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "На счета к оплате в ближайший %lld день хватает средств."
+                  "value": "На счета к оплате в течение %lld дня хватает средств."
                 }
               },
               "few": {
@@ -313953,7 +313953,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "speso %1$@ in %2$@"
+            "value": "speso %1$@ a %2$@"
           }
         },
         "tr": {
@@ -314362,7 +314362,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld de %2$lld financiados"
+            "value": "Financiados: %1$lld de %2$lld"
           }
         },
         "de": {
@@ -314374,13 +314374,13 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld sur %lld financés"
+            "value": "Financés : %lld sur %lld"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld de %2$lld financiadas"
+            "value": "Financiadas: %1$lld de %2$lld"
           }
         },
         "ja": {
@@ -314398,7 +314398,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld di %lld finanziati"
+            "value": "Finanziati: %lld di %lld"
           }
         },
         "tr": {
@@ -315142,7 +315142,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Obiettivo di %1$@ impostato da %2$@ a %3$@."
+            "value": "Obiettivo di %1$@ impostato a %3$@ a partire da %2$@."
           }
         },
         "tr": {
@@ -315333,7 +315333,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "También se quita su %lld cambio programado. Puedes deshacerlo."
+                  "value": "También se quita %lld cambio programado. Puedes deshacerlo."
                 }
               },
               "other": {
@@ -315351,7 +315351,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Die %lld geplante Änderung wird ebenfalls entfernt. Du kannst dies rückgängig machen."
+                  "value": "%lld geplante Änderung wird ebenfalls entfernt. Du kannst dies rückgängig machen."
                 }
               },
               "other": {
@@ -316974,7 +316974,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Eine Gebühr über %1$@ am %2$@. Wähle die Rate, zu der sie gehört, und ihre Bestandteile."
+            "value": "Eine Belastung über %1$@ am %2$@. Wähle die Rate, zu der sie gehört, und ihre Bestandteile."
           }
         },
         "es": {
@@ -317062,7 +317062,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cargos estimados que reemplazan estas partes"
+            "value": "Cargos estimados reemplazados por estas partes"
           }
         },
         "fr": {
@@ -317302,13 +317302,13 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kategorien mit Mehrausgaben anzeigen"
+            "value": "Überzogene Kategorien anzeigen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar categorías con exceso de gasto"
+            "value": "Mostrar categorías con sobregasto"
           }
         },
         "fr": {
@@ -317320,7 +317320,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostra le categorie con spese eccessive"
+            "value": "Mostra le categorie sforate"
           }
         },
         "ja": {
@@ -317344,7 +317344,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mostrar categorias com gastos acima do limite"
+            "value": "Mostrar categorias estouradas"
           }
         },
         "ru": {
@@ -317496,7 +317496,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "매달 금액이 필요한 목표에 한 번만 더합니다."
+            "value": "매달 금액이 필요한 목표에 한 번만 더해요."
           }
         },
         "pl": {
@@ -317742,7 +317742,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%2$@부터 매달 %1$@씩 더 배정하면 충당됩니다."
+            "value": "%2$@부터 매달 %1$@씩 더 배정하면 충당돼요."
           }
         },
         "pl": {
@@ -318654,7 +318654,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Introduce un importe."
+            "value": "Ingresa un importe."
           }
         },
         "fr": {
@@ -318918,7 +318918,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@末の利用可能額"
+            "value": "%@末の残高"
           }
         },
         "ko": {
@@ -318954,13 +318954,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@月底可用金额"
+            "value": "%@月底可用余额"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@月底可用金額"
+            "value": "%@月底可用餘額"
           }
         }
       }
@@ -320468,7 +320468,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 칸에 월말 사용 가능 금액이 표시됩니다."
+            "value": "각 칸에 월말 사용 가능 금액이 표시돼요."
           }
         },
         "pl": {
@@ -320632,7 +320632,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 칸에 해당 월의 목표가 표시됩니다."
+            "value": "각 칸에 해당 월의 목표가 표시돼요."
           }
         },
         "pl": {
@@ -320714,7 +320714,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 칸에 해당 월의 지출이 표시됩니다."
+            "value": "각 칸에 해당 월의 지출이 표시돼요."
           }
         },
         "pl": {
@@ -320796,7 +320796,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "각 칸에 해당 월에 배정된 금액이 표시됩니다."
+            "value": "각 칸에 해당 월에 배정된 금액이 표시돼요."
           }
         },
         "pl": {
@@ -320908,13 +320908,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已录入的以后日期的交易"
+            "value": "已记入的未来日期交易"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "已輸入的以後日期的交易"
+            "value": "已記入的未來日期交易"
           }
         }
       }
@@ -321452,7 +321452,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "오늘부터 예정된 거래, 목표에 따른 청구서, 급여일과 매일 마감 시점의 예산 계좌 잔액을 표시합니다."
+            "value": "오늘부터 예정된 거래, 목표에 따른 청구서, 급여일과 매일 마감 시점의 예산 계좌 잔액을 표시해요."
           }
         },
         "pl": {
@@ -321482,7 +321482,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看从今天起的预定交易、按目标计算的账单、发薪日以及每天结束时的预算账户余额。"
+            "value": "查看从今天起的计划交易、按目标计算的账单、发薪日以及每天结束时的预算账户余额。"
           }
         },
         "zh-Hant": {
@@ -321534,7 +321534,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@에 사용 가능 금액이 %@ 부족할 예정입니다."
+            "value": "%@에 사용 가능 금액이 %@ 부족할 예정이에요."
           }
         },
         "pl": {
@@ -321780,7 +321780,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "목표 유형은 그대로 유지되고 해당 월부터 금액이 변경됩니다."
+            "value": "목표 유형은 그대로 유지되고 해당 월부터 금액이 변경돼요."
           }
         },
         "pl": {
@@ -321862,7 +321862,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "목표로 %@까지의 모든 예상 지출을 충당할 수 있습니다."
+            "value": "목표로 %@까지의 모든 예상 지출을 충당할 수 있어요."
           }
         },
         "pl": {
@@ -321944,7 +321944,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기한까지 저축하는 목표입니다. 변경을 시작할 달 하나만 여세요."
+            "value": "기한까지 저축하는 목표예요. 변경을 시작할 달 하나만 여세요."
           }
         },
         "pl": {
@@ -322360,7 +322360,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Spłata kredytu"
+            "value": "Spłata pożyczki"
           }
         },
         "pt-BR": {
@@ -322910,7 +322910,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@, %@ : %@. Objectif : %@, affecté : %@, activité : %@, Disponible : %@."
+            "value": "%@, %@ : %@. Objectif : %@, affecté : %@, activité : %@, Disponible : %@."
           }
         },
         "it": {
@@ -323715,7 +323715,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Over its target last month"
+                  "value": "Over its target %lld month running"
                 }
               },
               "other": {
@@ -323733,37 +323733,37 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه %lld شهرًا متتاليًا"
+                  "value": "لم تتجاوز هدفها بعد"
                 }
               },
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه الشهر الماضي"
+                  "value": "تجاوزت هدفها شهرًا واحدًا"
                 }
               },
               "two": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه شهرين متتاليين"
+                  "value": "تجاوزت هدفها شهرين متتاليين"
                 }
               },
               "few": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه %lld أشهر متتالية"
+                  "value": "تجاوزت هدفها %lld أشهر متتالية"
                 }
               },
               "many": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه %lld شهرًا متتاليًا"
+                  "value": "تجاوزت هدفها %lld شهرًا متتاليًا"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "تجاوز هدفه %lld شهرًا متتاليًا"
+                  "value": "تجاوزت هدفها %lld شهر متتالٍ"
                 }
               }
             }
@@ -323811,7 +323811,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Au-dessus de son objectif %lld mois de suite"
+                  "value": "Au-dessus de son objectif depuis %lld mois"
                 }
               },
               "other": {
@@ -323901,7 +323901,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Passou da meta %lld mês seguido"
+                  "value": "Passou da meta em %lld mês"
                 }
               },
               "other": {
@@ -324274,7 +324274,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이번 달 수입을 탭하면 매달 예상 수입을 추가할 수 있습니다."
+            "value": "이번 달 수입을 탭하면 매달 예상 수입을 추가할 수 있어요."
           }
         },
         "pl": {
@@ -324408,7 +324408,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fehlbetrag geplant"
+            "value": "Geplant: Fehlbetrag"
           }
         },
         "es": {
@@ -325428,7 +325428,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pokaż w każdym kwadracie"
+            "value": "Pokaż w każdym polu"
           }
         },
         "pt-BR": {
@@ -326078,7 +326078,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이렇게 하면 %@의 부족분이 충당됩니다."
+            "value": "이렇게 하면 %@의 부족분이 충당돼요."
           }
         },
         "pl": {
@@ -326400,13 +326400,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このカテゴリーに目標がありません。月ごとの計画には目標を設定してください。"
+            "value": "このカテゴリに目標がありません。月ごとの計画には目標を設定してください。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이 카테고리에는 목표가 없습니다. 월별 계획을 세우려면 목표를 설정하세요."
+            "value": "이 카테고리에는 목표가 없어요. 월별 계획을 세우려면 목표를 설정하세요."
           }
         },
         "pl": {
@@ -326436,7 +326436,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "此类别没有目标。请设置目标以规划各月。"
+            "value": "此分类没有目标。请设置目标以规划各月。"
           }
         },
         "zh-Hant": {
@@ -326734,7 +326734,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "지난 내역과 현재 진행 상황입니다. 목표는 %@부터 변경할 수 있습니다."
+            "value": "지난 내역과 현재 진행 상황이에요. 목표는 %@부터 변경할 수 있어요."
           }
         },
         "pl": {
@@ -326880,7 +326880,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ce pour quoi il épargne"
+            "value": "Ce pour quoi elle épargne"
           }
         },
         "it": {
@@ -327108,7 +327108,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "جارٍ الحساب…"
+            "value": "جارٍ الاحتساب…"
           }
         },
         "de": {
@@ -327325,7 +327325,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld日間、予算口座の残高がゼロを下回る見込みです。"
+                  "value": "予算口座の残高がゼロを下回る日が%lld日ある見込みです。"
                 }
               }
             }
@@ -327337,7 +327337,7 @@
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld일 동안 예산 계좌 잔액이 0 미만으로 내려갈 예정이에요."
+                  "value": "예산 계좌 잔액이 0 미만으로 내려가는 날이 %lld일 있을 예정이에요."
                 }
               }
             }
@@ -327536,13 +327536,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的预算从%@开始，因此之前的月份是空的。"
+            "value": "您的预算从%@开始，因此之前的月份是空的。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "你的預算從%@開始，因此之前的月份是空的。"
+            "value": "您的預算從%@開始，因此之前的月份是空的。"
           }
         }
       }
@@ -327676,7 +327676,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "기울임꼴로 표시된 이후 달은 계획입니다. 모든 목표를 충족하고 예측에 따라 예정된 거래, 목표에 따른 청구서와 일상 지출을 반영합니다."
+            "value": "기울임꼴로 표시된 이후 달은 계획이에요. 모든 목표를 충족하고 예측에 따라 예정된 거래, 목표에 따른 청구서와 일상 지출을 반영해요."
           }
         },
         "pl": {
@@ -327706,7 +327706,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "斜体显示的后续月份为计划值。计划为各项目标备足资金，并按预测计入预定交易、按目标计算的账单和日常支出。"
+            "value": "斜体显示的后续月份为计划值。计划为各项目标备足资金，并按预测计入计划交易、按目标计算的账单和日常支出。"
           }
         },
         "zh-Hant": {
@@ -327758,7 +327758,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "예상 수입을 저장했습니다"
+            "value": "예상 수입을 저장했어요"
           }
         },
         "pl": {
@@ -328192,7 +328192,7 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kendim hesap ekle"
+            "value": "Hesabı kendim ekleyeceğim"
           }
         },
         "zh-Hans": {
@@ -328636,7 +328636,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Añade la tuya"
+            "value": "Añadir la tuya"
           }
         },
         "fr": {
@@ -328952,7 +328952,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خُصِّص ⁨%@⁩ لسداد بطاقتك."
+            "value": "جُنِّب ⁨%@⁩ لسداد بطاقتك."
           }
         },
         "de": {
@@ -329034,7 +329034,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خُصِّص ⁨%@⁩ لسداد بطاقاتك."
+            "value": "جُنِّب ⁨%@⁩ لسداد بطاقاتك."
           }
         },
         "de": {
@@ -329715,13 +329715,13 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Falta %lld etapa"
+                  "value": "Falta %lld passo"
                 }
               },
               "other": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Faltam %lld etapas"
+                  "value": "Faltam %lld passos"
                 }
               }
             }
@@ -331488,7 +331488,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wybierz sposób, którego się utrzymasz. Możesz to zmienić w dowolnym momencie."
+            "value": "Wybierz sposób, którego będziesz się trzymać. Możesz to zmienić w dowolnym momencie."
           }
         },
         "pt-BR": {
@@ -331692,7 +331692,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خُصِّص ⁨%@⁩ من ⁨%@⁩ التي عليك لبطاقة ⁨%@⁩؛ والباقي ⁨%@⁩ ينتظر يوم الراتب."
+            "value": "جُنِّب ⁨%@⁩ من ⁨%@⁩ التي عليك لبطاقة ⁨%@⁩؛ والباقي ⁨%@⁩ ينتظر يوم الراتب."
           }
         },
         "de": {
@@ -331704,7 +331704,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ de los %@ que debes en %@ están reservados; los otros %@ esperan al día de pago."
+            "value": "%@ de los %@ que debes en %@ están reservados; los otros %@ esperan al día de cobro."
           }
         },
         "fr": {
@@ -331740,7 +331740,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ dos %@ que você deve em %@ estão reservados; os outros %@ aguardam o pagamento."
+            "value": "%@ dos %@ que você deve em %@ estão reservados; os outros %@ aguardam o dia de pagamento."
           }
         },
         "ru": {
@@ -331774,7 +331774,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "خُصِّص ⁨%@⁩ من ⁨%@⁩ التي عليك لبطاقاتك؛ والباقي ⁨%@⁩ ينتظر يوم الراتب."
+            "value": "جُنِّب ⁨%@⁩ من ⁨%@⁩ التي عليك لبطاقاتك؛ والباقي ⁨%@⁩ ينتظر يوم الراتب."
           }
         },
         "de": {
@@ -331786,7 +331786,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ de los %@ que debes en tus tarjetas están reservados; los otros %@ esperan al día de pago."
+            "value": "%@ de los %@ que debes en tus tarjetas están reservados; los otros %@ esperan al día de cobro."
           }
         },
         "fr": {
@@ -331822,7 +331822,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%@ dos %@ que você deve nos seus cartões estão reservados; os outros %@ aguardam o pagamento."
+            "value": "%@ dos %@ que você deve nos seus cartões estão reservados; os outros %@ aguardam o dia de pagamento."
           }
         },
         "ru": {
@@ -332196,7 +332196,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los %@ que debes en %@ esperan al día de pago."
+            "value": "Los %@ que debes en %@ esperan al día de cobro."
           }
         },
         "fr": {
@@ -332232,7 +332232,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Os %@ que você deve em %@ aguardam o pagamento."
+            "value": "Os %@ que você deve em %@ aguardam o dia de pagamento."
           }
         },
         "ru": {
@@ -332278,7 +332278,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Los %@ que debes en tus tarjetas esperan al día de pago."
+            "value": "Los %@ que debes en tus tarjetas esperan al día de cobro."
           }
         },
         "fr": {
@@ -332314,7 +332314,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Os %@ que você deve nos seus cartões aguardam o pagamento."
+            "value": "Os %@ que você deve nos seus cartões aguardam o dia de pagamento."
           }
         },
         "ru": {
@@ -333590,7 +333590,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tu mes cuesta %@ más de lo que tienes ahora mismo. El resto espera al día de pago; asígnalo cuando llegue."
+            "value": "Tu mes cuesta %@ más de lo que tienes ahora mismo. El resto espera al día de cobro; asígnalo cuando llegue."
           }
         },
         "fr": {
@@ -333626,7 +333626,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Seu mês custa %@ a mais do que você tem agora. O restante aguarda o pagamento; aloque quando chegar."
+            "value": "Seu mês custa %@ a mais do que você tem agora. O restante aguarda o dia de pagamento; aloque quando chegar."
           }
         },
         "ru": {
@@ -335096,7 +335096,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "칸을 탭하면 해당 월을 보고 목표를 변경하거나 일시 중지할 수 있습니다. 위쪽의 월을 탭하면 일별로 볼 수 있습니다."
+            "value": "칸을 탭하면 해당 월을 보고 목표를 변경하거나 일시 중지할 수 있어요. 위쪽의 월을 탭하면 일별로 볼 수 있어요."
           }
         },
         "pl": {
@@ -335178,7 +335178,7 @@
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "이후 월을 탭하면 목표를 변경하거나 일시 중지할 수 있습니다. 이번 달도 일시 중지할 수 있습니다."
+            "value": "이후 월을 탭하면 목표를 변경하거나 일시 중지할 수 있어요. 이번 달도 일시 중지할 수 있어요."
           }
         },
         "pl": {
@@ -335707,6 +335707,88 @@
           "stringUnit": {
             "state": "translated",
             "value": "在此之前，此目標不會提醒需補足。"
+          }
+        }
+      }
+    },
+    "Over its target last month": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تجاوزت هدفها الشهر الماضي"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Letzten Monat über dem Ziel"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Superó su objetivo el mes pasado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Au-dessus de son objectif le mois dernier"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Oltre l'obiettivo il mese scorso"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先月は目標を超えました"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지난달 목표 초과"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W zeszłym miesiącu ponad cel"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passou da meta no mês passado"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сверх цели в прошлом месяце"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geçen ay hedefini aştı"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上个月超出目标"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上個月超出目標"
           }
         }
       }

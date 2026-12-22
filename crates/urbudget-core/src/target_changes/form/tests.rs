@@ -461,7 +461,7 @@ fn kind_and_cadence_words_for_each_behaviour_and_cadence() {
     assert_eq!(words_of(Value::Null), ("Set aside".into(), said("Set aside")), "a plain amount each month");
     // In the language in use, with its plural forms.
     let russian = crate::i18n::with_language(crate::i18n::Language::Russian, || set(2, 5).1);
-    assert_eq!(russian["text"], "Откладывать каждые 5 недель");
+    assert_eq!(russian["text"], "Откладывать раз в 5 недель");
     let arabic = crate::i18n::with_language(crate::i18n::Language::Arabic, || set(1, 2).1);
     assert_eq!(arabic["text"], "تجنيب كل شهرين");
     // The read says the words of the version it opens.

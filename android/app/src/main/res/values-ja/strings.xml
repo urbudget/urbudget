@@ -45,7 +45,7 @@
     <string name="tab_transactions">取引</string>
     <string name="tab_accounts">口座</string>
     <string name="tab_reports">レポート</string>
-    <string name="tab_more">多い</string>
+    <string name="tab_more">その他</string>
     <string name="page_scheduled">予定</string>
     <string name="page_scheduled_detail">請求、収入、繰り返す取引</string>
     <string name="page_payees">支払先とルール</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">この予算を同期するには UrBudget をアップデートしてください。</string>
     <string name="cloud_open_library">予算ライブラリを開く</string>
     <string name="cloud_turn_on_sync">同期をオンにする</string>
-    <string name="cloud_more">多い</string>
+    <string name="cloud_more">その他</string>
     <string name="cloud_new_recovery_code">新しい復旧コード</string>
     <string name="cloud_reset_sync">同期をリセット</string>
     <string name="cloud_locked_title">このデバイスで同期のロックを解除</string>
@@ -3656,7 +3656,7 @@
         <item quantity="other">%1$s行にサブカテゴリが付きます。</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="other">%1$s行にサブカテゴリが付き、付けられない%2$s行は%3$s本体の支出として残ります。</item>
+        <item quantity="other">%1$s行にはサブカテゴリを付けられないため、%2$s本体の支出として残ります。</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="other">サブカテゴリ%1$s件</item>
@@ -3755,7 +3755,7 @@
     <string name="assigned_in_later_months">翌月以降の割り当て</string>
     <string name="available_at_the_end">期間終了時の残高</string>
     <string name="available_at_the_end_of_each_month_with_the">各月末の残高と、その月の目標を示す折れ線</string>
-    <string name="available_at_the_end_of_month">%1$s末の利用可能額</string>
+    <string name="available_at_the_end_of_month">%1$s末の残高</string>
     <string name="available_each_month">月ごとの残高</string>
     <string name="balance_amount">残高 %1$s</string>
     <string name="balance_at_the_end">月末の残高</string>
@@ -3857,7 +3857,7 @@
     <string name="that_month_s_target_goes_up_by_this_much_and">その月だけ目標にこの金額を追加し、翌月は元に戻します。</string>
     <string name="the_income_you_expect_each_month_to_compare_with">目標の必要額と比較するための毎月の見込み収入です。</string>
     <string name="this_can_t_be_applied_reason">適用できません：%1$s</string>
-    <string name="this_category_has_no_target_give_it_one_to_plan">このカテゴリーに目標がありません。月ごとの計画には目標を設定してください。</string>
+    <string name="this_category_has_no_target_give_it_one_to_plan">このカテゴリに目標がありません。月ごとの計画には目標を設定してください。</string>
     <string name="this_year">今年</string>
     <string name="usually_spends">ふだんの支出</string>
     <string name="was_amount">変更前：%1$s</string>
@@ -3869,7 +3869,7 @@
     <string name="with_targets">目標あり</string>
     <string name="working_it_out">計算中…</string>
     <plurals name="your_budget_accounts_balance_would_be_below_zero">
-        <item quantity="other">%1$s日間、予算口座の残高がゼロを下回る見込みです。</item>
+        <item quantity="other">予算口座の残高がゼロを下回る日が%1$s日ある見込みです。</item>
     </plurals>
     <string name="your_budget_starts_in_month_so_the_months_before">予算は%1$sから始まるため、それより前の月は空欄です。</string>
     <string name="plan_income_saved">見込み収入を保存しました</string>
@@ -3998,4 +3998,5 @@
     <string name="snoozed_until_month">スヌーズ中（%1$sに再開）</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$sの%1$sの追加支払いをスヌーズしました。</string>
     <string name="the_target_asks_for_nothing_until_then">それまで、この目標に必要額はありません。</string>
+    <string name="over_its_target_last_month">先月は目標を超えました</string>
 </resources>

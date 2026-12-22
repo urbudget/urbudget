@@ -45,7 +45,7 @@
     <string name="tab_transactions">거래</string>
     <string name="tab_accounts">계좌</string>
     <string name="tab_reports">보고서</string>
-    <string name="tab_more">많음</string>
+    <string name="tab_more">더 보기</string>
     <string name="page_scheduled">예약됨</string>
     <string name="page_scheduled_detail">청구서, 수입 및 반복 거래</string>
     <string name="page_payees">거래처 및 규칙</string>
@@ -160,7 +160,7 @@
     <string name="settings_preferences">환경설정</string>
     <string name="settings_preferences_detail">이 휴대폰의 모든 예산에 적용돼요.</string>
     <string name="settings_target_bars">목표 진행률 막대 표시</string>
-    <string name="settings_target_bars_detail">상태 아이콘은 ‘사용 가능’에 계속 표시됩니다.</string>
+    <string name="settings_target_bars_detail">상태 아이콘은 ‘사용 가능’에 계속 표시돼요.</string>
     <string name="target_progress_percent">목표 %1$s%% 배정 완료</string>
     <string name="settings_show_needed">목표 필요 금액 표시</string>
     <string name="settings_show_needed_detail">각 카테고리 이름 아래에 표시되는 금액(예: “120.00 필요”)</string>
@@ -786,7 +786,7 @@
     <string name="report_positive_surplus_months">흑자 월</string>
     <string name="report_x_of_y">%2$s 중 %1$s</string>
     <string name="report_best_month">최고: %1$s</string>
-    <string name="report_surplus_help">투자 계좌로 이체해도 예산 잉여금은 변하지 않습니다. 분류된 대출 상환액은 잉여금을 줄일 수 있습니다.</string>
+    <string name="report_surplus_help">투자 계좌로 이체해도 예산 잉여금은 변하지 않아요. 분류된 대출 상환액은 잉여금을 줄일 수 있어요.</string>
     <string name="report_surplus_help_categories">수입은 그대로 유지되며, 지출은 선택한 카테고리만 반영해요.</string>
     <string name="report_chart_income_spending">월별 수입과 지출을 나란히 비교하고 예산 흑자를 선으로 표시</string>
     <string name="report_chart_surplus_rate">월별 수입 대비 예산 흑자 비율</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">이 예산을 동기화하려면 UrBudget을 업데이트하세요.</string>
     <string name="cloud_open_library">예산 보관함 열기</string>
     <string name="cloud_turn_on_sync">동기화 켜기</string>
-    <string name="cloud_more">많음</string>
+    <string name="cloud_more">더 보기</string>
     <string name="cloud_new_recovery_code">새 복구 코드</string>
     <string name="cloud_reset_sync">동기화 초기화</string>
     <string name="cloud_locked_title">이 기기에서 동기화 잠금 해제</string>
@@ -3058,14 +3058,14 @@
     <string name="report_other_cash">기타 현금</string>
     <string name="report_end">종료</string>
     <plurals name="report_cash_covers">
-        <item quantity="other">예산 내 현금으로 예산 지출 %1$s개월분을 충당할 수 있습니다.</item>
+        <item quantity="other">예산 내 현금으로 예산 지출 %1$s개월분을 충당할 수 있어요.</item>
     </plurals>
-    <string name="report_cash_covers_part">예산 내 현금으로 예산 지출 %1$s개월분을 충당할 수 있습니다.</string>
-    <string name="report_cash_covers_years">예산 내 현금으로 예산 지출 10년분 이상을 충당할 수 있습니다.</string>
+    <string name="report_cash_covers_part">예산 내 현금으로 예산 지출 %1$s개월분을 충당할 수 있어요.</string>
+    <string name="report_cash_covers_years">예산 내 현금으로 예산 지출 10년분 이상을 충당할 수 있어요.</string>
     <string name="report_change_first_tracked">이 기간에 처음 평가되어 그 가치를 투입 자금으로 계산: %1$s.</string>
     <string name="report_account_on_date">%1$s (%2$s)</string>
-    <string name="report_change_ledger">명세서에서 잔액은 %1$s 변동했으며, 차액은 %2$s입니다.</string>
-    <string name="report_cost_incomplete">한 계좌의 매입가를 알 수 없어 취득원가, 손익, 수익률을 표시하지 않습니다.</string>
+    <string name="report_change_ledger">명세서에서 잔액은 %1$s 변동했으며, %2$s의 차이가 있어요.</string>
+    <string name="report_cost_incomplete">한 계좌의 매입가를 알 수 없어 취득원가, 손익, 수익률을 표시하지 않아요.</string>
     <string name="report_costs_only">거래 비용만</string>
     <string name="report_share_of_group">%2$s의 %1$s</string>
     <string name="section_balance_only">잔액만</string>
@@ -3096,7 +3096,7 @@
     <string name="guide_reminder_time">시간</string>
     <string name="widget_set_bill_days">만기 임박 기준</string>
     <string name="widget_overdue_on">연체 · %1$s</string>
-    <string name="widget_nudge_bill_late">%1$s (%2$s 예정)</string>
+    <string name="widget_nudge_bill_late">%1$s (%2$s 기한 초과)</string>
     <string name="widget_see_bills">청구서 보기</string>
     <string name="widget_all_clear_overspent">초과 지출이 없어요.</string>
     <string name="account_balance_owed">남은 부채</string>
@@ -3113,7 +3113,7 @@
     <string name="forecast_treatment_why_need">자동 설정이 이를 일상 지출로 반영해요.</string>
     <string name="forecast_treatment_history">현재 최근 3개월 지출을 기준으로 예측이 계산되므로 이 선택은 예측에 영향을 주지 않아요.</string>
     <string name="forecast_treatment_typed">예측 화면에 월 일상 지출 %1$s을(를) 직접 입력했으므로 그 금액이 대신 사용돼요.</string>
-    <string name="forecast_treatment_suggested">추천 월 일상 지출은 %1$s이 돼요.</string>
+    <string name="forecast_treatment_suggested">추천 월 일상 지출은 %1$s이(가) 돼요.</string>
     <string name="forecast_treatment_dormant_schedule">%1$s(으)로 저장되어 있지만 현재 사용되지 않아요. 이 카테고리의 반복 예약이 이미 예측에 반영되고 있어요.</string>
     <string name="forecast_treatment_dormant_hidden">%1$s(으)로 저장되어 있지만 현재 사용되지 않아요. 예측에는 숨긴 카테고리가 제외돼요.</string>
     <string name="forecast_treatment_dormant_loan">%1$s(으)로 저장되어 있지만 현재 사용되지 않아요. 이 카테고리에서 납부하는 대출 상환 플랜이 이미 예측에 반영되고 있어요.</string>
@@ -3656,7 +3656,7 @@
         <item quantity="other">%1$s개 항목에 하위 카테고리가 지정돼요.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="other">%1$s개 항목에 하위 카테고리가 지정되고, %2$s개 항목은 지정할 수 없어 %3$s 자체 지출로 남아요.</item>
+        <item quantity="other">%1$s개 항목에는 하위 카테고리를 지정할 수 없어 %2$s 자체 지출로 남아요.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="other">하위 카테고리 %1$s개</item>
@@ -3671,7 +3671,7 @@
         <item quantity="other">%2$s 완납 예정: 총 %1$s회 납부(마지막 납부액 %3$s), 총 이자 %4$s.</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="other">비용 항목 %1$s개(%2$s)가 대출의 단일 청구 항목으로 합쳐져 명세 기록으로 유지되며, 납부는 단일 이체로 전환돼요.</item>
+        <item quantity="other">비용 항목 %1$s개(%2$s)가 대출의 단일 청구 항목으로 기록되어 명세 기록으로 유지되며, 납부는 단일 이체로 전환돼요.</item>
     </plurals>
     <plurals name="payoff_reshape_removed">
         <item quantity="other">예상 청구액 %1$s건이 제거돼요.</item>
@@ -3739,10 +3739,10 @@
     <string name="stocks_and_funds_together_fell_amount">주식과 펀드 합계 %1$s 감소</string>
     <string name="stocks_and_funds_together_rose_amount">주식과 펀드 합계 %1$s 증가</string>
     <string name="a_card_s_payment_category_follows_the_card_so_it">카드 납부 카테고리는 카드 잔액에 연동되므로 여기서는 계획할 수 없어요.</string>
-    <string name="a_one_off_adds_to_a_target_that_asks_for_an">매달 금액이 필요한 목표에 한 번만 더합니다.</string>
+    <string name="a_one_off_adds_to_a_target_that_asks_for_an">매달 금액이 필요한 목표에 한 번만 더해요.</string>
     <string name="activity_in_later_months">다음 달부터의 활동</string>
     <string name="add_a_one_off">일회성 금액 추가</string>
-    <string name="amount_more_a_month_from_from_covers_it">%2$s부터 매달 %1$s씩 더 배정하면 충당됩니다.</string>
+    <string name="amount_more_a_month_from_from_covers_it">%2$s부터 매달 %1$s씩 더 배정하면 충당돼요.</string>
     <string name="amount_more_a_month_from_from_through_month_then">%2$s부터 %3$s까지 매월 %1$s씩 늘린 뒤 원래대로 돌아가요.</string>
     <string name="amount_was_was">%1$s (이전: %2$s)</string>
     <plurals name="applied_the_plan_s_changes_to_count_categories">
@@ -3776,11 +3776,11 @@
     </plurals>
     <string name="cover_it_from_to_month">%1$s~%2$s 동안 충당</string>
     <string name="each_month">매월</string>
-    <string name="each_square_shows_available_at_the_end_of_the">각 칸에 월말 사용 가능 금액이 표시됩니다.</string>
+    <string name="each_square_shows_available_at_the_end_of_the">각 칸에 월말 사용 가능 금액이 표시돼요.</string>
     <string name="each_square_shows_only_how_the_month_stands_by">각 칸은 색상만으로 해당 월의 상태를 보여 줍니다.</string>
-    <string name="each_square_shows_the_month_s_target">각 칸에 해당 월의 목표가 표시됩니다.</string>
-    <string name="each_square_shows_the_spending_in_the_month">각 칸에 해당 월의 지출이 표시됩니다.</string>
-    <string name="each_square_shows_what_s_assigned_in_the_month">각 칸에 해당 월에 배정된 금액이 표시됩니다.</string>
+    <string name="each_square_shows_the_month_s_target">각 칸에 해당 월의 목표가 표시돼요.</string>
+    <string name="each_square_shows_the_spending_in_the_month">각 칸에 해당 월의 지출이 표시돼요.</string>
+    <string name="each_square_shows_what_s_assigned_in_the_month">각 칸에 해당 월에 배정된 금액이 표시돼요.</string>
     <string name="entered_for_a_later_date">이후 날짜로 입력됨</string>
     <string name="everyday_spending_as_recent_months_went">일상 지출(최근 실적대로)</string>
     <string name="expected_from_today">오늘부터 예상 내역</string>
@@ -3789,14 +3789,14 @@
     <string name="follows_the_card">카드 잔액에 연동</string>
     <string name="from_month_on">%1$s부터 계속</string>
     <string name="from_to_through">%1$s~%2$s</string>
-    <string name="from_today_what_s_scheduled_bills_from_targets">오늘부터 예정된 거래, 목표에 따른 청구서, 급여일과 매일 마감 시점의 예산 계좌 잔액을 표시합니다.</string>
+    <string name="from_today_what_s_scheduled_bills_from_targets">오늘부터 예정된 거래, 목표에 따른 청구서, 급여일과 매일 마감 시점의 예산 계좌 잔액을 표시해요.</string>
     <string name="in_amount">입금 %1$s</string>
-    <string name="in_month_available_would_be_amount_short">%1$s에 사용 가능 금액이 %2$s 부족할 예정입니다.</string>
+    <string name="in_month_available_would_be_amount_short">%1$s에 사용 가능 금액이 %2$s 부족할 예정이에요.</string>
     <string name="in_so_far">지금까지 입금</string>
     <string name="income_expected_in_month">%1$s 예상 수입</string>
-    <string name="its_kind_of_target_stays_the_same_the_amount">목표 유형은 그대로 유지되고 해당 월부터 금액이 변경됩니다.</string>
-    <string name="its_target_covers_everything_expected_through">목표로 %1$s까지의 모든 예상 지출을 충당할 수 있습니다.</string>
-    <string name="its_target_saves_up_by_a_date_so_it_changes_from">기한까지 저축하는 목표입니다. 변경을 시작할 달 하나만 여세요.</string>
+    <string name="its_kind_of_target_stays_the_same_the_amount">목표 유형은 그대로 유지되고 해당 월부터 금액이 변경돼요.</string>
+    <string name="its_target_covers_everything_expected_through">목표로 %1$s까지의 모든 예상 지출을 충당할 수 있어요.</string>
+    <string name="its_target_saves_up_by_a_date_so_it_changes_from">기한까지 저축하는 목표예요. 변경을 시작할 달 하나만 여세요.</string>
     <string name="keep_planning">계속 계획하기</string>
     <string name="keep_this_change">이 변경 유지</string>
     <string name="last_3_months_and_the_next_12">최근 3개월 및 향후 12개월</string>
@@ -3826,11 +3826,11 @@
         <item quantity="other">%1$s개월 연속 목표 초과</item>
     </plurals>
     <string name="plan_everyday_spending">일상 지출 계획 방식</string>
-    <string name="plan_later_months_planned">이후 월은 계획입니다. 모든 목표에 자금을 배정하고, 예정된 거래와 목표의 청구서, 일상 지출을 예측에 따라 반영합니다.</string>
+    <string name="plan_later_months_planned">이후 월은 계획이에요. 모든 목표에 자금을 배정하고, 예정된 거래와 목표의 청구서, 일상 지출을 예측에 따라 반영해요.</string>
     <string name="plan_several_months">여러 달</string>
-    <string name="plan_tap_a_square">칸을 탭하면 해당 월을 보고 목표를 변경하거나 일시 중지할 수 있습니다. 위쪽의 월을 탭하면 일별로 볼 수 있습니다.</string>
-    <string name="plan_tap_income">이번 달 수입을 탭하면 매달 예상 수입을 추가할 수 있습니다.</string>
-    <string name="plan_tap_later_month">이후 월을 탭하면 목표를 변경하거나 일시 중지할 수 있습니다. 이번 달도 일시 중지할 수 있습니다.</string>
+    <string name="plan_tap_a_square">칸을 탭하면 해당 월을 보고 목표를 변경하거나 일시 중지할 수 있어요. 위쪽의 월을 탭하면 일별로 볼 수 있어요.</string>
+    <string name="plan_tap_income">이번 달 수입을 탭하면 매달 예상 수입을 추가할 수 있어요.</string>
+    <string name="plan_tap_later_month">이후 월을 탭하면 목표를 변경하거나 일시 중지할 수 있어요. 이번 달도 일시 중지할 수 있어요.</string>
     <string name="planned_funded">계획상 배정 완료</string>
     <string name="planned_runs_short">계획상 부족</string>
     <string name="planned_underfunded">계획상 부족 배정</string>
@@ -3853,26 +3853,26 @@
     <string name="take_back_the_last_one">직전 변경 되돌리기</string>
     <string name="target_each_month">매월 목표</string>
     <string name="target_now">현재 목표</string>
-    <string name="that_covers_the_shortfall_in_month">이렇게 하면 %1$s의 부족분이 충당됩니다.</string>
+    <string name="that_covers_the_shortfall_in_month">이렇게 하면 %1$s의 부족분이 충당돼요.</string>
     <string name="that_month_s_target_goes_up_by_this_much_and">해당 월의 목표만 이 금액만큼 늘어나며 다음 달에는 원래대로 돌아갑니다.</string>
     <string name="the_income_you_expect_each_month_to_compare_with">목표 금액 합계와 비교할 매월 예상 수입이에요.</string>
     <string name="this_can_t_be_applied_reason">적용할 수 없어요: %1$s</string>
-    <string name="this_category_has_no_target_give_it_one_to_plan">이 카테고리에는 목표가 없습니다. 월별 계획을 세우려면 목표를 설정하세요.</string>
+    <string name="this_category_has_no_target_give_it_one_to_plan">이 카테고리에는 목표가 없어요. 월별 계획을 세우려면 목표를 설정하세요.</string>
     <string name="this_year">올해</string>
     <string name="usually_spends">보통 지출</string>
     <string name="was_amount">이전: %1$s</string>
     <string name="what_came_in_and_went_out_each_day">날짜별 입출금 내역이에요.</string>
-    <string name="what_happened_or_is_happening_now_targets_can">지난 내역과 현재 진행 상황입니다. 목표는 %1$s부터 변경할 수 있습니다.</string>
+    <string name="what_happened_or_is_happening_now_targets_can">지난 내역과 현재 진행 상황이에요. 목표는 %1$s부터 변경할 수 있어요.</string>
     <string name="what_it_costs">예상 비용</string>
     <string name="what_it_s_saving_up_for">모으고 있는 목적의 지출</string>
     <string name="which_months">적용할 월</string>
     <string name="with_targets">목표 있음</string>
     <string name="working_it_out">계산 중…</string>
     <plurals name="your_budget_accounts_balance_would_be_below_zero">
-        <item quantity="other">%1$s일 동안 예산 계좌 잔액이 0 미만으로 내려갈 예정이에요.</item>
+        <item quantity="other">예산 계좌 잔액이 0 미만으로 내려가는 날이 %1$s일 있을 예정이에요.</item>
     </plurals>
     <string name="your_budget_starts_in_month_so_the_months_before">예산이 %1$s에 시작되어 그 이전 달은 비어 있어요.</string>
-    <string name="plan_income_saved">예상 수입을 저장했습니다</string>
+    <string name="plan_income_saved">예상 수입을 저장했어요</string>
     <string name="a_month">매월</string>
     <string name="a_year">매년</string>
     <string name="a_year_s_amount_for_name">%1$s 연간 금액</string>
@@ -3898,7 +3898,7 @@
     <string name="assign_it">배정하기</string>
     <string name="assigned_activity_and_available_for_each">각 카테고리와 월별 배정됨, 활동 및 사용 가능 금액</string>
     <string name="bank_files_name_the_same_place_in_different_ways">은행 파일은 같은 곳도 여러 이름으로 표시해요. 대소문자와 문장 부호를 무시하고 아래 텍스트가 포함된 은행 거래처는 %1$s(으)로 표시돼요.</string>
-    <string name="bank_names">은행 이름</string>
+    <string name="bank_names">은행 표기명</string>
     <string name="bank_payees_with_match_are_now_named_payee">“%1$s”이(가) 포함된 은행 거래처가 이제 %2$s(으)로 표시돼요.</string>
     <string name="choose_which_bank_texts_to_read_when_you_re_ready">준비되면 읽을 은행 문자를 선택하세요.</string>
     <string name="connect_a_bank">은행 연결</string>
@@ -3931,7 +3931,7 @@
     <string name="left_after_this">배정 후 잔액</string>
     <string name="match_is_already_a_rule_change_it_on_the_import">“%1$s”은(는) 이미 등록된 규칙이에요. 가져오기 규칙 탭에서 변경하세요.</string>
     <string name="match_is_already_a_rule_for_payee_change_it_on">“%1$s”은(는) 이미 %2$s의 규칙이에요. 가져오기 규칙 탭에서 변경하세요.</string>
-    <string name="match_is_already_one_of_payee_s_bank_names">“%1$s”은(는) 이미 %2$s의 은행 이름에 등록되어 있어요.</string>
+    <string name="match_is_already_one_of_payee_s_bank_names">“%1$s”은(는) 이미 %2$s의 은행 표기명에 등록되어 있어요.</string>
     <string name="optional_it_lets_the_budget_say_whether_the">선택 사항이에요. 월 계획이 수입에 맞는지 예산 화면에서 확인할 수 있어요.</string>
     <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">꾸준히 실천할 방법을 고르세요. 언제든 바꿀 수 있어요.</string>
     <string name="plan_exported">플랜 내보내기 완료</string>
@@ -3998,4 +3998,5 @@
     <string name="snoozed_until_month">일시 중지됨 · %1$s에 다시 시작</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$s의 %1$s 추가 납부액을 일시 중지했어요.</string>
     <string name="the_target_asks_for_nothing_until_then">그때까지 목표가 금액을 요청하지 않아요.</string>
+    <string name="over_its_target_last_month">지난달 목표 초과</string>
 </resources>

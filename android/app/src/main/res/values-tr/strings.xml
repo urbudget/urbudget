@@ -45,7 +45,7 @@
     <string name="tab_transactions">İşlemler</string>
     <string name="tab_accounts">Hesaplar</string>
     <string name="tab_reports">Raporlar</string>
-    <string name="tab_more">Daha fazla</string>
+    <string name="tab_more">Diğer</string>
     <string name="page_scheduled">Planlı</string>
     <string name="page_scheduled_detail">Faturalar, gelir ve yinelenen işlemler</string>
     <string name="page_payees">Alıcılar ve kurallar</string>
@@ -607,7 +607,7 @@
     <string name="unassigned_income">Bu ayki gelir</string>
     <string name="unassigned_month_targets">%1$s hedefleri</string>
     <string name="unassigned_recent_changes">Son değişiklikler</string>
-    <string name="unassigned_change">Değiştir</string>
+    <string name="unassigned_change">Değişim</string>
     <string name="expected_income">Beklenen gelir</string>
     <string name="expected_income_compare">Hedeflerinizi kazanmayı beklediğiniz tutarla karşılaştırın</string>
     <string name="expected_income_short">Hedefler beklenen gelirden %1$s fazla</string>
@@ -818,7 +818,7 @@
     <string name="report_grew">Arttı</string>
     <string name="report_shrank">Azaldı</string>
     <string name="report_end_of">%1$s sonu</string>
-    <string name="report_change">Değiştir</string>
+    <string name="report_change">Değişim</string>
     <string name="report_since_began">%1$s başından beri</string>
     <string name="report_since_began_percent">%1$s başından beri · %2$s</string>
     <string name="report_of_assets">Varlıkların %1$s kadarı</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">Bu bütçeyi eşitlemek için UrBudget\'ı güncelleyin.</string>
     <string name="cloud_open_library">Bütçe kitaplığını aç</string>
     <string name="cloud_turn_on_sync">Eşitlemeyi aç</string>
-    <string name="cloud_more">Daha fazla</string>
+    <string name="cloud_more">Diğer</string>
     <string name="cloud_new_recovery_code">Yeni kurtarma kodu</string>
     <string name="cloud_reset_sync">Eşitlemeyi sıfırla</string>
     <string name="cloud_locked_title">Bu cihazda eşitlemenin kilidini aç</string>
@@ -3267,7 +3267,7 @@
     <string name="guide_reminder_next">Sonraki hatırlatıcı: %1$s</string>
     <string name="guide_reminder_day">Gün</string>
     <string name="guide_reminder_time">Saat</string>
-    <string name="widget_set_bill_days">Vadesi yaklaşan</string>
+    <string name="widget_set_bill_days">Vade süresi</string>
     <string name="widget_overdue_on">Gecikmiş · %1$s</string>
     <string name="widget_nudge_bill_late">%1$s vadesi geçti: %2$s</string>
     <string name="widget_see_bills">Faturaları gör</string>
@@ -3848,8 +3848,8 @@
         <item quantity="other">%1$s satır alt kategoriyi alır.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s satır alt kategoriyi alır; %2$s satır alt kategori alamaz ve doğrudan %3$s kategorisinde kalır.</item>
-        <item quantity="other">%1$s satır alt kategoriyi alır; %2$s satır alt kategori alamaz ve doğrudan %3$s kategorisinde kalır.</item>
+        <item quantity="one">%1$s satır alt kategori alamaz ve doğrudan %2$s kategorisinde kalır.</item>
+        <item quantity="other">%1$s satır alt kategori alamaz ve doğrudan %2$s kategorisinde kalır.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s alt kategori</item>
@@ -4101,7 +4101,7 @@
     <string name="a_year">yıllık</string>
     <string name="a_year_s_amount_for_name">%1$s için yıllık tutar</string>
     <string name="about_once_a_week_from_your_bank_s_website_start">Haftada yaklaşık bir kez bankanızın web sitesinden. Yarının işlemleriyle başlayın.</string>
-    <string name="add_an_account_myself">Kendim hesap ekle</string>
+    <string name="add_an_account_myself">Hesabı kendim ekleyeceğim</string>
     <string name="add_another">Bir tane daha ekle</string>
     <string name="add_each_account_you_spend_from_with_today_s">Harcama yaptığınız her hesabı bugünkü bakiyesiyle ekleyin. Kredi kartlarını da.</string>
     <string name="add_each_purchase_as_you_spend">Her alışverişi harcadıkça ekleyin.</string>
@@ -4138,7 +4138,7 @@
     <string name="csv_exports">CSV dışa aktarımları</string>
     <string name="e_g_main_account">ör. Ana hesap</string>
     <string name="each_category_gets_what_its_month_costs_from_the">Her kategori, elinizdeki paradan aylık maliyeti kadar pay alır.</string>
-    <string name="every_transaction_in_ynab_s_register_columns">YNAB\'ın işlem defteri sütunlarında tüm işlemler</string>
+    <string name="every_transaction_in_ynab_s_register_columns">YNAB\'nin işlem defteri sütunlarında tüm işlemler</string>
     <string name="everything_this_month_is_covered">Bu ayki her şey karşılandı.</string>
     <string name="exact_for_bills_a_guess_for_the_rest_leave_it">Faturalar için kesin, geri kalanı için tahmini tutar girin. Emin değilseniz boş bırakın.</string>
     <string name="finish">Bitir</string>
@@ -4166,7 +4166,7 @@
     <string name="read_my_bank_s_texts">Banka mesajlarımı okutacağım</string>
     <string name="register">İşlem defteri</string>
     <string name="register_exported">İşlem defteri dışa aktarıldı</string>
-    <string name="remove_name">%1$s kaldır</string>
+    <string name="remove_name">%1$s öğesini kaldır</string>
     <string name="remove_this_account">Bu hesabı kaldır</string>
     <string name="removed_match_from_payee">“%1$s” ifadesi %2$s alıcısından kaldırıldı.</string>
     <string name="rule_added">Kural eklendi.</string>
@@ -4227,4 +4227,5 @@
     <string name="snoozed_until_month">Ertelendi, %1$s ayında devam eder</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">%1$s için ek ödeme ertelendi (%2$s).</string>
     <string name="the_target_asks_for_nothing_until_then">O zamana kadar hedef hiçbir şey istemez.</string>
+    <string name="over_its_target_last_month">Geçen ay hedefini aştı</string>
 </resources>

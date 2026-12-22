@@ -45,7 +45,7 @@
     <string name="tab_transactions">Transazioni</string>
     <string name="tab_accounts">Conti</string>
     <string name="tab_reports">Report</string>
-    <string name="tab_more">Più</string>
+    <string name="tab_more">Altro</string>
     <string name="page_scheduled">Pianificate</string>
     <string name="page_scheduled_detail">Bollette, entrate e transazioni ricorrenti</string>
     <string name="page_payees">Beneficiari e regole</string>
@@ -607,7 +607,7 @@
     <string name="unassigned_income">Entrate questo mese</string>
     <string name="unassigned_month_targets">Obiettivi di %1$s</string>
     <string name="unassigned_recent_changes">Modifiche recenti</string>
-    <string name="unassigned_change">Cambia</string>
+    <string name="unassigned_change">Variazione</string>
     <string name="expected_income">Entrate previste</string>
     <string name="expected_income_compare">Confronta i tuoi obiettivi con quanto prevedi di guadagnare</string>
     <string name="expected_income_short">Gli obiettivi superano di %1$s le entrate previste</string>
@@ -818,7 +818,7 @@
     <string name="report_grew">In crescita</string>
     <string name="report_shrank">In calo</string>
     <string name="report_end_of">fine di %1$s</string>
-    <string name="report_change">Cambia</string>
+    <string name="report_change">Variazione</string>
     <string name="report_since_began">dall\'inizio di %1$s</string>
     <string name="report_since_began_percent">dall\'inizio di %1$s · %2$s</string>
     <string name="report_of_assets">%1$s delle attività</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">Aggiorna UrBudget per sincronizzare questo budget.</string>
     <string name="cloud_open_library">Apri Libreria budget</string>
     <string name="cloud_turn_on_sync">Attiva sincronizzazione</string>
-    <string name="cloud_more">Più</string>
+    <string name="cloud_more">Altro</string>
     <string name="cloud_new_recovery_code">Nuovo codice di recupero</string>
     <string name="cloud_reset_sync">Reimposta sincronizzazione</string>
     <string name="cloud_locked_title">Sblocca sincronizzazione su questo dispositivo</string>
@@ -3247,7 +3247,7 @@
     <string name="scheduled_band_out">%1$s in uscita</string>
     <string name="transaction_delete_message_plain">Puoi annullare la modifica.</string>
     <string name="funding_targets">Obiettivi</string>
-    <string name="funding_met">%1$s di %2$s finanziati</string>
+    <string name="funding_met">Finanziati: %1$s di %2$s</string>
     <string name="funding_bar">Obiettivi finanziati</string>
     <string name="funding_percent">%1$s%% finanziato</string>
     <string name="funding_still_needed">ancora necessari questo mese</string>
@@ -3255,7 +3255,7 @@
     <string name="funding_nothing_left">In Non assegnato non è rimasto nulla per finanziarli. Sposta denaro da una categoria che ha più del necessario.</string>
     <string name="funding_no_targets">Nessun obiettivo ancora. Imposta un obiettivo su una categoria e qui vedrai quanto degli obiettivi del mese è finanziato.</string>
     <string name="funding_return">Riporta in Non assegnato</string>
-    <string name="funding_show_overspent">Mostra le categorie con spese eccessive</string>
+    <string name="funding_show_overspent">Mostra le categorie sforate</string>
     <string name="funding_show_extra">Mostra le categorie con più fondi del necessario</string>
     <string name="more_ways_to_assign">Altri modi per assegnare</string>
     <string name="quick_changes_first">Ogni opzione mostra le modifiche prima di assegnare qualsiasi importo.</string>
@@ -3456,14 +3456,14 @@
     <string name="sms_label_change_spoken">Cambia sottocategoria</string>
     <string name="bank_statement_charge">Addebito dell\'istituto di credito per la rata del %1$s</string>
     <string name="bank_statement_charge_replaces">Addebito dell\'istituto di credito per la rata del %1$s · sostituisce la stima di %2$s</string>
-    <string name="bank_option_schedule">Aggiungi come %1$s pianificata del %2$s</string>
+    <string name="bank_option_schedule">Aggiungi come transazione pianificata %1$s del %2$s</string>
     <string name="bank_option_schedule_plain">Aggiungi come transazione pianificata del %1$s</string>
     <string name="activity_spending_by_subcategory">Spese per sottocategoria</string>
     <string name="activity_spending_excluded">Attività include anche %1$s spostati da o verso gli investimenti, che Spese esclude.</string>
     <string name="subcategory_add">Aggiungi sottocategoria</string>
     <string name="subcategory_add_to">Aggiungi una sottocategoria a %1$s</string>
     <string name="subcategory_row_spent">Speso %1$s</string>
-    <string name="subcategory_row_spent_in">speso %1$s in %2$s</string>
+    <string name="subcategory_row_spent_in">speso %1$s a %2$s</string>
     <string name="subcategory_of">sottocategoria di %1$s</string>
     <string name="target_change_from">Da %1$s</string>
     <string name="target_change_from_label">Da</string>
@@ -3868,9 +3868,9 @@
         <item quantity="other">%1$s righe ricevono la sottocategoria.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s riga riceve la sottocategoria; %2$s non possono averne una e restano direttamente in %3$s.</item>
-        <item quantity="many">%1$s righe ricevono la sottocategoria; %2$s non possono averne una e restano direttamente in %3$s.</item>
-        <item quantity="other">%1$s righe ricevono la sottocategoria; %2$s non possono averne una e restano direttamente in %3$s.</item>
+        <item quantity="one">%1$s riga non può averne una e resta direttamente in %2$s.</item>
+        <item quantity="many">%1$s righe non possono averne una e restano direttamente in %2$s.</item>
+        <item quantity="other">%1$s righe non possono averne una e restano direttamente in %2$s.</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s sottocategoria</item>
@@ -3893,7 +3893,7 @@
         <item quantity="other">Estinto a %2$s: %1$s pagamenti, l\'ultimo di %3$s, con %4$s di interessi.</item>
     </plurals>
     <plurals name="payoff_reshape_collapse">
-        <item quantity="one">La riga di costo (%1$s, %2$s) diventa un unico addebito sul prestito, conservato come dato dell\'estratto conto; il pagamento diventa un unico trasferimento.</item>
+        <item quantity="one">%1$s riga di costo (%2$s) diventa un unico addebito sul prestito, conservato come dato dell\'estratto conto; il pagamento diventa un unico trasferimento.</item>
         <item quantity="many">Le %1$s righe di costo (%2$s) diventano un unico addebito sul prestito, conservato come dato dell\'estratto conto; il pagamento diventa un unico trasferimento.</item>
         <item quantity="other">Le %1$s righe di costo (%2$s) diventano un unico addebito sul prestito, conservato come dato dell\'estratto conto; il pagamento diventa un unico trasferimento.</item>
     </plurals>
@@ -4273,4 +4273,5 @@
     <string name="snoozed_until_month">Posticipato fino a %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">A %2$s non sarà richiesto il pagamento extra per %1$s.</string>
     <string name="the_target_asks_for_nothing_until_then">Fino ad allora l\'obiettivo non richiede nulla.</string>
+    <string name="over_its_target_last_month">Oltre l\'obiettivo il mese scorso</string>
 </resources>

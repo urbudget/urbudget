@@ -57,7 +57,7 @@ enum SearchWords {
             return both({ String(localized: "\(subject): \($0) left to pay", comment: "Search answer: a loan's balance, before an extra payment.") }, amount("balance"))
         case "payeeChoice":
             let names = answer.figures.compactMap { $0.subject }.filter { $0.kind != "payee" }.map { name(of: $0, budget: budget) }
-            let list = names.formatted(.list(type: .and))
+            let list = AppLanguage.list(names)
             let line: String
             switch figure("source")?.detail ?? answer.figures.first(where: { $0.detail != nil })?.detail {
             case "savedDefault": line = String(localized: "\(subject) gets \(list) (its saved default).")

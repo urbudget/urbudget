@@ -413,7 +413,7 @@ export function ByPayee({ scope }: { scope: Scope }) {
           {
             label: t("Average per transaction"),
             value: data.averagePerTransaction === null ? "—" : fmt(data.averagePerTransaction),
-            note: tn(count, "{count} transactions", "{count} transactions"),
+            note: tn(count, "{count} transaction", "{count} transactions"),
           },
           {
             label: t("Top 5 payees"),
@@ -423,7 +423,7 @@ export function ByPayee({ scope }: { scope: Scope }) {
         ]}
       />
       <Panel
-        title={rest.length ? tn(big.length, "Top {count} payees", "Top {count} payees") : t("Where your money goes")}
+        title={rest.length ? tn(big.length, "Top {count} payee", "Top {count} payees") : t("Where your money goes")}
         aside={
           <span className="muted">
             {rest.length ? `${t("{share} of spending shown", { share: share(positiveTotal - restTotal, positiveTotal) })} · ` : ""}
@@ -667,7 +667,7 @@ export function SpendingCalendar({ scope }: { scope: Scope }) {
           {
             label: t("No-spend days"),
             value: calendar.noSpendDays,
-            note: tn(calendar.days, "of {count} days · {share}", "of {count} days · {share}", {
+            note: tn(calendar.days, "of {count} day · {share}", "of {count} days · {share}", {
               share: share(calendar.noSpendDays, calendar.days),
             }),
           },

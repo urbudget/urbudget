@@ -45,7 +45,7 @@
     <string name="tab_transactions">Транзакции</string>
     <string name="tab_accounts">Счета</string>
     <string name="tab_reports">Отчёты</string>
-    <string name="tab_more">Больше</string>
+    <string name="tab_more">Ещё</string>
     <string name="page_scheduled">Запланировано</string>
     <string name="page_scheduled_detail">Счета, доходы и повторяющиеся транзакции</string>
     <string name="page_payees">Получатели и правила</string>
@@ -401,7 +401,7 @@
     <string name="split_add_line">Добавить строку</string>
     <string name="split_two_lines">Добавьте не менее двух строк разделения.</string>
     <string name="split_must_equal_total">Сумма частей должна равняться общей сумме транзакции.</string>
-    <string name="bulk_change">Изменение</string>
+    <string name="bulk_change">Изменить</string>
     <string name="bulk_cleared_status">Статус проведения</string>
     <string name="bulk_duplicate">Дублировать</string>
     <string name="bulk_duplicate_help">Создаёт копию каждой выбранной транзакции.</string>
@@ -1229,7 +1229,7 @@
     <string name="cloud_budget_update">Обновите UrBudget для синхронизации этого бюджета.</string>
     <string name="cloud_open_library">Открыть библиотеку бюджетов</string>
     <string name="cloud_turn_on_sync">Включить синхронизацию</string>
-    <string name="cloud_more">Больше</string>
+    <string name="cloud_more">Ещё</string>
     <string name="cloud_new_recovery_code">Новый код восстановления</string>
     <string name="cloud_reset_sync">Сбросить синхронизацию</string>
     <string name="cloud_locked_title">Разблокировать синхронизацию на этом устройстве</string>
@@ -4155,7 +4155,7 @@
         <item quantity="other">По %2$s · сегодня %3$s из %1$s запросов</item>
     </plurals>
     <plurals name="widget_set_bills_detail">
-        <item quantity="one">Запланированный счёт к оплате в ближайший %1$s день, в категории которого пока не хватает средств</item>
+        <item quantity="one">Запланированный счёт к оплате в течение %1$s дня, в категории которого пока не хватает средств</item>
         <item quantity="few">Запланированный счёт к оплате в ближайшие %1$s дня, в категории которого пока не хватает средств</item>
         <item quantity="many">Запланированный счёт к оплате в ближайшие %1$s дней, в категории которого пока не хватает средств</item>
         <item quantity="other">Запланированный счёт к оплате в ближайшие %1$s дней, в категории которого пока не хватает средств</item>
@@ -4173,19 +4173,19 @@
         <item quantity="other">Не хватает ещё на %1$s счетов</item>
     </plurals>
     <plurals name="widget_more_bills_detail">
-        <item quantity="one">К оплате в ближайший %1$s день.</item>
+        <item quantity="one">К оплате в течение %1$s дня.</item>
         <item quantity="few">К оплате в ближайшие %1$s дня.</item>
         <item quantity="many">К оплате в ближайшие %1$s дней.</item>
         <item quantity="other">К оплате в ближайшие %1$s дней.</item>
     </plurals>
     <plurals name="widget_all_clear_window">
-        <item quantity="one">Перерасхода нет, а на счета к оплате в ближайший %1$s день хватает средств.</item>
+        <item quantity="one">Перерасхода нет, а на счета к оплате в течение %1$s дня хватает средств.</item>
         <item quantity="few">Перерасхода нет, а на счета к оплате в ближайшие %1$s дня хватает средств.</item>
         <item quantity="many">Перерасхода нет, а на счета к оплате в ближайшие %1$s дней хватает средств.</item>
         <item quantity="other">Перерасхода нет, а на счета к оплате в ближайшие %1$s дней хватает средств.</item>
     </plurals>
     <plurals name="widget_all_clear_bills">
-        <item quantity="one">На счета к оплате в ближайший %1$s день хватает средств.</item>
+        <item quantity="one">На счета к оплате в течение %1$s дня хватает средств.</item>
         <item quantity="few">На счета к оплате в ближайшие %1$s дня хватает средств.</item>
         <item quantity="many">На счета к оплате в ближайшие %1$s дней хватает средств.</item>
         <item quantity="other">На счета к оплате в ближайшие %1$s дней хватает средств.</item>
@@ -4233,10 +4233,10 @@
         <item quantity="other">%1$s строки получат эту подкатегорию.</item>
     </plurals>
     <plurals name="category_delete_keep_lines_plain">
-        <item quantity="one">%1$s строка получит эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="few">%1$s строки получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="many">%1$s строк получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
-        <item quantity="other">%1$s строки получат эту подкатегорию; для %2$s её указать нельзя — они останутся в «%3$s».</item>
+        <item quantity="one">%1$s строка не может иметь подкатегорию и останется в категории «%2$s».</item>
+        <item quantity="few">%1$s строки не могут иметь подкатегорию и останутся в категории «%2$s».</item>
+        <item quantity="many">%1$s строк не могут иметь подкатегорию и останутся в категории «%2$s».</item>
+        <item quantity="other">%1$s строки не могут иметь подкатегорию и останутся в категории «%2$s».</item>
     </plurals>
     <plurals name="subcategory_count">
         <item quantity="one">%1$s подкатегория</item>
@@ -4686,4 +4686,5 @@
     <string name="snoozed_until_month">Отложено. Вернётся: %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">Дополнительный платёж для «%1$s» отложен (%2$s).</string>
     <string name="the_target_asks_for_nothing_until_then">До этого времени цель ничего не запрашивает.</string>
+    <string name="over_its_target_last_month">Сверх цели в прошлом месяце</string>
 </resources>

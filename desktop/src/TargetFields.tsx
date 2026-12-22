@@ -166,7 +166,7 @@ export function TargetFields({
               <option value={13}>{t("Yearly")}</option>
               {Array.from({ length: 10 }, (_, i) => (
                 <option key={i} value={i + 3}>
-                  {tn(i + 2, "Every {count} months", "Every {count} months")}
+                  {tn(i + 2, "Every month", "Every {count} months")}
                 </option>
               ))}
               <option value={14}>{t("Every two years")}</option>
