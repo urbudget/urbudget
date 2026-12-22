@@ -1,0 +1,507 @@
+// Shared budgets between real service processes: `sync-v2-instances.mjs --sharing` runs these.
+// Each check has accounts and devices of its own, so they run side by side on one local Worker.
+// SYNC_QA_RELEASED names a sync_qa built from the last release, for the check with an old app in it.
+import assert from "node:assert/strict";
+import { readFile, rm } from "node:fs/promises";
+import { resolve } from "node:path";
+
+const secret = "correct horse battery staple";
+const month = { month: "2026-10", asOfMonth: "2026-10" };
+
+export async function sharingChecks(kit) {
+  const { local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause, size, live, only, binary, released } = kit;
+  const checks = [], people = [];
+  /** An account, with a plan if it owns something. */
+  const account = (name, plan = false) => {
+    const who = { id: `${local.accountId}_${name}`, email: `${name}-${local.email}`, plan };
+    people.push(who);
+    return who;
+  };
+  const check = (name, run) => { if (!only || name.includes(only)) checks.push([name, run]); };
+
+  async function join(who, name, { setup = true, program } = {}) {
+    const d = await device(name, program);
+    d.who = who;
+    await signIn(d, who.email);
+    if (!setup) return d;
+    if (who.ready) await d.call("sync_unlock", { secret });
+    else await d.call("sync_setup", { passphrase: secret });
+    who.ready = true;
+    await wake(d);
+    return d;
+  }
+  const pass = async (...ds) => { for (const d of ds) await wake(d); };
+  const settled = async (...ds) => { for (let i = 0; i < 4; i++) await pass(...ds); };
+  const resource = async (d, uid) => (await d.call("sync_resources")).resources.find(r => r.uid === uid);
+  const member = (d, uid, action, extra = {}) => d.call("sync_membership", { uid, action, ...extra });
+  const budget = async d => (await d.call("load_budget")).budget;
+  const row = async (d, id) => (await budget(d)).transactions.find(t => t.id === id);
+  const clear = async (d, ...ids) => d.call("edit_budget", { expectedToken: (await d.call("database_status")).token, ...month,
+    steps: [{ method: "workflow", params: { action: { type: "bulk", operation: "status", value: "cleared", accountId: "checking", ids } } }] });
+  const uploads = d => d.fault.requests.filter(q => q.path.endsWith("/blob")).map(q => q.requestBytes);
+  const only1 = async d => { const { entries } = await snapshot(d); assert.equal(entries.length, 1, JSON.stringify(entries)); return entries[0]; };
+
+  /** What belongs to the owner alone, in every place a budget keeps it. */
+  const mine = b => ({ sms: b.smsImportedMessageIds, notes: b.assistantNotes, loans: b.freshStartHistory, month: b.ynabMonths?.map(m => m.note),
+    bank: b.accounts[0].simplefin, matches: b.transactions.find(t => t.id === "existing-0").bankImportIds, text: b.transactions.find(t => t.id === "existing-0").importedPayee });
+  const starting = (n = 6) => {
+    const b = initial();
+    b.transactions = Array.from({ length: n }, (_, i) => transaction("existing-" + i));
+    b.ynabMonths = [{ month: "2026-10-01", note: "owner monthly plan" }];
+    b.smsImportedMessageIds = ["sms:0", "sms:1"];
+    b.assistantNotes = ["Pay day is the 25th"];
+    b.freshStartHistory = { loanInterestMonths: { a1: ["2026-01"] } };
+    b.accounts[0].simplefin = { id: "sf-1", from: "2026-08-01" };
+    Object.assign(b.transactions[0], { bankImportIds: ["bank:1"], importedPayee: "SHOP 0412" });
+    return b;
+  };
+  async function share(a, n) {
+    a.budget = await a.call("create_budget", { budget: starting(n) });
+    await a.call("library_open", { id: a.budget });
+    await settled(a);
+    const uid = (await a.call("sync_resources")).resources[0].uid;
+    await member(a, uid, "promote");
+    await settled(a);
+    assert.equal((await resource(a, uid)).epoch, 1);
+    return uid;
+  }
+  async function invite(a, uid, d, role) {
+    const { invitation, grant } = await member(a, uid, "invite", { role });
+    await d.call("sync_membership", { action: "accept", invitation });
+    await settled(a, d);
+    const r = await resource(d, uid);
+    assert.equal(r.status, "active");
+    d.budget = (await open(d, r.budgetId)).id;
+    d.remote = r.budgetId;
+    return grant;
+  }
+
+  {
+    const [o, e, v] = [account("house_owner", true), account("house_editor"), account("house_viewer")];
+    check("a household edits together, and each sees only what is for everyone", async () => {
+      const a = await join(o, "house-owner"), a2 = await join(o, "house-owner-2");
+      const before = mine(starting());
+      const uid = await share(a, size || 6);
+      assert.deepEqual(mine(await budget(a)), before, "sharing took something from the owner");
+      const b = await join(e, "house-editor"), c = await join(v, "house-viewer");
+      await invite(a, uid, b, "editor");
+      await invite(a, uid, c, "viewer");
+      await settled(a, a2, b, c);
+      await open(a2, (await resource(a2, uid)).budgetId);
+      // The owner's fields are on every one of their devices, and nowhere else.
+      assert.deepEqual(mine(await budget(a)), before);
+      assert.deepEqual(mine(await budget(a2)), before);
+      for (const d of [b, c]) {
+        const got = await budget(d), seen = JSON.stringify(got);
+        for (const text of ["sms:0", "Pay day", "sf-1", "SHOP 0412"]) assert.ok(!seen.includes(text), `${d.name} has ${text}`);
+        // What belongs to the records everyone has: without it their totals and imports would differ.
+        const { loans, month, matches } = mine(got);
+        assert.deepEqual({ loans, month, matches }, { loans: before.loans, month: before.month, matches: before.matches });
+      }
+      // One small edit is one small page, whoever makes it.
+      for (const [d, ids] of [[b, ["existing-1"]], [a, ["existing-2"]], [b, ["existing-3", "existing-4"]]]) {
+        const from = uploads(d).length;
+        for (const id of ids) await clear(d, id);
+        await wake(d);
+        const sent = uploads(d).slice(from);
+        assert.ok(sent.length >= 1 && sent.every(bytes => bytes < 4000), `${d.name} sent ${sent}`);
+        await settled(a, b, c);
+      }
+      for (const d of [a, b, c]) for (const id of [1, 2, 3, 4]) assert.equal((await row(d, "existing-" + id)).status, "cleared");
+      // Both people change one record at once, each a field of their own.
+      await edit(a, x => { x.transactions[0].status = "cleared"; });
+      await edit(b, x => { x.transactions[0].memo = "guest memo"; });
+      await settled(a, b, c, a2);
+      for (const d of [a, a2, b, c]) {
+        const t = await row(d, "existing-0");
+        assert.deepEqual([t.status, t.memo], ["cleared", "guest memo"]);
+      }
+      // A note only the owner has reaches the owner's other device, and uploads nothing shared.
+      const pages = uploads(a).length;
+      await edit(a, x => { x.assistantNotes = ["Pay day is the 27th"]; });
+      await settled(a, a2, b);
+      assert.deepEqual((await budget(a2)).assistantNotes, ["Pay day is the 27th"]);
+      assert.equal((await budget(b)).assistantNotes?.length ?? 0, 0);
+      assert.ok(uploads(a).slice(pages).every(bytes => bytes < 4000));
+      // An editor has fields of their own too, and both keep theirs.
+      await edit(b, x => { x.smsImportedMessageIds = ["sms:guest"]; x.transactions[1].importedPayee = "GUEST SHOP"; x.transactions[1].bankImportIds = ["guest-bank"]; });
+      await settled(a, b, c);
+      assert.deepEqual((await budget(b)).smsImportedMessageIds, ["sms:guest"]);
+      assert.equal((await row(b, "existing-1")).importedPayee, "GUEST SHOP");
+      assert.deepEqual((await budget(a)).smsImportedMessageIds, before.sms);
+      const theirs = await row(a, "existing-1");
+      assert.deepEqual([theirs.importedPayee, theirs.bankImportIds], [undefined, ["guest-bank"]]);
+      // Roles.
+      await assert.rejects(edit(c, x => { x.name = "viewer edit"; }));
+      for (const d of [b, c]) for (const method of ["export_budget", "backup_database", "library_recover", "library_trash"])
+        await assert.rejects(d.call(method, { id: d.budget }), /OWNER_REQUIRED/);
+      if (live) await arrives([b, [a, c]], [a, b, c]);
+    });
+  }
+  /** Time for a save to reach the others through their own waiting connections. */
+  async function arrives([from, to], all) {
+    let running = true;
+    const failures = [];
+    const listeners = all.map(async d => {
+      while (running) {
+        const { wake: due } = await d.call("sync_wait");
+        if (running && due) await wake(d, true);
+      }
+    }).map(p => p.catch(error => failures.push(error)));
+    try {
+      await pause(1200);
+      const start = performance.now();
+      await edit(from, x => { x.transactions.push(transaction("live-edit")); });
+      for (const d of to) while (!(await row(d, "live-edit"))) {
+        if (failures.length) throw failures[0];
+        assert.ok(performance.now() - start < 13000, "missing wake for " + d.name);
+        await pause(40);
+      }
+      console.log("Shared save to both readers (ms)", Math.round(performance.now() - start));
+    } finally {
+      running = false;
+      await Promise.all(all.map(d => d.call("sync_stop_wait")));
+      await Promise.all(listeners);
+    }
+  }
+
+  {
+    const [o, e] = [account("lock_owner", true), account("lock_editor")];
+    check("a budget someone shared opens only for that account with its key", async () => {
+      const a = await join(o, "lock-owner"), b = await join(e, "lock-editor");
+      const uid = await share(a);
+      await invite(a, uid, b, "editor");
+      // Locked: still listed, and shut. The owner's own budget isn't.
+      await b.call("sync_lock");
+      const shut = await only1(b);
+      assert.deepEqual([shut.closed, shut.status, shut.access.canRead], ["unlock", "locked", false]);
+      assert.equal(await budget(b), null);
+      await assert.rejects(b.call("library_open", { id: b.budget }));
+      await b.restart();
+      assert.equal(await budget(b), null);
+      await b.call("sync_unlock", { secret });
+      await settled(b);
+      await open(b, b.remote);
+      await a.call("sync_lock");
+      assert.equal((await only1(a)).access.canRead, true);
+      assert.ok(await budget(a));
+      await a.call("sync_unlock", { secret });
+      // The account file is gone, or the app starts with nobody signed in.
+      const file = resolve(b.folder, "account.json"), saved = await readFile(file);
+      await b.halt();
+      await rm(file);
+      b.start();
+      assert.equal(await budget(b), null);
+      assert.equal((await snapshot(b)).entries.length, 0);
+      await assert.rejects(b.call("library_open", { id: b.budget }));
+      assert.ok(saved.length);
+    });
+  }
+  {
+    const [o, e, v] = [account("away_owner", true), account("away_editor"), account("away_viewer")];
+    check("after someone leaves, any device of the owner lets the others go on", async () => {
+      const a = await join(o, "away-owner"), a2 = await join(o, "away-owner-2");
+      const uid = await share(a);
+      const b = await join(e, "away-editor"), c = await join(v, "away-viewer");
+      await invite(a, uid, b, "editor");
+      await invite(a, uid, c, "viewer");
+      await settled(a2);
+      a.fault.offline = a2.fault.offline = true;
+      await member(c, uid, "leave");
+      await pass(c);
+      assert.equal((await snapshot(c)).entries.length, 0, "whoever leaves keeps nothing");
+      await clear(b, "existing-1");
+      await pass(b, b);
+      assert.equal((await only1(b)).pending, true);
+      assert.ok(await budget(b), "it stays open meanwhile");
+      // Not the device that shared it.
+      a2.fault.offline = false;
+      await pass(a2, a2, b, b, a2);
+      assert.equal((await only1(b)).pending, false);
+      assert.equal((await resource(b, uid)).epoch, 4);
+      await open(a2, (await resource(a2, uid)).budgetId);
+      assert.equal((await row(a2, "existing-1")).status, "cleared");
+      a.fault.offline = false;
+      await settled(a);
+      assert.equal((await row(a, "existing-1")).status, "cleared");
+      assert.deepEqual(mine(await budget(a)), mine(starting()));
+    });
+  }
+  {
+    const [o, e] = [account("work_owner", true), account("work_editor")];
+    check("whoever is put out loses the budget, and never their own unsent work", async () => {
+      const a = await join(o, "work-owner"), b = await join(e, "work-editor");
+      const uid = await share(a);
+      let grant = await invite(a, uid, b, "editor");
+      // A save whose answer was lost was sent: nothing is left to keep.
+      await edit(b, x => { x.transactions.push(transaction("lost-response")); });
+      b.fault.dropCommit = true;
+      await pass(b);
+      assert.equal(b.fault.dropped, 1);
+      await member(a, uid, "remove", { grant });
+      await b.restart();
+      await settled(a, b);
+      assert.equal((await budget(a)).transactions.filter(t => t.id === "lost-response").length, 1);
+      assert.equal((await snapshot(b)).entries.length, 0);
+      assert.equal(await budget(b), null);
+      // Back in, with a grant of their own. This time the device is locked when it ends.
+      const earlier = b.remote;
+      grant = await invite(a, uid, b, "editor");
+      assert.notEqual(b.remote, earlier);
+      assert.equal((await budget(b)).transactions.length, 7);
+      b.fault.offline = true;
+      await clear(b, "existing-5");
+      await b.call("sync_lock");
+      b.fault.offline = false;
+      await member(a, uid, "remove", { grant });
+      await pass(a, b);
+      const kept = await only1(b);
+      assert.deepEqual([kept.lifecycle, kept.closed], ["recovery", "unlock"], JSON.stringify(kept));
+      await b.call("sync_unlock", { secret });
+      await settled(b);
+      const { id } = await only1(b);
+      const recovered = await b.call("library_recover", { id });
+      const own = recovered.library.entries.find(x => x.id !== id) ?? recovered.library.entries[0];
+      await b.call("library_open", { id: own.id });
+      assert.equal((await row(b, "existing-5")).status, "cleared");
+      await edit(b, x => { x.name = "Mine now"; });
+      assert.equal((await budget(a)).name, "Three device budget");
+    });
+  }
+  {
+    const [o, e] = [account("role_owner", true), account("role_editor")];
+    check("a changed role holds at once and a missing key only waits", async () => {
+      const a = await join(o, "role-owner"), b = await join(e, "role-editor");
+      const uid = await share(a);
+      const grant = await invite(a, uid, b, "editor");
+      await member(a, uid, "role", { grant, role: "viewer" });
+      b.fault.deferKey = b.remote;
+      const held = await wake(b);
+      assert.ok(await budget(b), "nothing is taken away while a key is on its way");
+      assert.match(JSON.stringify(held.budgets), /waiting for its owner/);
+      b.fault.deferKey = null;
+      await settled(a, b);
+      await assert.rejects(edit(b, x => { x.name = "demoted"; }));
+      await member(a, uid, "role", { grant, role: "editor" });
+      await settled(a, b);
+      await edit(b, x => { x.transactions.push(transaction("editor-again")); });
+      await settled(b, a);
+      assert.ok(await row(a, "editor-again"));
+      // In the Trash and back: under a new key, for the same people.
+      await a.call("library_trash", { id: a.budget });
+      await settled(a, b);
+      assert.equal((await budget(b)), null);
+      await a.call("library_restore", { id: a.budget });
+      await settled(a, b);
+      await a.call("library_open", { id: a.budget });
+      await open(b, b.remote);
+      await edit(b, x => { x.transactions.push(transaction("after-restore")); });
+      await settled(b, a);
+      assert.ok(await row(a, "after-restore"));
+      assert.deepEqual(mine(await budget(a)), mine(starting()));
+    });
+  }
+  {
+    const [o, s, e] = [account("forged_owner", true), account("forged_stranger"), account("forged_editor")];
+    check("the server can't add a reader or change whose key is whose", async () => {
+      const a = await join(o, "forged-owner"), b = await join(s, "forged-stranger"), c = await join(e, "forged-editor");
+      const uid = await share(a);
+      await invite(a, uid, c, "editor");
+      const { epoch } = await resource(a, uid);
+      await local.execute(`INSERT INTO sync_members(budget_uid,user_id,grant_id,role,proof,status) VALUES('${uid}','${s.id}','forged','viewer','','accepted');
+        UPDATE sync_budget_identities SET roster=roster+1,rotating=1 WHERE budget_uid='${uid}';`);
+      await settled(a, b, c);
+      assert.equal((await snapshot(b)).entries.filter(x => x.access?.canRead).length, 0, "a stranger was given the budget");
+      const members = await member_rows(uid);
+      assert.ok(!members.includes("forged"), members);
+      // The household goes on.
+      await clear(c, "existing-1");
+      await settled(c, a);
+      assert.equal((await row(a, "existing-1")).status, "cleared");
+      assert.ok((await resource(a, uid)).epoch >= epoch);
+    });
+  }
+  const member_rows = async uid => local.execute(`SELECT grant_id FROM sync_members WHERE budget_uid='${uid}'`);
+  {
+    const [o, e] = [account("busy_owner", true), account("busy_editor")];
+    check("devices that were busy or away while it was shared lose nothing", async () => {
+      const a = await join(o, "busy-owner");
+      a.budget = await a.call("create_budget", { budget: starting() });
+      await a.call("library_open", { id: a.budget });
+      await settled(a);
+      const a2 = await join(o, "busy-owner-2");
+      const { uid, budgetId } = (await a.call("sync_resources")).resources[0];
+      await open(a2, budgetId);
+      a2.fault.offline = true;
+      await edit(a2, x => { x.transactions[2].memo = "from the plane"; x.assistantNotes = ["Rent is on the 1st"]; x.transactions.push(transaction("plane")); });
+      await member(a, uid, "promote");
+      await settled(a);
+      await clear(a, "existing-2");
+      await edit(a, x => { x.smsImportedMessageIds = ["sms:0", "sms:1", "sms:2"]; });
+      const b = await join(e, "busy-editor");
+      await invite(a, uid, b, "editor");
+      a2.fault.offline = false;
+      await settled(a2, a, b);
+      for (const d of [a, a2, b]) {
+        const t = await row(d, "existing-2");
+        assert.deepEqual([t.status, t.memo], ["cleared", "from the plane"], d.name);
+        assert.ok(await row(d, "plane"), d.name);
+      }
+      for (const d of [a, a2]) {
+        const all = await budget(d);
+        assert.deepEqual([all.assistantNotes, all.smsImportedMessageIds.length], [["Rent is on the 1st"], 3], d.name);
+      }
+      // Both of the owner's devices change fields of the owner's own at once.
+      await edit(a, x => { x.transactions[3].importedPayee = "FROM ONE"; });
+      await edit(a2, x => { x.transactions[4].importedPayee = "FROM TWO"; });
+      await Promise.all([wake(a), wake(a2)]);
+      await settled(a, a2, b);
+      for (const d of [a, a2])
+        assert.deepEqual([(await row(d, "existing-3")).importedPayee, (await row(d, "existing-4")).importedPayee], ["FROM ONE", "FROM TWO"], d.name);
+      assert.equal((await row(b, "existing-3")).importedPayee, undefined);
+      assert.deepEqual(await budget(a), await budget(a2));
+      for (const d of [a, a2, b]) assert.equal((await only1(d)).pending, false, d.name);
+    });
+  }
+  if (released) {
+    const [o, e] = [account("old_app_owner", true), account("old_app_editor", true)];
+    check("an app from before shared budgets keeps syncing the others, and loses nothing", async () => {
+      const a = await join(o, "current-owner"), was = await join(o, "released-owner", { program: released });
+      const ids = {};
+      for (const name of ["private", "shared"]) {
+        const id = await a.call("create_budget", { budget: { ...starting(), name } });
+        await a.call("library_open", { id });
+        await settled(a);
+        ids[name] = (await snapshot(a)).entries.find(x => x.id === id).remoteId;
+      }
+      a.budget = (await snapshot(a)).entries.find(x => x.remoteId === ids.shared).id;
+      await settled(was, a);
+      await open(was, ids.shared);
+      was.fault.offline = true;
+      await clear(was, "existing-1");
+      const { uid } = (await a.call("sync_resources")).resources.find(r => r.budgetId === ids.shared);
+      await member(a, uid, "promote");
+      await settled(a);
+      const guest = await join(e, "released-editor", { program: released });
+      const own = await guest.call("create_budget", { budget: { ...starting(), name: "their own" } });
+      await guest.call("library_open", { id: own });
+      await settled(guest);
+      was.fault.offline = false;
+      const report = await wake(was);
+      assert.notEqual(report.state, "error", JSON.stringify(report));
+      // The other budget goes both ways.
+      await open(was, ids.private);
+      await clear(was, "existing-2");
+      await settled(was, a);
+      await open(a, ids.private);
+      assert.equal((await row(a, "existing-2")).status, "cleared");
+      await clear(a, "existing-3");
+      await settled(a, was);
+      assert.equal((await row(was, "existing-3")).status, "cleared");
+      assert.equal((await snapshot(was)).entries.length, 2);
+      // Updated, it sends what it kept.
+      await was.halt();
+      was.start(binary);
+      await settled(was, a);
+      await open(a, ids.shared);
+      assert.equal((await row(a, "existing-1")).status, "cleared");
+      // Someone on an old app is invited: theirs goes on too.
+      const { invitation } = await member(a, uid, "invite", { role: "editor" });
+      const theirs = await join(e, "current-editor");
+      await theirs.call("sync_membership", { action: "accept", invitation });
+      await settled(a, theirs, guest);
+      await clear(guest, "existing-4");
+      const last = await wake(guest);
+      assert.notEqual(last.state, "error", JSON.stringify(last));
+      await settled(theirs);
+      const mineToo = (await snapshot(theirs)).entries.find(x => x.name === "their own");
+      await theirs.call("library_open", { id: mineToo.id });
+      assert.equal((await row(theirs, "existing-4")).status, "cleared");
+    });
+  }
+  {
+    const [o, e] = [account("lost_owner", true), account("lost_editor")];
+    check("an owner who lost the passphrase isn't stuck", async () => {
+      const a = await join(o, "lost-owner"), b = await join(e, "lost-editor");
+      const uid = await share(a);
+      await invite(a, uid, b, "editor");
+      await a.call("sync_lock");
+      assert.equal((await only1(a)).access.canRead, true);
+      assert.ok(await budget(a), "their own budget opens without the key");
+      await a.call("sync_reset", { passphrase: "another good passphrase 9" });
+      await settled(a, b);
+      assert.equal((await snapshot(b)).entries.length, 0);
+      const own = await only1(a);
+      assert.equal(own.access?.role ?? "owner", "owner", JSON.stringify(own));
+      await a.call("library_open", { id: own.id });
+      assert.deepEqual(mine(await budget(a)), mine(starting()));
+      await edit(a, x => { x.name = "Private again"; });
+      await settled(a);
+      const [r] = (await a.call("sync_resources")).resources;
+      assert.equal(r.epoch ?? 0, 0, JSON.stringify(r));
+      // It can go, and the account too.
+      await a.call("library_trash", { id: own.id });
+      await settled(a);
+      await a.call("account_delete", { confirm: o.email });
+    });
+  }
+  {
+    const [o, e, v] = [account("hand_owner", true), account("hand_editor", true), account("hand_viewer")];
+    check("a budget is handed over, and everyone knows the new owner", async () => {
+      const a = await join(o, "hand-owner"), b = await join(e, "hand-editor"), c = await join(v, "hand-viewer");
+      const uid = await share(a);
+      const grant = await invite(a, uid, b, "editor");
+      await invite(a, uid, c, "viewer");
+      await settled(a, b, c);
+      c.fault.offline = true;
+      await member(a, uid, "offer", { grant });
+      await member(b, uid, "consent");
+      await settled(a, b);
+      assert.equal((await snapshot(a)).entries.length, 0);
+      const r = await resource(b, uid);
+      assert.equal(r.role, "owner");
+      await open(b, r.budgetId);
+      await edit(b, x => { x.name = "Handed over"; });
+      await settled(b);
+      // Another change of key before the third person is back.
+      const d = await join(v, "hand-viewer-2");
+      await settled(d);
+      const other = await member(b, uid, "invite", { role: "viewer" });
+      assert.ok(other.invitation);
+      c.fault.offline = false;
+      await settled(b, c);
+      assert.equal((await budget(c)).name, "Handed over");
+      // The new owner has an owner's rights and none of the last one's own fields.
+      const seen = JSON.stringify(await budget(b));
+      assert.ok(!seen.includes("sms:0") && !seen.includes("SHOP 0412"));
+      await b.call("export_budget", { id: b.budget });
+    });
+  }
+  {
+    const [o, e] = [account("old_owner", true), account("new_editor")];
+    check("someone without an account or a plan joins with the invitation", async () => {
+      const a = await join(o, "first-owner");
+      const uid = await share(a);
+      const b = await join(e, "first-editor", { setup: false });
+      const { invitation } = await member(a, uid, "invite", { role: "editor" });
+      assert.deepEqual(await b.call("sync_membership", { action: "accept", invitation }), { needsSync: true });
+      await b.call("sync_setup", { passphrase: secret });
+      await b.call("sync_membership", { action: "accept", invitation });
+      await settled(a, b);
+      const r = await resource(b, uid);
+      await open(b, r.budgetId);
+      await clear(b, "existing-2");
+      await settled(b, a);
+      assert.equal((await row(a, "existing-2")).status, "cleared");
+      await assert.rejects(b.call("sync_membership", { action: "accept", invitation: invitation.slice(0, -9) }), /isn't complete/);
+    });
+  }
+
+  const sql = people.map(p => `INSERT INTO users(id,email,created_at) VALUES ('${p.id}','${p.email}','2026-01-01');` + (p.plan
+    ? `INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:${p.id}','${p.id}','synthetic','active','2026-01-01','2026-01-01');` : "")).join("\n");
+  await local.execute(sql);
+  // A failure in one says nothing about the others.
+  const failed = [];
+  await Promise.all(checks.map(([name, run]) => test(name, run).catch(error => { failed.push(name); console.error(`FAIL ${name}\n${error.stack}`); })));
+  if (failed.length) throw new Error(`${failed.length} of ${checks.length} sharing checks failed`);
+}

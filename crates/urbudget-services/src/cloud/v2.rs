@@ -1441,6 +1441,13 @@ fn observe(
     )
 }
 
+/// What the server could say about a budget, and this build understand, when the list was read.
+/// Later changes only add to a list read on the same terms. An app that was updated, or a server
+/// that learned something new, starts from the whole list again.
+fn catalog_terms(bootstrap: &Value) -> Value {
+    json!({"identities": bootstrap["budgetIdentities"], "sharing": bootstrap["sharing"], "resources": 1})
+}
+
 /// Brings this device's list of the account's budgets, and what the account may do with each, up
 /// to date. Answers whether the open budget was closed.
 async fn reconcile_catalog(
@@ -1460,11 +1467,10 @@ async fn reconcile_catalog(
         refresh.extend(previous.iter().filter_map(Value::as_str).map(str::to_owned));
     }
     let same_epoch = state["cursorEpoch"] == bootstrap["catalogEpoch"];
-    // Refresh the catalog once on upgrade. Pre-migration events have no resource IDs.
-    let refresh_ids = bootstrap["budgetIdentities"] == 1 && state["budgetIdentities"] != 1;
+    let terms = catalog_terms(bootstrap);
     let mut cursor = state["cursor"]
         .as_str()
-        .filter(|_| same_epoch && !refresh_ids)
+        .filter(|_| same_epoch && state["catalogTerms"] == terms)
         .map(str::to_owned);
     if let Some(after) = cursor.clone() {
         let query = transport
@@ -1656,7 +1662,7 @@ async fn reconcile_catalog(
     } else if let Some(object) = state.as_object_mut() {
         object.remove("resourceHolds");
     }
-    state["budgetIdentities"] = bootstrap["budgetIdentities"].clone();
+    state["catalogTerms"] = terms;
     state["cursor"] = json!(cursor);
     state["cursorEpoch"] = bootstrap["catalogEpoch"].clone();
     library.commit_catalog(account,&state,&observations,&withdrawn)?;

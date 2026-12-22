@@ -63,7 +63,13 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
     try { const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } }); if (response.ok && (!compat || (await response.json()).actions === false)) return { url, accountId, email, token, persist, child,
-      execute: sql => command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--command", sql]),
+      // The Worker writes to the same file, so one of them may have to wait for the other.
+      execute: async sql => {
+        for (let i = 0; ; i++) {
+          try { return await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--command", sql]); }
+          catch (error) { if (i === 5 || !/SQLITE_BUSY|internal error/.test(error.message)) throw error; await delay(100); }
+        }
+      },
       logs: () => output, stop: async () => {
         await stopOwnedWorker(child, port);
         if (!process.env.KEEP_SYNC_QA) await rm(persist, { recursive: true, force: true });

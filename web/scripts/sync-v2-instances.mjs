@@ -9,6 +9,7 @@ import { createInterface } from "node:readline";
 import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
+import { sharingChecks } from "./sync-v2-sharing.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
 const root = resolve(web, "../crates/target/sync-v2-instances", Date.now().toString());
 await mkdir(root, { recursive: true });
@@ -40,13 +41,17 @@ const rounds = positiveArgument("--rounds", 70);
 const largeTransactions = positiveArgument("--large-transactions", 5000);
 const devices = [], passed = [];
 const traces = [];
+let addresses = 0;
 async function proxy() {
+  // Sign-ins are limited by address, and these are devices in different places.
+  const address = `10.0.0.${++addresses}`;
   const state = { offline: false, dropCommit: false, dropped: 0, requests: [], hold: null, legacy: false, noV2: false, prepareError: null };
   const server = createServer(async (request, response) => {
     if (state.offline || (state.dropDownload && request.url.includes("/content"))) return request.socket.destroy();
     try {
       const chunks = []; for await (const chunk of request) chunks.push(chunk);
       const body = Buffer.concat(chunks); const headers = { ...request.headers }; delete headers.host; delete headers.connection;
+      headers["cf-connecting-ip"] = address;
       if (state.hold && request.url.endsWith(`/${state.hold.kind}`)) { const held = state.hold; state.hold = null; held.arrived(); await held.wait; }
       if ((state.noV2 && request.url.startsWith("/api/v2/")) || (state.prepareError && request.url.endsWith("/prepare"))) {
         const error = state.noV2 ? "not_found" : state.prepareError;
@@ -104,11 +109,12 @@ async function proxy() {
     hold(kind) { let arrived, release; const reached = new Promise(r => { arrived = r; }), wait = new Promise(r => { release = r; }); state.hold = { kind, arrived, wait }; return { reached, release }; },
     url: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
-async function device(name) {
+async function device(name, program = binary) {
   const fault = await proxy(), folder = resolve(root, name); await mkdir(folder, { recursive: true });
   const d = { name, fault, folder, pending: new Map(), child: null, stderr: "", next: 0 };
-  d.start = () => {
-    d.child = spawn(binary, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  d.start = (next = program) => {
+    program = next;
+    d.child = spawn(program, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     d.child.stderr.on("data", data => { d.stderr += data; });
     createInterface({ input: d.child.stdout }).on("line", line => {
       try { const reply = JSON.parse(line), pending = d.pending.get(reply.id); if (!pending) return; d.pending.delete(reply.id); clearTimeout(pending.timer); reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(`${name}: ${pending.method}: ${reply.error}`)); } catch (error) { d.stderr += `${error}\n${line}\n`; }
@@ -135,140 +141,11 @@ async function test(name, run) { const start = Date.now(); await run(); passed.p
 const initial = () => ({ schemaVersion: 2, name: "Three device budget", currency: "SAR", accounts: [{ id: "checking", name: "Checking", kind: "cash", openingBalance: 100000, archived: false }], categories: [{ id: "food", name: "Food", group: "Daily", target: 0 }], transactions: [], assignments: [] });
 const transaction = (id, month = "10") => ({ id, date: `2026-${month}-10`, accountId: "checking", payee: id, amount: -100, status: "uncleared", memo: id, splits: [{ categoryId: "food", amount: -100 }], transferAccountId: null, transferStatus: null });
 try {
-  const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   if (sharing) {
-    await test("independent household with automatic rotation, viewer and guest access",async()=>{
-      const members=[a,b,c];
-      for (const [i,d] of members.entries()) {
-        d.account=local.accountId+(i?"_"+i:"");
-        const email=i?i+"-"+local.email:local.email;
-        if(i) await local.execute(`INSERT INTO users(id,email,created_at) VALUES ('${d.account}','${email}','2026-01-01')`);
-        await signIn(d,email);
-        await d.call("sync_setup",{passphrase});
-        await wake(d);
-      }
-      const size=positiveArgument("--sharing-size",0);
-      const base=initial();
-      base.transactions=Array.from({length:size},(_,i)=>transaction("existing-"+i));
-      a.id=await a.call("create_budget",{budget:base});
-      await a.call("library_open",{id:a.id});
-      await settle(2);
-      const resource=async d=>(await d.call("sync_resources")).resources.find(r=>!a.uid||r.uid===a.uid);
-      const control=async(d,action,extra={})=>{
-        const {uid,grantId,roster}=await resource(d);
-        return d.call("sync_membership",{uid,action,grant:grantId,roster,...extra});
-      };
-      a.uid=(await resource(a)).uid;
-      await control(a,"promote");
-      await settle(2);
-      assert.equal((await resource(a)).epoch,1);
-      for (const d of [b,c]){
-        await control(a,"invite",{target:d.account,role:d===b?"editor":"viewer"});
-        await control(d,"accept");
-        await settle(2);
-        const r=await resource(d);
-        assert.equal(r.status,"active");
-        d.id=(await open(d,r.budgetId)).id;
-      }
-      if (!repairMode) {
-        let running=true;
-        const failures=[];
-        const listeners=members.map(async d=>{
-          while(running){
-            const {wake:due}=await d.call("sync_wait");
-            if(running&&due) await wake(d,true);
-          }
-        }).map(p=>p.catch(error=>failures.push(error)));
-        try{
-          await pause(1200);
-          const start=performance.now();
-          await edit(b,x=>x.transactions.push(transaction("guest-edit")));
-          for(const d of [a,c]) {
-            while((await d.call("load_budget")).budget.transactions.length===size){
-              if(failures.length)throw failures[0];
-              assert.ok(performance.now()-start<13000,"missing recipient wake for "+d.name);
-              await pause(40);
-            }
-          }
-          const end=performance.now();
-          const commit=b.fault.requests.find(q=>q.path.endsWith("/commit") && q.completed>=start && q.status===200);
-          const upload=b.fault.requests.find(q=>q.path.endsWith("/blob") && q.completed>=start);
-          assert.ok(commit && upload, "expected one encrypted save");
-          console.log("Shared save to both readers (ms)", Math.round(end-start), {
-            toCommitMs: Math.round(commit.completed-start), blobBytes: upload.requestBytes,
-            afterCommitMs: Math.round(end-commit.completed),
-          });
-        }finally{
-          running=false;
-          await Promise.all(members.map(d=>d.call("sync_stop_wait")));
-          await Promise.all(listeners);
-        }
-      }else{
-        await edit(b,x=>x.transactions.push(transaction("guest-edit")));
-        await settle(3);
-      }
-      for(const d of members)assert.equal((await d.call("load_budget")).budget.transactions.length,size+1);
-      await assert.rejects(edit(c,x=>x.name="viewer edit"));
-      for (const d of [b, c]) {
-        for (const method of ["export_budget", "backup_database", "library_recover", "library_trash"]) {
-          await assert.rejects(d.call(method, {id:d.id}), /OWNER_REQUIRED/);
-        }
-      }
-      await c.call("sync_lock");
-      assert.equal((await snapshot(c)).entries.length,0);
-      assert.equal((await c.call("library_empty_trash")).library.entries.length,0);
-      assert.equal((await c.call("load_budget")).budget,null);
-      await c.call("sync_unlock",{secret:passphrase});
-      await settle(2);
-      await open(c,(await resource(c)).budgetId);
-      await edit(a,x=>x.transactions.find(t=>t.id==="guest-edit").status="cleared");
-      await edit(b,x=>x.transactions.find(t=>t.id==="guest-edit").memo="guest memo");
-      await settle(4);
-      for(const d of members){
-        const row=(await d.call("load_budget")).budget.transactions.find(t=>t.id==="guest-edit");
-        assert.equal(row.status,"cleared");
-        assert.equal(row.memo,"guest memo");
-      }
-      const {grantId:grant}=await resource(b);
-      await control(a,"role",{grant,role:"viewer"});
-      b.fault.deferKey="grant_"+grant;
-      const held=await wake(b);
-      assert.equal(held.accessChanges[0].canRead,false);
-      assert.equal((await b.call("load_budget")).budget,null);
-      await b.restart();
-      b.fault.deferKey=null;
-      const changed=await wake(b);
-      assert.equal(changed.accessChanges[0].canRead,true);
-      assert.equal((await open(b,"grant_"+grant)).id,b.id);
-      assert.equal(changed.accessChanges[0].canWrite,false);
-      await assert.rejects(edit(b,x=>x.name="demoted"));
-      await control(a,"role",{grant,role:"editor"});
-      await settle(2);
-      await edit(b,x=>x.transactions.push(transaction("lost-response")));
-      b.fault.dropCommit=true;
-      await wake(b);
-      assert.equal(b.fault.dropped,1);
-      await control(a,"remove",{grant});
-      await b.restart();
-      await settle(2);
-      assert.equal((await snapshot(b)).entries.length,0);
-      assert.equal((await resource(a)).epoch,4);
-      await c.restart();await wake(c);
-      const final=(await c.call("load_budget")).budget;
-      assert.equal(final.transactions.filter(t=>t.id==="guest-edit").length,1);
-      assert.equal(final.transactions.filter(t=>t.id==="lost-response").length,1);
-      const oldAlias="grant_"+grant;
-      const invitation=await control(a,"invite",{target:b.account,role:"viewer"});
-      assert.notEqual(invitation.grant,grant);
-      await control(b,"accept");
-      await settle(3);
-      const rejoined=await resource(b);
-      assert.notEqual(rejoined.budgetId,oldAlias);
-      await open(b,rejoined.budgetId);
-      assert.equal((await b.call("load_budget")).budget.transactions.length,size+2);
-      await assert.rejects(edit(b,x=>x.name="rejoined viewer"));
-    });
+    await sharingChecks({ local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause,
+      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED });
   }else{
+  const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
   if (process.argv.includes("--legacy")) {
     await test("native legacy ciphertext and ancestry migrate without duplicate identities", async () => {
