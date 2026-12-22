@@ -922,6 +922,21 @@ mod tests {
     }
 
     #[test]
+    fn shared_guests_can_read_but_cannot_create_backups_exports_or_connections() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, _, _) = imported_budget(folder.path());
+        for (i, role) in ["viewer", "editor"].into_iter().enumerate() {
+            runtime.db.store().unwrap().set_resource_access("grant", i as u64 + 1, role).unwrap();
+            assert!(runtime.call("load_budget", json!({})).is_ok());
+            for method in ["backup_database", "export_budget", "list_backups", "fresh_start", "simplefin_connect", "restore_budget"] {
+                assert!(runtime.call(method, json!({})).unwrap_err().starts_with("OWNER_REQUIRED"), "{method}");
+            }
+        }
+        runtime.db.store().unwrap().set_resource_access("grant", 3, "owner").unwrap();
+        assert!(runtime.call("export_budget", json!({})).is_ok());
+    }
+
+    #[test]
     fn compact_export_parses_equal_to_the_default() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, _) = imported_budget(folder.path());
@@ -1960,6 +1975,15 @@ impl Runtime {
 
     async fn route(&self, method: &str, p: Value) -> Result<Value, String> {
         let text = |key: &str| field::<String>(&p, key);
+        // Authoring and reading use the store's normal gates. These commands
+        // cross the resource boundary or replace the complete shared ledger.
+        if matches!(method, "backup_database" | "list_backups" | "restore_backup_file"
+            | "restore_budget" | "prune_backups" | "fresh_start"
+            | "simplefin_connect" | "simplefin_disconnect" | "ibkr_connect" | "ibkr_disconnect") {
+            if let Ok(store) = self.db.store() {
+                store.require_resource_owner()?;
+            }
+        }
         match method {
             // The language of the messages the services return from now on ("ar" or "en").
             "set_language" => { crate::i18n::set_language(&text("language")?); Ok(Value::Null) }
@@ -2151,6 +2175,7 @@ impl Runtime {
                     Err(_) if compact => return Ok(Value::Null),
                     Err(error) => return Err(error),
                 };
+                store.require_resource_owner()?;
                 let budget = store.full_draft(optional(&p, "patch")?)?;
                 value(if compact { serde_json::to_string(&budget) } else { serde_json::to_string_pretty(&budget) }.map_err(|e| e.to_string())?)
             }

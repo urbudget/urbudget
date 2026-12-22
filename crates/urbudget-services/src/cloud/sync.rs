@@ -59,7 +59,18 @@ pub struct ChangedBudget {
 }
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AccessChange {
+    pub id:String,
+    pub access_revision:String,
+    pub can_read:bool,
+    pub can_write:bool,
+    pub can_manage:bool,
+}
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all="camelCase")]
 pub struct Report {
+    #[serde(default)]
+    pub access_changes: Vec<AccessChange>,
     pub at: String,
     /// "ok", "signed_out", "locked", "subscription_required", "offline", "waiting", "attention"
     /// or "error".
@@ -77,7 +88,7 @@ pub struct Report {
 impl Report {
     /// A report made now in `state`, with nothing synced yet.
     pub fn new(state: &'static str, message: Option<String>) -> Self {
-        Report { at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
+        Report { access_changes:vec![], at: now(), state, message, budgets: vec![], open_changed: false, changed_budgets: None, library_version: None }
     }
     /// The report as people read it: its messages and each budget's (`told`).
     pub(super) fn told(mut self) -> Self {

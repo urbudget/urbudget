@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 /// The methods `dispatch` answers. Not every `sync_` method is sync's: `sync_ynab` is YNAB's.
 pub const METHODS: &[&str] = &[
     "cloud_status", "account_start", "account_verify", "account_overview", "account_sign_out", "account_open",
-    "account_delete", "sync_now", "sync_enable", "sync_signal", "sync_wait", "sync_stop_wait", "sync_dismiss_notes",
+    "account_delete", "sync_resources", "sync_membership", "sync_now", "sync_enable", "sync_signal", "sync_wait", "sync_stop_wait", "sync_dismiss_notes",
     "sync_key_info", "sync_devices", "sync_setup", "sync_unlock", "sync_upgrade", "sync_reset", "sync_recovery_create",
     "sync_recovery_unsaved", "sync_recovery_saved", "sync_pair_offer", "sync_pair_state", "sync_pair_cancel",
     "sync_pair_approve", "sync_pair_request", "sync_pair_wait", "sync_download", "sync_lock",
@@ -56,7 +56,13 @@ fn done(result: Result<(), String>) -> Result<Value, String> {
 ///
 /// Methods with no answer answer null.
 pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: &Value) -> Result<Value, String> {
+    let prior=cloud.selected_account();
     let result = call(cloud, db, library, method, p).await;
+    if let Some(account)=prior{
+        if (method=="sync_lock" && result.is_ok()) || cloud.selected_account().as_deref()!=Some(&account){
+            v2::close_shared(db,library,&account)?;
+        }
+    }
     // The account's own answers are already in the app's language (`super::failure`).
     if method.starts_with("sync_") { result.map_err(super::told::answer) } else { result }
 }
@@ -70,6 +76,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         "account_sign_out" => value(super::account_sign_out(cloud).await?),
         "account_open" => done(super::account_open(cloud, text("next")?).await),
         "account_delete" => value(super::account_delete(cloud, text("confirm")?).await?),
+        "sync_resources"|"sync_membership"=>v2::resources(cloud,library,(method=="sync_membership").then_some(p)).await,
         "sync_now" => {
             let open_clean = optional::<bool>(p, "openClean")?.unwrap_or(true);
             value(sync::sync_pass(cloud, db, library, open_clean, p["automatic"] == true).await?)

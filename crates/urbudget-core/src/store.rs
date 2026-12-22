@@ -1288,6 +1288,7 @@ impl Store {
     }
 
     fn read(&mut self) -> Result<(Budget, Status)> {
+        self.check_resource(false)?;
         let tx = self.connection.transaction().map_err(error)?;
         let status = Self::status_from(&tx, &self.path, &self.id)?;
         // A newer app may have upgraded the file since it was opened: refused before normalizing.
@@ -1342,6 +1343,7 @@ impl Store {
         self.cache = None;
     }
     fn cache(&mut self) -> Result<&mut Cache> {
+        self.check_resource(false)?;
         if self.cache.is_none() {
             self.load_light()?;
         }
@@ -2355,7 +2357,8 @@ impl Store {
     ) -> Result<Status> {
         let adopting = matches!(mode, ReceiveMode::Adopt);
         if !adopting {
-            self.check_sync_writable()?;
+            self.check_resource(false)?;
+            self.check_receive()?;
         }
         // Incoming changes to the same budget wait only for editors that may still be open.
         // Replacing it with another incarnation waits for every draft, a dead process's too.

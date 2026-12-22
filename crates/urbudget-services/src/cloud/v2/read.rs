@@ -13,6 +13,8 @@ impl Transport<'_> {
         head: &Head,
         base: Option<&Binding>,
     ) -> Result<(Budget, Writers)> {
+        let secret=sharing::content(key,bootstrap,head)?;
+        let key=&*secret;
         let mut cursor = head.version.parse::<u64>().map_err(|e| e.to_string())?;
         if head.state == "trashed" {
             cursor = cursor.checked_sub(1).ok_or("Invalid trash version")?;

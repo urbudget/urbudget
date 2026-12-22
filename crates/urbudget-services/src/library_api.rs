@@ -11,7 +11,11 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("Missing {key}."));
     let budget = || p.get("budgetId").and_then(Value::as_str).map_or_else(|| library.lock().current().to_owned(), str::to_owned);
     let mut reply = match method {
-        "library_snapshot" => return snapshot(db, library),
+        "library_snapshot" => {
+            let mut view = snapshot(db, library)?;
+            filter_locked(cloud, library, &mut view);
+            return Ok(view);
+        }
         "library_open" => {
             let mut active = cloud::v2::open(cloud, db, library, &text("id")?).await.map_err(cloud::told::answer)?;
             histories.mark(db, &mut active);
@@ -37,6 +41,9 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
         "editor_recovery" => return editor_recovery(db, library, &budget()),
         _ => return Err(format!("Unknown library method: {method}")),
     };
+    if let Some(view) = reply.get_mut("library") {
+        filter_locked(cloud, library, view);
+    }
     if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
     Ok(reply)
 }
@@ -49,6 +56,7 @@ pub fn fresh_start(cloud: &Cloud, db: &Database, library: &Library, name: &str, 
     let (source_id, source) = {
         let mut store = db.store()?;
         let id = store.id().to_owned();
+        store.require_resource_owner()?;
         let source = match expected { Some(token) => store.fresh_start_source(None, token)?, None => store.full_draft(None)? };
         (id, source)
     };
@@ -265,6 +273,7 @@ pub fn editor_recovery(db: &Database, library: &Library, budget_id: &str) -> Res
         return Ok(json!([]));
     }
     let mut result = with_store(db, library, budget_id, |s| {
+        s.require_resource_reader()?;
         serde_json::to_value(s.editor_checkpoints()?).map_err(|e| e.to_string())
     })?;
     for entry in result.as_array_mut().ok_or("Invalid checkpoint list.")? {
@@ -289,6 +298,23 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
     db.replace(Some(store));
     // What can be undone is the host's to say (`dispatch`).
     Ok(opened(&snapshot, false, false))
+}
+
+fn filter_locked(cloud: &Cloud, library: &Library, view: &mut Value) {
+    // Both library_snapshot and lifecycle replies contain the same catalog.
+    let selected = cloud.selected_account();
+    let mut unlocked = None;
+    if let Some(rows) = view["entries"].as_array_mut() {
+        rows.retain(|e| {
+            if e["access"].is_null() { return true; }
+            let Some(account) = e["accountId"].as_str() else { return false; };
+            selected.as_deref() == Some(account)
+                && *unlocked.get_or_insert_with(|| cloud::v2::shared_unlocked(cloud, account, library))
+        });
+    }
+    if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
+        view["activeId"] = Value::Null;
+    }
 }
 
 pub fn snapshot(db: &Database, library: &Library) -> Result<Value, String> {
@@ -317,6 +343,14 @@ pub async fn lifecycle(
         .lock()
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
+    if let Some(access) = &entry.access {
+        if !cloud::v2::shared_unlocked(cloud, entry.account_id.as_deref().unwrap_or_default(), library) {
+            return Err("ACCESS_CHANGED: Unlock the correct account first.".into());
+        }
+        if kind != "evict" && !access.can_manage {
+            return Err("OWNER_REQUIRED: Only the owner can manage this shared budget.".into());
+        }
+    }
     let mut recovered = None;
     match kind {
         "trash" => {
@@ -361,6 +395,7 @@ pub async fn lifecycle(
         }
         "recover" => {
             let (mut budget, mut checkpoints, recovery) = with_store(db, library, id, |s| {
+                s.require_resource_owner()?;
                 Ok((s.saved()?.0, s.editor_checkpoints()?, s.read_recovery()?))
             })?;
             if let Some(recovery) = recovery {

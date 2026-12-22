@@ -53,6 +53,29 @@ mod tests {
         binding
     }
     #[test]
+    fn viewer_receives_but_stale_window_cannot_author_or_reopen_after_removal() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("budget.db");
+        let mut sync=Store::open(&path).unwrap();
+        let mut binding=bound(&mut sync);
+        sync.set_resource_access("grant",1,"editor").unwrap();
+        let mut window=Store::open(&path).unwrap();
+        let (mut local,before)=window.saved().unwrap();
+        local.name="stale".into();
+        sync.set_resource_access("grant",2,"viewer").unwrap();
+        assert!(window.save(&local,&before.token).is_err());
+        let token=sync.status().unwrap().token;
+        binding.remote_version="2".into();
+        binding.base.name="Accepted server edit".into();
+        sync.receive_actions(&binding.base,&token,&binding,&[],false).unwrap();
+        assert_eq!(window.saved().unwrap().0.name,"Accepted server edit");
+        sync.set_resource_access("grant",3,"revoked").unwrap();
+        assert!(window.saved().is_err());
+        drop(window);
+        assert!(Store::open(&path).unwrap().saved().is_err());
+    }
+
+    #[test]
     fn an_unsent_merge_survives_restart_and_can_rebase_again_without_a_delivery_slot() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("budget.db");
@@ -773,6 +796,10 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS sync_history_roots(id INTEGER PRIMARY KEY CHECK(id=1), revisions TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_reversals(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_authored(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS resource_access(id INTEGER PRIMARY KEY CHECK(id=1),grant_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS check_resource_write BEFORE INSERT ON sync_authored
+          WHEN EXISTS(SELECT 1 FROM resource_access WHERE role NOT IN ('editor','owner'))
+          BEGIN SELECT RAISE(ABORT,'read_only'); END;
         CREATE INDEX IF NOT EXISTS sync_reversal_targets ON sync_authored(json_extract(CAST(body AS TEXT),'$.action.reverseOf'));
         CREATE INDEX IF NOT EXISTS sync_pending_creations ON sync_authored(revision)
             WHERE coalesce(json_array_length(CAST(body AS TEXT),'$.createdTransactions'),1)>0;
@@ -1230,7 +1257,43 @@ impl Store {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
-    pub(crate) fn check_sync_writable(&self) -> Result<()> {
+    pub fn lock_resource(&self)->Result<()>{
+        self.connection.execute("UPDATE resource_access SET role='locked' WHERE role NOT IN ('revoked','locked')",[]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+    pub fn set_resource_access(&self,grant:&str,revision:u64,role:&str)->Result<()>{
+        if grant.is_empty() || !matches!(role,"viewer"|"editor"|"owner"|"revoked"){return Err("Invalid resource access".into())}
+        self.connection.execute("INSERT INTO resource_access VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=?2,role=?3
+            WHERE grant_id=?1 AND role<>'revoked' AND (revision<>?2 OR role<>?3)",params![grant,i64::try_from(revision).map_err(|e|e.to_string())?,role]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+    /// A full export, new linked budget or connection can outlive access.
+    /// Keep the check on the open file so a second window sees a demotion.
+    pub fn require_resource_owner(&self) -> Result<()> {
+        let denied: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM resource_access WHERE role<>'owner')",
+            [], |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if denied {
+            return Err("OWNER_REQUIRED: Only the owner can do that with a shared budget.".into());
+        }
+        Ok(())
+    }
+
+    pub fn require_resource_reader(&self) -> Result<()> {
+        self.check_resource(false)
+    }
+    pub(crate) fn check_resource(&self,author:bool)->Result<()>{
+        let denied=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM resource_access WHERE role IN ('locked','revoked') OR (?1 AND role='viewer'))",
+            [author],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
+        if denied{ return Err("ACCESS_CHANGED: This budget is no longer editable.".into()) }
+        Ok(())
+    }
+    pub(crate) fn check_sync_writable(&self)->Result<()>{
+        self.check_resource(true)?;
+        self.check_receive()
+    }
+    pub(crate) fn check_receive(&self) -> Result<()> {
         // A newer UrBudget's cloud copy holds the budget: refused before anything is read.
         self.check_update_hold()?;
         if self.sync_blocked()? {
@@ -1448,6 +1511,7 @@ impl Store {
         Ok(())
     }
     pub fn checkpoint_editor(&self, checkpoint: &EditorCheckpoint) -> Result<()> {
+        self.check_resource(true)?;
         if checkpoint.editor_id.is_empty() || checkpoint.epoch.is_empty() {
             return Err("An editor checkpoint requires its identity and epoch.".into());
         }

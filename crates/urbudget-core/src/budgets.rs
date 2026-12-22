@@ -25,6 +25,8 @@ struct Registry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Listing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access:Option<Capabilities>,
     pub id: String,
     pub name: String,
     pub currency: String,
@@ -49,6 +51,15 @@ pub struct Listing {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub role:String,
+    pub access_revision:String,
+    pub can_read:bool,
+    pub can_write:bool,
+    pub can_manage:bool,
+}
+#[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
+#[serde(rename_all="camelCase")]
 pub struct CatalogHead {
     pub account_id: String,
     pub key_generation: String,
@@ -1922,6 +1933,7 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS app_state(id INTEGER PRIMARY KEY CHECK(id=1),initialized INTEGER NOT NULL,current_id TEXT,library_version INTEGER NOT NULL);INSERT OR IGNORE INTO app_state VALUES(1,0,NULL,0);
    CREATE TABLE IF NOT EXISTS local_budgets(id TEXT PRIMARY KEY,folder TEXT NOT NULL UNIQUE,last_opened TEXT,account_id TEXT,remote_id TEXT,incarnation TEXT,lifecycle TEXT NOT NULL DEFAULT 'active',availability TEXT NOT NULL DEFAULT 'local',evicted INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL DEFAULT 'My budget',currency TEXT NOT NULL DEFAULT 'SAR',status TEXT);
    CREATE UNIQUE INDEX IF NOT EXISTS library_remote_binding ON local_budgets(account_id,remote_id) WHERE account_id IS NOT NULL AND remote_id IS NOT NULL;
+   CREATE TABLE IF NOT EXISTS private_ledger(account_id TEXT NOT NULL,uid TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,uid));
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
    CREATE TABLE IF NOT EXISTS lifecycle_jobs(operation_id TEXT PRIMARY KEY,local_budget_id TEXT,kind TEXT NOT NULL,state TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)));
@@ -2322,6 +2334,10 @@ impl Budgets {
             )
             .optional()
             .map_err(error)?;
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM local_budgets l JOIN account_catalog c USING(account_id,remote_id)
+            WHERE l.id=?1 AND json_extract(c.data,'$.metadata.access.role') IN ('viewer','editor'))",[id],|r|r.get::<_,bool>(0)).map_err(error)?{
+            return Err("OWNER_REQUIRED: Only the owner can move a shared budget to Trash.".into())
+        }
         let (account, old) = row.ok_or_else(|| t!("That budget no longer exists."))?;
         tx.execute(
             "UPDATE local_budgets SET lifecycle='trashed' WHERE id=?1",
@@ -2762,16 +2778,54 @@ impl Budgets {
             id,
         )
     }
-    pub fn observe_catalog(&mut self, head: &CatalogHead) -> Result<String> {
+    pub fn archive_private(&self,account:&str,uid:&str,sealed:&[u8])->Result<()>{
+        self.connection.execute("INSERT INTO private_ledger VALUES(?1,?2,?3) ON CONFLICT(account_id,uid) DO UPDATE SET sealed=excluded.sealed",params![account,uid,sealed]).map_err(error)?;
+        Ok(())
+    }
+
+    /// The cursor means all observations and revocations are durable. Financial
+    /// application is resumed from the independent per-file binding.
+    pub fn commit_catalog(&mut self,account:&str,state:&Value,heads:&[CatalogHead],withdrawn:&[String])->Result<()>{
+        self.ensure_account(account)?;
+        let tx=self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let mut clear=false;
+        for remote in withdrawn {
+            let id:Option<String>=tx.query_row("SELECT id FROM local_budgets WHERE account_id=?1 AND remote_id=?2",
+                params![account,remote],|row|row.get(0)).optional().map_err(error)?;
+            if let Some(id)=id {
+                tx.execute("UPDATE app_state SET current_id=NULL WHERE current_id=?1",[&id]).map_err(error)?;
+                tx.execute("DELETE FROM lifecycle_jobs WHERE local_budget_id=?1",[&id]).map_err(error)?;
+                tx.execute("DELETE FROM local_budgets WHERE id=?1",[&id]).map_err(error)?;
+                clear|=id==self.current;
+            }
+            tx.execute("DELETE FROM account_catalog WHERE account_id=?1 AND remote_id=?2",params![account,remote]).map_err(error)?;
+            bump(&tx)?;
+        }
+        for h in heads {
+            if h.account_id!=account || state["cursorEpoch"]!=h.catalog_epoch{return Err("Invalid catalog scope".into())}
+            let id=Self::put_head(&tx,h)?;
+            clear|=id==self.current && h.state!="active";
+        }
+        let mut value=state.clone();
+        let data=value.as_object_mut().ok_or("Invalid account state")?;
+        for key in ["accountId","installationId","nextSequence"]{data.remove(key);}
+        if tx.execute("UPDATE account_sync SET data=?2 WHERE account_id=?1 AND data IS NOT ?2",
+            params![account,serde_json::to_string(&value).map_err(error)?]).map_err(error)?>0 {bump(&tx)?}
+        tx.commit().map_err(error)?;
+        if clear {self.current.clear();}
+        Ok(())
+    }
+    pub fn observe_catalog(&mut self, head:&CatalogHead)->Result<String>{
+        let tx=self.connection.transaction_with_behavior(TransactionBehavior::Immediate).map_err(error)?;
+        let id=Self::put_head(&tx,head)?;
+        tx.commit().map_err(error)?;
+        if head.state!="active" && self.current==id {self.current.clear();}
+        Ok(id)
+    }
+    fn put_head(tx:&Connection,head:&CatalogHead)->Result<String>{
         crate::sync_storage::valid_identity(&head.identity())?;
         crate::sync_storage::decimal(&head.version)?;
-        if !matches!(head.state.as_str(), "active" | "trashed" | "purged") {
-            return Err("Unknown remote lifecycle state.".into());
-        }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(error)?;
+        if !matches!(head.state.as_str(),"active"|"trashed"|"purged"){return Err("Unknown remote lifecycle state.".into())}
         let prior: Option<String> = tx
             .query_row(
                 "SELECT data FROM account_catalog WHERE account_id=?1 AND remote_id=?2",
@@ -2818,11 +2872,7 @@ impl Budgets {
             params![id, head.name, head.currency],
         )
         .map_err(error)?;
-        bump(&tx)?;
-        tx.commit().map_err(error)?;
-        if head.state != "active" && self.current == id {
-            self.current.clear();
-        }
+        bump(tx)?;
         Ok(id)
     }
     pub fn catalog_head(&self, account: &str, remote: &str) -> Result<Option<CatalogHead>> {
@@ -2924,7 +2974,12 @@ impl Budgets {
             OR EXISTS(SELECT 1 FROM delivery_slot d WHERE d.account_id=local_budgets.account_id
                 AND json_extract(d.data,'$.localBudgetId')=local_budgets.id),
             (SELECT json_extract(c.data,'$.metadata.budgetUid') FROM account_catalog c
-             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id)
+             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id),
+            CASE WHEN EXISTS(SELECT 1 FROM account_sync a, json_each(a.data,'$.resourceHolds') h
+                WHERE a.account_id=local_budgets.account_id AND h.value=local_budgets.remote_id)
+            THEN json_object('role','held')
+            ELSE (SELECT json_extract(c.data,'$.metadata.access') FROM account_catalog c
+             WHERE c.account_id=local_budgets.account_id AND c.remote_id=local_budgets.remote_id) END
             FROM local_budgets");
         if id.is_some() {
             sql.push_str(" WHERE id=?1");
@@ -2946,6 +3001,7 @@ impl Budgets {
                     r.get::<_, Option<String>>(10)?,
                     r.get::<_, bool>(11)?,
                     r.get::<_, Option<String>>(12)?,
+                    r.get::<_, Option<String>>(13)?,
                 ))
             })
             .map_err(error)?;
@@ -2965,7 +3021,15 @@ impl Budgets {
                 explicit,
                 pending,
                 budget_uid,
+                permission,
             ) = row.map_err(error)?;
+            let access = permission.map(|raw|->Result<Capabilities>{
+                let a:Value=serde_json::from_str(&raw).map_err(error)?;
+                let role=a["role"].as_str().ok_or("Invalid access role")?;
+                let can_read=lifecycle=="active" && role!="held";
+                Ok(Capabilities{role:role.into(),access_revision:format!("{}:{}:{}",a["roster"],a["epoch"],a["writeRevision"]),
+                    can_read,can_write:can_read && matches!(role,"owner"|"editor"),can_manage:role=="owner"})
+            }).transpose()?;
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             // An unreadable account file cannot be reported as caught up.
             let missing = !path.is_file();
@@ -3033,6 +3097,7 @@ impl Budgets {
                 .into()
             });
             out.push(Listing {
+                access,
                 id: id.clone(),
                 name,
                 currency,
