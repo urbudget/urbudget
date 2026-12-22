@@ -236,6 +236,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     // An invitation to a shared budget that arrived as a link or was scanned here, and one accepted
     // before sync was set up here, which finishes joining once it is.
     var joining by remember(signedIn) { mutableStateOf("") }
+    val scannedLink by PageRequests.syncLink.collectAsStateWithLifecycle()
     val heldInvitation by PageRequests.heldInvitation.collectAsStateWithLifecycle()
     val held = heldInvitation?.takeIf { it.account == signedIn }
     fun finishJoining(invitation: HeldInvitation) = work {
@@ -244,7 +245,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) { PageRequests.heldInvitation.value = invitation.copy(failed = true); throw failure }
         PageRequests.heldInvitation.value = null
-        notice = context.getString(R.string.household_joined)
+        dialog = "joined"
         syncForSharing(vm)
     }
     LaunchedEffect(held, unlocked, busy) { if (held != null && unlocked && !busy && !held.failed) finishJoining(held) }
@@ -264,7 +265,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     PageContent(statusPage) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = DockRoom), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item(key = "progress") { PageProgress(slow && key != SyncKey.Locked || statusPage.slow && status != null) }
         if (!known) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
-        if (known && signedIn.isBlank()) item(key = "intro") { Text(stringResource(R.string.cloud_intro), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
+        if (known && signedIn.isBlank() && scannedLink?.let(::syncCodeIsInvitation) == true) item(key = "invited") { Notice(stringResource(R.string.household_sign_in), pageItem(), tone = "info", icon = Icons.Outlined.Group) }
+        else if (known && signedIn.isBlank()) item(key = "intro") { Text(stringResource(R.string.cloud_intro), pageItem().padding(horizontal = 4.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium) }
         statusPage.error?.let { item(key = "status-error") { PageError(it, statusPage.retry, pageItem()) } }
         error?.let { item(key = "error") { Box(pageItem()) { FormError(it) } } }
         notice?.let { item(key = "notice") { Notice(it, pageItem(), tone = "info") } }
@@ -285,7 +287,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             } else ListCard {
                 ListRow(signedIn, icon = Icons.Outlined.Person, chevron = false)
                 // Under the email, past its icon.
-                TextButton({ if (!busy) call("account_sign_out") }, Modifier.padding(start = 56.dp, bottom = 4.dp), enabled = !busy) { Text(stringResource(R.string.cloud_sign_out), color = ur.text2) }
+                TextButton({ if (!busy) dialog = "signOut" }, Modifier.padding(start = 56.dp, bottom = 4.dp), enabled = !busy) { Text(stringResource(R.string.cloud_sign_out), color = ur.text2) }
             }
         } }
         if (signedIn.isNotBlank()) {
@@ -459,7 +461,6 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     } }
     // A code the phone's own camera opened the app with: done with as this screen's scanner would.
     // Signed out, it waits for the sign-in.
-    val scannedLink by PageRequests.syncLink.collectAsStateWithLifecycle()
     LaunchedEffect(scannedLink, signedIn, unlocked, status == null) {
         val link = scannedLink ?: return@LaunchedEffect
         if (status == null || signedIn.isBlank()) return@LaunchedEffect
@@ -482,15 +483,24 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             }, enabled = !busy) { Text(stringResource(R.string.pair_approve)) } },
             dismissButton = { TextButton({ approvingLink = null }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
     }
-    if (dialog == "household" && household) key(signedIn, unlocked) {
-        SharedBudgetsScreen(vm, signedIn, unlocked) { dialog = ""; work {} }
+    // From joining one, it's where the budget is and opens; but a recovery code is saved first.
+    if (dialog == "household" && household || dialog == "joined" && recoveryCode.isBlank()) key(signedIn, unlocked) {
+        SharedBudgetsScreen(vm, signedIn, unlocked, justJoined = dialog == "joined") { dialog = ""; work {} }
     }
     if (joining.isNotEmpty()) key(joining) {
         JoinBudgetSheet(signedIn, joining, { joining = "" }) { held ->
             joining = ""
-            work { if (!held) { notice = context.getString(R.string.household_joined); syncForSharing(vm) } }
+            if (!held) dialog = "joined"
+            work { if (!held) syncForSharing(vm) }
         }
     }
+    if (dialog == "signOut") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.sign_out_of_urbudget)) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.sync_stops_on_this_device_and_it_forgets_the))
+            if ((status?.optJSONArray("shared")?.length() ?: 0) > 0) Text(stringResource(R.string.household_sign_out))
+        } },
+        confirmButton = { TextButton({ dialog = ""; call("account_sign_out") }) { Text(stringResource(R.string.assistant_sign_out), color = ur.negative) } },
+        dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })
     if (dialog == "addDevice") AddDeviceDialog({ dialog = "" }) { dialog = ""; deviceAdded() }
     // What was scanned goes to the engine as it is: it says what the code is, and what's wrong with one that isn't UrBudget's.
     if (scanning) SyncCodeScanner(

@@ -4016,4 +4016,8 @@
     <string name="household_row">人を招待したり、共有された予算に参加したりできます。</string>
     <string name="household_setup">このデバイスで同期を有効にするかロックを解除すると、続けて参加できます。</string>
     <string name="household_scanner_unavailable">カメラを使用できません。代わりに招待を貼り付けるか、スマートフォンの設定で UrBudget にカメラへのアクセスを許可してください。</string>
+    <string name="household_sign_in">予算に招待されています。招待が送られたメールアドレスでサインインしてください。</string>
+    <string name="household_sign_out">共有予算は、もう一度サインインするまでここでは開けません。</string>
+    <string name="sign_out_of_urbudget">UrBudgetからサインアウトしますか？</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">このデバイスでの同期を停止し、同期キーを削除します。ここにある予算はそのまま残ります。</string>
 </resources>

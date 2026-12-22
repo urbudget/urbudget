@@ -5300,4 +5300,8 @@
     <string name="household_row">ادعُ أشخاصًا وانضم إلى الميزانيات المشتركة معك.</string>
     <string name="household_setup">شغّل المزامنة أو افتح قفلها على هذا الجهاز، وستنضم بعدها مباشرة.</string>
     <string name="household_scanner_unavailable">تعذّر استخدام الكاميرا. الصق الدعوة بدلًا من ذلك، أو اسمح لـ UrBudget باستخدام الكاميرا من إعدادات الهاتف.</string>
+    <string name="household_sign_in">أنت مدعو إلى ميزانية. سجّل الدخول بعنوان البريد الإلكتروني الذي أُرسلت إليه الدعوة.</string>
+    <string name="household_sign_out">تُغلق الميزانيات المشتركة هنا حتى تسجّل الدخول مجددًا.</string>
+    <string name="sign_out_of_urbudget">تسجيل الخروج من UrBudget؟</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">تتوقف المزامنة على هذا الجهاز وينسى مفتاح المزامنة، وتبقى ميزانياتك هنا كما هي.</string>
 </resources>

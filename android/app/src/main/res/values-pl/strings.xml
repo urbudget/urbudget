@@ -4703,4 +4703,8 @@
     <string name="household_row">Zapraszaj innych i dołączaj do udostępnionych Ci budżetów.</string>
     <string name="household_setup">Włącz lub odblokuj synchronizację na tym urządzeniu, a od razu dołączysz.</string>
     <string name="household_scanner_unavailable">Nie można użyć aparatu. Wklej zaproszenie lub zezwól na dostęp do aparatu dla UrBudget w ustawieniach telefonu.</string>
+    <string name="household_sign_in">Masz zaproszenie do budżetu. Zaloguj się adresem e-mail, na który je wysłano.</string>
+    <string name="household_sign_out">Udostępnione budżety są tu zamknięte, dopóki nie zalogujesz się ponownie.</string>
+    <string name="sign_out_of_urbudget">Wylogować się z UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Synchronizacja zatrzymuje się na tym urządzeniu i zapomina ono klucz synchronizacji. Twoje budżety tutaj pozostają bez zmian.</string>
 </resources>

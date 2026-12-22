@@ -158,9 +158,10 @@ private sealed interface SharingStep {
 /**
  * Budgets shared with other people, as a screen of its own: who is in each, inviting them, and
  * joining someone else's. The caller keys it by [account] and whether sync is [unlocked] here.
+ * [justJoined]: they come from joining one, which may still be on its way here.
  */
 @Composable
-internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked: Boolean, close: () -> Unit) {
+internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked: Boolean, justJoined: Boolean = false, close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val status by NativeServices.syncStatus.collectAsStateWithLifecycle()
@@ -172,7 +173,7 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
     var step by remember { mutableStateOf<SharingStep?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var notice by remember { mutableStateOf<String?>(null) }
+    var joined by remember { mutableStateOf(justJoined) }
     var choosing by remember { mutableStateOf(false) }
     val panel = page.value
     val rows = remember(panel) { panel?.items("rows").orEmpty().map(::SharedBudget) }
@@ -188,7 +189,7 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
     }
     fun work(operation: suspend () -> Unit) {
         if (busy) return
-        busy = true; error = null; notice = null
+        busy = true; error = null
         scope.launch {
             try { operation() }
             catch (cancel: CancellationException) { throw cancel }
@@ -228,7 +229,7 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
             PageContent(page) { PageList(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = Gutter, end = Gutter, top = 4.dp, bottom = foot), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 item(key = "progress") { PageProgress(heldFor(busy) || page.slow && panel != null) }
                 error?.let { item(key = "error") { Box(Modifier.animateItem()) { FormError(it) } } }
-                notice?.let { item(key = "notice") { Notice(it, tone = "positive", icon = Icons.Outlined.CheckCircle) } }
+                if (joined && shared.any { !it.mine && it.entry.isEmpty() }) item(key = "joined") { Notice(stringResource(R.string.household_joined), tone = "info", icon = Icons.Outlined.Group) }
                 page.error?.let { item(key = "page-error") { PageError(it, page.retry) } }
                 if (panel == null && page.error == null) item(key = "loading") { DelayedSpinner(Modifier.fillMaxWidth().height(240.dp)) }
                 if (panel != null && shared.isEmpty()) item(key = "intro") {
@@ -265,7 +266,6 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
                 }
             } }
         }
-        val joined = stringResource(R.string.household_joined)
         when (val shown = step) {
             is SharingStep.Ask -> Question(shown.action, { step = null }) { step = null; shown.run() }
             is SharingStep.Invite -> InviteSheet(shown.budget, account, null, { step = null }) { work { settle() } }
@@ -273,7 +273,7 @@ internal fun SharedBudgetsScreen(vm: BudgetViewModel, account: String, unlocked:
             is SharingStep.Join -> JoinBudgetSheet(account, "", { step = null }) { held ->
                 step = null
                 // Sync is set up on the page under this one, which says so and finishes joining.
-                if (held) close() else work { settle(); notice = joined }
+                if (held) close() else { joined = true; work { settle() } }
             }
             null -> {}
         }

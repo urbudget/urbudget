@@ -4245,4 +4245,8 @@
     <string name="household_row">Lade andere ein und tritt mit dir geteilten Budgets bei.</string>
     <string name="household_setup">Aktiviere oder entsperre die Synchronisierung auf diesem Gerät, dann trittst du direkt bei.</string>
     <string name="household_scanner_unavailable">Die Kamera kann nicht verwendet werden. Füge die Einladung stattdessen ein oder erlaube UrBudget den Kamerazugriff in den Smartphone-Einstellungen.</string>
+    <string name="household_sign_in">Du wurdest zu einem Budget eingeladen. Melde dich mit der E-Mail-Adresse an, an die die Einladung ging.</string>
+    <string name="household_sign_out">Geteilte Budgets sind hier geschlossen, bis du dich wieder anmeldest.</string>
+    <string name="sign_out_of_urbudget">Von UrBudget abmelden?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Die Synchronisierung endet auf diesem Gerät und es vergisst den Sync-Schlüssel. Deine Budgets hier bleiben unverändert.</string>
 </resources>

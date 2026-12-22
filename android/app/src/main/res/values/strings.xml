@@ -4717,4 +4717,8 @@
     <string name="household_row">Invite people, and join budgets shared with you.</string>
     <string name="household_setup">Turn on or unlock sync on this device, and you\'ll join right after.</string>
     <string name="household_scanner_unavailable">The camera can’t be used. Paste the invitation instead, or allow the camera for UrBudget in the phone’s settings.</string>
+    <string name="household_sign_in">You\'re invited to a budget. Sign in with the email address the invitation was sent to.</string>
+    <string name="household_sign_out">Shared budgets close here until you sign in again.</string>
+    <string name="sign_out_of_urbudget">Sign out of UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.</string>
 </resources>

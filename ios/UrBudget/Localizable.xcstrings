@@ -157249,88 +157249,6 @@
         }
       }
     },
-    "Sync stops on this iPhone and it forgets the sync key. Your budgets here stay as they are.": {
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تتوقف المزامنة على جهاز iPhone هذا وينسى مفتاح المزامنة، وتبقى ميزانياتك هنا كما هي."
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Die Synchronisierung stoppt auf diesem iPhone und es vergisst den Sync-Schlüssel. Deine Budgets hier bleiben unverändert."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La sincronización se detiene en este iPhone y olvida la clave de sincronización. Tus presupuestos aquí se conservan tal cual."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La synchronisation s’arrête sur cet iPhone et la clé de synchronisation est oubliée. Vos budgets ici restent intacts."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "La sincronizzazione si interrompe su questo iPhone e dimentica la chiave di sincronizzazione. I tuoi budget qui restano intatti."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このiPhoneでの同期を停止し、同期キーを削除します。この端末内の予算はそのまま残ります。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "이 iPhone에서 동기화가 중지되고 동기화 키가 삭제돼요. 기기의 예산은 그대로 유지돼요."
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Synchronizacja na tym iPhone zatrzyma się, a klucz synchronizacji zostanie zapomniany. Twoje budżety tutaj pozostaną bez zmian."
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A sincronização para neste iPhone e ele esquece a chave de sincronização. Seus orçamentos aqui permanecem como estão."
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Синхронизация на этом iPhone остановится, а ключ синхронизации будет удалён. Бюджеты на устройстве сохранятся."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bu iPhone'da eşitleme durur ve eşitleme anahtarı unutulur. Buradaki bütçeleriniz olduğu gibi kalır."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 将停止同步并清除同步密钥。您本地上的预算会维持原状。"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "此 iPhone 將停止同步並清除同步金鑰。您本機上的預算會維持原狀。"
-          }
-        }
-      }
-    },
     "Sync subscription": {
       "localizations": {
         "ar": {
@@ -337681,6 +337599,252 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟您 UrBudget 帳號中的預算，或加入您受邀的預算"
+          }
+        }
+      }
+    },
+    "You're invited to a budget. Sign in with the email address the invitation was sent to.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أنت مدعو إلى ميزانية. سجّل الدخول بعنوان البريد الإلكتروني الذي أُرسلت إليه الدعوة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Du wurdest zu einem Budget eingeladen. Melde dich mit der E-Mail-Adresse an, an die die Einladung ging."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Te han invitado a un presupuesto. Inicia sesión con el correo al que se envió la invitación."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vous êtes invité à rejoindre un budget. Connectez-vous avec l’adresse e-mail à laquelle l’invitation a été envoyée."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hai ricevuto l’invito a un budget. Accedi con l’indirizzo email a cui è stato inviato l’invito."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "予算に招待されています。招待が送られたメールアドレスでサインインしてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "예산에 초대받았습니다. 초대를 받은 이메일 주소로 로그인하세요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Masz zaproszenie do budżetu. Zaloguj się adresem e-mail, na który je wysłano."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Você recebeu um convite para um orçamento. Entre com o e-mail para o qual o convite foi enviado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вас пригласили в бюджет. Войдите с тем адресом почты, на который отправлено приглашение."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir bütçeye davet edildiniz. Davetin gönderildiği e-posta adresiyle giriş yapın."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有人邀请您加入预算。请使用收到邀请的邮箱地址登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有人邀請您加入預算。請使用收到邀請的電子郵件地址登入。"
+          }
+        }
+      }
+    },
+    "Shared budgets close here until you sign in again.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُغلق الميزانيات المشتركة هنا حتى تسجّل الدخول مجددًا."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geteilte Budgets sind hier geschlossen, bis du dich wieder anmeldest."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los presupuestos compartidos se cierran aquí hasta que vuelvas a iniciar sesión."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les budgets partagés se ferment ici jusqu’à ce que vous vous reconnectiez."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I budget condivisi si chiudono qui finché non accedi di nuovo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有予算は、もう一度サインインするまでここでは開けません。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 예산은 다시 로그인할 때까지 여기에서 닫혀요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnione budżety są tu zamknięte, dopóki nie zalogujesz się ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os orçamentos compartilhados ficam fechados aqui até você entrar de novo."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Общие бюджеты закроются здесь, пока вы снова не войдёте."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaşılan bütçeler, yeniden giriş yapana kadar burada kapalı kalır."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享预算会在此处关闭，直到您再次登录。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享預算會在此處關閉，直到您再次登入。"
+          }
+        }
+      }
+    },
+    "Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تتوقف المزامنة على هذا الجهاز وينسى مفتاح المزامنة، وتبقى ميزانياتك هنا كما هي."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Synchronisierung endet auf diesem Gerät und es vergisst den Sync-Schlüssel. Deine Budgets hier bleiben unverändert."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La sincronización se detiene en este dispositivo y olvida la clave de sincronización. Tus presupuestos aquí se quedan tal cual."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La synchronisation s’arrête sur cet appareil et il oublie la clé de synchronisation. Vos budgets ici restent tels quels."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La sincronizzazione si ferma su questo dispositivo, che dimentica la chiave di sincronizzazione. I tuoi budget qui restano intatti."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスでの同期を停止し、同期キーを削除します。ここにある予算はそのまま残ります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기에서 동기화가 중지되고 동기화 키가 삭제돼요. 여기에 저장된 예산은 그대로 유지돼요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Synchronizacja zatrzymuje się na tym urządzeniu i zapomina ono klucz synchronizacji. Twoje budżety tutaj pozostają bez zmian."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A sincronização para neste dispositivo e ele esquece a chave de sincronização. Seus orçamentos aqui permanecem como estão."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Синхронизация остановится на этом устройстве, и ключ синхронизации будет забыт. Ваши бюджеты здесь останутся без изменений."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu cihazda eşitleme durur ve eşitleme anahtarı unutulur. Buradaki bütçeleriniz olduğu gibi kalır."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此设备将停止同步并清除同步密钥。您在此处的预算保持原样。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此裝置將停止同步並清除同步金鑰。您在此處的預算將維持原樣。"
           }
         }
       }

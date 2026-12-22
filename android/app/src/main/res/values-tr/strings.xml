@@ -4245,4 +4245,8 @@
     <string name="household_row">Kişileri davet edin ve sizinle paylaşılan bütçelere katılın.</string>
     <string name="household_setup">Bu cihazda senkronizasyonu açın veya kilidini kaldırın, hemen ardından katılırsınız.</string>
     <string name="household_scanner_unavailable">Kamera kullanılamıyor. Bunun yerine daveti yapıştırın veya telefon ayarlarından UrBudget için kameraya izin verin.</string>
+    <string name="household_sign_in">Bir bütçeye davet edildiniz. Davetin gönderildiği e-posta adresiyle giriş yapın.</string>
+    <string name="household_sign_out">Paylaşılan bütçeler, yeniden giriş yapana kadar burada kapalı kalır.</string>
+    <string name="sign_out_of_urbudget">UrBudget oturumu kapatılsın mı?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Bu cihazda eşitleme durur ve eşitleme anahtarı unutulur. Buradaki bütçeleriniz olduğu gibi kalır.</string>
 </resources>

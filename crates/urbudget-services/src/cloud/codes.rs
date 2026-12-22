@@ -178,7 +178,7 @@ pub(super) fn invitation_in(text: &str) -> Result<Option<Vec<u8>>, String> {
             None => Err(newer()),
         },
         // Before it was a link.
-        None => Ok(STANDARD.decode(text.trim()).ok()),
+        None => Ok(STANDARD.decode(text.trim()).ok().filter(|content| !content.is_empty())),
     }
 }
 

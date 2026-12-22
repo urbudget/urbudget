@@ -4292,4 +4292,8 @@
     <string name="household_row">Convide pessoas e entre em orçamentos compartilhados com você.</string>
     <string name="household_setup">Ative ou desbloqueie a sincronização neste dispositivo e você entrará em seguida.</string>
     <string name="household_scanner_unavailable">A câmera não pode ser usada. Cole o convite ou permita o uso da câmera para o UrBudget nas configurações do telefone.</string>
+    <string name="household_sign_in">Você recebeu um convite para um orçamento. Entre com o e-mail para o qual o convite foi enviado.</string>
+    <string name="household_sign_out">Os orçamentos compartilhados ficam fechados aqui até você entrar de novo.</string>
+    <string name="sign_out_of_urbudget">Sair do UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">A sincronização para neste dispositivo e ele esquece a chave de sincronização. Seus orçamentos aqui permanecem como estão.</string>
 </resources>

@@ -4016,4 +4016,8 @@
     <string name="household_row">다른 사람을 초대하고 공유받은 예산에 참여하세요.</string>
     <string name="household_setup">이 기기에서 동기화를 켜거나 잠금을 해제하면 바로 참여합니다.</string>
     <string name="household_scanner_unavailable">카메라를 사용할 수 없어요. 대신 초대를 붙여넣거나 휴대폰 설정에서 UrBudget의 카메라 권한을 허용하세요.</string>
+    <string name="household_sign_in">예산에 초대받았습니다. 초대를 받은 이메일 주소로 로그인하세요.</string>
+    <string name="household_sign_out">공유 예산은 다시 로그인할 때까지 여기에서 닫혀요.</string>
+    <string name="sign_out_of_urbudget">UrBudget에서 로그아웃할까요?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">이 기기에서 동기화가 중지되고 동기화 키가 삭제돼요. 여기에 저장된 예산은 그대로 유지돼요.</string>
 </resources>

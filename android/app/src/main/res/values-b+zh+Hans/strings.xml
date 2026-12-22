@@ -4016,4 +4016,8 @@
     <string name="household_row">邀请他人，并加入与您共享的预算。</string>
     <string name="household_setup">在此设备上开启或解锁同步后，你会随即加入。</string>
     <string name="household_scanner_unavailable">无法使用相机。请改为粘贴邀请，或在手机设置中允许 UrBudget 访问相机。</string>
+    <string name="household_sign_in">有人邀请您加入预算。请使用收到邀请的邮箱地址登录。</string>
+    <string name="household_sign_out">共享预算会在此处关闭，直到您再次登录。</string>
+    <string name="sign_out_of_urbudget">要退出登录 UrBudget 吗？</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">此设备将停止同步并清除同步密钥。您在此处的预算保持原样。</string>
 </resources>

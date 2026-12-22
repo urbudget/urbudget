@@ -125,7 +125,7 @@ fn guest(r: &Value, title: &str, active: bool, paid: bool) -> Row {
         row.note = Some(waiting());
     }
     row.can(Act::on(r, t!("Leave budget"), "leave", grant)
-        .asking(t!("Leave “{budget}”?", budget = title), t!("You will need a new invitation to rejoin."))
+        .asking(t!("Leave “{budget}”?", budget = title), t!("It's removed from your devices, and you need a new invitation to come back."))
         .destructive());
     row
 }

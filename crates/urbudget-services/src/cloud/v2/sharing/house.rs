@@ -24,7 +24,7 @@ impl Invitation {
             "invitation": link,
             "qr": codes::drawn(&link)?,
             "person": person,
-            "message": format!("{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, choose Join a budget and paste this whole message.", person = person)),
+            "message": format!("{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, then Shared budgets, choose Join a budget and paste this whole message.", person = person)),
             "notice": t!("Send this to {person} privately. It works once, until {date}.", person = person, date = panel::day(expires)),
         }))
     }
@@ -347,7 +347,12 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
     let invalid = || t!("This invitation isn't complete. Ask for it again.");
     // Only the grant goes over the wire. The owner contact must match the private invitation.
     let transport = Transport::new(cloud, String::new())?;
-    let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await?;
+    let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await.map_err(|error| match cloud.email() {
+        // The server says no more than that, so nobody learns whose it is by trying.
+        Some(person) if error.starts_with("invitation_unavailable:") =>
+            t!("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", person = person),
+        _ => error,
+    })?;
     if preview["uid"] != *uid || preview["keyId"] != invitation.owner.key_id ||
         preview["publicKey"] != invitation.owner.public_key {
         return Err(invalid());

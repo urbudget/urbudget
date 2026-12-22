@@ -137,6 +137,10 @@ struct SharedBudgetsView: View {
     @State private var error: String?
     @State private var asking: Question?
     @State private var sheet: Opened?
+    /// They've just joined a budget, which may still be on its way here.
+    @State private var joined: Bool
+
+    init(joined: Bool = false) { _joined = State(initialValue: joined) }
 
     /// A question under way, and what a yes does.
     private struct Question {
@@ -162,6 +166,10 @@ struct SharedBudgetsView: View {
         let shared = rows.filter(\.shared), shareable = rows.filter { !$0.shared }
         CompactForm {
             if let error { FormErrorView(message: error) }
+            if joined && shared.contains(where: { !$0.mine && $0.entry.isEmpty }) {
+                Notice(text: String(localized: "You've joined. The budget opens here once its owner's device has synced."), tone: "info", icon: "person.2.fill")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
             if shared.isEmpty {
                 Section {
                     Text("Budget together with people you trust. Shared budgets stay end-to-end encrypted, and only the owner needs a Sync plan.")
@@ -212,7 +220,7 @@ struct SharedBudgetsView: View {
             switch opened {
             case .invite(let budget): InviteSheet(budget: budget, account: account) { Task { await settle() } }
             case .show(let invitation): InviteSheet(account: account, invitation: invitation)
-            case .join: JoinBudgetSheet(account: account) { joined($0) }
+            case .join: JoinBudgetSheet(account: account) { answered(held: $0) }
             }
         }
         // Another account, or none: nothing asked before counts.
@@ -309,10 +317,10 @@ struct SharedBudgetsView: View {
         }
     }
 
-    private func joined(_ held: Bool) {
+    private func answered(held: Bool) {
         // Sync is set up on the page before this one, which says so and finishes joining.
         if held { dismiss() } else {
-            store.showToast(String(localized: "You've joined. The budget opens here once its owner's device has synced."))
+            joined = true
             Task { await settle() }
         }
     }

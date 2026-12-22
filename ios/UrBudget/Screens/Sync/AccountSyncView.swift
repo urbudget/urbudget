@@ -64,6 +64,8 @@ struct AccountSyncView: View {
     private var household: Bool {
         overview?["sync"].flag("household") == true && overview?["user"].text("email") == signedIn
     }
+    /// They've just joined a budget from here: Shared budgets, where it is and opens.
+    @State private var joined = false
     @State private var showingLibrary = false
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
@@ -84,7 +86,10 @@ struct AccountSyncView: View {
 
     var body: some View {
         CompactForm {
-            if signedIn.isEmpty {
+            if signedIn.isEmpty, let link = sync.scannedLink, SyncKey.isInvitation(link) {
+                Notice(text: String(localized: "You're invited to a budget. Sign in with the email address the invitation was sent to."), tone: "info", icon: "person.2.fill")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            } else if signedIn.isEmpty {
                 Section {
                     Text("Your budgets stay on this device. Sync is optional, and budgets are encrypted before they leave it.")
                         .font(.subheadline).foregroundStyle(Color.secondary)
@@ -131,7 +136,7 @@ struct AccountSyncView: View {
         .sheet(item: $joining) { link in
             JoinBudgetSheet(account: signedIn, invitation: link.code) { held in
                 if !held {
-                    notice = String(localized: "You've joined. The budget opens here once its owner's device has synced.")
+                    joined = true
                     Task { _ = try? await sync.syncNow() }
                 }
                 // Being in someone's budget lets sync be turned on without a plan.
@@ -141,10 +146,13 @@ struct AccountSyncView: View {
         }
         .onChange(of: signedIn) {
             joining = nil
+            joined = false
             if held == nil { sync.heldInvitation = nil }
         }
         .task(id: "\(held != nil)|\(sync.unlocked)|\(busy)") { finishJoining() }
         .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
+        // Not over a recovery code: that is saved first.
+        .navigationDestination(isPresented: Binding(get: { joined && recoveryCode == nil }, set: { if !$0 { joined = false } })) { SharedBudgetsView(joined: true) }
         .navigationTitle("Account & sync")
         .inlineTitle()
         .pageProgress(updating: looksBusy)
@@ -232,7 +240,8 @@ struct AccountSyncView: View {
         .confirmationDialog("Sign out of UrBudget?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { run { _ = try await store.service("account_sign_out") } }
         } message: {
-            Text("Sync stops on this iPhone and it forgets the sync key. Your budgets here stay as they are.")
+            Text("Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.")
+                + (sync.shared.isEmpty ? Text(verbatim: "") : Text(verbatim: "\n\n") + Text("Shared budgets close here until you sign in again."))
         }
         .alert("Make a new recovery code?", isPresented: $confirmingNewCode) {
             Button("Make a new code") { makeRecoveryCode() }
@@ -359,7 +368,7 @@ struct AccountSyncView: View {
                     }
                 }.font(.subheadline).foregroundStyle(Color.secondary)
                 Button(action: turnOn) {
-                    Label("Turn on sync", systemImage: "key").fontWeight(.semibold).frame(maxWidth: .infinity)
+                    Label("Turn on sync", systemImage: "key").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
@@ -530,7 +539,7 @@ struct AccountSyncView: View {
         Text("To unlock sync here, open Account & sync on a device that already syncs and choose Add a device. Then scan the code it shows.")
             .font(.subheadline).foregroundStyle(Color.secondary)
         Button { scanning = true } label: {
-            Label("Scan a code", systemImage: "qrcode.viewfinder").fontWeight(.semibold).frame(maxWidth: .infinity)
+            Label("Scan a code", systemImage: "qrcode.viewfinder").labelStyle(.titleAndIcon).foregroundStyle(Color.white).fontWeight(.semibold).frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         .listRowSeparator(.hidden)
@@ -714,7 +723,7 @@ struct AccountSyncView: View {
                 throw error
             }
             sync.heldInvitation = nil
-            notice = String(localized: "You've joined. The budget opens here once its owner's device has synced.")
+            joined = true
             try await sync.syncNow()
         }
     }

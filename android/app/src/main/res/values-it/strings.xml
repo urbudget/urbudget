@@ -4291,4 +4291,8 @@
     <string name="household_row">Invita altre persone e partecipa ai budget condivisi con te.</string>
     <string name="household_setup">Attiva o sblocca la sincronizzazione su questo dispositivo e parteciperai subito dopo.</string>
     <string name="household_scanner_unavailable">Impossibile usare la fotocamera. Incolla invece l\'invito oppure consenti l\'accesso alla fotocamera per UrBudget nelle impostazioni del telefono.</string>
+    <string name="household_sign_in">Hai ricevuto l’invito a un budget. Accedi con l’indirizzo email a cui è stato inviato l’invito.</string>
+    <string name="household_sign_out">I budget condivisi si chiudono qui finché non accedi di nuovo.</string>
+    <string name="sign_out_of_urbudget">Uscire da UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">La sincronizzazione si ferma su questo dispositivo, che dimentica la chiave di sincronizzazione. I tuoi budget qui restano intatti.</string>
 </resources>

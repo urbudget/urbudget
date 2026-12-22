@@ -4704,4 +4704,8 @@
     <string name="household_row">Приглашайте людей и присоединяйтесь к бюджетам, которыми с вами поделились.</string>
     <string name="household_setup">Включите или разблокируйте синхронизацию на этом устройстве, и вы сразу присоединитесь.</string>
     <string name="household_scanner_unavailable">Камера недоступна. Вставьте приглашение или разрешите доступ к камере для UrBudget в настройках телефона.</string>
+    <string name="household_sign_in">Вас пригласили в бюджет. Войдите с тем адресом почты, на который отправлено приглашение.</string>
+    <string name="household_sign_out">Общие бюджеты закроются здесь, пока вы снова не войдёте.</string>
+    <string name="sign_out_of_urbudget">Выйти из UrBudget?</string>
+    <string name="sync_stops_on_this_device_and_it_forgets_the">Синхронизация остановится на этом устройстве, и ключ синхронизации будет забыт. Ваши бюджеты здесь останутся без изменений.</string>
 </resources>

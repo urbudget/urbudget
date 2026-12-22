@@ -854,7 +854,10 @@ export function SyncSettings({
                 onClick={() =>
                   setConfirm({
                     title: t("Sign out of UrBudget?"),
-                    text: <p>{t("Sync stops on this computer and it forgets the sync key. Your budgets here stay as they are.")}</p>,
+                    text: <>
+                      <p>{t("Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.")}</p>
+                      {status.library?.entries.some((entry) => entry.access) && <p>{t("Shared budgets close here until you sign in again.")}</p>}
+                    </>,
                     label: t("Sign out"),
                     action: async () => {
                       state.setStatus(await cloud.signOut());
