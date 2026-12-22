@@ -50024,88 +50024,6 @@
         }
       }
     },
-    "Bring down a budget you sync from another device": {
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "نزِّل ميزانية تزامنها من جهاز آخر"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Lade ein Budget herunter, das du von einem anderen Gerät synchronisierst"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Descarga un presupuesto que sincronizas desde otro dispositivo"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Télécharger un budget synchronisé depuis un autre appareil"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scarica un budget che sincronizzi da un altro dispositivo"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "別の端末から同期している予算をダウンロード"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "다른 기기에서 동기화하는 예산 가져오기"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pobierz budżet synchronizowany z innego urządzenia"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baixe um orçamento sincronizado de outro dispositivo"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Загрузить бюджет, синхронизируемый с другого устройства"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Başka bir cihazdan eşitlediğiniz bir bütçeyi indirin"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下载您在其他设备同步的预算"
-          }
-        },
-        "zh-Hant": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下載您在其他裝置同步的預算"
-          }
-        }
-      }
-    },
     "Bring every Available to 0.00.": {
       "localizations": {
         "ar": {
@@ -337517,6 +337435,252 @@
           "stringUnit": {
             "state": "translated",
             "value": "管理共享"
+          }
+        }
+      }
+    },
+    "Invite people, and join budgets shared with you.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ادعُ أشخاصًا وانضم إلى الميزانيات المشتركة معك."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lade andere ein und tritt mit dir geteilten Budgets bei."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invita a otras personas y únete a presupuestos compartidos contigo."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invitez des personnes et rejoignez les budgets partagés avec vous."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invita altre persone e partecipa ai budget condivisi con te."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "人を招待したり、共有された予算に参加したりできます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "다른 사람을 초대하고 공유받은 예산에 참여하세요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zapraszaj innych i dołączaj do udostępnionych Ci budżetów."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Convide pessoas e entre em orçamentos compartilhados com você."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Приглашайте людей и присоединяйтесь к бюджетам, которыми с вами поделились."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kişileri davet edin ve sizinle paylaşılan bütçelere katılın."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀请他人，并加入与您共享的预算。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "邀請他人，並加入與您共享的預算。"
+          }
+        }
+      }
+    },
+    "Turn on or unlock sync on this device, and you'll join right after.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شغّل المزامنة أو افتح قفلها على هذا الجهاز، وستنضم بعدها مباشرة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aktiviere oder entsperre die Synchronisierung auf diesem Gerät, dann trittst du direkt bei."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activa o desbloquea la sincronización en este dispositivo y te unirás enseguida."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Activez ou déverrouillez la synchronisation sur cet appareil, et vous rejoindrez le budget aussitôt."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attiva o sblocca la sincronizzazione su questo dispositivo e parteciperai subito dopo."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このデバイスで同期を有効にするかロックを解除すると、続けて参加できます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "이 기기에서 동기화를 켜거나 잠금을 해제하면 바로 참여합니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Włącz lub odblokuj synchronizację na tym urządzeniu, a od razu dołączysz."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ative ou desbloqueie a sincronização neste dispositivo e você entrará em seguida."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Включите или разблокируйте синхронизацию на этом устройстве, и вы сразу присоединитесь."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bu cihazda senkronizasyonu açın veya kilidini kaldırın, hemen ardından katılırsınız."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此设备上开启或解锁同步后，你会随即加入。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此裝置上開啟或解鎖同步後，您會隨即加入。"
+          }
+        }
+      }
+    },
+    "Open the budgets in your UrBudget account, or join one you're invited to": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افتح الميزانيات المحفوظة في حسابك على UrBudget، أو انضم إلى ميزانية دُعيت إليها"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Öffne die Budgets in deinem UrBudget-Konto oder tritt einem bei, zu dem du eingeladen bist"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abre los presupuestos de tu cuenta de UrBudget o únete a uno al que te hayan invitado"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ouvrez les budgets de votre compte UrBudget, ou rejoignez-en un sur invitation"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apri i budget nel tuo account UrBudget o partecipa a uno per cui hai ricevuto un invito"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UrBudgetアカウント内の予算を開くか、招待された予算に参加します"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UrBudget 계정에 있는 예산을 열거나 초대받은 예산에 참여하세요"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Otwórz budżety z Twojego konta UrBudget lub dołącz do budżetu z zaproszenia"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abra os orçamentos da sua conta do UrBudget ou entre em um para o qual recebeu convite"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откройте бюджеты из вашего аккаунта UrBudget или присоединитесь к бюджету по приглашению"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UrBudget hesabınızdaki bütçeleri açın veya davet edildiğiniz bir bütçeye katılın"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开您 UrBudget 账号中的预算，或加入您受邀的预算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開啟您 UrBudget 帳號中的預算，或加入您受邀的預算"
           }
         }
       }

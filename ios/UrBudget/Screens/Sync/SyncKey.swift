@@ -69,6 +69,12 @@ enum SyncKey {
         return text.lowercased().hasPrefix("urbudget://") || text.hasPrefix("URBUDGET-")
     }
 
+    /// Whether it is an invitation to a shared budget (codes.rs `JOIN`), which is answered rather
+    /// than used to unlock or add a device.
+    static func isInvitation(_ payload: String) -> Bool {
+        payload.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("urbudget://join/")
+    }
+
     /// Whether a scanned code is one a device waiting to be added shows, which a device that
     /// syncs approves, as against one a device that syncs shows.
     static func isRequest(_ payload: String) -> Bool {

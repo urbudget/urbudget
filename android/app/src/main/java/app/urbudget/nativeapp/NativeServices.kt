@@ -244,6 +244,7 @@ object NativeServices {
         val status = call("cloud_status") as JSONObject
         val entries = (call("library_snapshot") as JSONObject).getJSONArray("entries")
         status.put("libraryPending", (0 until entries.length()).any { entries.getJSONObject(it).optBoolean("pending") })
+        status.put("shared", sharedEntries(entries))
         syncStatusSource.value = status
         application?.let { SyncWorker.configure(it, syncBackgroundEligible(status)) }
     }

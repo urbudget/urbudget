@@ -55,7 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Share budget", "予算を共有"),
     ("This budget is kept only on this device. Add it to sync to share it.", "この予算はこのデバイスにのみ保存されています。共有するには同期に追加してください。"),
     ("Can see everything, but not change it.", "すべて閲覧できますが、変更はできません。"),
-    ("Can add and change everything. Only the owner can share, export or delete the budget.", "すべて追加・変更できます。予算の共有、書き出し、削除ができるのは所有者だけです。"),
+    ("Can add and change everything, but not share or delete it.", "すべて追加・変更できますが、予算の共有や削除はできません。"),
     ("You can see everything in this budget. Ask its owner if you need to change it.", "この予算のすべてを閲覧できます。変更が必要な場合は所有者に依頼してください。"),
     ("You can add and change everything. Only its owner can share, export or delete it.", "すべて追加・変更できます。共有、書き出し、削除ができるのは所有者だけです。"),
     ("Decline this invitation?", "この招待を辞退しますか?"),

@@ -132,7 +132,7 @@
     <string name="welcome_import">Import UrBudget backup</string>
     <string name="welcome_import_detail">A JSON backup from desktop or Android</string>
     <string name="welcome_sign_in">Sign in and sync</string>
-    <string name="welcome_sign_in_detail">Bring down a budget you sync</string>
+    <string name="welcome_sign_in_detail">Open the budgets in your UrBudget account, or join one you\'re invited to</string>
     <string name="welcome_export_recovery">Export existing data for recovery</string>
 
     <!-- More: scheduled, settings -->
@@ -4714,4 +4714,7 @@
     <string name="household_view_only">View only</string>
     <string name="household_view_only_detail">You can view this budget, but not change it. Its owner can make you an editor.</string>
     <string name="household_you">You</string>
+    <string name="household_row">Invite people, and join budgets shared with you.</string>
+    <string name="household_setup">Turn on or unlock sync on this device, and you\'ll join right after.</string>
+    <string name="household_scanner_unavailable">The camera can’t be used. Paste the invitation instead, or allow the camera for UrBudget in the phone’s settings.</string>
 </resources>

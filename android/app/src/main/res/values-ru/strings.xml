@@ -103,7 +103,7 @@
     <string name="welcome_import">Импорт резервной копии UrBudget</string>
     <string name="welcome_import_detail">Резервная копия JSON с компьютера или Android</string>
     <string name="welcome_sign_in">Войти и синхронизировать</string>
-    <string name="welcome_sign_in_detail">Загрузить синхронизируемый бюджет</string>
+    <string name="welcome_sign_in_detail">Откройте бюджеты из вашего аккаунта UrBudget или присоединитесь к бюджету по приглашению</string>
     <string name="welcome_export_recovery">Экспортировать текущие данные для восстановления</string>
     <string name="repeat_never">Один раз</string>
     <string name="repeat_daily">Ежедневно</string>
@@ -4701,4 +4701,7 @@
     <string name="household_view_only">Только просмотр</string>
     <string name="household_view_only_detail">Вы можете просматривать этот бюджет, но не менять его. Владелец может разрешить вам редактирование.</string>
     <string name="household_you">Вы</string>
+    <string name="household_row">Приглашайте людей и присоединяйтесь к бюджетам, которыми с вами поделились.</string>
+    <string name="household_setup">Включите или разблокируйте синхронизацию на этом устройстве, и вы сразу присоединитесь.</string>
+    <string name="household_scanner_unavailable">Камера недоступна. Вставьте приглашение или разрешите доступ к камере для UrBudget в настройках телефона.</string>
 </resources>

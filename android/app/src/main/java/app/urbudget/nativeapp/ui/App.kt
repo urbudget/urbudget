@@ -466,6 +466,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         if (state.loading) return@LaunchedEffect
         // The weekly check-in's reminder opens the check-in over the page in front.
         if (page == WeeklyReminder.PAGE) { if (state.budget != null) guide.checkin = true }
+        else if (page == PageRequests.BUDGET) { if (state.budget != null) openTab(0) }
         else if (state.budget != null) openPage(page) else if (page == "Account & sync") morePage = page
         PageRequests.page.value = null
     }

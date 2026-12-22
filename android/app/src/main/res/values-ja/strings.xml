@@ -103,7 +103,7 @@
     <string name="welcome_import">UrBudget バックアップをインポート</string>
     <string name="welcome_import_detail">デスクトップ版または Android 版の JSON バックアップ</string>
     <string name="welcome_sign_in">サインインして同期</string>
-    <string name="welcome_sign_in_detail">同期中の予算をダウンロード</string>
+    <string name="welcome_sign_in_detail">UrBudgetアカウント内の予算を開くか、招待された予算に参加します</string>
     <string name="welcome_export_recovery">既存データを復旧用にエクスポート</string>
     <string name="repeat_never">1回のみ</string>
     <string name="repeat_daily">毎日</string>
@@ -4013,4 +4013,7 @@
     <string name="household_view_only">閲覧のみ</string>
     <string name="household_view_only_detail">この予算は閲覧できますが、変更はできません。所有者に編集者にしてもらえます。</string>
     <string name="household_you">あなた</string>
+    <string name="household_row">人を招待したり、共有された予算に参加したりできます。</string>
+    <string name="household_setup">このデバイスで同期を有効にするかロックを解除すると、続けて参加できます。</string>
+    <string name="household_scanner_unavailable">カメラを使用できません。代わりに招待を貼り付けるか、スマートフォンの設定で UrBudget にカメラへのアクセスを許可してください。</string>
 </resources>

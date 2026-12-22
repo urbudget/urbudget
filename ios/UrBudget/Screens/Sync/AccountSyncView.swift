@@ -56,8 +56,11 @@ struct AccountSyncView: View {
     /// again for a new device's name.
     @State private var devicesAdded = 0
     @State private var devicesAsked = 0
-    @State private var managingHousehold = false
-    @State private var pendingInvitation = ""
+    /// An invitation to a shared budget that arrived as a link or was scanned here.
+    @State private var joining: JoinLink?
+    private struct JoinLink: Identifiable { let id = UUID(); var code: String }
+    /// One accepted before sync was set up here, which finishes joining once it is.
+    private var held: HeldInvitation? { sync.heldInvitation.flatMap { $0.account == signedIn ? $0 : nil } }
     private var household: Bool {
         overview?["sync"].flag("household") == true && overview?["user"].text("email") == signedIn
     }
@@ -89,13 +92,25 @@ struct AccountSyncView: View {
                 }
             }
             if let notice { Notice(text: notice, tone: "info").listRowInsets(EdgeInsets()).listRowBackground(Color.clear) }
+            if held != nil && !sync.unlocked {
+                Notice(text: String(localized: "Turn on or unlock sync on this device, and you'll join right after."), tone: "info", icon: "person.2.fill")
+                    .listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+            }
             if let error { FormErrorView(message: error) }
+            if held?.failed == true && sync.unlocked { Button("Finish joining") { finishJoining(asked: true) }.disabled(looksBusy) }
             accountSection
             if !signedIn.isEmpty {
                 if household {
                     Section {
-                        Button { managingHousehold = true } label: {
-                            Label("Shared budgets", systemImage: "person.2")
+                        NavigationLink { SharedBudgetsView() } label: {
+                            Label {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Shared budgets")
+                                    Text("Invite people, and join budgets shared with you.").font(.footnote).foregroundStyle(Color.secondary)
+                                }
+                            } icon: {
+                                Image(systemName: "person.2").foregroundStyle(Color.urAccent)
+                            }
                         }
                     }
                 }
@@ -113,20 +128,22 @@ struct AccountSyncView: View {
         // A budget coming to need something after a sync, or the line counting those that sync,
         // makes room for itself.
         .animation(.snappy, value: budgetsShown)
-        .sheet(isPresented: $managingHousehold) {
-            if household {
-                HouseholdSheet(account: signedIn, unlocked: sync.unlocked, initialCode: pendingInvitation) { code, message in
-                    pendingInvitation = code
-                    notice = message
-                    planReads += 1
-                    keyReads += 1
-                }.id(signedIn)
+        .sheet(item: $joining) { link in
+            JoinBudgetSheet(account: signedIn, invitation: link.code) { held in
+                if !held {
+                    notice = String(localized: "You've joined. The budget opens here once its owner's device has synced.")
+                    Task { _ = try? await sync.syncNow() }
+                }
+                // Being in someone's budget lets sync be turned on without a plan.
+                planReads += 1
+                keyReads += 1
             }
         }
-        .onChange(of: signedIn) { managingHousehold = false; pendingInvitation = "" }
-        .onChange(of: sync.unlocked) {
-            if !sync.unlocked { managingHousehold = false; pendingInvitation = "" }
+        .onChange(of: signedIn) {
+            joining = nil
+            if held == nil { sync.heldInvitation = nil }
         }
+        .task(id: "\(held != nil)|\(sync.unlocked)|\(busy)") { finishJoining() }
         .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
         .navigationTitle("Account & sync")
         .inlineTitle()
@@ -195,7 +212,7 @@ struct AccountSyncView: View {
         }
         .sheet(isPresented: $addingDevice) { AddDeviceSheet { deviceAdded() } }
         .sheet(isPresented: $scanning, onDismiss: {
-            if let scanned { unlock(scanned) }
+            if let scanned { if SyncKey.isInvitation(scanned) { joining = JoinLink(code: scanned) } else { unlock(scanned) } }
             scanned = nil
         }) {
             CodeScannerSheet { scanned = $0 }
@@ -336,7 +353,7 @@ struct AccountSyncView: View {
                 // Nothing to choose or type: the key is made here, and its recovery code comes back to show.
                 Group {
                     if household {
-                        Text("Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.")
+                        Text("Budgets are encrypted before uploading. Only your devices, and the people you share a budget with, can open them.")
                     } else {
                         Text("Budgets are encrypted with a key only your devices hold. UrBudget can't read or recover them.")
                     }
@@ -673,13 +690,32 @@ struct AccountSyncView: View {
         // waiting: taken now, its unlock would be turned away and the code lost.
         guard let link = sync.scannedLink, !signedIn.isEmpty, !busy else { return }
         sync.scannedLink = nil
-        if SyncKey.isRequest(link) {
+        if SyncKey.isInvitation(link) {
+            joining = JoinLink(code: link)
+        } else if SyncKey.isRequest(link) {
             if sync.unlocked { approvingLink = link }
             else { store.error = String(localized: "Unlock sync on this device first, then scan the computer's code again.") }
         } else if sync.unlocked {
             store.error = String(localized: "This device already syncs. Scan that code with the device you're adding.")
         } else {
             unlock(link)
+        }
+    }
+
+    /// Sync was set up for an invitation already accepted: that finishes joining. It tries once by
+    /// itself, and again when asked.
+    private func finishJoining(asked: Bool = false) {
+        guard let held, sync.unlocked, !busy, asked || !held.failed else { return }
+        run {
+            do {
+                _ = try await store.service("sync_membership", householdRequest(["action": "accept"], account: held.account, code: held.code))
+            } catch {
+                sync.heldInvitation?.failed = true
+                throw error
+            }
+            sync.heldInvitation = nil
+            notice = String(localized: "You've joined. The budget opens here once its owner's device has synced.")
+            try await sync.syncNow()
         }
     }
 

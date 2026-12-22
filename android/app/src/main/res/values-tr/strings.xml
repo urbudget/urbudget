@@ -103,7 +103,7 @@
     <string name="welcome_import">UrBudget yedeğini içe aktar</string>
     <string name="welcome_import_detail">Masaüstü veya Android\'den bir JSON yedeği</string>
     <string name="welcome_sign_in">Oturum aç ve eşitle</string>
-    <string name="welcome_sign_in_detail">Eşitlediğiniz bir bütçeyi indirin</string>
+    <string name="welcome_sign_in_detail">UrBudget hesabınızdaki bütçeleri açın veya davet edildiğiniz bir bütçeye katılın</string>
     <string name="welcome_export_recovery">Mevcut verileri kurtarma için dışa aktar</string>
     <string name="repeat_never">Bir kez</string>
     <string name="repeat_daily">Günlük</string>
@@ -4242,4 +4242,7 @@
     <string name="household_view_only">Yalnızca görüntüleme</string>
     <string name="household_view_only_detail">Bu bütçeyi görüntüleyebilir ama değiştiremezsiniz. Sahibi size düzenleme izni verebilir.</string>
     <string name="household_you">Siz</string>
+    <string name="household_row">Kişileri davet edin ve sizinle paylaşılan bütçelere katılın.</string>
+    <string name="household_setup">Bu cihazda senkronizasyonu açın veya kilidini kaldırın, hemen ardından katılırsınız.</string>
+    <string name="household_scanner_unavailable">Kamera kullanılamıyor. Bunun yerine daveti yapıştırın veya telefon ayarlarından UrBudget için kameraya izin verin.</string>
 </resources>

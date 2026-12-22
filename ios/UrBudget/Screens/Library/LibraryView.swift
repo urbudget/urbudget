@@ -15,6 +15,7 @@ struct LibraryView: View {
     @State private var drafts: [JSON] = []
     @State private var working = false
     @State private var creating = false
+    @State private var sharing = false
     @State private var freshStarting = false
     @State private var deleting: JSON?
     @State private var purging: JSON?
@@ -89,6 +90,7 @@ struct LibraryView: View {
             }
         }
         .refreshable { reads += 1 }
+        .navigationDestination(isPresented: $sharing) { SharedBudgetsView() }
         .sheet(isPresented: $creating) { NewBudgetForm(currency: store.budget?.text("currency")) }
         .sheet(isPresented: $freshStarting) {
             FreshStartForm(defaultName: String(localized: "\(name ?? "") · Fresh start")) { freshStart(name: $0, asOf: $1) }
@@ -287,6 +289,9 @@ struct LibraryView: View {
             if !trashed && !recovery {
                 if readable && !entry.flag("updateRequired") {
                     Button { open(entry) } label: { Label("Open", systemImage: "folder") }
+                }
+                if readable && !entry["access"].text("roleLabel").isEmpty {
+                    Button { sharing = true } label: { Label("Manage sharing", systemImage: "person.2") }
                 }
                 if readable && account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }

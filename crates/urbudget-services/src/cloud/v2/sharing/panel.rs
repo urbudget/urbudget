@@ -27,7 +27,7 @@ fn role_about(role: &str) -> String {
     if role == "viewer" {
         t!("Can see everything, but not change it.")
     } else {
-        t!("Can add and change everything. Only the owner can share, export or delete the budget.")
+        t!("Can add and change everything, but not share or delete it.")
     }
 }
 

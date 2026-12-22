@@ -1,6 +1,7 @@
 package app.urbudget.nativeapp
 
 import androidx.annotation.StringRes
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
 import java.time.OffsetDateTime
@@ -140,6 +141,24 @@ private const val LINK_PREFIX = "urbudget://"
 
 /** Whether scanned text is one of UrBudget's codes: a link of its own kind, or as codes were written before they were links. */
 internal fun scannableSyncCode(text: String): Boolean = text.trim().let { it.startsWith(LINK_PREFIX, ignoreCase = true) || it.startsWith(CODE_PREFIX) }
+
+/** The library's shared budgets, kept with the sync status for the open budget's pages: a budget is open under its path (`budgetIdentity`), never its library id. */
+internal fun sharedEntries(entries: JSONArray): JSONArray = JSONArray((0 until entries.length()).map(entries::getJSONObject).filter { it.optJSONObject("access") != null }
+    .map { JSONObject().put("id", it.optString("id")).put("path", it.optString("path")).put("canWrite", it.getJSONObject("access").optBoolean("canWrite", true)) })
+
+private fun openShared(status: JSONObject?, identity: String?): JSONObject? {
+    val shared = status?.optJSONArray("shared") ?: return null
+    return (0 until shared.length()).map(shared::getJSONObject).firstOrNull { !identity.isNullOrEmpty() && it.optString("path") == identity }
+}
+
+/** The open budget is someone else's, shared for viewing only. */
+internal fun openForViewing(status: JSONObject?, identity: String?): Boolean = openShared(status, identity)?.optBoolean("canWrite", true) == false
+
+/** Whether the library's [entry], a shared budget, is the open one. */
+internal fun sharedIsOpen(status: JSONObject?, entry: String, identity: String?): Boolean = openShared(status, identity)?.optString("id") == entry
+
+/** Whether it is an invitation to a shared budget, which is answered rather than used to unlock or add a device. */
+internal fun syncCodeIsInvitation(text: String): Boolean = text.trim().startsWith(LINK_PREFIX + "join/", ignoreCase = true)
 
 /** Whether a scanned code is one a device waiting to be added shows, which a device that syncs approves. */
 internal fun syncCodeIsRequest(text: String): Boolean = text.trim().let { it.startsWith(LINK_PREFIX + "ask/", ignoreCase = true) || it.startsWith(CODE_PREFIX + "ASK:") }

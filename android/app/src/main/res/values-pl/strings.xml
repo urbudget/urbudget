@@ -103,7 +103,7 @@
     <string name="welcome_import">Importuj kopię zapasową UrBudget</string>
     <string name="welcome_import_detail">Kopia zapasowa JSON z komputera lub Androida</string>
     <string name="welcome_sign_in">Zaloguj się i zsynchronizuj</string>
-    <string name="welcome_sign_in_detail">Pobierz synchronizowany budżet</string>
+    <string name="welcome_sign_in_detail">Otwórz budżety z Twojego konta UrBudget lub dołącz do budżetu z zaproszenia</string>
     <string name="welcome_export_recovery">Wyeksportuj istniejące dane do odzyskania</string>
     <string name="repeat_never">Raz</string>
     <string name="repeat_daily">Codziennie</string>
@@ -4700,4 +4700,7 @@
     <string name="household_view_only">Tylko podgląd</string>
     <string name="household_view_only_detail">Możesz przeglądać ten budżet, ale nie zmieniać. Właściciel może zezwolić Ci na edycję.</string>
     <string name="household_you">Ty</string>
+    <string name="household_row">Zapraszaj innych i dołączaj do udostępnionych Ci budżetów.</string>
+    <string name="household_setup">Włącz lub odblokuj synchronizację na tym urządzeniu, a od razu dołączysz.</string>
+    <string name="household_scanner_unavailable">Nie można użyć aparatu. Wklej zaproszenie lub zezwól na dostęp do aparatu dla UrBudget w ustawieniach telefonu.</string>
 </resources>

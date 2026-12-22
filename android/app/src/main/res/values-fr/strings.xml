@@ -103,7 +103,7 @@
     <string name="welcome_import">Importer une sauvegarde UrBudget</string>
     <string name="welcome_import_detail">Une sauvegarde JSON depuis un ordinateur ou Android</string>
     <string name="welcome_sign_in">Se connecter et synchroniser</string>
-    <string name="welcome_sign_in_detail">Télécharger un budget que vous synchronisez</string>
+    <string name="welcome_sign_in_detail">Ouvrez les budgets de votre compte UrBudget, ou rejoignez-en un sur invitation</string>
     <string name="welcome_export_recovery">Exporter les données existantes pour récupération</string>
     <string name="repeat_never">Une fois</string>
     <string name="repeat_daily">Quotidien</string>
@@ -4289,4 +4289,7 @@
     <string name="household_view_only">Lecture seule</string>
     <string name="household_view_only_detail">Vous pouvez consulter ce budget, mais pas le modifier. Son propriétaire peut vous y autoriser.</string>
     <string name="household_you">Vous</string>
+    <string name="household_row">Invitez des personnes et rejoignez les budgets partagés avec vous.</string>
+    <string name="household_setup">Activez ou déverrouillez la synchronisation sur cet appareil, et vous rejoindrez le budget aussitôt.</string>
+    <string name="household_scanner_unavailable">L\'appareil photo ne peut pas être utilisé. Collez plutôt l\'invitation ou autorisez l\'appareil photo pour UrBudget dans les réglages du téléphone.</string>
 </resources>

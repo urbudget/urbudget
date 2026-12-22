@@ -73,7 +73,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Share budget", "مشاركة الميزانية"),
     ("This budget is kept only on this device. Add it to sync to share it.", "هذه الميزانية محفوظة على هذا الجهاز فقط. أضفها إلى المزامنة لمشاركتها."),
     ("Can see everything, but not change it.", "يمكنه رؤية كل شيء دون تغييره."),
-    ("Can add and change everything. Only the owner can share, export or delete the budget.", "يمكنه إضافة كل شيء وتغييره. المالك وحده يمكنه مشاركة الميزانية أو تصديرها أو حذفها."),
+    ("Can add and change everything, but not share or delete it.", "يمكنه إضافة كل شيء وتغييره، دون مشاركة الميزانية أو حذفها."),
     ("You can see everything in this budget. Ask its owner if you need to change it.", "يمكنك رؤية كل شيء في هذه الميزانية. اطلب من مالكها إن احتجت إلى تغييرها."),
     ("You can add and change everything. Only its owner can share, export or delete it.", "يمكنك إضافة كل شيء وتغييره. مالكها وحده يمكنه مشاركتها أو تصديرها أو حذفها."),
     ("Decline this invitation?", "هل تريد رفض هذه الدعوة؟"),

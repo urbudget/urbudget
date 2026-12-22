@@ -55,7 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Share budget", "Compartilhar orçamento"),
     ("This budget is kept only on this device. Add it to sync to share it.", "Este orçamento está só neste dispositivo. Adicione-o à sincronização para compartilhar."),
     ("Can see everything, but not change it.", "Pode ver tudo, mas não alterar."),
-    ("Can add and change everything. Only the owner can share, export or delete the budget.", "Pode adicionar e alterar tudo. Só o proprietário pode compartilhar, exportar ou excluir o orçamento."),
+    ("Can add and change everything, but not share or delete it.", "Pode adicionar e alterar tudo, mas não compartilhar nem excluir o orçamento."),
     ("You can see everything in this budget. Ask its owner if you need to change it.", "Você pode ver tudo neste orçamento. Fale com o proprietário se precisar alterá-lo."),
     ("You can add and change everything. Only its owner can share, export or delete it.", "Você pode adicionar e alterar tudo. Só o proprietário pode compartilhar, exportar ou excluir."),
     ("Decline this invitation?", "Recusar este convite?"),

@@ -113,7 +113,7 @@
     <string name="welcome_import">استيراد نسخة احتياطية من UrBudget</string>
     <string name="welcome_import_detail">نسخة احتياطية بصيغة JSON من سطح المكتب أو Android</string>
     <string name="welcome_sign_in">تسجيل الدخول والمزامنة</string>
-    <string name="welcome_sign_in_detail">نزّل ميزانية تزامنها</string>
+    <string name="welcome_sign_in_detail">افتح الميزانيات المحفوظة في حسابك على UrBudget، أو انضم إلى ميزانية دُعيت إليها</string>
     <string name="welcome_export_recovery">تصدير البيانات الموجودة لاستردادها</string>
 
     <!-- More: scheduled, settings -->
@@ -5297,4 +5297,7 @@
     <string name="household_view_only">للعرض فقط</string>
     <string name="household_view_only_detail">يمكنك عرض هذه الميزانية دون تغييرها. يمكن لمالكها أن يجعلك محررًا.</string>
     <string name="household_you">أنت</string>
+    <string name="household_row">ادعُ أشخاصًا وانضم إلى الميزانيات المشتركة معك.</string>
+    <string name="household_setup">شغّل المزامنة أو افتح قفلها على هذا الجهاز، وستنضم بعدها مباشرة.</string>
+    <string name="household_scanner_unavailable">تعذّر استخدام الكاميرا. الصق الدعوة بدلًا من ذلك، أو اسمح لـ UrBudget باستخدام الكاميرا من إعدادات الهاتف.</string>
 </resources>

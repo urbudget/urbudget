@@ -246,7 +246,7 @@ pub fn checkpoint(
         return Err("This editor draft is too large to checkpoint.".into());
     }
     with_store(db, library, budget_id, |s| {
-        s.checkpoint_editor(&urbudget_core::sync_storage::EditorCheckpoint {
+        s.keep_open_editor(&urbudget_core::sync_storage::EditorCheckpoint {
             editor_id: id,
             epoch,
             process_owner: process_owner(),

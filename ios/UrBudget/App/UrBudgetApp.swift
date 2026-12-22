@@ -171,11 +171,7 @@ struct RootView: View {
                     .task(id: Investments.filled(store.budget)) { await Investments.dailySync(store) }
             }
         }
-        .alert("Couldn’t complete that", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(store.error ?? "")
-        }
+        .background { ErrorAlert(message: store.error) { store.error = nil } }
         .overlay { ToastStack() }
     }
 
@@ -295,8 +291,14 @@ struct RootView: View {
     /// backup, and another budget when the open one goes.
     var body: some View {
         following
+        .onChange(of: AppActions.shared.openedBudget) { showingLibrary = false; showingSyncLink = false }
         .sheet(isPresented: $showingLibrary) { NavigationStack { LibraryView() } }
-        .sheet(isPresented: $showingSyncLink) { NavigationStack { AccountSyncView() } }
+        .sheet(isPresented: $showingSyncLink) {
+            NavigationStack {
+                AccountSyncView()
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showingSyncLink = false } } }
+            }
+        }
         .sheet(isPresented: $welcomePreview, onDismiss: SetupSession.shared.begin) { WelcomeView() }
         // The setup walkthrough, over the first screen and the budget it makes.
         .fullScreenCover(item: Binding(get: { SetupSession.shared.request }, set: { SetupSession.shared.request = $0 })) { request in
@@ -702,6 +704,7 @@ struct MainTabs: View {
             }
             // A card of the assistant asked to see something, as its sheet closed.
             .onChange(of: AppActions.shared.destination) { _, destination in go(destination) }
+            .onChange(of: AppActions.shared.openedBudget) { tab = .budget }
             // A widget's link, at launch or while the app runs.
             .onChange(of: AppActions.shared.link, initial: true) { _, link in follow(link) }
             // Where a result of Search UrBudget goes (Request 57), and the tab in use for it.
@@ -1078,6 +1081,7 @@ struct BudgetActionsMenu: View {
         // Help's tour and weekly check-in go to their page: Settings, open from here, makes way.
         .onChange(of: GuideTour.shared.request) { _, request in if request != nil { page = nil } }
         .onChange(of: AppActions.shared.checkin) { _, request in if request != nil { page = nil } }
+        .onChange(of: AppActions.shared.openedBudget) { page = nil }
         .sheet(item: $page) { page in
             switch page {
             case .assistant:

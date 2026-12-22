@@ -55,7 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Share budget", "예산 공유"),
     ("This budget is kept only on this device. Add it to sync to share it.", "이 예산은 이 기기에만 저장되어 있습니다. 공유하려면 동기화에 추가하세요."),
     ("Can see everything, but not change it.", "모든 내용을 볼 수 있지만 변경할 수는 없습니다."),
-    ("Can add and change everything. Only the owner can share, export or delete the budget.", "모든 내용을 추가하고 변경할 수 있습니다. 예산 공유, 내보내기, 삭제는 소유자만 할 수 있습니다."),
+    ("Can add and change everything, but not share or delete it.", "모든 내용을 추가하고 변경할 수 있지만, 예산을 공유하거나 삭제할 수는 없습니다."),
     ("You can see everything in this budget. Ask its owner if you need to change it.", "이 예산의 모든 내용을 볼 수 있습니다. 변경이 필요하면 소유자에게 요청하세요."),
     ("You can add and change everything. Only its owner can share, export or delete it.", "모든 내용을 추가하고 변경할 수 있습니다. 공유, 내보내기, 삭제는 소유자만 할 수 있습니다."),
     ("Decline this invitation?", "이 초대를 거절할까요?"),

@@ -103,7 +103,7 @@
     <string name="welcome_import">导入 UrBudget 备份</string>
     <string name="welcome_import_detail">来自桌面端或 Android 的 JSON 备份文件</string>
     <string name="welcome_sign_in">登录并同步</string>
-    <string name="welcome_sign_in_detail">下载您正在同步的预算</string>
+    <string name="welcome_sign_in_detail">打开您 UrBudget 账号中的预算，或加入您受邀的预算</string>
     <string name="welcome_export_recovery">导出现有数据以备恢复</string>
     <string name="repeat_never">单次</string>
     <string name="repeat_daily">每日</string>
@@ -4013,4 +4013,7 @@
     <string name="household_view_only">仅供查看</string>
     <string name="household_view_only_detail">你可以查看此预算，但不能更改。所有者可以将你设为编辑者。</string>
     <string name="household_you">你</string>
+    <string name="household_row">邀请他人，并加入与您共享的预算。</string>
+    <string name="household_setup">在此设备上开启或解锁同步后，你会随即加入。</string>
+    <string name="household_scanner_unavailable">无法使用相机。请改为粘贴邀请，或在手机设置中允许 UrBudget 访问相机。</string>
 </resources>
