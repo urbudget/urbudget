@@ -12,7 +12,8 @@ deletion and recovery of already stored content remain available without it.
 At release apply migrations [0022](migrations/0022_sync_actions.sql),
 [0023](migrations/0023_sync_edit_receipts.sql), [0024](migrations/0024_sync_effects.sql),
 [0025](migrations/0025_legacy_conversion.sql), [0026](migrations/0026_budget_identity.sql),
-[0027](migrations/0027_shared_resources.sql) and [0028](migrations/0028_invitation_recipient.sql)
+[0027](migrations/0027_shared_resources.sql), [0028](migrations/0028_invitation_recipient.sql)
+and [0029](migrations/0029_invitation_lookup.sql)
 in order before deploying this Worker. Apply only migrations that are outstanding.
 Migration 0026 assigns one resource ID to every existing head, including retained
 trash. Its insert trigger covers older Workers and legacy imports during rollout.
@@ -21,6 +22,7 @@ Migration 0027 carries forward the stable budget IDs and existing ordered receip
 Migration 0028 invalidates unaddressed preview invitations. Owners must reissue those invitations
 to the intended email. Active grants survive. A database with an earlier experimental variant
 of 0027 requires its own migration assessment before reuse. Verify on an isolated copy first.
+Migration 0029 indexes the exact recipient and expiry lookup. Addressed invitations survive.
 No legacy budget content needs to be decrypted for these schema changes.
 `SYNC_EFFECTS_ENABLED="1"` is safe to deploy before any app that reads format 10 is out:
 each budget moves on its own. Released apps go on syncing a budget among themselves until
@@ -36,12 +38,23 @@ Keep sharing disabled for rollout. The native account page reads `sync.household
 are paused. A guest can claim an addressed invitation without personal sync, then set up or
 unlock sync and accept again. A claim never supplies a content key.
 
-For the [local Stage 5 suite](../docs/plans/2026-12-22-shared-budgets/stage-5.md) only,
-the harness enables sharing and admissions together. To pause additions, disable
-`SYNC_ADMISSIONS_ENABLED` first. Disabling `SYNC_SHARING_ENABLED` blocks first promotions and
-key provisioning. Keep the resource-aware Worker, tables, reads, revocation and key maintenance
-available. Neither flag converts a promoted budget back to a private snapshot. Never restore
-an older writer over the new schema or drop the membership tables as a rollback.
+The [local Stage 6 harness](../docs/plans/2026-12-22-shared-budgets/stage-6.md) enables
+sharing and admissions with a 100% cohort only on its isolated loopback Worker.
+Production configuration stays unchanged.
+
+| Control | Effect |
+| --- | --- |
+| `SYNC_SHARING_ENABLED=1` and `SYNC_SHARING_PERCENT` | Select sponsoring accounts deterministically, independently of live delivery. Use whole percentages 0 through 100. Missing or invalid percentages keep enrollment closed. Check eligibility at first promotion and commit and on new invitations. Previously promoted heads retain their keys and grants. |
+| `SYNC_ADMISSIONS_ENABLED=1` | Allow new invitations, claims, acceptance and first delivery of a member key. An already issued invitation may still be used after the sponsoring cohort shrinks if admissions stay open. An addressed invitation by itself gives neither a subscription nor read access. |
+| `SYNC_SHARED_WRITES_PAUSED=1` | Hold ordinary shared updates including at the final commit. Resolve frozen requests by receipt, preserve unpublished edits, and continue private saves, authorized reads, withdrawals and maintenance. This narrow switch permits owner key checkpoints and lifecycle operations. |
+| `SYNC_FAST_SAVES`, `SYNC_LIVE_ENABLED` | Change sender pacing and live hints independently. Keep authoritative HTTP catch-up available. |
+
+To stop new households, close admissions and set the sponsoring percentage to zero.
+An unfinished first promotion waits for re-enrollment. For a shared publication incident
+also pause shared writes. Keep the resource-aware Worker and tables. A device that missed
+the pause may have an accepted receipt. Resolve that request before replaying any work.
+Never restore an older writer over the new schema or drop membership tables as a rollback.
+The global publication pause affects private sync and key checkpoints too.
 
 Test the shipped snapshot reader separately from the later effects reader. The first needs
 an update after conversion of an individual private budget. The second can read private

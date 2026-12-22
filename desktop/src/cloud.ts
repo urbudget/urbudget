@@ -138,7 +138,7 @@ export type OpenBudget = {
   /** Changes with every save. */
   token: string;
   closeUnreadable?: (budgetId: string) => Promise<void>;
-  fetchDatabase: () => Promise<void>;
+  fetchDatabase: (revision?: string) => Promise<void>;
   canAdoptIncoming?: () => boolean;
   budgetId?: string;
 };
@@ -192,7 +192,12 @@ export function useCloud(open: OpenBudget) {
         const waiting = !clean && report.budgets.some(row => row.id === now.budgetId && row.state === "waiting");
         if (changed && (now.canAdoptIncoming?.() ?? !now.dirty())) {
           deferred.current = null;
-          await now.fetchDatabase();
+          // Access and library switches always need a fresh read, even at the same financial revision.
+          const sameBudget = status?.library?.activeId === now.budgetId && !!now.budgetId;
+          const revision = sameBudget && !report.accessChanges?.some(change => change.id === now.budgetId)
+            ? report.changedBudgets?.find(change => change.id === now.budgetId)?.revision
+            : undefined;
+          await now.fetchDatabase(revision);
         } else if (changed || waiting) {
           deferred.current = {email: status?.email ?? null, budget: now.budgetId, reload: changed};
         }

@@ -173,7 +173,7 @@ pub(in super::super) async fn load(
     let list = query(&transport, &b, "/sharing/resources?manage=1").await?;
     let entries = library.lock().sync_entries()?;
     let paid = b["entitlement"]["active"] == true;
-    let admitting = paid && b["admissions"] == true && b["publicationPaused"] != true;
+    let admitting = paid && b["canSponsor"] != false && b["admissions"] == true && b["publicationPaused"] != true;
     let mut rows = vec![];
     for r in list["resources"].as_array().ok_or_else(changed)? {
         let uid = string(r, "uid")?;

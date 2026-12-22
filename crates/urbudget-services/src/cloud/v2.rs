@@ -823,7 +823,10 @@ async fn deliver_inner(
                 || match ContentAccess::for_account(&state, bootstrap, held_key(cloud, account, bootstrap).is_some()) {
                     ContentAccess::Publish=>false,ContentAccess::ReadOnly=>!slot.manifest["resource"].is_object(),_=>true
                 });
-            (obsolete || (resetting && content), removed, held, prepare_backoff(bootstrap).map(str::to_owned))
+            let paused_write = bootstrap["sharedWritesPaused"] == true
+                && slot.manifest["kind"] == "update" && slot.manifest["resource"].is_object()
+                && slot.manifest["resource"]["wraps"].is_null();
+            (obsolete || paused_write || (resetting && content), removed, held, prepare_backoff(bootstrap).map(str::to_owned))
         };
         let prepared = if obsolete || removed {
             transport
@@ -2347,7 +2350,8 @@ async fn send_saved(
 ) -> Result<()> {
     let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true).for_budget(parent_head);
     // Someone left: nothing more goes up until the owner's device has made a new key.
-    if parent_head.and_then(|h| h.access.as_ref()).is_some_and(|a| a.role == "viewer" || a.rotating != 0) {
+    if parent_head.and_then(|h| h.access.as_ref()).is_some_and(|a|
+        a.role == "viewer" || a.rotating != 0 || bootstrap["sharedWritesPaused"] == true) {
         outcome.state = "queued";
         return Ok(());
     }
@@ -2552,7 +2556,7 @@ async fn send_saved(
     // the head, incarnation and key again before attempting any merge.
     if receipt["kind"] == "update"
         && receipt["outcome"] == "rejected"
-        && matches!(receipt["code"].as_str(),Some("conflict"|"access_changed"|"rotation_required"))
+        && matches!(receipt["code"].as_str(),Some("conflict"|"access_changed"|"rotation_required"|"shared_writes_paused"))
     {
         outcome.state = "queued";
         super::live::signal(transport.auth.cloud);

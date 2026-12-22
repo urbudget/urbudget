@@ -1,4 +1,4 @@
-import { decline, claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
+import { guestAccess, sponsoring, decline, claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
 import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
@@ -72,21 +72,30 @@ syncV2.get("/bootstrap", async c => {
   const legacy = !a || a.protocol === 1 ? await statement(c.env.DB, "SELECT CAST(generation AS TEXT) AS generation,salt,key_check FROM sync_keys WHERE user_id=$user", { user: user(c) }).first<{ generation: string; salt: string; key_check: string }>() : null;
   const keyGeneration = a?.protocol === 2 ? a.key_generation : legacy?.generation ?? null;
   const active = await syncActive(c.env.DB, user(c));
+  const sponsor = sponsoring(c.env, user(c));
+  // Check guest eligibility in the existing maintenance query. A paid invitee may need
+  // to provision a key even if they are outside the cohort for sponsoring a household.
+  const sharing = capable(c) ? await statement(c.env.DB,`SELECT
+      EXISTS(SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
+        WHERE r.user_id=$user AND ${needsMaintenance}) AS maintenance,
+      ${active && sponsor ? "0" : guestAccess} AS guest`,
+      {user:user(c),promoting:sponsor?1:0,at:now()}).first<{maintenance:number;guest:number}>() : null;
+  const guest = sharing ? sharing.guest === 1 : !active && await shareable(c.env.DB, user(c));
   return c.json({ prepareRetryAt: a?.blocked_window ? new Date(Date.parse(a.blocked_window)+3600000).toISOString() : null,
-    sharingMaintenance: capable(c) && !!await statement(c.env.DB,`SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
-      WHERE r.user_id=$user AND (${needsMaintenance}) LIMIT 1`,{user:user(c)}).first(),
+    sharingMaintenance: sharing?.maintenance === 1,
     sharingKey: capable(c) ? await statement(c.env.DB,`SELECT key_id AS keyId,public_key AS publicKey,bundle FROM sync_sharing_keys WHERE user_id=$user AND generation=$generation`,{user:user(c),generation:keyGeneration}).first() : null,
     // What this account wrote down about each budget it shares, sealed with its own key.
     trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
       WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
-    admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: c.env.SYNC_SHARING_ENABLED==="1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: sponsor || guest, canSponsor: sponsor,
+    sharedWritesPaused: c.env.SYNC_SHARED_WRITES_PAUSED === "1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
     secret: keyGeneration === null ? null : a?.protocol === 2 && a.key_secret === "code" ? "code" : "passphrase",
     recovery: a?.protocol === 2 && a.recovery_salt && a.recovery_wrapped ? { salt: a.recovery_salt, wrapped: a.recovery_wrapped } : null,
     catalogEpoch: a?.catalog_epoch ?? null, highwater: a?.catalog_sequence ?? "0", minCursor: a?.min_cursor ?? "0",
-    entitlement: { active, available: active || await shareable(c.env.DB, user(c)) }, activationEnabled: c.env.SYNC_V2_ENABLED === "1", publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
+    entitlement: { active, available: active || guest }, activationEnabled: c.env.SYNC_V2_ENABLED === "1", publicationPaused: c.env.SYNC_V2_PUBLICATION_PAUSED === "1" });
 });
 
 // A replacement recovery code. A device that holds the key makes a new code and leaves here a
@@ -448,7 +457,7 @@ syncV2.post("/sharing/keys",async c=>{
       throw new ApiError(400,"invalid_key","Invalid sealed account keys.");
     await statement(c.env.DB,`INSERT INTO sync_sharing_keys(user_id,generation,key_id,public_key,bundle)
       SELECT $user,$generation,$keyId,$publicKey,$bundle WHERE ${unlocked} AND $enabled=1
-      ON CONFLICT(user_id) DO NOTHING`,{...p,keyId,publicKey,bundle,enabled:c.env.SYNC_SHARING_ENABLED==="1"?1:0}).run();
+      ON CONFLICT(user_id) DO NOTHING`,{...p,keyId,publicKey,bundle,enabled:(sponsoring(c.env,p.user) || await shareable(c.env.DB,p.user))?1:0}).run();
   }
   const key=await statement(c.env.DB,`SELECT key_id AS keyId,public_key AS publicKey,bundle FROM sync_sharing_keys
     WHERE user_id=$user AND generation=$generation AND ${unlocked}`,p).first();
@@ -457,7 +466,7 @@ syncV2.post("/sharing/keys",async c=>{
 
 syncV2.post("/sharing/membership",async c=>c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw))));
 syncV2.get("/sharing/resources",async c=>{
-  const p=await caller(c);
+  const p={...await caller(c),promoting:sponsoring(c.env,user(c))?1:0};
   // Only the management screen needs addresses. Keep them out of sync, feeds and guest responses.
   const people = c.req.query("manage") === "1" ? `,
     CASE WHEN r.role='owner' AND i.key_epoch>0 THEN (

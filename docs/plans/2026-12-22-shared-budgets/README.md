@@ -2,7 +2,7 @@
 
 Architecture review and implementation plan · 22 December 2026 · UrBudget working tree based on `fd2641fd`, including the uncommitted Stage 1 changes
 
-**Current local implementation.** [Stage 5](stage-5.md) adds invitation and household controls to the [integrated Stage 4.5 implementation](stage-4.5-integration.md). See the [protocol rules](architecture.md) and the [local review and remaining release gates](stage-5.md). Stage 6 rollout remains closed.
+**Current local implementation.** [Stage 6](stage-6.md) adds rollout controls, local qualification and rollback rehearsals to [Stage 5](stage-5.md). See the [protocol rules](architecture.md) and [Stage 4.5 integration](stage-4.5-integration.md). Public sharing remains closed.
 
 **Recommendation.** Keep the existing Rust engine, ordered edits, immutable uploads, per-edit receipts and automatic catch-up. Give each budget one independent database identity, one owner, one ordered history and one current encryption key. Make granting access and providing the right key a single operation. A member can gain access only when both are ready. Removal takes effect immediately at the server, even when nobody can currently unlock a key.
 

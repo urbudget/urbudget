@@ -13,7 +13,7 @@ type Change = { epoch: string; through: string };
 const ttl = 15 * 60_000;
 // Stable across devices, sessions and workers. This only selects a rollout cohort.
 // All session and installation checks are independent of cohort selection.
-function included(recipient: string, percentage: string | undefined) {
+export function included(recipient: string, percentage: string | undefined) {
   if (percentage === undefined) return true;
   if (!/^(?:100|[1-9]?\d)$/.test(percentage)) return false;
   let bucket = 2166136261;

@@ -140,20 +140,51 @@ class SyncV2RuntimeTest {
         // Use the same displayed actions and scope as the account screen, through JNI.
         fun household() = NativeServices.call("sync_household", JSONObject().put("forEmail", email)) as JSONObject
         fun firstRow() = household().getJSONArray("rows").getJSONObject(0)
-        fun act(row: JSONObject, name: String): JSONObject {
+        fun act(row: JSONObject, name: String, role: String? = null): JSONObject {
             val actions = row.getJSONArray("actions")
             val request = (0 until actions.length()).map { actions.getJSONObject(it).getJSONObject("request") }
-                .first { it.getString("action") == name }
+                .first { it.getString("action") == name && (role == null || it.optString("role") == role) }
             val params = app.urbudget.nativeapp.ui.householdRequest(request, email, "guest@example.test", "")
             return NativeServices.call("sync_membership", params) as JSONObject
         }
         assertTrue((NativeServices.call("account_overview") as JSONObject).getJSONObject("sync").getBoolean("household"))
         act(firstRow(), "promote")
         repeat(3) { NativeServices.call("sync_now") }
-        assertTrue(act(firstRow(), "invite").getString("invitation").isNotBlank())
+        val invitation = act(firstRow(), "invite", "editor").getString("invitation")
+        assertTrue(invitation.isNotBlank())
+        val peerKey = args.getString("peerKey")
+        fun peer(step: String, body: String = "") {
+            val connection = java.net.URL("http://127.0.0.1:8791/$step").openConnection() as java.net.HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 5000
+                connection.readTimeout = 45000
+                connection.setRequestProperty("Authorization", "Bearer $peerKey")
+                connection.requestMethod = "POST"
+                connection.doOutput = true
+                connection.outputStream.use { it.write(body.toByteArray()) }
+                assertEquals(step, 204, connection.responseCode)
+            } finally {
+                connection.disconnect()
+            }
+        }
+        if (peerKey != null) {
+            peer("accept", invitation)
+            repeat(3) { NativeServices.call("sync_now") }
+            peer("edit")
+            repeat(3) { NativeServices.call("sync_now") }
+            val shared = (NativeServices.call("load_budget") as JSONObject).getJSONObject("budget")
+            assertEquals("Edited on desktop", shared.getString("name"))
+            val sources = shared.getJSONArray("smsImportedMessageIds")
+            assertTrue((0 until sources.length()).any { sources.getString(it) == sms.id })
+        }
         val person = firstRow().getJSONArray("people").getJSONObject(0)
         assertEquals("guest@example.test", person.getString("title"))
         act(person, "remove")
+        if (peerKey != null) {
+            repeat(3) { NativeServices.call("sync_now") }
+            peer("removed")
+        }
         assertEquals(0, firstRow().getJSONArray("people").length())
         NativeServices.call("sync_lock")
         assertEquals(0, household().getJSONArray("rows").length())

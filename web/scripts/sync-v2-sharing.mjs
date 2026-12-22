@@ -151,6 +151,108 @@ export async function sharingChecks(kit) {
       if (live) await arrives("Shared", [b, [a, c]], [a, b, c]);
     });
   }
+  if (kit.rendered) {
+    assert.ok(live && kit.accounts >= 2 && kit.accounts <= 8, "Use two to eight accounts and live delivery");
+    const [owner, editor, ...viewers] = Array.from({length:kit.accounts}, (_,i) => account("render_" + i, i === 0));
+    fixture("rendered register follows automatic delivery", async () => {
+      const a = await join(owner,"render-reader");
+      const uid = await share(a,size || 1000);
+      const b = await join(editor,"render-editor");
+      await invite(a,uid,b,"editor");
+      const others=[];
+      for (const [i, who] of viewers.entries()) {
+        const guest=await join(who,"render-viewer-"+i);
+        await invite(a,uid,guest,"viewer");
+        others.push(guest);
+      }
+      await settled(a,b,...others);
+      const {rendered} = await import("./sync-v2-render.mjs");
+      await rendered({reader:a,writer:b,others,wake,transaction,samples:kit.renderSamples,repair:kit.repair});
+    });
+  }
+  if (kit.rollback) {
+    const [owner,editor,viewer] = [account("pilot",true), account("pilot_editor",true), account("pilot_viewer")];
+    // Stable local IDs straddle the 50% live boundary regardless of the clock.
+    [owner.id, editor.id, viewer.id] = ["usr_stage6_owner","usr_stage6_editor","usr_stage6_viewer"];
+    fixture("rollout rehearsal on one persistent Worker database", async () => {
+      const a = await join(owner,"pilot"), b = await join(editor,"pilot-editor"), c = await join(viewer,"pilot-viewer");
+      const uid = await share(a);
+      await invite(a,uid,b,"editor");
+      const grant = await invite(a,uid,c,"viewer");
+      const privateId = await b.call("create_budget",{budget:{...starting(),name:"Private"}});
+      await b.call("library_open",{id:privateId});
+      await settled(b);
+      const remote = (await snapshot(b)).entries.find(x=>x.id===privateId).remoteId;
+      const peer = await join(editor,"pilot-other");
+      await open(peer, remote);
+      await open(b,b.remote);
+      const switches = async vars => {
+        await local.restart(vars);
+        await pass(a,b,c);
+        for (const d of [a,b,c]) assert.equal(d.fault.switches.sharedWritesPaused, vars.SYNC_SHARED_WRITES_PAUSED === 1);
+      };
+      await switches({SYNC_LIVE_PERCENT:50});
+      assert.deepEqual([a,b,c].map(d=>d.fault.switches.live),[false,false,true]);
+      await clear(b,"existing-0");
+      await settled(b,c,a);
+      for (const d of [a,c]) assert.equal((await row(d,"existing-0")).status,"cleared");
+      await switches({SYNC_FAST_SAVES:0});
+      assert.equal(b.fault.switches.fastSaves,false);
+      assert.equal(b.fault.switches.live,true);
+      // Lose the response of a committed edit. Its author must be able to settle while paused.
+      await clear(b,"existing-1");
+      b.fault.dropCommit=true;
+      await wake(b);
+      assert.equal(b.fault.dropped,1);
+      await b.restart();
+      // A different device lost the blob response before commit. The original edit
+      // must stay dirty when that delivery is cancelled under the freeze.
+      await clear(a,"existing-4");
+      const uploaded=uploads(a).length;
+      a.fault.dropBlob=true;
+      await wake(a);
+      assert.equal(uploads(a).length,uploaded+1);
+      await a.restart();
+      const freeze = {SYNC_FAST_SAVES:0,SYNC_LIVE_ENABLED:0,SYNC_SHARED_WRITES_PAUSED:1,
+        SYNC_SHARING_PERCENT:0,SYNC_ADMISSIONS_ENABLED:0};
+      await switches(freeze);
+      assert.equal(b.fault.switches.live,false);
+      assert.equal(a.fault.switches.canSponsor,false);
+      assert.equal((await row(a,"existing-1")).status,"cleared");
+      assert.equal((await snapshot(b)).entries.find(x=>x.remoteId===b.remote).pending,false);
+      // Ordinary shared edits stay local. No slot is consumed, so private writes drain.
+      assert.equal((await row(b,"existing-4")).status,"uncleared");
+      const count = uploads(b).length;
+      await clear(b,"existing-2");
+      await settled(b,a);
+      assert.equal(uploads(b).length,count);
+      assert.equal((await row(a,"existing-2")).status,"uncleared");
+      await open(b,remote);
+      await clear(b,"existing-3");
+      await settled(b,peer);
+      assert.equal((await row(peer,"existing-3")).status,"cleared");
+      const before = (await resource(a,uid)).epoch;
+      await member(a,uid,"remove",{grant});
+      await settled(a,c,b);
+      assert.equal((await resource(a,uid)).epoch,before+1);
+      assert.equal((await snapshot(c)).entries.length,0);
+      // Keep the old writer disabled. An admitted guest still downloads the new epoch.
+      await open(b,b.remote);
+      assert.equal((await row(b,"existing-2")).status,"cleared");
+      assert.equal((await row(a,"existing-2")).status,"uncleared");
+      assert.equal((await row(a,"existing-4")).status,"cleared");
+      assert.equal((await row(b,"existing-4")).status,"uncleared");
+      await switches({...freeze,SYNC_SHARED_WRITES_PAUSED:0});
+      await settled(b,a);
+      assert.equal((await row(a,"existing-2")).status,"cleared");
+      assert.equal((await snapshot(b)).entries.find(x=>x.remoteId===b.remote).pending,false);
+      assert.equal((await row(b,"existing-4")).status,"cleared");
+      await switches({});
+      assert.equal(b.fault.switches.fastSaves,true);
+      assert.equal(b.fault.switches.live,true);
+      assert.equal((await snapshot(c)).entries.length,0);
+    });
+  }
   if (kit.samples) {
     assert.ok(live && kit.accounts <= 8, "Measurement needs live sync and one to eight accounts");
     const members = Array.from({length:kit.accounts}, (_,i) => account("timed_" + i, i === 0));
@@ -182,10 +284,11 @@ export async function sharingChecks(kit) {
   async function arrives(what, [from, to], all) {
     let running = true;
     const failures = [];
+    let wakes = 0;
     const listeners = all.map(async d => {
       while (running) {
         const { wake: due } = await d.call("sync_wait");
-        if (running && due) await wake(d, true);
+        if (running && due) { wakes++; await wake(d, true); }
       }
     }).map(p => p.catch(error => failures.push(error)));
     try {
@@ -199,7 +302,7 @@ export async function sharingChecks(kit) {
           const add = i % 4 === 0, id = add ? "timed-" + i : "existing-" + (i + 8);
           const step = add ? {method:"saveTransaction", params:{transaction:transaction(id)}} :
             {method:"workflow", params:{action:{type:"bulk", operation:"status", value:"cleared", accountId:"checking", ids:[id]}}};
-          const start = performance.now();
+          const start = performance.now(), priorWakes = wakes;
           const saved = await from.call("edit_budget", {expectedToken:token, ...month, steps:[step]});
           assert.ok(!saved.review);
           const end = performance.now();
@@ -217,17 +320,27 @@ export async function sharingChecks(kit) {
           assert.ok(commit && upload, "A sample must include a committed save");
           const sample = {save: Math.round(end-start), peers: Math.round(done-commit.completed),
             total: Math.round(done-start), bytes:upload.requestBytes};
+          // Count traffic through the settling interval too. These are observed HTTP bodies,
+          // not estimates of billed database operations or physical network bytes.
+          await pause(750);
+          const traffic = all.flatMap(d => d.fault.requests.filter(r => r.completed > start));
+          Object.assign(sample, { wakes:wakes-priorWakes, requests:traffic.length,
+            downloads:traffic.filter(r=>r.path.includes("/content")).length,
+            bodyBytes:traffic.reduce((n,r)=>n+r.requestBytes+r.responseBytes,0) });
           console.log("observed", i, add ? "add" : "clear", JSON.stringify(sample));
           times.push(sample);
           savedIds.push({id, add});
-          await pause(750);
         }
         for (const d of to) {
           const rows = new Map((await budget(d)).transactions.map(t => [t.id, t]));
           for (const {id, add} of savedIds)
             assert.equal(rows.get(id)?.status, add ? "uncleared" : "cleared", d.name + " " + id);
         }
-        const p95 = key => times.map(t => t[key]).sort((a,b) => a-b)[Math.ceil(times.length*0.95)-1];
+        const percentile = p => Object.fromEntries(Object.keys(times[0]).map(key =>
+          [key,times.map(t => t[key]).sort((a,b) => a-b)[Math.ceil(times.length*p)-1]]));
+        console.log("qualification", JSON.stringify({ accounts:kit.accounts, size, samples:times.length,
+          median:percentile(.5), p95:percentile(.95) }));
+        const p95 = key => percentile(.95)[key];
         console.log("Slowest reader p95", {accounts:kit.accounts, size, samples:times.length,
           saveMs:p95("save"), fromEditMs:p95("total"), fromCommitMs:p95("peers"), uploadBytes:p95("bytes")});
         return;

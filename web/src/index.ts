@@ -17,7 +17,7 @@ import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
 export { SyncLive } from "./sync-v2/live";
-import { closure, depart, shareable } from "./sync-v2/resources";
+import { closure, depart, invited, shareable, sponsoring } from "./sync-v2/resources";
 import { dispatch as dispatchSync,notify } from "./sync-v2/live";
 import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
@@ -54,6 +54,8 @@ api.get("/me", requireUser, async (c) => {
   ]);
   const active = await syncActive(c.env.DB, user.id);
   const guest = await shareable(c.env.DB,user.id);
+  const household = owned || guest || (c.env.SYNC_ADMISSIONS_ENABLED === "1" &&
+    (sponsoring(c.env, user.id) || await invited(c.env.DB, user.email)));
   return c.json({
     user: { id: user.id, email: user.email, createdAt: user.created_at },
     subscription: subscription && {
@@ -67,7 +69,7 @@ api.get("/me", requireUser, async (c) => {
       active,
       // What the apps ask before offering sync. It takes no plan to sync a budget someone shares.
       ...(owned ? { ownedShares: owned } : {}),
-      ...((owned || c.env.SYNC_ADMISSIONS_ENABLED === "1" || guest) ? { household: true } : {}),
+      ...(household ? { household: true } : {}),
       available: active || guest,
       // Budgets that stop being shared if this account is deleted or its sync is reset.
       sharing: await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sync_budget_identities WHERE user_id=?1 AND key_epoch>0").bind(user.id).first<number>("n") ?? 0,

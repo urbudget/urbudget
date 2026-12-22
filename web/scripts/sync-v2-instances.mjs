@@ -2,17 +2,18 @@
 // Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 // Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
-import { spawn, execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { connect } from "node:net";
 import { createServer } from "node:http";
-import { createInterface } from "node:readline";
-import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
+import { serviceDevice } from "./sync-v2-device.mjs";
+import { mkdir, mkdtemp, writeFile, readFile, cp, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
 import { sharingChecks } from "./sync-v2-sharing.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const root = resolve(web, "../crates/target/sync-v2-instances", Date.now().toString());
-await mkdir(root, { recursive: true });
+const fixtures = resolve(web, "../crates/target/sync-v2-instances");
+await mkdir(fixtures, { recursive: true });
+const root = await mkdtemp(resolve(fixtures, Date.now() + "-"));
 if (process.env.URBUDGET_QA_URL) {
   const endpoint = new URL(process.env.URBUDGET_QA_URL);
   assert.ok(endpoint.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname) && !endpoint.username && !endpoint.password && endpoint.pathname === "/" && !endpoint.search && !endpoint.hash,
@@ -62,6 +63,10 @@ async function proxy() {
       const started = performance.now();
       const upstream = await fetch(local.url + request.url, { method: request.method, headers, ...(body.length ? { body } : {}) });
       let bytes = Buffer.from(await upstream.arrayBuffer());
+      if (request.url === "/api/v2/sync/bootstrap" && upstream.ok) {
+        const {live, fastSaves, sharedWritesPaused, canSponsor} = JSON.parse(bytes);
+        state.switches = {live, fastSaves, sharedWritesPaused, canSponsor};
+      }
       if (state.legacy && request.url === "/api/v2/sync/bootstrap" && upstream.ok) { const bootstrap = JSON.parse(bytes); bootstrap.activationEnabled = false; bytes = Buffer.from(JSON.stringify(bootstrap)); }
       if (state.deferKey && request.url.endsWith("/budgets/status") && upstream.ok) {
         const result=JSON.parse(bytes);
@@ -89,13 +94,24 @@ async function proxy() {
       for (const [key, value] of Object.entries(req.headers)) if (key !== "host") upstream.write(`${key}: ${value}\r\n`);
       upstream.write("\r\n");
       upstream.write(head);
-      downstream.pipe(upstream).pipe(downstream);
+      downstream.pipe(upstream);
+      upstream.on("data", bytes => {
+        if (state.muteLive) { state.mutedFrames++; return; }
+        if (!downstream.write(bytes)) {
+          upstream.pause();
+          downstream.once("drain", () => upstream.resume());
+        }
+      });
     });
     downstream.on("error", () => upstream.destroy()).on("close", () => upstream.destroy());
     upstream.on("error", () => downstream.destroy()).on("close", () => downstream.destroy());
   });
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
+    set muteLive(value) { state.muteLive = value; state.mutedFrames=0; },
+    get mutedFrames() { return state.mutedFrames; },
+    get liveChannels() { return channels.size; },
+    get switches() { return state.switches; },
     set deferKey(v) { state.deferKey=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
@@ -111,23 +127,9 @@ async function proxy() {
 }
 async function device(name, program = binary) {
   const fault = await proxy(), folder = resolve(root, name); await mkdir(folder, { recursive: true });
-  const d = { name, fault, folder, pending: new Map(), child: null, stderr: "", next: 0 };
-  d.start = (next = program) => {
-    program = next;
-    d.child = spawn(program, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    d.child.stderr.on("data", data => { d.stderr += data; });
-    createInterface({ input: d.child.stdout }).on("line", line => {
-      try { const reply = JSON.parse(line), pending = d.pending.get(reply.id); if (!pending) return; d.pending.delete(reply.id); clearTimeout(pending.timer); reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(`${name}: ${pending.method}: ${reply.error}`)); } catch (error) { d.stderr += `${error}\n${line}\n`; }
-    });
-  };
-  d.call = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++d.next; const timer = setTimeout(() => { d.pending.delete(id); reject(new Error(`${name}: ${method} timed out: ${d.stderr}`)); }, 45000);
-    d.pending.set(id, { resolve, reject, timer, method }); d.child.stdin.write(JSON.stringify({ id, method, params }) + "\n");
-  });
-  d.halt = async () => { const child = d.child; child.kill(); await new Promise(r => child.once("exit", r)); };
-  d.restart = async () => { await d.halt(); d.start(); };
-  d.stop = () => { d.child.kill(); fault.stop(); for (const p of d.pending.values()) clearTimeout(p.timer); };
-  d.start(); devices.push(d); return d;
+  const d = serviceDevice(name, folder, program, fault);
+  devices.push(d);
+  return d;
 }
 async function signIn(d, email = local.email) { const start = await d.call("account_start", { email }); assert.ok(start.devCode); await d.call("account_verify", { email, code: start.devCode }); }
 async function snapshot(d) { return d.call("library_snapshot"); }
@@ -143,9 +145,11 @@ const transaction = (id, month = "10") => ({ id, date: `2026-${month}-10`, accou
 try {
   if (sharing) {
     await sharingChecks({ local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause,
-      accounts: positiveArgument("--accounts", 3),
+      rollback: process.argv.includes("--rollback"), rendered: process.argv.includes("--rendered"),
+      renderSamples: positiveArgument("--samples",20), repair:process.argv.includes("--silent"),
+      accounts: positiveArgument("--accounts", process.argv.includes("--rendered") ? 2 : 3),
       samples: process.argv.includes("--measure-shared") ? positiveArgument("--samples", 20) : 0,
-      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
+      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.argv.includes("--rendered") ? "rendered register" : process.argv.includes("--rollback") ? "rollout rehearsal" : process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
   }else{
   const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }
@@ -1357,4 +1361,7 @@ try {
 } finally {
   await writeFile(resolve(root, "trace.json"), JSON.stringify({ passed, traces, devices: devices.map(d => ({ name: d.name, stderr: d.stderr, requests: d.fault.requests })) }, null, 2));
   for (const d of devices) d.stop(); await local.stop();
+  if (!process.exitCode && process.argv.includes("--discard-fixture")) {
+    await rm(root, {recursive:true, force:true, maxRetries:3});
+  }
 }

@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
 
+import { mobilePeer } from "./sync-v2-mobile-peer.mjs";
+
 const root = resolve(web, "..");
 const report = resolve(root, "android/app/build/reports/sync-v2");
 // Support the isolated QA suffix from the Android build without ever
@@ -21,7 +23,7 @@ const adb = process.env.ADB ?? "adb";
 const serial = process.env.ANDROID_SERIAL ?? "emulator-5554";
 if (!/^emulator-[0-9]+$/.test(serial)) throw new Error("This harness only targets a disposable emulator serial.");
 await mkdir(report, { recursive: true });
-let local;
+let local, peer;
 let active;
 async function command(executable, args, { tolerateFailure = false, quiet = false } = {}) {
   const child = spawn(executable, args, { cwd: root, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -57,15 +59,25 @@ INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VAL
     await device(["install", "-r", "android/app/build/outputs/apk/debug/app-debug.apk"]);
     await device(["install", "-r", "android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"]);
     await device(["reverse", "tcp:8788", "tcp:8788"]);
+    if (process.argv.includes("--household-peer")) {
+      peer = await mobilePeer(local);
+      await device(["reverse", "--no-rebind", "tcp:8791", "tcp:" + peer.port]);
+      peer.bound = true;
+    }
     await device(["logcat", "-c"]);
     const output = await device(["shell", "am", "instrument", "-w", "-e", "class", "app.urbudget.nativeapp.SyncV2RuntimeTest",
-      "-e", "syncQaOrigin", local.url, testPackage + "/androidx.test.runner.AndroidJUnitRunner"]);
+      "-e", "syncQaOrigin", local.url, ...(peer ? ["-e","peerKey",peer.key] : []), testPackage + "/androidx.test.runner.AndroidJUnitRunner"]);
+    if (peer) peer.verify();
     await writeFile(resolve(report, "instrumentation.txt"), output);
     // `adb shell am instrument` can exit zero even when the test runner failed or skipped.
     if (!/OK \(1 test\)/.test(output) || /FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed/.test(output))
       throw new Error("Android sync-v2 lifecycle instrumentation did not report one passing test.");
   }
 } finally {
+  if (peer) {
+    peer.stop();
+    if (peer.bound) await device(["reverse","--remove","tcp:8791"],{tolerateFailure:true});
+  }
   if (!checkOnly) {
     try { await writeFile(resolve(report, "logcat.txt"), await device(["logcat", "-d", "-t", "3000"], {tolerateFailure:true,quiet:true})); } catch {}
     try { await device(["reverse", "--remove", "tcp:8788"], {tolerateFailure:true}); } catch {}

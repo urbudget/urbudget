@@ -2,8 +2,18 @@ import { statement, headJson, entitlement } from "./repository";
 import type { Manifest } from "./protocol";
 import type { Env } from "../env";
 import { now, randomId, ApiError, normalizeEmail } from "../util";
-import { dispatch } from "./live";
+import { dispatch, included } from "./live";
 import { validId } from "./protocol";
+// Enrol by sponsoring account independently of the recipient's live cohort. A change of
+// percentage cannot take an existing grant away, or strand an already issued invitation.
+export const sponsoring = (env: Env, owner: string) =>
+  env.SYNC_SHARING_ENABLED === "1" && included("sharing/" + owner, env.SYNC_SHARING_PERCENT ?? "0");
+
+export async function invited(db: D1Database, email: string) {
+  return !!(await statement(db, `SELECT 1 FROM sync_invitations
+    WHERE recipient=$email AND expires_at>$at LIMIT 1`, { email, at: now() }).first());
+}
+
 // Exact set shown to the signed-in owner, including every membership revision.
 // A stale confirmation cannot close a newly shared or transferred budget.
 export const ownedShares = `(SELECT json_group_array(json_array(budget_uid,roster,key_epoch))
@@ -57,13 +67,18 @@ export async function address(env: Env, m: Manifest, session?: string): Promise<
     wraps: JSON.stringify(r.wraps ?? []),
     successor: r.successor ?? null,
     session: session ?? "",
-    sharing: env.SYNC_SHARING_ENABLED === "1" ? 1 : 0,
+    sharing: sponsoring(env, m.accountId) ? 1 : 0,
+    sharedWritesPaused: env.SYNC_SHARED_WRITES_PAUSED === "1" ? 1 : 0,
     admissions: env.SYNC_ADMISSIONS_ENABLED === "1" ? 1 : 0,
   };
 }
 // Work only one of the owner's devices can do: a key change after someone left, a hand-over the
 // other side agreed to, or a member who has no key yet. A hint: the device checks its own record.
-export const needsMaintenance = `(r.role='owner' AND (i.rotating=1 OR i.consent=1 OR EXISTS(
+// A pilot may shrink between the promotion request and its first checkpoint. Leave the
+// private head usable and retry only after the owner is included again. Never suppress a
+// rotation at a nonzero epoch.
+export const needsMaintenance = `(r.role='owner' AND (i.key_epoch>0 OR $promoting=1)
+  AND (i.rotating=1 OR i.consent=1 OR EXISTS(
     SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND NOT EXISTS(
       SELECT 1 FROM sync_envelopes e WHERE e.budget_uid=m.budget_uid AND e.grant_id=m.grant_id AND e.epoch=i.key_epoch))))`;
 export const addressed = "user_id=$owner AND budget_id=$address";
@@ -99,7 +114,8 @@ export function authorize(m: Manifest) {
         OR NOT EXISTS(SELECT 1 FROM json_each($wraps) e WHERE json_extract(e.value,'$.grant')=${handover ? "$successor" : "$grant"})
         THEN 'invalid_envelopes'`
         : write
-          ? `WHEN EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1) THEN 'rotation_required'`
+          ? `WHEN EXISTS(SELECT 1 FROM sync_budget_identities WHERE budget_uid=$uid AND rotating=1) THEN 'rotation_required'
+            WHEN $sharedWritesPaused=1 THEN 'shared_writes_paused'`
           : ""
     }
     ${
@@ -281,13 +297,10 @@ export const unlocked = `${validSession} AND EXISTS(SELECT 1 FROM sync_accounts_
  AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user)`;
 
 /** Whether an account may sync: with its own plan, or because someone shares a budget with it. */
+export const guestAccess = `(EXISTS(SELECT 1 FROM sync_members WHERE user_id=$user)
+  OR EXISTS(SELECT 1 FROM sync_invitations WHERE claimed_by=$user AND expires_at>$at))`;
 export async function shareable(db: D1Database, user: string) {
-  return !!(await statement(
-    db,
-    `SELECT 1 WHERE EXISTS(SELECT 1 FROM sync_members WHERE user_id=$user)
-    OR EXISTS(SELECT 1 FROM sync_invitations WHERE claimed_by=$user AND expires_at>$at)`,
-    { user, at: now() },
-  ).first());
+  return !!(await statement(db, `SELECT 1 WHERE ${guestAccess}`, { user, at: now() }).first());
 }
 /** Ties an invitation to the account it was given to. It may have no plan and no key yet. */
 export async function claim(env: Env, user: string, grant: unknown) {
@@ -347,7 +360,7 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     update = "successor=NULL,consent=0";
   switch (action) {
     case "promote":
-      if (env.SYNC_SHARING_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Promotion paused.");
+      if (!sponsoring(env, caller.user)) throw new ApiError(409, "activation_disabled", "Promotion paused.");
       rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch=0 AND i.rotating=0 AND ${active} AND ${entitlement}
         AND EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id
           AND json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1'))`;
@@ -355,7 +368,7 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       break;
     // The owner's device names the grant, having already written it and its secret in its record.
     case "invite":
-      if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
+      if (!sponsoring(env, caller.user) || env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
       rule = `${owner} AND i.key_epoch>0 AND i.successor IS NULL
         AND NOT EXISTS(SELECT 1 FROM sync_readers r JOIN users u ON u.id=r.user_id WHERE r.budget_uid=$uid AND u.email=$email)
         AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE budget_uid=$uid AND recipient=$email AND expires_at>$at) AND ${active} AND ${entitlement} AND $role<>''

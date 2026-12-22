@@ -767,6 +767,33 @@ describe("autosave, conflicts and recovery", () => {
     expect(result.current.budget?.name).toBe("Other window");
     expect(mocked.editBudget).not.toHaveBeenCalled();
   });
+  it("shares one native read when sync and the other-window check see the same change", async () => {
+    const { result } = await start();
+    elsewhere({ ...budget, name: "Synced" });
+    const response = deferred<typeof status & { budget: Budget }>();
+    mocked.load.mockClear().mockReturnValueOnce(response.promise);
+    const reading = result.current.refreshDatabase(token());
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(mocked.load).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      response.resolve({ ...status, token: token(), budget: { ...budget, name: "Synced" } });
+      await reading;
+    });
+    expect(result.current.budget?.name).toBe("Synced");
+  });
+  it("never reuses that read for a different revision or an access refresh", async () => {
+    const { result } = await start();
+    const response = deferred<typeof status & { budget: Budget }>();
+    mocked.load.mockClear().mockReturnValueOnce(response.promise);
+    await act(async () => {
+      const first = result.current.refreshDatabase("revision-a");
+      await result.current.refreshDatabase("revision-b");
+      await result.current.refreshDatabase();
+      response.resolve({ ...status, token: token(), budget });
+      await first;
+    });
+    expect(mocked.load).toHaveBeenCalledTimes(3);
+  });
   it("does not adopt a competing revision while an exclusive change is running", async () => {
     const { result } = await start();
     const check = deferred<typeof status>();

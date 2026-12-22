@@ -6,6 +6,74 @@ import XCTest
 /// (docs/plans/2026-11-24-sync-device-approval.md): the status fields, which rows the screen
 /// shows, a recovery code to show, where a shown device code stands, and the QR code's squares.
 final class SyncKeyTests: XCTestCase {
+    #if targetEnvironment(simulator) && DEBUG
+    // Run in a separate test process, because the native service opens one library per process.
+    func testLocalHouseholdExchange() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let key = env["SYNC_QA_PEER"], UUID(uuidString: key) != nil,
+              let port = UInt16(env["SYNC_QA_PEER_PORT"] ?? ""), port > 0,
+              let site = env["URBUDGET_API"], site == "http://127.0.0.1:8792" else {
+            throw XCTSkip("Opt in with sync-v2-ios-peer.mjs")
+        }
+        let call = NativeCore.service
+        try NativeCore.initialize(directory: TestLibrary.folder)
+        guard try call("cloud_status", [:]).text("site") == site else { return XCTFail("Expected a local debug service") }
+        let email = "owner-ios@example.test"
+        let login = try call("account_start", ["email": .string(email)])
+        _ = try call("account_verify", ["email": .string(email), "code":login["devCode"]])
+        _ = try call("sync_setup", ["passphrase":"local simulator test passphrase"])
+        func sync() throws {
+            for _ in 0..<3 { _ = try call("sync_now", [:]) }
+        }
+        func row() throws -> JSON {
+            try XCTUnwrap(call("sync_household", ["forEmail": .string(email)]).rows("rows").first)
+        }
+        @discardableResult
+        func perform(_ item: JSON, _ name: String, role: String? = nil) throws -> JSON {
+            let request = try XCTUnwrap(item.rows("actions").map { $0["request"] }.first {
+                $0.text("action") == name && (role == nil || $0.text("role") == role)
+            })
+            return try call("sync_membership", householdRequest(request, account: email, recipient: "guest@example.test", code: ""))
+        }
+        func peer(_ step: String, _ body: String = "") async throws {
+            let base = "http://127.0.0.1:" + String(port)
+            var request = URLRequest(url: try XCTUnwrap(URL(string: base + "/" + step)))
+            request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+            request.httpMethod = "POST"
+            request.httpBody = Data(body.utf8)
+            let (_, response) = try await URLSession(configuration: .ephemeral).data(for: request)
+            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204, step)
+        }
+        try sync()
+        // App samples deliberately stay local. Use a normal private budget as the starting point.
+        let budget: JSON = [
+            "schemaVersion": 2, "name":"iOS local save", "currency":"USD",
+            "accounts":[["id":"checking", "name":"Checking", "kind":"cash", "openingBalance":100000, "archived":false]],
+            "categories":[["id":"food", "name":"Food", "group":"Daily", "target":0]],
+            "transactions":[], "assignments":[], "smsImportedMessageIds":["simulator-only"]
+        ]
+        let id = try call("create_budget", ["budget":budget])
+        _ = try call("library_open", ["id":id])
+        try sync()
+        try perform(row(), "promote")
+        try sync()
+        let code = try perform(row(), "invite", role:"editor").text("invitation")
+        XCTAssertFalse(code.isEmpty)
+        try await peer("accept", code)
+        try sync()
+        try await peer("edit")
+        try sync()
+        let result = try call("load_budget", [:])["budget"]
+        XCTAssertEqual(result.text("name"), "Edited on desktop")
+        XCTAssertEqual(result["smsImportedMessageIds"], ["simulator-only"])
+        try perform(XCTUnwrap(row().rows("people").first), "remove")
+        try sync()
+        try await peer("removed")
+        XCTAssertTrue(try row().rows("people").isEmpty)
+        _ = try call("account_sign_out", [:])
+    }
+    #endif
+
     func testHouseholdConfirmationPreservesScopeAndSendsOnlyTheRequiredInput() {
         let remove: JSON = ["action":"remove", "grant":"g", "roster":3, "mine":"owner"]
         let request = householdRequest(remove, account: "me", recipient: "them", code: "code")

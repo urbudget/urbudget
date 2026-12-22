@@ -37,6 +37,7 @@ const owner = client("owner"),
 beforeEach(async () => {
   env = await testEnv();
   env.SYNC_EFFECTS_ENABLED = env.SYNC_SHARING_ENABLED = env.SYNC_ADMISSIONS_ENABLED = "1";
+  env.SYNC_SHARING_PERCENT = "100";
   for (const user of ["owner", "guest", "viewer"]) {
     await seedUser(user);
   }
@@ -346,6 +347,13 @@ it("migrates a populated 0026 database including proof positions and retained tr
       SELECT 'preview',budget_uid,'viewer','2099-01-01' FROM sync_budget_identities LIMIT 1`);
     db.exec(readFileSync(new URL("0028_invitation_recipient.sql", dir), "utf8"));
     expect(db.prepare("SELECT COUNT(*) AS n FROM sync_invitations").get()?.n).toBe(0);
+    db.exec(`INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at,recipient)
+      SELECT 'addressed',budget_uid,'viewer','2099-01-01','guest@example.test' FROM sync_budget_identities LIMIT 1`);
+    const invitations = () => db.prepare("SELECT * FROM sync_invitations").all();
+    const addressed = invitations();
+    expect(addressed).toHaveLength(1);
+    db.exec(readFileSync(new URL("0029_invitation_lookup.sql", dir), "utf8"));
+    expect(invitations()).toEqual(addressed);
     expect(rows()).toMatchObject(before);
     expect(
       db
@@ -628,4 +636,60 @@ it("removes a claimed invitation when the invited account is deleted", async () 
   expect(deleted.ok,await deleted.text()).toBe(true);
   expect((await shares(uid)).sync_invitations).toBe(0);
   expect((await owner("/sharing/resources")).resources[0].uid).toBe(uid);
+});
+
+it("enrolls sponsors separately from live delivery and keeps existing grants after rollback", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  const promote = {uid,grant:(await owner("/sharing/resources")).resources[0].grantId,roster:1,action:"promote"};
+  for (const percent of [undefined, "0", "-1", "100.1", "101", "all"]) {
+    env.SYNC_SHARING_PERCENT = percent;
+    expect((await owner("/bootstrap")).canSponsor).toBe(false);
+    expect((await me("owner")).household).toBeUndefined();
+    await owner("/sharing/membership",promote,409);
+  }
+  env.SYNC_SHARING_PERCENT = "100";
+  const prepared = await publish("owner",1,uid,1,true);
+  env.SYNC_SHARING_PERCENT = "0";
+  expect((await prepared()).code).toBe("activation_disabled");
+  env.SYNC_SHARING_PERCENT = "100";
+  expect((await (await publish("owner",2,uid,1,true))()).code).toBe("accepted");
+  const invite = {uid,roster:2,grant:"invited",action:"invite",email:"guest@example.test",role:"editor"};
+  await owner("/sharing/membership",invite);
+  env.SYNC_SHARING_PERCENT = "0";
+  expect((await me("guest")).household).toBe(true);
+  expect((await me("viewer")).household).toBeUndefined();
+  expect((await me("guest")).available).toBe(false);
+  await owner("/sharing/membership",{...invite,grant:"extra",roster:3,email:"viewer@example.test"},409);
+  await guest("/sharing/claim",{grant:"invited"});
+  await guest("/sharing/membership",{uid,roster:3,action:"accept",grant:"invited",proof});
+  expect((await (await publish("owner",3,uid,2,true))()).code).toBe("accepted");
+  expect((await (await publish("guest",1,uid,3))()).code).toBe("accepted");
+  expect((await guest("/bootstrap")).canSponsor).toBe(false);
+});
+
+it("waits to finish a private promotion after the pilot shrinks", async () => {
+  const {uid,grantId} = (await owner("/sharing/resources")).resources[0];
+  await owner("/sharing/membership",{uid,grant:grantId,roster:1,action:"promote"});
+  expect((await owner("/bootstrap")).sharingMaintenance).toBe(true);
+  env.SYNC_SHARING_PERCENT = "0";
+  expect((await owner("/bootstrap")).sharingMaintenance).toBe(false);
+  expect((await owner("/sharing/resources")).resources[0]).toMatchObject({maintenance:0,epoch:0});
+  env.SYNC_SHARING_PERCENT = "100";
+  expect((await owner("/bootstrap")).sharingMaintenance).toBe(true);
+  expect((await owner("/sharing/resources")).resources[0].maintenance).toBe(1);
+});
+
+it("pauses ordinary shared writes at prepare and commit, keeping rotation and receipts available", async () => {
+  const {uid,grant} = await household();
+  const pending = await publish("guest",1,uid,3);
+  env.SYNC_SHARED_WRITES_PAUSED = "1";
+  const refused = await pending();
+  expect(refused).toMatchObject({ outcome:"rejected",code:"shared_writes_paused" });
+  expect((await (await publish("owner",3,uid,3))()).code).toBe("shared_writes_paused");
+  await owner("/sharing/membership",{uid,action:"remove",grant,roster:5});
+  expect((await (await publish("owner",4,uid,3,true))()).code).toBe("accepted");
+  expect((await guest("/catalog/snapshot")).budgets).toHaveLength(1);
+  env.SYNC_SHARED_WRITES_PAUSED = "0";
+  expect(await pending()).toEqual(refused);
+  expect((await (await publish("owner",5,uid,4))()).code).toBe("accepted");
 });
