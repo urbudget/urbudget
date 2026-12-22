@@ -338,7 +338,7 @@ results in local evidence; [release status](../docs/RELEASE-STATUS.md) tracks pu
 
 ## Running it
 
-- Deploying: a push to `main` that changes `web/` (other than the READMEs and `scripts/`) runs the tests, applies new migrations and deploys (`.github/workflows/deploy.yml`). Nothing else is built. By hand: `npm run deploy`. Its Cloudflare token comes from `node scripts/cloudflare-token.mjs`.
+- Deploying: run the Deploy site workflow on `main` (`.github/workflows/deploy.yml`). It runs the tests, applies new migrations and deploys. Until the December 2026 release it only runs by hand, so merging its sync server does not put it live; after that, pushes to `main` that change `web/` deploy again. Nothing else is built. By hand: `npm run deploy`. Its Cloudflare token comes from `node scripts/cloudflare-token.mjs`.
 - Logs: `npx wrangler tail`
 - Look at data: `npx wrangler d1 execute urbudget --remote --command "SELECT id, status, current_period_end FROM subscriptions ORDER BY updated_at DESC LIMIT 20"`
 - Something not arriving (a sign-in email, a webhook)? `/admin/` → Health lists what failed in the last 90 days, and how many emails went out against Resend's free plan (100 a day, 3,000 a month).
