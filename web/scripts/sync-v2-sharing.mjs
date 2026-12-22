@@ -2,7 +2,7 @@
 // Each check has accounts and devices of its own, so they run side by side on one local Worker.
 // SYNC_QA_RELEASED names a sync_qa built from the last release, for the check with an old app in it.
 import assert from "node:assert/strict";
-import { readFile, rm } from "node:fs/promises";
+import { readdir, readFile, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
 const secret = "correct horse battery staple";
@@ -36,8 +36,16 @@ export async function sharingChecks(kit) {
   const member = (d, uid, action, extra = {}) => d.call("sync_membership", { uid, action, ...extra });
   const budget = async d => (await d.call("load_budget")).budget;
   const row = async (d, id) => (await budget(d)).transactions.find(t => t.id === id);
-  const clear = async (d, ...ids) => d.call("edit_budget", { expectedToken: (await d.call("database_status")).token, ...month,
-    steps: [{ method: "workflow", params: { action: { type: "bulk", operation: "status", value: "cleared", accountId: "checking", ids } } }] });
+  /** An edit as the apps send one. `edit` loads and saves the whole budget, which no app does. */
+  const bulk = async (d, operation, value, ids) => d.call("edit_budget", { expectedToken: (await d.call("database_status")).token, ...month,
+    steps: [{ method: "workflow", params: { action: { type: "bulk", operation, value, accountId: "checking", ids } } }] });
+  const clear = (d, ...ids) => bulk(d, "status", "cleared", ids);
+  /** The files in a device's folder that hold any of `text`, in the clear. */
+  const holding = async (d, text) => {
+    const files = (await readdir(d.folder, { recursive: true, withFileTypes: true })).filter(f => f.isFile());
+    const found = await Promise.all(files.map(async f => (await readFile(resolve(f.parentPath, f.name))).includes(text) && f.name));
+    return found.filter(Boolean);
+  };
   const uploads = d => d.fault.requests.filter(q => q.path.endsWith("/blob")).map(q => q.requestBytes);
   const only1 = async d => { const { entries } = await snapshot(d); assert.equal(entries.length, 1, JSON.stringify(entries)); return entries[0]; };
 
@@ -135,11 +143,11 @@ export async function sharingChecks(kit) {
       await assert.rejects(edit(c, x => { x.name = "viewer edit"; }));
       for (const d of [b, c]) for (const method of ["export_budget", "backup_database", "library_recover", "library_trash"])
         await assert.rejects(d.call(method, { id: d.budget }), /OWNER_REQUIRED/);
-      if (live) await arrives([b, [a, c]], [a, b, c]);
+      if (live) await arrives("Shared", [b, [a, c]], [a, b, c]);
     });
   }
   /** Time for a save to reach the others through their own waiting connections. */
-  async function arrives([from, to], all) {
+  async function arrives(what, [from, to], all) {
     let running = true;
     const failures = [];
     const listeners = all.map(async d => {
@@ -149,15 +157,30 @@ export async function sharingChecks(kit) {
       }
     }).map(p => p.catch(error => failures.push(error)));
     try {
-      await pause(1200);
-      const start = performance.now();
-      await edit(from, x => { x.transactions.push(transaction("live-edit")); });
-      for (const d of to) while (!(await row(d, "live-edit"))) {
-        if (failures.length) throw failures[0];
-        assert.ok(performance.now() - start < 13000, "missing wake for " + d.name);
-        await pause(40);
+      let status = "uncleared";
+      for (const saves of [1, 1, 5]) {
+        // Long enough that the last saves don't count towards this burst (`live::Batch::idle`).
+        await pause(4200);
+        const start = performance.now(), reached = [];
+        const before = await Promise.all(to.map(d => d.call("database_status")));
+        for (let i = 0; i < saves; i++) await bulk(from, "status", status = status === "cleared" ? "uncleared" : "cleared", ["existing-5"]);
+        const saved = performance.now() - start;
+        await Promise.all(to.map(async (d, i) => {
+          let { token } = before[i];
+          for (;;) {
+            if (failures.length) throw failures[0];
+            assert.ok(performance.now() - start < 13000, "missing wake for " + d.name);
+            const now = await d.call("database_status");
+            if (now.token !== token) {
+              token = now.token;
+              const at = performance.now() - start;
+              if ((await row(d, "existing-5")).status === status) { reached.push(at); break; }
+            }
+            await pause(20);
+          }
+        }));
+        console.log(`${what}, ${saves} save(s) (ms): saving ${Math.round(saved)}, on the others ${Math.round(Math.max(...reached))}`);
       }
-      console.log("Shared save to both readers (ms)", Math.round(performance.now() - start));
     } finally {
       running = false;
       await Promise.all(all.map(d => d.call("sync_stop_wait")));
@@ -186,13 +209,28 @@ export async function sharingChecks(kit) {
       assert.equal((await only1(a)).access.canRead, true);
       assert.ok(await budget(a));
       await a.call("sync_unlock", { secret });
+      // Signed out, someone else signed in, and back.
+      await b.call("account_sign_out");
+      assert.equal((await snapshot(b)).entries.length, 0);
+      assert.equal(await budget(b), null);
+      await signIn(b, o.email);
+      await b.call("sync_unlock", { secret });
+      await settled(b);
+      const theirs = (await snapshot(b)).entries;
+      assert.ok(theirs.length === 1 && theirs[0].id !== b.budget && theirs[0].access.role === "owner", JSON.stringify(theirs));
+      await assert.rejects(b.call("library_open", { id: b.budget }));
+      await signIn(b, e.email);
+      await b.call("sync_unlock", { secret });
+      await settled(b);
+      await open(b, b.remote);
+      assert.ok(await row(b, "existing-1"));
       // The account file is gone, or the app starts with nobody signed in.
       const file = resolve(b.folder, "account.json"), saved = await readFile(file);
       await b.halt();
       await rm(file);
       b.start();
       assert.equal(await budget(b), null);
-      assert.equal((await snapshot(b)).entries.length, 0);
+      assert.ok((await snapshot(b)).entries.every(x => x.id !== b.budget));
       await assert.rejects(b.call("library_open", { id: b.budget }));
       assert.ok(saved.length);
     });
@@ -244,6 +282,7 @@ export async function sharingChecks(kit) {
       assert.equal((await budget(a)).transactions.filter(t => t.id === "lost-response").length, 1);
       assert.equal((await snapshot(b)).entries.length, 0);
       assert.equal(await budget(b), null);
+      assert.deepEqual(await holding(b, "existing-1"), [], "something of the budget is still on the device");
       // Back in, with a grant of their own. This time the device is locked when it ends.
       const earlier = b.remote;
       grant = await invite(a, uid, b, "editor");
@@ -475,6 +514,14 @@ export async function sharingChecks(kit) {
       const seen = JSON.stringify(await budget(b));
       assert.ok(!seen.includes("sms:0") && !seen.includes("SHOP 0412"));
       await b.call("export_budget", { id: b.budget });
+      // A member who starts sync over is out, as if they had left, and can be asked again.
+      await c.call("sync_reset", { passphrase: "another good passphrase 9" });
+      await settled(c, b);
+      assert.equal((await snapshot(c)).entries.filter(x => x.remoteId === c.remote).length, 0);
+      assert.deepEqual(await holding(c, "existing-1"), []);
+      await edit(b, x => { x.name = "Without them"; });
+      await settled(b);
+      assert.equal((await only1(b)).pending, false);
     });
   }
   {
@@ -494,6 +541,19 @@ export async function sharingChecks(kit) {
       await settled(b, a);
       assert.equal((await row(a, "existing-2")).status, "cleared");
       await assert.rejects(b.call("sync_membership", { action: "accept", invitation: invitation.slice(0, -9) }), /isn't complete/);
+    });
+  }
+
+  if (live && size) {
+    const o = account("alone", true);
+    check("a private budget of the same size, to compare a household with", async () => {
+      const a = await join(o, "alone-1");
+      const id = await a.call("create_budget", { budget: starting(size) });
+      await a.call("library_open", { id });
+      await settled(a);
+      const a2 = await join(o, "alone-2");
+      await a2.call("library_open", { id: (await only1(a2)).id });
+      await arrives("Private", [a2, [a]], [a, a2]);
     });
   }
 

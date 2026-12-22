@@ -52,8 +52,12 @@ export type CloudStatus = {
 export type Overview = {
   user: { id: string; email: string; createdAt: string };
   subscription: { status: string; renewsAt: string | null; endsAt: string | null } | null;
-  sync: { active: boolean; budgets: number; bytes: number };
+  /** `active` is a plan of the account's own. `available` is whether it can sync at all, which
+   *  someone in a budget another person shares can do without one. `sharing` counts its shared budgets. */
+  sync: { active: boolean; available?: boolean; sharing?: number; budgets: number; bytes: number };
 };
+/** Whether the account can sync, or null while its account isn't read. */
+export const canSync = (overview: Overview | null | undefined) => overview ? overview.sync.available ?? overview.sync.active : null;
 
 export const cloud = {
   status: () => call<CloudStatus>("cloud_status"),

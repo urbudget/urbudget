@@ -268,6 +268,10 @@ class SyncApprovalTest {
         assertEquals("not known yet", PlanNotice.None, planNotice(unlocked, null))
         assertEquals(PlanNotice.None, planNotice(unlocked, overview(true, """{"provider":"google","status":"active","renewsAt":"2026-12-03T00:00:00.000Z","endsAt":null}""")))
         assertEquals(PlanNotice.Subscribe, planNotice(unlocked, overview(false, "null")))
+        // In a budget someone else shares: it syncs on its owner's plan.
+        val guest = JSONObject("""{"subscription":null,"sync":{"active":false,"available":true}}""")
+        assertEquals(PlanNotice.None, planNotice(unlocked, guest))
+        assertEquals(listOf(true, false, null), listOf(guest, overview(false, "null"), null).map(::canSync))
         assertEquals(PlanNotice.Subscribe, planNotice(unlocked, overview(false, """{"provider":"google","status":"canceled","renewsAt":null,"endsAt":"2026-11-01T00:00:00.000Z"}""")))
         val ending = overview(true, """{"provider":"google","status":"active","renewsAt":null,"endsAt":"2026-12-03T00:00:00.000Z"}""")
         assertEquals(PlanNotice.Ending, planNotice(unlocked, ending))

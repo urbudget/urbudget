@@ -276,11 +276,17 @@ enum SyncPlan {
         overview?["sync"]["active"].bool ?? false
     }
 
+    /// Whether the account can sync, or nil while that isn't known. Someone in a budget another
+    /// person shares can without a subscription of their own.
+    static func canSync(_ overview: JSON?) -> Bool? {
+        overview?["sync"]["available"].bool ?? overview?["sync"]["active"].bool
+    }
+
     /// The subscription can be bought: there is none, or sync is given by UrBudget (the App
     /// Review account's), where the purchase can still be tried.
     static func offered(_ overview: JSON?) -> Bool {
         guard let overview, overview["sync"].isObject else { return false }
-        return !active(overview) || overview["subscription"].text("provider") == "comp"
+        return canSync(overview) != true || overview["subscription"].text("provider") == "comp"
     }
 
     /// The App Store couldn't take the payment.

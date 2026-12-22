@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Cloud as CloudIcon, CloudOff, Copy, Lock, Plus, RefreshCw } from "lucide-react";
-import { cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
+import { canSync, cloud, type BudgetSync, type Cloud, type Overview, type PairingCode, type SyncDevice, type SyncKeyInfo, type SyncUnlocked } from "./cloud";
 import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
@@ -666,10 +666,10 @@ export function SyncSettings({
   }, [email, unsaved]);
 
   const report = status?.sync.last ?? null;
-  const subscribed = overview?.sync.active ?? report?.state === "ok";
+  const syncs = canSync(overview) ?? report?.state === "ok";
   /** Where the page is: signed out, the account couldn't be read, still reading it, no plan,
    *  sync off or locked on this computer, or sync on. */
-  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed ? "plan" : !status?.sync.unlocked ? "locked" : "on";
+  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !syncs ? "plan" : !status?.sync.unlocked ? "locked" : "on";
   const on = phase === "on";
   // The list is asked for while sync is on here, and again after a device is added; kept per
   // account, so the panel opens on it. The devices that sync with the account, this computer
@@ -1042,7 +1042,7 @@ export function SyncSettings({
               </>
             )}
             <p className="sync-footer">
-              {subscribed && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
+              {syncs && plan?.renewsAt && !plan.endsAt && plan.status !== "past_due" && (
                 <span>{t("Renews on {date}.", { date: formatDate(plan.renewsAt.slice(0, 10)) })}</span>
               )}
               <button className="link-button" onClick={manageAccount}>
