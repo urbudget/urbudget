@@ -2,6 +2,8 @@
 
 Local implementation based on the combined tree at `58a3a0c7`. Production, hosted workflows and real accounts were untouched. This document tracks implementation and validation against the [architecture review](README.md) and [delivery plan](stage-4.md). Public invitation controls and phased launch belong to later stages.
 
+See the [Stage 4.5 review](stage-4.5.md) for the ten follow-up fixes, newer measurements and remaining release checks. The results below describe the original stages 2–4 build.
+
 ## What happens on a save
 
 Rust records the user's changes with their edit IDs. An unlocked writer encrypts the resolved effects for the budget. One Worker transaction decides whether this installation can publish against this version and commits the new head, receipts and recipient positions. Each socket can wake its own account. The same HTTP path reads authoritative state after a wake, a restart or a missed hint. No user has to choose a winning edit or reconcile a sync operation.
