@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -57,6 +58,8 @@ import app.urbudget.nativeapp.PlanFigures
 import app.urbudget.nativeapp.PlanMonth
 import app.urbudget.nativeapp.PlanPeriods
 import app.urbudget.nativeapp.PlanRow
+import app.urbudget.nativeapp.PlanShow
+import app.urbudget.nativeapp.PlanSnooze
 import app.urbudget.nativeapp.PlanSteps
 import app.urbudget.nativeapp.PlanUsual
 import app.urbudget.nativeapp.PlannerRules
@@ -106,7 +109,9 @@ internal fun CategoryPlanPage(view: PlannerView, category: JSONObject, list: Laz
         item(key = "notice") { Box(pageItem()) { PlanNotice(view, category, months.lastOrNull()?.month?.month) } }
         if (months.isNotEmpty()) item(key = "chart") { Box(pageItem()) { PlanChart(view, months, pick) } }
         if (PlannerRules.plannable(category)) item(key = "tools") { Box(pageItem()) { PlanToolList(view, id) } }
-        view.base.changes[id]?.takeIf { it.isNotEmpty() }?.let { item(key = "changes") { Box(pageItem()) { ChangesAhead(view, id, it) } } }
+        val changes = view.base.changes[id].orEmpty()
+        val snoozes = view.base.snoozes[id].orEmpty()
+        if (changes.isNotEmpty() || snoozes.isNotEmpty()) item(key = "changes") { Box(pageItem()) { ChangesAhead(view, id, snoozes, changes) } }
     }
     val second: LazyListScope.() -> Unit = {
         planMonths(view, category, months, card, pick)
@@ -332,7 +337,7 @@ private fun LazyListScope.planMonths(view: PlannerView, category: JSONObject, mo
             Box(pageItem().joined(i > 0).clip(shape).background(ur.surface)) {
                 val editor = view.state.editor
                 val lit = editor != null && editor.kind == PlanEditing.Month && m.month.month >= editor.from && m.month.month <= editor.end || pick.month == m.month.month
-                MonthRow(view, m, card, now = m.month.month == view.current, lit = lit, opens = plannable && m.month.planned, last = i == months.lastIndex) { view.edit(id, m.month.month) }
+                MonthRow(view, m, card, now = m.month.month == view.current, lit = lit, opens = plannable && m.month.planned || m.row.snooze != null, last = i == months.lastIndex) { view.edit(id, m.month.month) }
             }
         }
     }
@@ -362,7 +367,9 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
     val planned = m.month.planned
     val fill by animateColorAsState(if (lit) ur.accentSoft else Color.Transparent, label = "month")
     val was = m.was
-    val moved = was != null && (was.available != m.row.available || was.monthTarget != m.row.monthTarget || was.spending != m.row.spending)
+    val moved = was != null && (was.available != m.row.available || was.monthTarget != m.row.monthTarget || was.spending != m.row.spending || was.snoozedUntil != m.row.snoozedUntil)
+    // The moon for a snoozed month's target, which asks for nothing.
+    val asleep = PlannerRules.asleep(PlanShow.Target, m.row)
     val ltr = LocalLayoutDirection.current == LayoutDirection.Ltr
     val said = PlannerRules.words(cell, planned)
     Column(Modifier.background(fill).clickable(role = Role.Button, onClick = open).semantics(mergeDescendants = true) { contentDescription = said }) {
@@ -377,9 +384,16 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
                 }
                 val target = view.money(m.row.monthTarget)
                 val spent = view.money(if (card) m.row.activity else m.row.spending)
-                val line = listOfNotNull(stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), target).takeIf { m.row.hasTarget || m.row.monthTarget != 0L },
+                val line = listOfNotNull(stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), target).takeIf { !asleep && (m.row.hasTarget || m.row.monthTarget != 0L) },
                     stringResource(R.string.search_answer_balance_of, stringResource(if (card) R.string.budget_activity else R.string.report_spending), spent)).joinToString(" · ")
-                Rolling(line) { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (asleep) {
+                        Icon(Icons.Filled.Bedtime, null, Modifier.size(13.dp), tint = ur.snooze)
+                        Text(stringResource(R.string.category_snoozed), Modifier.padding(start = 4.dp), color = ur.snooze, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        Text(" · ", color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Rolling(line) { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular)) }
+                }
                 if (was != null && was.monthTarget != m.row.monthTarget) {
                     val before = stringResource(R.string.search_answer_balance_of, stringResource(R.string.target_label), stringResource(R.string.was_amount, view.money(was.monthTarget)))
                     Text(before, Modifier.spokenAmounts(before), color = ur.accent, style = MaterialTheme.typography.bodySmall.merge(Tabular))
@@ -402,12 +416,32 @@ private fun MonthRow(view: PlannerView, m: CategoryMonth, card: Boolean, now: Bo
 
 // ---------- Changes ahead, recent months, what's expected ----------
 
-/** The changes from later months, saved and not applied yet: one for some months only is one, with the change that puts the target back. */
+/** The months snoozed, and the changes from later months, saved and not applied yet: a change for some months only is one, with the change that puts the target back. */
 @Composable
-private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>) {
+private fun ChangesAhead(view: PlannerView, id: String, snoozes: List<PlanSnooze>, entries: List<PlanEntry>) {
     Column {
         CardHeading(stringResource(R.string.target_changes_ahead))
         ListCard {
+            snoozes.forEachIndexed { i, snooze ->
+                val said = if (snooze.through == snooze.from) stringResource(R.string.only_month, monthLabel(snooze.from))
+                    else stringResource(R.string.from_to_through, shortMonthLabel(snooze.from), shortMonthLabel(snooze.through))
+                val color = if (snooze.removed) ur.muted else ur.snooze
+                Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(said, color = if (snooze.removed) ur.muted else ur.text, style = MaterialTheme.typography.bodyLarge, textDecoration = if (snooze.removed) TextDecoration.LineThrough else null)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Filled.Bedtime, null, Modifier.size(13.dp), tint = color)
+                            Text(stringResource(R.string.category_snoozed), color = color, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                        }
+                        if (snooze.pending) NotApplied()
+                    }
+                    if (snooze.removed) Text(stringResource(R.string.assistant_removed), Modifier.padding(end = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
+                    else TextButton({ view.snooze(id, snooze.from, snooze.through, false) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
+                        Text(stringResource(R.string.end_snooze), color = ur.accent, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (i < snoozes.lastIndex || entries.isNotEmpty()) Hairline(start = 16.dp)
+            }
             entries.forEachIndexed { i, entry ->
                 val through = entry.through
                 val said = when (through) {
@@ -421,10 +455,7 @@ private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>
                     Column(Modifier.weight(1f)) {
                         Text(said, color = if (entry.removed) ur.muted else ur.text, style = MaterialTheme.typography.bodyLarge, textDecoration = if (entry.removed) TextDecoration.LineThrough else null)
                         if (words != null && !entry.removed) Text(words, color = ur.muted, style = MaterialTheme.typography.bodySmall)
-                        if (entry.pending || entry.removed) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            ChangedMark()
-                            Text(stringResource(R.string.not_applied), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
-                        }
+                        if (entry.pending || entry.removed) NotApplied()
                     }
                     if (entry.removed) Text(stringResource(R.string.assistant_removed), Modifier.padding(end = 10.dp), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
                     else {
@@ -437,6 +468,13 @@ private fun ChangesAhead(view: PlannerView, id: String, entries: List<PlanEntry>
             }
         }
     }
+}
+
+/** By a change that isn't saved yet. */
+@Composable
+private fun NotApplied() = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    ChangedMark()
+    Text(stringResource(R.string.not_applied), color = ur.accent, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
 }
 
 /** What it usually spends against its target, and raising the target to it; how later months count everyday spending is chosen here too. */

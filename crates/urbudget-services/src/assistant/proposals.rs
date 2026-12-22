@@ -926,9 +926,9 @@ impl Change {
                                     // The apps' target editor, filled in as a person would in `since`
                                     // (`target_changes::form`): as it opens, with the behaviour asked for
                                     // and a by-date's date. What that leaves as it was stays as stored.
-                                    // Snooze off: a target the assistant sets counts again.
+                                    // A month's snooze stays, as an editor leaves it (snooze.rs).
                                     let mut form = Form { fields: Fields::opening(None, since, from.as_deref()), opened: None, amount: *amount,
-                                        month: since.clone(), from: from.clone(), new_change: false, snoozed: Some(false) };
+                                        month: since.clone(), from: from.clone(), new_change: false };
                                     let opened = Fields::opening(stored(c, &form).goal.as_ref(), since, from.as_deref());
                                     let mut fields = opened.clone();
                                     match kind.as_str() {

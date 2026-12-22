@@ -474,6 +474,7 @@ enum Workflow {
     RemoveTarget,
     SetTargetChange,
     RemoveTargetChange,
+    SnoozeTarget,
     SetReconciledProtection,
     OrganizeCategory,
     ArrangeCategories,
@@ -517,8 +518,8 @@ impl Workflow {
             | AddGroup
             | DeleteGroup
             | SaveCategory => W::Categories,
-            SetTarget | RemoveTarget | SetTargetChange | RemoveTargetChange | SetForecast
-            | SetExpectedIncome | SetBudgetPlanning | SetForecastTreatment => W::Planning,
+            SetTarget | RemoveTarget | SetTargetChange | RemoveTargetChange | SnoozeTarget
+            | SetForecast | SetExpectedIncome | SetBudgetPlanning | SetForecastTreatment => W::Planning,
             MoveAccount | SetReconciledProtection | SetBankLink | UnlinkBank | UnlinkHoldings => {
                 W::Account
             }
@@ -587,6 +588,8 @@ fn run(mut b: Budget, action: &Value, writes: &mut crate::commands::CommandWrite
         Workflow::RemoveTarget => crate::target_changes::set_base(&mut b, action, true)?,
         Workflow::SetTargetChange => crate::target_changes::set(&mut b, action)?,
         Workflow::RemoveTargetChange => crate::target_changes::remove(&mut b, action)?,
+        // A target snoozed for a month, or its snooze ended (snooze.rs).
+        Workflow::SnoozeTarget => crate::snooze::set(&mut b, action)?,
         Workflow::SetReconciledProtection => crate::reconciled::apply_action(&mut b, action)?,
         Workflow::OrganizeCategory => {
             let id = strarg(action, "id")?;

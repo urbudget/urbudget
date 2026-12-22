@@ -76,6 +76,8 @@ export type Category = {
   forecastTreatment?: "everyday" | "setAside";
   /** The target from later months (Request 59), sorted by `from`; read with targetChanges.ts. */
   targetChanges?: TargetChange[];
+  /** The months its target is snoozed in, besides the one its goal keeps (snooze.rs). */
+  targetSnoozes?: Record<string, boolean>;
   source?: Record<string, unknown>;
 };
 /**
@@ -761,6 +763,11 @@ export type Summary = {
     /** The month's target is snoozed: a linked loan goal's while nothing it protects is left
      * uncovered, another target's when it asks for an amount and its snooze is in this month. */
     snoozed?: boolean;
+    /** What its Snooze button does (snooze.rs): the month's target, or a loan plan's optional extra,
+     * can be snoozed, or is and that can be ended. Absent for neither, and in a month gone by. */
+    snooze?: "can" | "on";
+    /** While it's snoozed, the month it asks again. */
+    snoozedUntil?: string;
     /** The month's target asks for something: an amount, or a linked loan goal. */
     hasTarget: boolean;
     /** How many of the month's money moves changed its Assigned. */

@@ -807,7 +807,7 @@ struct MainTabs: View {
             if let month = request.args.month, Dates.isMonth(month), month != store.month { store.selectMonth(month) }
             let category = request.args.categoryId ?? ""
             switch opening {
-            case .category, .explain, .target, .categoryNote, .group:
+            case .category, .explain, .target, .snooze, .categoryNote, .group:
                 if !category.isEmpty { actions.budgetRequest = .init(route: .category(category)) }
             case .unassigned:
                 actions.budgetRequest = .init(route: .unassigned)

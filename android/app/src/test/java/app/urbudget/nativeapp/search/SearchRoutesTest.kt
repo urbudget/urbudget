@@ -157,7 +157,7 @@ class SearchRoutesTest {
         assertEquals(SearchTitles.PARTS.getValue("budget.snooze").last(), ui["snooze"])
         assertEquals(SearchTitles.PARTS.getValue("budget.forecastTreatment").last(), ui["forecastTreatment"])
         // With a category, they open its target and the treatment, as before.
-        assertEquals(SearchRoute.Budget("category", "rent", "2026-12", "target"), SearchRoutes.route(SearchDestination("budget.snooze", JSONObject().put("categoryId", "rent").put("month", "2026-12"))))
+        assertEquals(SearchRoute.Budget("category", "rent", "2026-12", "main"), SearchRoutes.route(SearchDestination("budget.snooze", JSONObject().put("categoryId", "rent").put("month", "2026-12"))))
         assertTrue(SearchRoutes.route(SearchDestination("budget.forecastTreatment", JSONObject().put("categoryId", "rent"))) is SearchRoute.Budget)
     }
 

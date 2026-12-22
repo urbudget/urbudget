@@ -10,7 +10,7 @@ var hiddenGroupName: String { String(localized: "Hidden categories") }
 func groupDisplayName(_ name: String) -> String { name == HiddenGroup ? hiddenGroupName : name }
 
 /// How a category's line under its name reads.
-enum Tone: Sendable { case muted, warning, negative, positive }
+enum Tone: Sendable { case muted, warning, negative, positive, snoozed }
 
 /// One category as the budget list draws it: plain values, formatted once off the main thread.
 struct CategoryRowModel: Identifiable, Equatable, Sendable {
@@ -207,6 +207,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
         if state.status == "negative" || state.status == "credit" { tone = .negative }
         else if state.status == "underfunded" { tone = .warning }
         else if line?.kind == "onTrack" { tone = .positive }
+        else if state.snoozed && line == nil { tone = .snoozed }
         else { tone = .muted }
         return CategoryRowModel(
             id: id, name: category.text("name"), group: category.text("group", "Everyday"), hidden: category.flag("hidden"),

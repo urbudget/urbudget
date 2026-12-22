@@ -263,6 +263,11 @@ internal class PlannerView(
     /** Takes away a change ahead, with the one that puts the target back (PlanSteps.without). */
     fun remove(categoryId: String, entry: PlanEntry) { cancel(); state.steps = PlanSteps.without(state.steps, categoryId, entry, saved) }
 
+    /** Snoozes a category's months, or ends their snoozes, keeping what the editor has typed. It closes: the moon in the square, and the changes to apply, are behind it. */
+    fun snooze(categoryId: String, from: String, through: String, on: Boolean) {
+        if (settle()) state.steps = PlanSteps.withSnooze(state.steps, categoryId, from, through, on, saved)
+    }
+
     /** Keeps a change made with a button of the page's own. */
     fun add(edit: PlanEdit) { cancel(); state.steps += listOf(listOf(edit)) }
 }

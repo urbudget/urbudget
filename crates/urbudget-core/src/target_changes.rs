@@ -95,7 +95,7 @@ pub(crate) fn set_base(b: &mut Budget, action: &Value, remove: bool) -> Result<(
     }
     if remove {
         c.target = 0;
-        for key in ["goal", KEY, crate::forecast_treatment::KEY] { c.extra.remove(key); }
+        for key in ["goal", KEY, crate::forecast_treatment::KEY, crate::snooze::KEY] { c.extra.remove(key); }
         return Ok(());
     }
     // A target editor's `form` in place of `target` and `goal` (form.rs builds the goal), or a
@@ -126,7 +126,9 @@ pub(crate) fn set_base(b: &mut Budget, action: &Value, remove: bool) -> Result<(
             fields.insert("goal_target".into(), json!(amount * 10));
         }
     }
-    if fresh { c.extra.remove(KEY); }
+    if fresh {
+        for key in [KEY, crate::snooze::KEY] { c.extra.remove(key); }
+    }
     c.target = amount;
     if next.is_null() {
         if c.extra.get("goal").is_some_and(|old| !old.is_null()) { c.extra.remove("goal"); }
@@ -236,6 +238,11 @@ pub fn changes(c: &Category) -> Vec<TargetChange> {
         .collect();
     out.sort_by(|a, b| a.from.cmp(&b.from));
     out
+}
+
+/// The entry a change from `from` is read from, to write in it (a snooze: snooze.rs).
+pub(crate) fn stored_change<'a>(c: &'a mut Category, from: &str) -> Option<&'a mut Value> {
+    c.extra.get_mut(KEY)?.as_array_mut()?.iter_mut().find(|e| parse(e).is_some_and(|change| change.from == from))
 }
 
 /// The change in effect in `month` (`YYYY-MM`, or a date in it), or None when the base is.

@@ -542,29 +542,22 @@ export function CategoryForm({
   // The target in effect in the month shown (Request 59): the category's own, or a change from an
   // earlier month, which saving the dialog changes alone.
   const shown = month ?? currentMonth ?? today().slice(0, 7);
-  const now = currentMonth ?? today().slice(0, 7);
   const projected = initial && editorCategory(initial, versions);
   const [inMonth] = useState(() => (projected ? versionIn(projected, shown) : null));
   const changeFrom = inMonth?.change?.from ?? null;
   // The form's fields as they opened on that version, the engine's reading (`targetFields`), and as
   // they are: the engine builds the goal they save (target_changes/form.rs). A new category has no
-  // target yet: its fields are a new target's, as the engine opens one. The snooze switch opens as
-  // the engine reads it too.
+  // target yet: its fields are a new target's, as the engine opens one.
   const [request] = useState(() => (initial ? { categoryId: initial.id, month: shown, from: changeFrom } : { month: shown, newCategory: true }));
   const fieldsRead = useTargetOpening(budget, request);
   const [opened, setOpened] = useState<TargetFieldValues | null>(null);
   const [fields, setFields] = useState(opened);
-  const [openedSnoozed, setOpenedSnoozed] = useState(false);
-  const [snoozed, setSnoozed] = useState(false);
   if (!opened && fieldsRead.opening) {
     setOpened(fieldsRead.opening.fields);
     setFields(fieldsRead.opening.fields);
-    setOpenedSnoozed(fieldsRead.opening.snoozed);
-    setSnoozed(fieldsRead.opening.snoozed);
   }
   const loaded = fields !== null && opened !== null;
-  const switchShown = shown === now && !initial?.paymentAccountId;
-  const untouched = loaded && sameFields(fields, opened) && snoozed === openedSnoozed;
+  const untouched = loaded && sameFields(fields, opened);
   const [target, setTarget] = useState(
     editableAmount(inMonth?.target ?? 0),
   );
@@ -575,7 +568,7 @@ export function CategoryForm({
   // A new category's id, the same however often saving is tried.
   const [newCategoryId] = useState(() => id());
   const formFor = (amount: number): TargetForm => ({
-    fields: fields!, opened: opened!, amount, month: shown, from: changeFrom, newChange: false, ...(switchShown ? { snoozed } : {}),
+    fields: fields!, opened: opened!, amount, month: shown, from: changeFrom, newChange: false,
   });
   // The target as it would be saved, for the treatment's read: none while unfinished or unchanged.
   const typed = (() => {
@@ -701,11 +694,6 @@ export function CategoryForm({
           <TargetFields
             fields={fields}
             opened={opened}
-            snoozed={snoozed}
-            onSnooze={setSnoozed}
-            month={shown}
-            currentMonth={now}
-            paymentCategory={!!initial?.paymentAccountId}
             startMonth={!changeFrom}
             onChange={setFields}
           />

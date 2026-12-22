@@ -572,7 +572,6 @@
     <string name="target_reach_by">Достичь к</string>
     <string name="target_starts">Начало</string>
     <string name="target_snooze">Отложить на этот месяц</string>
-    <string name="target_snooze_detail">Не запрашивает средства до следующего месяца</string>
     <string name="note_add">Добавить заметку</string>
     <string name="note_label">Заметка</string>
     <string name="show_all_count">Показать все (%1$s)</string>
@@ -4499,9 +4498,9 @@
     <string name="plan_everyday_spending">Планировать повседневные расходы</string>
     <string name="plan_later_months_planned">Следующие месяцы — это план: каждая цель обеспечена, а запланированные операции, счета из целей и повседневные расходы учтены по прогнозу.</string>
     <string name="plan_several_months">Несколько месяцев</string>
-    <string name="plan_tap_a_square">Коснитесь ячейки, чтобы увидеть месяц и изменить его цель. Коснитесь месяца вверху, чтобы увидеть его по дням.</string>
+    <string name="plan_tap_a_square">Коснитесь ячейки, чтобы увидеть месяц, изменить его цель или отложить её. Коснитесь месяца вверху, чтобы увидеть его по дням.</string>
     <string name="plan_tap_income">Коснитесь дохода этого месяца, чтобы указать, сколько вы ожидаете получать каждый месяц.</string>
-    <string name="plan_tap_later_month">Коснитесь одного из следующих месяцев, чтобы изменить его цель.</string>
+    <string name="plan_tap_later_month">Коснитесь одного из следующих месяцев, чтобы изменить его цель или отложить её. Цель этого месяца тоже можно отложить.</string>
     <string name="planned_funded">По плану средств хватит</string>
     <string name="planned_runs_short">По плану не хватает</string>
     <string name="planned_underfunded">По плану недофинансировано</string>
@@ -4518,8 +4517,6 @@
     <string name="show_categories">Показать категории</string>
     <string name="show_in_each_square">Показывать в каждой ячейке</string>
     <string name="show_month_day_by_day">Показать %1$s по дням</string>
-    <string name="skip_these_months">Пропустить эти месяцы</string>
-    <string name="skip_this_month">Пропустить этот месяц</string>
     <string name="spending_in_later_months">Расходы в следующие месяцы</string>
     <string name="spread_evenly_over_the_days">равномерно по дням</string>
     <string name="spread_over_the_months_until_then_and_back_after">Распределяется по месяцам до этого срока, а после возвращается к прежнему значению.</string>
@@ -4677,4 +4674,16 @@
     <string name="report_subcategories_with_spending">Подкатегории с расходами</string>
     <string name="report_categories_help_detail">Выберите категорию, чтобы увидеть её подкатегории, а если их нет — её транзакции.</string>
     <string name="chart_see_subcategories">Посмотреть подкатегории</string>
+    <string name="end_snooze">Возобновить</string>
+    <string name="extra_payment_snoozed_until_month">Дополнительный платёж отложен. Вернётся: %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">«%1$s»: снова активно (%2$s).</string>
+    <string name="name_is_snoozed_for_month">Цель для «%1$s» отложена (%2$s).</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">До этого времени запрашивается только минимальный платёж.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Деньги ещё нужны только на запланированное.</string>
+    <string name="snooze">Отложить</string>
+    <string name="snooze_extra_payment">Отложить дополнительный платёж</string>
+    <string name="snooze_these_months">Отложить на эти месяцы</string>
+    <string name="snoozed_until_month">Отложено. Вернётся: %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">Дополнительный платёж для «%1$s» отложен (%2$s).</string>
+    <string name="the_target_asks_for_nothing_until_then">До этого времени цель ничего не запрашивает.</string>
 </resources>

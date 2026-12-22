@@ -572,7 +572,6 @@
     <string name="target_reach_by">Alcanzarlo para</string>
     <string name="target_starts">Empieza</string>
     <string name="target_snooze">Posponer este mes</string>
-    <string name="target_snooze_detail">No pedirá nada hasta el mes siguiente</string>
     <string name="note_add">Añadir una nota</string>
     <string name="note_label">Nota</string>
     <string name="show_all_count">Mostrar los %1$s</string>
@@ -4098,9 +4097,9 @@
     <string name="plan_everyday_spending">Planificar el gasto diario</string>
     <string name="plan_later_months_planned">Los meses posteriores están planificados: cada objetivo cubierto, con lo programado, las facturas de los objetivos y los gastos cotidianos según la previsión.</string>
     <string name="plan_several_months">Varios meses</string>
-    <string name="plan_tap_a_square">Toca un cuadro para ver su mes y cambiar su objetivo. Toca un mes de la parte superior para verlo día a día.</string>
+    <string name="plan_tap_a_square">Toca un cuadro para ver su mes, cambiar su objetivo o posponerlo. Toca un mes de la parte superior para verlo día a día.</string>
     <string name="plan_tap_income">Toca los ingresos de este mes para añadir lo que esperas ganar cada mes.</string>
-    <string name="plan_tap_later_month">Toca un mes posterior para cambiar su objetivo.</string>
+    <string name="plan_tap_later_month">Toca un mes posterior para cambiar su objetivo o posponerlo. También puedes posponer este mes.</string>
     <string name="planned_funded">Financiación prevista suficiente</string>
     <string name="planned_runs_short">Déficit previsto</string>
     <string name="planned_underfunded">Financiación prevista insuficiente</string>
@@ -4117,8 +4116,6 @@
     <string name="show_categories">Mostrar categorías</string>
     <string name="show_in_each_square">Mostrar en cada casilla</string>
     <string name="show_month_day_by_day">Ver %1$s día a día</string>
-    <string name="skip_these_months">Omitir estos meses</string>
-    <string name="skip_this_month">Omitir este mes</string>
     <string name="spending_in_later_months">Gasto en los meses siguientes</string>
     <string name="spread_evenly_over_the_days">repartido por igual entre los días</string>
     <string name="spread_over_the_months_until_then_and_back_after">Se reparte entre los meses hasta entonces y vuelve al valor anterior después.</string>
@@ -4264,4 +4261,16 @@
     <string name="report_subcategories_with_spending">Subcategorías con gasto</string>
     <string name="report_categories_help_detail">Selecciona una categoría para ver sus subcategorías, o sus transacciones si no tiene.</string>
     <string name="chart_see_subcategories">Ver subcategorías</string>
+    <string name="end_snooze">Reanudar</string>
+    <string name="extra_payment_snoozed_until_month">Pago adicional pospuesto hasta %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s ya no está en pausa en %2$s.</string>
+    <string name="name_is_snoozed_for_month">En %2$s, el objetivo de %1$s no pedirá nada.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Hasta entonces, solo se pide el pago mínimo.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Solo lo programado sigue necesitando dinero.</string>
+    <string name="snooze">Posponer</string>
+    <string name="snooze_extra_payment">Posponer el pago adicional</string>
+    <string name="snooze_these_months">Posponer estos meses</string>
+    <string name="snoozed_until_month">Pospuesto hasta %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">En %2$s no se pedirá el pago adicional de %1$s.</string>
+    <string name="the_target_asks_for_nothing_until_then">Hasta entonces, el objetivo no pide nada.</string>
 </resources>

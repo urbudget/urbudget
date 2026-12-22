@@ -14,6 +14,8 @@ struct PlannerView: View {
     @State private var applying = false
     @State private var problem: String?
     @State private var sheet: PlannerSheet?
+    /// The month Budget was on, while a target opened from here has it on this one.
+    @State private var budgetMonth: String?
 
     init(request: PlannerRequest, budget: JSON) {
         let current = Dates.currentMonth
@@ -30,7 +32,7 @@ struct PlannerView: View {
             VStack(spacing: 0) {
                 pages(beside: split != nil)
                 if split == nil, let panel = planner.panel {
-                    PlannerPanelView(planner: planner, panel: panel, room: room, editTarget: { sheet = .target($0) })
+                    PlannerPanelView(planner: planner, panel: panel, room: room, editTarget: editTarget)
                         .id(panel.id)
                         .frame(height: tableHeight, alignment: .top)
                         .transition(.move(edge: .bottom))
@@ -43,11 +45,11 @@ struct PlannerView: View {
             .animation(.snappy(duration: 0.28), value: planner.draft.isEmpty)
         } detail: {
             if let panel = planner.panel {
-                PlannerPanelView(planner: planner, panel: panel, editTarget: { sheet = .target($0) }).id(panel.id)
+                PlannerPanelView(planner: planner, panel: panel, editTarget: editTarget).id(panel.id)
             } else if planner.days != nil {
                 PlanDaysView(planner: planner, pane: true)
             } else {
-                PaneHint(title: "This side is for what you open", detail: "Tap a square to see its month and change its target. Tap a month at the top to see it day by day.",
+                PaneHint(title: "This side is for what you open", detail: "Tap a square to see its month, change its target or snooze it. Tap a month at the top to see it day by day.",
                          symbol: "rectangle.righthalf.inset.filled")
             }
         }
@@ -57,7 +59,7 @@ struct PlannerView: View {
         .background(Color.groupedBackground.ignoresSafeArea())
         .background { PlannerReads(planner: planner) }
         .lockedWhileSaving(applying)
-        .sheet(item: $sheet) { sheet in
+        .sheet(item: $sheet, onDismiss: backToMonth) { sheet in
             switch sheet {
             case .target(let id):
                 CategorySheet(categoryId: id, move: { self.sheet = .move(MoveRequest(category: $0, direction: $1)) }, transactions: { self.sheet = .register($0) }, startRoute: .target)
@@ -76,6 +78,21 @@ struct PlannerView: View {
         .overlay { ToastStack() }
     }
 
+    /// The Budget page's target form, on this month: the one whose target it changes from here,
+    /// whichever month Budget is on. Budget goes back to its month after.
+    private func editTarget(_ category: String) {
+        guard store.month != planner.current else { return sheet = .target(category) }
+        budgetMonth = store.month
+        store.selectMonth(planner.current)
+        store.afterPending { sheet = .target(category) }
+    }
+
+    private func backToMonth() {
+        guard sheet == nil, let month = budgetMonth else { return }
+        budgetMonth = nil
+        store.selectMonth(month)
+    }
+
     /// As much as the panel may take under the page: enough of it left to see the square.
     private var room: CGFloat { max(240, size.height * 0.62) }
     /// On a table, the flat half below the fold.
@@ -91,7 +108,7 @@ struct PlannerView: View {
                 .navigationDestination(for: PlannerPage.self) { page in
                     switch page {
                     case .category(let id):
-                        CategoryPlanView(planner: planner, categoryId: id, editTarget: { sheet = .target($0) })
+                        CategoryPlanView(planner: planner, categoryId: id, editTarget: editTarget)
                             .id(id)
                             .navigationTitle(store.budget?.row("categories", id: id)?.text("name") ?? "")
                             .inlineTitle()

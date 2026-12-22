@@ -8,6 +8,7 @@ import { formatCount, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
 import { forMonth } from "./effectiveTarget";
+import { snoozedWords } from "./Snooze";
 import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 
 export type CategorySummary = Summary["categories"][number];
@@ -316,7 +317,7 @@ export const CategoryRow = memo(function CategoryRow({
     s.scheduledGap > 0 && s.scheduledGap < state.needed && t("{amount} more needed this month", { amount: money(s.scheduledGap) }),
   ].filter(Boolean).join(" · ")
     : state.indicator === "payment" ? t("set aside for the card")
-    : state.indicator === "snoozed" ? t("Target snoozed this month")
+    : state.indicator === "snoozed" ? snoozedWords(s)
     : state.indicator === "cash" ? t("Overspent: cover it from another category")
     : state.indicator === "credit" ? t("Overspent on a credit card: this becomes card debt unless you cover it") : "";
   const description = [reason, progressText, target && targetSentence(target)].filter(Boolean).join("\n");
@@ -347,8 +348,8 @@ export const CategoryRow = memo(function CategoryRow({
     </span>
   ) : state.indicator === "snoozed" ? (
     // Snoozed isn't something a target still needs: it shows whether or not those do, as it always has.
-    <span className="snoozed" title={t("Target snoozed this month")}>
-      {t("Snoozed")}
+    <span className="snoozed" title={snoozedWords(s)}>
+      <MoonStar size={11} aria-hidden /> {t("Snoozed")}
     </span>
   ) : showNeeded && target ? (
     <span className="row-status">{targetSentence(target)}</span>

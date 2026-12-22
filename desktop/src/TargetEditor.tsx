@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CalendarPlus, Pencil, Plus, X } from "lucide-react";
 import { TargetFields, targetOpening, useTargetOpening, type OpeningRequest, type TargetFieldValues, type TargetForm, type TargetMonthContext } from "./TargetFields";
@@ -67,7 +67,10 @@ export function TargetEditor({
   onSaved,
   month,
   currentMonth,
+  beside,
 }: {
+  /** What stands beside its button while it's closed: the month's Snooze. */
+  beside?: ReactNode;
   category: Category;
   budget: Budget;
   transform: Transform;
@@ -79,13 +82,11 @@ export function TargetEditor({
   const shown = month ?? now;
   const [view, setView] = useState<View>({ kind: "month" });
   const [amount, setAmount] = useState("");
-  // The fields as they opened and as they are (none until the engine's answer is in), and the
-  // snooze switch: what the form sends. `request` is the version they're read for.
+  // The fields as they opened and as they are (none until the engine's answer is in): what the
+  // form sends. `request` is the version they're read for.
   const [fields, setFields] = useState<TargetFieldValues | null>(null);
   const [opened, setOpened] = useState<TargetFieldValues | null>(null);
   const [request, setRequest] = useState<OpeningRequest | null>(null);
-  const [snoozed, setSnoozed] = useState(false);
-  const [openedSnoozed, setOpenedSnoozed] = useState(false);
   const [error, setError] = useState("");
   const [treatment, setTreatment] = useState<TreatmentChoice>("automatic");
   const [saving, setSaving] = useState(false);
@@ -109,8 +110,7 @@ export function TargetEditor({
     setView(next);
     setAmount(v.target > 0 ? editableAmount(v.target) : "");
     // The fields are the engine's reading of the version (`targetFields`): a new change copies the
-    // month's target, without its snooze, which was that month's; with none, a new target's,
-    // starting in the month shown.
+    // month's target; with none, a new target's, starting in the month shown.
     setRequest(
       next.kind === "new" ? { categoryId: category.id, month: shown, from: start, newChange: true }
         : next.kind === "ahead" ? { categoryId: category.id, month: next.from, from: next.from }
@@ -150,16 +150,10 @@ export function TargetEditor({
     setFilledFor(request);
     setFields(fieldsRead.opening.fields);
     setOpened(fieldsRead.opening.fields);
-    // The snooze switch as it opens, the engine's too: a new change's never is (it was that month's).
-    setSnoozed(fieldsRead.opening.snoozed);
-    setOpenedSnoozed(fieldsRead.opening.snoozed);
   }
   const loaded = fields !== null && opened !== null && filledFor === request;
   // The category's own target, edited in a month it's in effect: the Forecast treatment goes with it.
   const ownTarget = view.kind === "month" && !inMonth.change;
-  // The month the fields are for (a change ahead's own), and whether the snooze switch shows there.
-  const fieldsMonth = view.kind === "month" ? shown : (changeFrom ?? shown);
-  const switchShown = fieldsMonth === now && !category.paymentAccountId;
   /** The form for `value` (cents): what saving sends, and the treatment's preview reads. */
   const formFor = (value: number): TargetForm => ({
     fields: fields!,
@@ -169,9 +163,8 @@ export function TargetEditor({
     month: view.kind === "ahead" ? view.from : shown,
     from: changeFrom,
     newChange: view.kind === "new",
-    ...(switchShown ? { snoozed } : {}),
   });
-  const untouched = loaded && sameFields(fields, opened) && snoozed === openedSnoozed;
+  const untouched = loaded && sameFields(fields, opened);
   // The target as it would be saved, for the Forecast treatment's preview: none while the amount
   // is unfinished or nothing changed.
   const typed = (() => {
@@ -266,17 +259,25 @@ export function TargetEditor({
     const linked: unknown[] = Array.isArray(category.goal?.loanAccountIds) ? category.goal!.loanAccountIds as unknown[] : [];
     const carded = !!loanActions && linked.length > 0 &&
       linked.every((id) => budget?.loans?.some((l) => l.accountId === id && l.categoryId === category.id));
-    return carded ? null : (
-      <button className="secondary" onClick={() => onOpenChange(true)}>
-        <Pencil size={14} /> {t("Edit plan")}
-      </button>
+    return carded && !beside ? null : (
+      <div className="target-buttons">
+        {!carded && (
+          <button className="secondary" onClick={() => onOpenChange(true)}>
+            <Pencil size={14} /> {t("Edit plan")}
+          </button>
+        )}
+        {beside}
+      </div>
     );
   }
   if (!open)
     return (
-      <button className="secondary" onClick={() => onOpenChange(true)}>
-        {has ? <Pencil size={14} /> : <Plus size={14} />} {has ? t("Edit target") : t("Create target")}
-      </button>
+      <div className="target-buttons">
+        <button className="secondary" onClick={() => onOpenChange(true)}>
+          {has ? <Pencil size={14} /> : <Plus size={14} />} {has ? t("Edit target") : t("Create target")}
+        </button>
+        {beside}
+      </div>
     );
   const changesId = `target-changes-${category.id}`;
   return (
@@ -316,12 +317,6 @@ export function TargetEditor({
         <TargetFields
           fields={fields}
           opened={opened}
-          snoozed={snoozed}
-          onSnooze={setSnoozed}
-          // A change ahead's snooze would be for its own first month, not this one.
-          month={fieldsMonth}
-          currentMonth={now}
-          paymentCategory={!!category.paymentAccountId}
           startMonth={!changeFrom}
           onChange={setFields}
         />

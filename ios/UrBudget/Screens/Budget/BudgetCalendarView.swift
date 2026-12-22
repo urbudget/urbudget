@@ -17,6 +17,8 @@ struct CalendarModel {
         var negative = false
         /// The month has something in it.
         var used = false
+        /// Its target is snoozed, and the moon stands for it: there's no amount to show.
+        var asleep = false
     }
 
     struct Row: Identifiable {
@@ -48,6 +50,7 @@ struct CalendarModel {
     /// The first month with anything in it, where the period starts before it.
     var began: String?
     var anyEmpty: Bool
+    var anySnoozed: Bool
 
     /// What a square shows. A card's payment category takes money in as the card is spent on: in
     /// Spending, its Activity, as the Budget page has it.
@@ -95,10 +98,11 @@ struct CalendarModel {
                     guard let row = plan.months[i].rows[id] else { return Cell(planned: plan.months[i].planned) }
                     let was = before[i]?.rows[id]
                     let value = Self.figure(show, row, card: card), old = was.map { Self.figure(show, $0, card: card) }
-                    let moved = show == .status ? was.map { $0.available != row.available || $0.assigned != row.assigned || $0.target != row.target } ?? false
+                    let moved = show == .status ? was.map { $0.available != row.available || $0.assigned != row.assigned || $0.target != row.target || $0.snoozedUntil != row.snoozedUntil } ?? false
                         : old.map { $0 != value } ?? false
-                    return Cell(text: show == .status ? "" : Self.compact(value, was: old), state: row.state, planned: plan.months[i].planned, changed: moved,
-                                negative: row.state == .overspent, used: true)
+                    let asleep = row.snoozedUntil != nil && (show == .status || show == .target && row.target == 0)
+                    return Cell(text: show == .status || asleep ? "" : Self.compact(value, was: old), state: row.state, planned: plan.months[i].planned, changed: moved,
+                                negative: row.state == .overspent, used: true, asleep: asleep)
                 })
             }
             // In Spending, a group's total leaves out cards' payment categories, as the month's does.
@@ -140,6 +144,8 @@ struct CalendarModel {
         let first = plan.months.firstIndex { !$0.rows.isEmpty } ?? 0
         began = first > 0 ? plan.months[first].month : nil
         anyEmpty = groups.contains { $0.rows.contains { $0.cells.contains { !$0.used } } }
+        let planMonths = plan.months
+        anySnoozed = groups.contains { $0.rows.contains { row in planMonths.contains { $0.rows[row.id]?.snoozedUntil != nil } } }
     }
 }
 
@@ -162,6 +168,7 @@ extension PlanState {
         case .underfunded: .urWarning
         case .overfunded: .urAccent
         case .funded: .urPositive
+        case .snoozed: .urSnooze
         case .none, .empty: .urTertiary
         }
     }
@@ -581,7 +588,11 @@ private struct PlanCells: View, Equatable {
             edge.fill(Path(CGRect(x: rtl ? box.maxX - 3 : box.minX, y: box.minY, width: 3, height: box.height)), with: .color(color.opacity(square.planned ? 0.55 : 1)))
         }
         if square.planned { hatch(context, shape, box, kind == .states ? .white.opacity(0.35) : color.opacity(square.state == .none ? 0.16 : 0.13)) }
-        if kind == .figures {
+        if square.asleep {
+            let full = kind == .states && !square.planned
+            let moon = context.resolve(Text(Image(systemName: "moon.zzz.fill")).font(.caption.weight(.semibold)).foregroundStyle(full ? Color.urOnSolid : .urSnooze))
+            context.draw(moon, at: CGPoint(x: box.midX, y: box.midY), anchor: .center)
+        } else if kind == .figures {
             figure(context, box, square, weight: square.negative ? .bold : .medium, color: square.negative ? .urNegative : .primary)
         }
         if square.changed { flag(context, box, rtl: rtl) }
@@ -845,7 +856,8 @@ private struct CalendarNotes: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ReportFlowLayout(spacing: 14, lineSpacing: 8) {
-                ForEach([PlanState.funded, .underfunded, .overspent, .overfunded, .none], id: \.self) { state in
+                // Snoozed is named only where a month is.
+                ForEach([PlanState.funded, .underfunded, .overspent, .overfunded] + (model.anySnoozed ? [.snoozed] : []) + [.none], id: \.self) { state in
                     key(RoundedRectangle(cornerRadius: 3).fill(state.color.opacity(state == .none ? 0.6 : 1)), state.words(planned: false))
                 }
                 if model.anyEmpty {
@@ -856,7 +868,7 @@ private struct CalendarNotes: View {
             }
             .accessibilityHidden(true)
             Text(planner.show.sentence)
-            Text("Tap a square to see its month and change its target. Tap a month at the top to see it day by day.")
+            Text("Tap a square to see its month, change its target or snooze it. Tap a month at the top to see it day by day.")
             if let began = model.began { Text("Your budget starts in \(Dates.monthLabel(began)), so the months before it are empty.") }
             if plan.expectedIncome == nil, plan.incomeChanges.isEmpty { Text("Tap this month's Income to add what you expect to earn each month.") }
         }

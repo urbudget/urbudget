@@ -572,7 +572,6 @@
     <string name="target_reach_by">Ulaşma tarihi</string>
     <string name="target_starts">Başlangıç</string>
     <string name="target_snooze">Bu ayı ertele</string>
-    <string name="target_snooze_detail">Gelecek aya kadar hiçbir şey istemez</string>
     <string name="note_add">Not ekle</string>
     <string name="note_label">Not</string>
     <string name="show_all_count">Tümünü göster (%1$s)</string>
@@ -4052,9 +4051,9 @@
     <string name="plan_everyday_spending">Günlük harcamayı planla</string>
     <string name="plan_later_months_planned">Sonraki aylar plandır: Her hedef için yeterli para ayrılır; planlanan işlemler, hedeflere göre faturalar ve günlük harcamalar tahmine göre hesaba katılır.</string>
     <string name="plan_several_months">Birkaç ay</string>
-    <string name="plan_tap_a_square">Ayı görmek ve hedefini değiştirmek için bir kareye dokunun. Gün gün görmek için üstteki bir aya dokunun.</string>
+    <string name="plan_tap_a_square">Ayı görmek, hedefini değiştirmek veya ertelemek için bir kareye dokunun. Gün gün görmek için üstteki bir aya dokunun.</string>
     <string name="plan_tap_income">Her ay ne kazanmayı beklediğinizi eklemek için bu ayın gelirine dokunun.</string>
-    <string name="plan_tap_later_month">Hedefini değiştirmek için sonraki bir aya dokunun.</string>
+    <string name="plan_tap_later_month">Hedefini değiştirmek veya ertelemek için sonraki bir aya dokunun. Bu ayı da erteleyebilirsiniz.</string>
     <string name="planned_funded">Planda fonlandı</string>
     <string name="planned_runs_short">Planda açık var</string>
     <string name="planned_underfunded">Planda eksik fonlanmış</string>
@@ -4071,8 +4070,6 @@
     <string name="show_categories">Kategorileri göster</string>
     <string name="show_in_each_square">Her karede göster</string>
     <string name="show_month_day_by_day">%1$s ayını gün gün göster</string>
-    <string name="skip_these_months">Bu ayları atla</string>
-    <string name="skip_this_month">Bu ayı atla</string>
     <string name="spending_in_later_months">Sonraki aylarda harcama</string>
     <string name="spread_evenly_over_the_days">günlere eşit dağıtılır</string>
     <string name="spread_over_the_months_until_then_and_back_after">O zamana kadarki aylara yayılır, sonrasında eski değerine döner.</string>
@@ -4218,4 +4215,16 @@
     <string name="report_subcategories_with_spending">Harcama yapılan alt kategoriler</string>
     <string name="report_categories_help_detail">Alt kategorilerini görmek için bir kategori seçin; alt kategorisi yoksa işlemleri gösterilir.</string>
     <string name="chart_see_subcategories">Alt kategorileri gör</string>
+    <string name="end_snooze">Ertelemeyi bitir</string>
+    <string name="extra_payment_snoozed_until_month">Ek ödeme ertelendi, %1$s ayında devam eder</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s artık ertelenmiş değil (%2$s).</string>
+    <string name="name_is_snoozed_for_month">%1$s hedefi ertelendi (%2$s).</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">O zamana kadar yalnızca asgari ödeme istenir.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Yalnızca planlı işlemler için hâlâ para gerekiyor.</string>
+    <string name="snooze">Ertele</string>
+    <string name="snooze_extra_payment">Ek ödemeyi ertele</string>
+    <string name="snooze_these_months">Bu ayları ertele</string>
+    <string name="snoozed_until_month">Ertelendi, %1$s ayında devam eder</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">%1$s için ek ödeme ertelendi (%2$s).</string>
+    <string name="the_target_asks_for_nothing_until_then">O zamana kadar hedef hiçbir şey istemez.</string>
 </resources>

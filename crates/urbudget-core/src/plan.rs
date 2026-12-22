@@ -507,6 +507,8 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
             // Track that excess per month instead of assuming every month adds
             // the full increase. Decline advice for versions that won't accumulate.
             let mut excess = HashMap::<&str, Vec<i64>>::new();
+            // A snoozed month asks for nothing whatever the target is: it takes no part in the raise.
+            let mut asleep = HashMap::<&str, usize>::new();
             let mut seen = HashSet::new();
             let cats: HashMap<_, _> = b.categories.iter().map(|c| (c.id.as_str(), c)).collect();
             for (i, month) in simulation.iter().enumerate() {
@@ -514,13 +516,16 @@ pub fn plan_with(b: &Budget, today: &str, from: &str, to: &str, spending: Spendi
                     if seen.contains(&row.id) { continue; }
                     let c = crate::target_changes::for_month(cats[row.id.as_str()], month);
                     let offsets = excess.entry(&row.id).or_default();
-                    if accumulates(&c) && row.target_funding_required == c.target {
+                    let slept = asleep.entry(&row.id).or_default();
+                    if row.snoozed {
+                        *slept += 1;
+                    } else if accumulates(&c) && row.target_funding_required == c.target {
                         offsets.push((row.assigned - c.target).max(0));
                     }
                     if row.available >= 0 { continue; }
                     seen.insert(row.id.clone());
                     let amount = -row.available;
-                    let per_month = if offsets.len() == i + 1 { covering_raise(amount, offsets) } else { 0 };
+                    let per_month = if !offsets.is_empty() && offsets.len() + *slept == i + 1 { covering_raise(amount, offsets) } else { 0 };
                     shortfalls.push(Shortfall { category_id: row.id.clone(), month: month.clone(), amount, from: simulation[0].clone(), per_month });
                 }
             }

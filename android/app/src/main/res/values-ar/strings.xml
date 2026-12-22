@@ -680,7 +680,6 @@
     <string name="target_reach_by">بلوغه بحلول</string>
     <string name="target_starts">يبدأ</string>
     <string name="target_snooze">تأجيل هذا الشهر</string>
-    <string name="target_snooze_detail">لا يطلب شيئًا حتى الشهر القادم</string>
     <string name="note_add">إضافة ملاحظة</string>
     <string name="note_label">ملاحظة</string>
     <string name="show_all_count">عرض الكل (\u2068%1$s\u2069)</string>
@@ -5083,9 +5082,9 @@
     <string name="plan_everyday_spending">خطّط للإنفاق اليومي</string>
     <string name="plan_later_months_planned">الأشهر القادمة مخططة: تفترض الخطة تمويل كل هدف وتشمل المعاملات المجدولة والفواتير حسب الأهداف والإنفاق اليومي وفق التوقعات.</string>
     <string name="plan_several_months">عدة أشهر</string>
-    <string name="plan_tap_a_square">اضغط على مربع لعرض الشهر وتغيير هدفه. اضغط على شهر في الأعلى لعرضه يومًا بيوم.</string>
+    <string name="plan_tap_a_square">اضغط على مربع لعرض الشهر أو تغيير هدفه أو تأجيله. اضغط على شهر في الأعلى لعرضه يومًا بيوم.</string>
     <string name="plan_tap_income">اضغط على دخل هذا الشهر لإضافة ما تتوقع أن تكسبه كل شهر.</string>
-    <string name="plan_tap_later_month">اضغط على شهر لاحق لتغيير هدفه.</string>
+    <string name="plan_tap_later_month">اضغط على شهر لاحق لتغيير هدفه أو تأجيله. يمكنك تأجيل هذا الشهر أيضًا.</string>
     <string name="planned_funded">التمويل المخطط كافٍ</string>
     <string name="planned_runs_short">عجز في الخطة</string>
     <string name="planned_underfunded">التمويل المخطط ناقص</string>
@@ -5102,8 +5101,6 @@
     <string name="show_categories">عرض الفئات</string>
     <string name="show_in_each_square">المعروض في كل مربع</string>
     <string name="show_month_day_by_day">عرض \u2068%1$s\u2069 يومًا بيوم</string>
-    <string name="skip_these_months">تخطَّ هذه الأشهر</string>
-    <string name="skip_this_month">تخطَّ هذا الشهر</string>
     <string name="spending_in_later_months">الإنفاق في الأشهر التالية</string>
     <string name="spread_evenly_over_the_days">موزَّع بالتساوي على الأيام</string>
     <string name="spread_over_the_months_until_then_and_back_after">يُوزَّع المبلغ على الأشهر حتى ذلك الحين، ويعود الهدف كما كان بعدها.</string>
@@ -5273,4 +5270,16 @@
     <string name="report_subcategories_with_spending">فئات فرعية فيها إنفاق</string>
     <string name="report_categories_help_detail">اختر فئة لعرض فئاتها الفرعية، أو معاملاتها إن لم تكن لها فئات فرعية.</string>
     <string name="chart_see_subcategories">عرض الفئات الفرعية</string>
+    <string name="end_snooze">إنهاء التأجيل</string>
+    <string name="extra_payment_snoozed_until_month">الدفعة الإضافية مؤجَّلة، وتعود في \u2068%1$s\u2069</string>
+    <string name="name_is_no_longer_snoozed_for_month">انتهى تأجيل «\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
+    <string name="name_is_snoozed_for_month">أُجِّل هدف «\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">حتى ذلك الحين، يُطلب الحد الأدنى للدفع فقط.</string>
+    <string name="only_what_s_scheduled_still_needs_money">لا يحتاج إلى المال إلا ما هو مجدول.</string>
+    <string name="snooze">تأجيل</string>
+    <string name="snooze_extra_payment">تأجيل الدفعة الإضافية</string>
+    <string name="snooze_these_months">تأجيل هذه الأشهر</string>
+    <string name="snoozed_until_month">مؤجَّل، ويعود في \u2068%1$s\u2069</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">أُجِّلت الدفعة الإضافية لـ«\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
+    <string name="the_target_asks_for_nothing_until_then">لا يطلب الهدف شيئًا حتى ذلك الحين.</string>
 </resources>

@@ -92,6 +92,56 @@ class PlannerModelTest {
         assertEquals(listOf(other, rent, listOf(PlanEdit.Remove("food", "2027-03"))), PlanSteps.without(steps, "food", entry(true, "2027-03", "2027-04"), saved))
     }
 
+    /** December 2026 on, with food snoozed in the [asleep] months, as the engine lists them. */
+    private fun sleeping(asleep: List<String>): BudgetPlan = parsePlan(JSONObject().put("currentMonth", "2026-12")
+        .put("months", JSONArray().apply {
+            PlanPeriods.months("2026-12", "2027-04").forEach { m ->
+                val on = m in asleep
+                put(JSONObject().put("month", m).put("planned", m > "2026-12").put("categories", JSONArray().put(JSONObject().put("id", "food").put("monthTarget", if (on) 0 else 50000)
+                    .put("hasTarget", true).put("snooze", if (on) "on" else "can").put("snoozed", on).put("snoozedUntil", if (on) "2027-04" else JSONObject.NULL))))
+            }
+        })
+        .put("snoozes", JSONObject().put("food", JSONArray().apply { asleep.forEach { put(JSONObject().put("from", it).put("through", it).put("pending", false).put("removed", false)) } })))
+
+    @Test fun aSnoozedMonthSaysSoAndShowsTheMoon() {
+        val plan = sleeping(listOf("2027-02"))
+        val row = plan.row("2027-02", "food")!!
+        assertEquals(PlanCell.Snoozed, PlannerRules.cell(row))
+        assertEquals("Snoozed", PlannerRules.words(PlanCell.Snoozed, true))
+        assertEquals(true, row.snooze)
+        assertEquals("2027-04", row.snoozedUntil)
+        assertTrue(PlannerRules.asleep(PlanShow.Target, row))
+        assertTrue(PlannerRules.asleep(PlanShow.Status, row))
+        // Its other figures are still figures.
+        assertFalse(PlannerRules.asleep(PlanShow.Available, row))
+        val awake = plan.row("2027-03", "food")!!
+        assertEquals(false, awake.snooze)
+        assertFalse(PlannerRules.asleep(PlanShow.Target, awake))
+        assertTrue(PlannerRules.moved(PlanShow.Status, row, sleeping(emptyList()).row("2027-02", "food"), false))
+        // Money over comes first, as on the Budget page.
+        assertEquals(PlanCell.Overfunded, PlannerRules.cell(row.copy(surplus = 100)))
+    }
+
+    @Test fun aSnoozeMadeHereIsTakenBackAndASavedOneEnded() {
+        fun step(from: String, through: String, on: Boolean) = listOf<PlanEdit>(PlanEdit.Snooze("food", from, through, on))
+        val awake = sleeping(emptyList())
+        val made = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", true, awake)
+        assertEquals(listOf(step("2027-02", "2027-02", true)), made)
+        assertEquals(emptyList<PlanStep>(), PlanSteps.withSnooze(made, "food", "2027-02", "2027-02", false, awake))
+        // One the budget has takes a step of its own, which snoozing it again takes back.
+        val saved = sleeping(listOf("2027-02"))
+        val ended = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", false, saved)
+        assertEquals(listOf(step("2027-02", "2027-02", false)), ended)
+        assertEquals(emptyList<PlanStep>(), PlanSteps.withSnooze(ended, "food", "2027-02", "2027-02", true, saved))
+        // March alone woken, after two were snoozed: both steps stay.
+        val two = PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-03", true, awake)
+        assertEquals(listOf(step("2027-02", "2027-03", true), step("2027-03", "2027-03", false)), PlanSteps.withSnooze(two, "food", "2027-03", "2027-03", false, awake))
+        // Taking away the first of two that overlap would leave February snoozed: it's ended by a step instead.
+        val both = PlanSteps.withSnooze(PlanSteps.withSnooze(emptyList(), "food", "2027-02", "2027-02", true, awake), "food", "2027-01", "2027-03", true, awake)
+        assertEquals(3, PlanSteps.withSnooze(both, "food", "2027-02", "2027-02", false, awake).size)
+        assertEquals(made, PlanSteps.read(PlanSteps.write(made)))
+    }
+
     @Test fun howTheForecastCountsATargetReplacesAnEarlierChoice() {
         val steps = PlanSteps.withTreatment(emptyList(), "food", "everyday", "automatic")
         assertEquals("everyday", PlanSteps.treatment(steps, "food"))

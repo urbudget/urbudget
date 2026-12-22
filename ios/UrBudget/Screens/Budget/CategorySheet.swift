@@ -377,7 +377,7 @@ struct CategorySheet: View {
                     // Every kind of the engine's words shows here, "Funded" and "Fully spent" too.
                     if let line = state.line {
                         Text(amounts: line.words(currency: currency, monthFirst: store.monthFirst))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                             .foregroundStyle(line.kind == "needed" ? Color.urWarning
                                              : line.kind == "eventually" || line.kind == "moreThanNeeded" ? .secondary : Color.urPositive)
                             .padding(.top, 4)
@@ -391,9 +391,8 @@ struct CategorySheet: View {
                         }
                         TargetBar(progress: progress, status: state.status, optionalBalance: state.eventually > 0)
                             .frame(maxWidth: 220).accessibilityHidden(true)
-                    } else if state.indicator == "snoozed" {
-                        Text("Snoozed").font(.footnote).foregroundStyle(.secondary).padding(.top, 4)
                     }
+                    targetControls(category, target: target)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -484,15 +483,9 @@ struct CategorySheet: View {
                     Button { move(categoryId, available < 0 ? "from" : "to") } label: {
                         Label("Move money", systemImage: "arrow.left.arrow.right")
                     }
-                    // A target that is one loan's plan opens that plan's form, the loan card's own
-                    // Edit plan, which the card then leaves to this row (one control, one place).
-                    if let planned = soleLinkedLoan(category) {
-                        Button { loanFor = LoanEditor.planOf(planned) } label: { Label("Edit plan", systemImage: Self.planSymbol) }
-                    } else {
-                        NavigationLink(value: CategoryRoute.target) {
-                            Label(EffectiveTarget.linked(category: category, summary: total) ? "Edit plan"
-                                  : target > 0 || category["goal"].isObject ? "Edit target" : "Create target", systemImage: "target")
-                        }
+                    // A target is edited in its own section above; without one, this makes it.
+                    if !hasTarget(category, target: target) {
+                        NavigationLink(value: CategoryRoute.target) { Label("Create target", systemImage: "target") }
                     }
                     // Its months ahead (Request 72), but not over the planner it was opened from.
                     if !inPlanner, Plan.has(category) {
@@ -564,6 +557,35 @@ struct CategorySheet: View {
             }
         }
         .animation(.snappy(duration: 0.25), value: editingAssigned)
+    }
+
+    /// Whether the month has a target to show and edit: an amount, a goal, or a linked loan's plan.
+    private func hasTarget(_ category: JSON, target: Int64) -> Bool {
+        target > 0 || category["goal"].isObject || EffectiveTarget.linked(category: category, summary: total)
+    }
+
+    /// Under the target's progress, in sight as soon as the sheet opens: whether it's snoozed and
+    /// until when, and what can be done with it. The buttons step aside while an amount is typed.
+    @ViewBuilder private func targetControls(_ category: JSON, target: Int64) -> some View {
+        if hasTarget(category, target: target) {
+            if let until = total?.text("snoozedUntil"), !until.isEmpty {
+                SnoozedPill(until: until, loan: EffectiveTarget.of(total) != nil, bills: total?.text("status") == "underfunded").padding(.top, 8)
+            }
+            if !editingAssigned {
+                TargetButtons(edit: editTarget(category), snooze: Snooze.isOn(total).map { on in
+                    (Snooze.label(total, short: true), on, { Snooze.toggle(store, category: category, row: total) })
+                })
+                .padding(.top, 12)
+            }
+        }
+    }
+
+    /// What edits the target. One that is a single loan's plan opens that plan's form, the loan
+    /// card's own Edit plan, which the card then leaves to this button (one control, one place).
+    private func editTarget(_ category: JSON) -> (label: String, symbol: String, action: () -> Void) {
+        if let planned = soleLinkedLoan(category) { return (String(localized: "Edit plan"), Self.planSymbol, { loanFor = LoanEditor.planOf(planned) }) }
+        let linked = EffectiveTarget.linked(category: category, summary: total)
+        return (linked ? String(localized: "Edit plan") : String(localized: "Edit target"), linked ? Self.planSymbol : "pencil", { route.append(.target) })
     }
 
     /// "+45.00", kept whole in right-to-left text; the mask alone while amounts are hidden.
@@ -725,8 +747,7 @@ enum TargetPage: Hashable {
 }
 
 /// Creating or changing a target, as the desktop's editor does: the four behaviours, the amount on
-/// the keypad, how often it repeats and from when, and snoozing for this month. It edits the
-/// version in effect in the month shown; under the fields, the changes ahead and a new one from
+/// the keypad, how often it repeats and from when. It edits the version in effect in the month shown; under the fields, the changes ahead and a new one from
 /// a later month, each on a page of its own (Request 59).
 private struct TargetEditor: View {
     @Environment(BudgetStore.self) private var store
@@ -767,7 +788,6 @@ private struct TargetEditor: View {
     /// A plain monthly target's day of the month; 0 for none, when it's due on the last day.
     @State private var monthDay = 0
     @State private var start = Dates.currentMonth
-    @State private var snoozed = false
     @State private var error: String?
     @State private var saving = false
     /// How the Forecast counts the target: "automatic", "everyday" or "setAside" (F11).
@@ -805,13 +825,6 @@ private struct TargetEditor: View {
         if base { return TargetChanges.base(category) }
         if page != .new, let from, let change = TargetChanges.list(row: row).first(where: { $0.from == from }) { return change }
         return opened ?? TargetChanges.Version(from: from, target: 0, goal: .null)
-    }
-
-    /// Whether the page shows "Snooze this month": the target in effect this month, shown in this
-    /// month, that isn't a card payment's. Where it doesn't, the form says nothing of a snooze.
-    private func snoozeSwitch(_ category: JSON) -> Bool {
-        let hasTarget = base ? edited(category).goal.isObject || category.long("target") > 0 : true
-        return shown && store.month == Dates.currentMonth && category.text("paymentAccountId").isEmpty && hasTarget
     }
 
     /// Starts the form's tour; by itself, once the sheet or page is up and settled.
@@ -940,14 +953,6 @@ private struct TargetEditor: View {
                     MonthRow(title: String(localized: "Starts"), month: Binding(get: { start }, set: { moveStart(to: $0) }),
                              limits: read.value?.startLimits ?? MonthLimits())
                 }
-                if snoozeSwitch(category) {
-                    Toggle(isOn: $snoozed) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Snooze this month")
-                            Text("It asks for nothing until next month").font(.footnote).foregroundStyle(Color.secondary)
-                        }
-                    }
-                }
             }
             if shown && TargetChanges.ordinary(category) { changesSection(category) }
             if base { forecastSection(forecast.value) }
@@ -1024,7 +1029,7 @@ private struct TargetEditor: View {
             due = "\(new)-28"
         }
         // The amount is the draft's own to read: read here, every key would work the form out again.
-        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "from": .string(from ?? ""), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start), "snoozed": .bool(snoozed)],
+        .retainingEditorDraft("target", values: ["categoryId": .string(categoryId), "from": .string(from ?? ""), "behaviour": .string(behaviour), "due": .string(due), "cadence": .int(Int64(cadence)), "interval": .int(Int64(interval)), "weekday": .int(Int64(weekday)), "monthDay": .int(Int64(monthDay)), "start": .string(start)],
                               amount: "amountExpression", on: pad, enabled: loaded)
         .onAppear { open() }
     }
@@ -1183,7 +1188,7 @@ private struct TargetEditor: View {
             version = TargetChanges.inEffect(category, row: row)
         }
         opened = version
-        // The fields, amount and snooze as the engine reads the version: a new target starts in
+        // The fields and amount as the engine reads the version: a new target starts in
         // the month shown; a new change's date falls in its own month.
         let timing = fields.timing
         let target = fields.amount
@@ -1197,7 +1202,6 @@ private struct TargetEditor: View {
         interval = timing.interval
         weekday = timing.weekday
         monthDay = timing.monthDay
-        snoozed = fields.snoozed
         let saved = category.text("forecastTreatment")
         treatment = ["everyday", "setAside"].contains(saved) ? saved : "automatic"
         forecastAmount = max(0, target)
@@ -1263,12 +1267,10 @@ private struct TargetEditor: View {
     }
 
     /// What the editor sends to save or preview `amount`: its fields, the month shown, the change's
-    /// month (none for the category's own target) and the snooze switch where it shows one. The
-    /// engine builds the goal from it (target_changes/form.rs), over the version as stored: timing
-    /// left as it opened stays as the goal had it, and a new change leaves the month's snooze behind.
+    /// month (none for the category's own target). The engine builds the goal from it (target_changes/form.rs), over the version as stored: timing
+    /// left as it opened stays as the goal had it.
     private func form(_ category: JSON, amount: Int64) -> JSON {
-        timing.form(amount: amount, month: store.month, from: base ? nil : from, newChange: page == .new,
-                    snoozed: snoozeSwitch(category) ? snoozed : nil)
+        timing.form(amount: amount, month: store.month, from: base ? nil : from, newChange: page == .new)
     }
 }
 

@@ -14,7 +14,7 @@ import { Tick } from "./plan/Tick";
 import { CategoryPlan } from "./plan/CategoryPlan";
 import { workflow } from "./steps";
 import type { Transform } from "./useBudget";
-import { MAX_MONTHS, canPlan, firstMonth, monthsBetween, presetPeriod, presetWords, usePlans, draftSteps, type Draft, type PlanFocus, type Preset, type Spending } from "./plan/model";
+import { MAX_MONTHS, canPlan, drafted, firstMonth, monthsBetween, presetPeriod, presetWords, snoozedMonths, spanMonths, usePlans, draftSteps, type Draft, type PlanFocus, type Preset, type SnoozeSpan, type Spending } from "./plan/model";
 import { today, type Budget } from "./types";
 import type { CategorySummary } from "./CategoryRow";
 import { editorCategory } from "./targetChanges";
@@ -172,7 +172,20 @@ export function Planner({
       return removes.length ? [...kept, removes] : kept;
     });
   };
-  const trying = { trial, working: !!trial && !fresh, onTrial: setTrial, onKeep: keepTrial, onCancel: () => setTrial(null), onRemove: removeChange };
+  // Snoozing months, or waking them, is a step at once. Where taking away the step that did the
+  // opposite is enough, that's all it does, rather than adding one that undoes it.
+  const snoozeMonths = (categoryId: string, snooze: SnoozeSpan) =>
+    setSteps((now) => {
+      const saved = editorBudget.categories.find((c) => c.id === categoryId);
+      const opposite = (d: Draft) => d.categoryId === categoryId && "snooze" in d && d.snooze.on !== snooze.on && d.snooze.from === snooze.from && d.snooze.through === snooze.through;
+      const without = now.filter((step) => !step.every(opposite));
+      if (saved && without.length < now.length) {
+        const asleep = new Set(snoozedMonths(drafted(saved, without.flat()), current));
+        if (spanMonths(snooze.from, snooze.through).every((m) => asleep.has(m) === snooze.on)) return without;
+      }
+      return [...now, [{ categoryId, snooze }]];
+    });
+  const trying = { trial, working: !!trial && !fresh, onTrial: setTrial, onKeep: keepTrial, onCancel: () => setTrial(null), onRemove: removeChange, onSnooze: snoozeMonths };
   return (
     <div className="planner">
       <div className="planner-scroll" ref={scroller} onScroll={(e) => { if (!onPlan && e.target === e.currentTarget) calendarAt.current = e.currentTarget.scrollTop; }}>

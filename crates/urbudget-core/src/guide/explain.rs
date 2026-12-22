@@ -162,7 +162,10 @@ fn spending(category: &Category, row: &crate::domain::CategorySummary) -> Explan
     if linked(row).is_some() {
         // Said above, in the plan's own terms.
     } else if row.needed > 0 && row.available >= 0 {
-        says.push(if row.upcoming > 0 {
+        says.push(if row.snoozed {
+            // A snoozed target asks for nothing: what's left to need is what's scheduled.
+            Phrase::new(t!("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", amount = "{amount}", amount2 = "{amount2}")).amounts(vec![row.needed, row.upcoming + row.earlier_scheduled])
+        } else if row.upcoming > 0 {
             Phrase::new(t!("{amount} more is needed this month, for its target and the {amount2} scheduled.", amount = "{amount}", amount2 = "{amount2}")).amounts(vec![row.needed, row.upcoming])
         } else {
             Phrase::new(t!("Its target still needs {amount} this month.", amount = "{amount}")).amounts(vec![row.needed])
@@ -473,6 +476,21 @@ mod tests {
         // An ordinary category still says what's left to spend.
         let plain = of(&sample(), category("food"));
         assert_eq!(plain.lesson, "numbers");
+    }
+
+    #[test]
+    fn a_snoozed_target_leaves_only_what_is_scheduled_to_need() {
+        let mut b = sample();
+        b.categories.iter_mut().find(|c| c.id == "food").unwrap().target = 90_000;
+        let food = b.categories.iter().find(|c| c.id == "food").unwrap();
+        let mut row = engine::calculate_in(&b, MONTH, &at(MONTH)).unwrap().categories.into_iter().find(|c| c.id == "food").unwrap();
+        (row.available, row.needed, row.upcoming, row.earlier_scheduled) = (0, 7_000, 5_000, 2_000);
+        row.snoozed = false;
+        assert!(said(&spending(food, &row), "{amount} more is needed this month, for its target").is_some());
+        row.snoozed = true;
+        let e = spending(food, &row);
+        assert_eq!(said(&e, "{amount} more is needed for the {amount2} scheduled."), Some(vec![7_000, 7_000]), "{:#?}", e.says);
+        assert!(said(&e, "{amount} more is needed this month, for its target").is_none());
     }
 
     #[test]

@@ -3956,7 +3956,7 @@ pub mod tests {
     }
 
     /// The assistant fills in the apps' target editor (`target_changes::form`), so a target it sets
-    /// is the one a person would save there: a plain amount stays plain, a snooze ends, a new kind
+    /// is the one a person would save there: a plain amount stays plain, a snooze stays, a new kind
     /// starts in this month, and a balance by a date takes its date.
     #[test]
     fn a_target_the_assistant_sets_is_the_one_the_target_editor_saves() {
@@ -3973,7 +3973,7 @@ pub mod tests {
         let cat = |id: &str| after.categories.iter().find(|c| c.id == id).unwrap();
         assert_eq!((cat("coffee").target, cat("coffee").extra.get("goal")), (25000, None));
         assert_eq!(cat("dining").extra["goal"], json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1,
-            "goal_needs_whole_amount": false, "goal_creation_month": "2026-01-01", "goal_target": 1200000, "goal_snoozed_at": null }));
+            "goal_needs_whole_amount": false, "goal_creation_month": "2026-01-01", "goal_target": 1200000, "goal_snoozed_at": "2026-10-01" }));
         assert_eq!(cat("groceries").extra["goal"], json!({ "goal_type": "TBD", "goal_target": 3000000, "goal_creation_month": "2026-10-01",
             "goal_target_date": "2027-03-31" }));
     }

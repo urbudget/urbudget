@@ -525,6 +525,14 @@ pub struct CategorySummary {
     /// Left out when not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub snoozed: bool,
+    /// Whether this month's target can be snoozed, or its snooze ended: the button a row offers
+    /// (snooze.rs). Left out for neither.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snooze: Option<crate::snooze::Snooze>,
+    /// While the month is snoozed (a target, or a loan plan's optional extra), the month it asks
+    /// again: the first one after it that isn't snoozed too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<String>,
     /// The month's target asks for something: an amount, or a linked loan goal.
     #[serde(default)]
     pub has_target: bool,

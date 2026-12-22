@@ -519,10 +519,10 @@ internal fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier
 
 @Composable
 internal fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-                             icon: ImageVector? = null, color: Color = ur.text) {
+                             icon: ImageVector? = null, color: Color = ur.text, sides: Dp = 18.dp) {
     OutlinedButton(onClick, modifier.heightIn(min = 46.dp), enabled = enabled, shape = RoundedCornerShape(23.dp),
         border = BorderStroke(1.dp, ur.borderStrong), colors = ButtonDefaults.outlinedButtonColors(containerColor = ur.surface, contentColor = color),
-        contentPadding = PaddingValues(horizontal = 18.dp)) {
+        contentPadding = PaddingValues(horizontal = sides)) {
         if (icon != null) { Icon(icon, null, Modifier.size(19.dp)); Spacer(Modifier.width(8.dp)) }
         Text(text, Modifier.spokenAmounts(text), fontWeight = FontWeight.SemiBold)
     }

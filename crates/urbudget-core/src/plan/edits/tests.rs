@@ -32,7 +32,10 @@ fn answer(saved: &Budget, edits: &[Edit]) -> Value {
     }).collect();
     let entries: Vec<Value> = target_entries(c, Some(food(saved)), CURRENT).into_iter().filter(|e| !e.removed)
         .map(|e| json!({"from": e.from, "through": e.through, "froms": e.froms, "amount": e.amount})).collect();
-    json!({"changes": changes, "entries": entries})
+    let mut out = json!({"changes": changes, "entries": entries});
+    let snoozes = snoozed(c, Some(food(saved)), CURRENT).unwrap();
+    if !snoozes.is_empty() { out["snoozes"] = json!(snoozes); }
+    out
 }
 
 /// `shared/fixtures/plan-edits.json`: the desktop's planner (`plan/model.ts`) gives the same
@@ -44,7 +47,11 @@ fn the_shared_cases_come_out_as_recorded() {
     let write = std::env::var_os("UPDATE_FIXTURES").is_some();
     for case in fixture["cases"].as_array_mut().unwrap() {
         let edits: Vec<Edit> = serde_json::from_value(case["edits"].clone()).unwrap();
-        let got = answer(&budget(case["target"].as_i64().unwrap(), case["goal"].clone(), case["changes"].clone()), &edits);
+        let mut saved = budget(case["target"].as_i64().unwrap(), case["goal"].clone(), case["changes"].clone());
+        if let Some(months) = case.get("snoozes") {
+            saved.categories.iter_mut().find(|c| c.id == "food").unwrap().extra.insert(crate::snooze::KEY.into(), months.clone());
+        }
+        let got = answer(&saved, &edits);
         if write { case["result"] = got; } else { assert_eq!(got, case["result"], "{}", case["name"]); }
     }
     if write { std::fs::write(&path, format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap())).unwrap(); }

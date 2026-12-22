@@ -572,7 +572,6 @@
     <string name="target_reach_by">Erreichen bis</string>
     <string name="target_starts">Beginnt</string>
     <string name="target_snooze">Diesen Monat pausieren</string>
-    <string name="target_snooze_detail">Fordert bis nächsten Monat nichts an</string>
     <string name="note_add">Notiz hinzufügen</string>
     <string name="note_label">Notiz</string>
     <string name="show_all_count">Alle %1$s anzeigen</string>
@@ -4052,9 +4051,9 @@
     <string name="plan_everyday_spending">Alltagsausgaben planen</string>
     <string name="plan_later_months_planned">Spätere Monate sind geplant: Alle Ziele sind finanziert, und geplante Buchungen, Rechnungen aus Zielen sowie tägliche Ausgaben entsprechen der Prognose.</string>
     <string name="plan_several_months">Mehrere Monate</string>
-    <string name="plan_tap_a_square">Tippe auf ein Feld, um den Monat zu sehen und sein Ziel zu ändern. Tippe oben auf einen Monat, um ihn Tag für Tag zu sehen.</string>
+    <string name="plan_tap_a_square">Tippe auf ein Feld, um den Monat zu sehen, sein Ziel zu ändern oder es zu pausieren. Tippe oben auf einen Monat, um ihn Tag für Tag zu sehen.</string>
     <string name="plan_tap_income">Tippe auf das Einkommen dieses Monats, um einzutragen, was du jeden Monat erwartest.</string>
-    <string name="plan_tap_later_month">Tippe auf einen späteren Monat, um sein Ziel zu ändern.</string>
+    <string name="plan_tap_later_month">Tippe auf einen späteren Monat, um sein Ziel zu ändern oder zu pausieren. Auch diesen Monat kannst du pausieren.</string>
     <string name="planned_funded">Finanzierung eingeplant</string>
     <string name="planned_runs_short">Fehlbetrag geplant</string>
     <string name="planned_underfunded">Geplant: unterfinanziert</string>
@@ -4071,8 +4070,6 @@
     <string name="show_categories">Kategorien anzeigen</string>
     <string name="show_in_each_square">In jedem Feld anzeigen</string>
     <string name="show_month_day_by_day">%1$s tageweise anzeigen</string>
-    <string name="skip_these_months">Diese Monate überspringen</string>
-    <string name="skip_this_month">Diesen Monat überspringen</string>
     <string name="spending_in_later_months">Ausgaben in Folgemonaten</string>
     <string name="spread_evenly_over_the_days">gleichmäßig auf die Tage verteilt</string>
     <string name="spread_over_the_months_until_then_and_back_after">Wird auf die Monate bis dahin verteilt, danach wieder wie zuvor.</string>
@@ -4218,4 +4215,16 @@
     <string name="report_subcategories_with_spending">Unterkategorien mit Ausgaben</string>
     <string name="report_categories_help_detail">Wähle eine Kategorie, um ihre Unterkategorien zu sehen, oder ihre Buchungen, wenn sie keine hat.</string>
     <string name="chart_see_subcategories">Unterkategorien ansehen</string>
+    <string name="end_snooze">Pause beenden</string>
+    <string name="extra_payment_snoozed_until_month">Zusatzzahlung pausiert bis %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">„%1$s“ ist im %2$s nicht mehr pausiert.</string>
+    <string name="name_is_snoozed_for_month">Das Ziel für „%1$s“ ist im %2$s pausiert.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Bis dahin wird nur die Mindestzahlung angefordert.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Nur geplante Buchungen brauchen noch Geld.</string>
+    <string name="snooze">Pausieren</string>
+    <string name="snooze_extra_payment">Zusatzzahlung pausieren</string>
+    <string name="snooze_these_months">Diese Monate pausieren</string>
+    <string name="snoozed_until_month">Pausiert bis %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">Die Zusatzzahlung für „%1$s“ ist im %2$s pausiert.</string>
+    <string name="the_target_asks_for_nothing_until_then">Bis dahin fordert das Ziel nichts an.</string>
 </resources>
