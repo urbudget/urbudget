@@ -882,6 +882,15 @@ it("schedules a repeating transaction from the row editor, entering nothing date
   expect(screen.getByRole("button", { name: "Schedule options: Electricity" })).toBeTruthy();
 });
 
+it("sends a payee edit without replacing the original bank match or import metadata", () => {
+  const original = { ...demoBudget().transactions[0], bankImportIds: ["bank:1"], importedPayee: "SHOP 0412" };
+  const revised = { ...original, payee: "Corner shop" };
+  expect(saveTransaction(revised, undefined, original)).toEqual([{
+    method: "saveTransaction",
+    params: { transaction: { id: original.id, payee: revised.payee }, removeFields: [], through: today() },
+  }]);
+});
+
 // Which saves become scheduled transactions is the engine's (schedules.rs `schedule_future`).
 it("saves a transaction dated ahead for the engine to schedule, and says so", async () => {
   onTheFifteenth();

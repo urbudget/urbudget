@@ -1,6 +1,6 @@
 import type { Account, Budget, Category, Transaction } from "./types";
 
-// Mirrors src-tauri/src/patch.rs. Budgets are produced with structural sharing
+// Mirrors crates/urbudget-core/src/patch.rs. Budgets are produced with structural sharing
 // (immer), so an unchanged record keeps its identity and diffing compares references.
 type Keyed = { id: string };
 export type Collection<T> = { upsert: T[]; delete: string[]; order?: string[] };
@@ -34,6 +34,11 @@ function diffCollection<T extends Keyed>(
   after: T[],
 ): Collection<T> | undefined {
   if (before === after) return undefined;
+  // With the original keys still in place, every additional row is an append.
+  if (before.length <= after.length && before.every((row, i) => row.id === after[i].id)) {
+    const upsert = after.filter((row, i) => row !== before[i]);
+    return upsert.length ? { upsert, delete: [] } : undefined;
+  }
   const previous = new Map(before.map((x) => [x.id, x]));
   const present = new Set(after.map((x) => x.id));
   const upsert = after.filter((x) => previous.get(x.id) !== x);
@@ -50,24 +55,39 @@ function diffCollection<T extends Keyed>(
     ...(moved ? { order: after.map((x) => x.id) } : {}),
   };
 }
-function applyCollection<T extends Keyed>(items: T[], change: Collection<T>) {
-  const gone = new Set(change.delete);
-  const next = gone.size ? items.filter((x) => !gone.has(x.id)) : [...items];
-  const index = new Map(next.map((x, i) => [x.id, i]));
-  for (const item of change.upsert) {
-    const i = index.get(item.id);
-    if (i === undefined) {
-      index.set(item.id, next.length);
-      next.push(item);
-    } else next[i] = item;
+// Existing rows retain their position. A delete followed by an upsert appends
+// at the end. A repeated key retains its first insertion position and last value.
+function applyRows<T>(items: T[], upsert: T[], removed: string[], key: (row: T) => string): T[] {
+  if (!removed.length && upsert.length === 1) {
+    const id = key(upsert[0]);
+    const at = items.findIndex(row => key(row) === id);
+    const next = items.slice();
+    next[at < 0 ? next.length : at] = upsert[0];
+    return next;
   }
+  // Index the change, which is usually much smaller than the register.
+  const gone = new Set(removed);
+  const pending = new Map<string, T>();
+  for (const row of upsert) pending.set(key(row), row);
+  const next: T[] = [];
+  for (const row of items) {
+    const id = key(row);
+    if (gone.has(id)) continue;
+    const replacement = pending.get(id);
+    if (replacement) pending.delete(id);
+    next.push(replacement ?? row);
+  }
+  for (const row of pending.values()) next.push(row);
+  return next;
+}
+
+function applyCollection<T extends Keyed>(items: T[], change: Collection<T>) {
+  const next = applyRows(items, change.upsert, change.delete, (row) => row.id);
   if (!change.order) return next;
   const rank = new Map(change.order.map((id, i) => [id, i]));
   const last = Number.MAX_SAFE_INTEGER;
-  return next
-    .map((x, i) => ({ x, i }))
-    .sort((a, b) => (rank.get(a.x.id) ?? last) - (rank.get(b.x.id) ?? last) || a.i - b.i)
-    .map(({ x }) => x);
+  // Stable sort leaves unspecified rows in their original relative order.
+  return next.sort((a, b) => (rank.get(a.id) ?? last) - (rank.get(b.id) ?? last));
 }
 const assignmentKey = (a: { month: string; categoryId: string }) =>
   `${a.month}\u0000${a.categoryId}`;
@@ -88,7 +108,7 @@ export function diff(before: Budget, after: Budget): Patch | null {
     const previous = new Map(before.assignments.map((a) => [assignmentKey(a), a]));
     const present = new Set(after.assignments.map(assignmentKey));
     const upsert = after.assignments.filter(
-      (a) => previous.get(assignmentKey(a))?.amount !== a.amount,
+      (a) => previous.get(assignmentKey(a)) !== a,
     );
     const removed = before.assignments
       .filter((a) => !present.has(assignmentKey(a)))
@@ -123,17 +143,9 @@ export function apply(budget: Budget, patch: Patch): Budget {
   if (patch.transactions)
     next.transactions = applyCollection(budget.transactions, patch.transactions);
   if (patch.assignments) {
-    const gone = new Set(patch.assignments.delete.map(assignmentKey));
-    const list = budget.assignments.filter((a) => !gone.has(assignmentKey(a)));
-    const index = new Map(list.map((a, i) => [assignmentKey(a), i]));
-    for (const a of patch.assignments.upsert) {
-      const i = index.get(assignmentKey(a));
-      if (i === undefined) {
-        index.set(assignmentKey(a), list.length);
-        list.push(a);
-      } else list[i] = { ...list[i], amount: a.amount };
-    }
-    next.assignments = list;
+    // An assignment is a whole record, including fields from newer readers.
+    const { upsert, delete: removed } = patch.assignments;
+    next.assignments = applyRows(budget.assignments, upsert, removed.map(assignmentKey), assignmentKey);
   }
   if (patch.extras) {
     for (const key of patch.extras.delete) delete next[key];

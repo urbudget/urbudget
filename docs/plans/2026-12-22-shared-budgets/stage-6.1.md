@@ -86,3 +86,29 @@ The host ran out of temporary disk space during verification. The affected histo
 ### Release boundary
 
 Keep the [remaining Stage 6 gates](stage-6.md#release-blockers). Repeat the measurements on installed release builds, including native desktop WebViews, Windows, physical phones and tablets. Check signed upgrades, vaults, suspension, memory and battery, full checkpoints, near-limit uploads, hosted costs and rollback, independent review, and the unresolved storage and recovery decisions before external sharing. No rollout settings were changed.
+
+## Follow-up · Small edits and compatibility
+
+The desktop now applies a complete assignment record, including extension fields, even when the amount is unchanged. The previous desktop implementation skipped that case in the [shared fixtures](../../../shared/fixtures/patch-cases.json). All 18 cases now run on desktop. No stored format changed.
+
+Desktop and Swift avoid indexing the whole register to replace one row. Larger edits index the writes, append new records in their original insertion order and take the last value for each key. Android already had a dedicated path for a single upsert. This follow-up leaves Android code unchanged. Desktop also checks for updates and tail additions before building the general diff indexes.
+
+With 50,000 synthetic rows, the median time to apply a single update at index 48,000 changed from 2.56 to 0.33 ms in Node, 5.57 to 0.54 ms on the iPhone simulator and 5.72 to 0.59 ms on the iPad simulator. Desktop diffing for that update went from 10.37 to 0.53 ms. These are isolated patch operations with the old and new implementations alternating after warm-up, 36 samples each in Node and 30 in optimized Swift. They exclude sync, decoding and display.
+
+The desktop production build and 1,823 UI tests passed. The opt-in typing benchmark was skipped. Six Rust patch tests passed. Node and standalone Swift on each simulator matched the previous transaction behavior across 5,000 generated cases including mixed deletions, reordering and repeated writes. The Swift comparisons used the app's JSON and patch sources directly. The full Apple app suites above precede this follow-up.
+
+The local desktop observer saw exactly one patch for each of 20 saves per row at 50,000 transactions. The repeated payee case ran alongside the desktop tests. Differences between runs can include machine load.
+
+| Operation | Accounts | P95 commit to visible, ms | P95 save start to visible, ms |
+| --- | ---: | ---: | ---: |
+| Append | 2 | 374 | 1,265 |
+| Append | 8 | 584 | 1,453 |
+| Edit an existing payee | 2 | 358 | 1,180 |
+
+Use the same local setup with the following command. The first change moves the row into view. Later saves change only its payee. The caller sends the fields it edited and an empty list of removals, matching the desktop register. Sending a whole replacement without the bank identifier drops the match, as observed in an initial test setup. The harness checks row count, identity, bank match and the owner's original imported payee outside the timing interval.
+
+```sh
+node web/scripts/sync-v2-instances.mjs --sharing --rendered --edit-existing \
+  --accounts 2 --sharing-size 50000 --samples 20 --discard-fixture \
+  --enforce-targets --require-deltas
+```

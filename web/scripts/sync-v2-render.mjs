@@ -148,6 +148,17 @@ async function browser(device) {
 }
 
 export async function rendered({ reader, writer, others, wake, transaction, samples, repair }) {
+  // Exercise a replacement with private owner metadata as well as the usual append.
+  // Any full reads to verify the result stay outside the observed samples.
+  const editExisting = process.argv.includes("--edit-existing");
+  const inspect = async () => {
+    const { budget } = await reader.call("load_budget");
+    const rows = budget.transactions.filter((row) => row.id === "existing-0");
+    assert.equal(rows.length, 1);
+    const { payee, bankImportIds, importedPayee } = rows[0];
+    return { length: budget.transactions.length, payee, bankImportIds, importedPayee };
+  };
+  const initial = editExisting ? await inspect() : null;
   const ui = await browser(reader);
   let running = true;
   let failure;
@@ -178,15 +189,20 @@ export async function rendered({ reader, writer, others, wake, transaction, samp
     if (repair) reader.fault.muteLive = true;
     for (let i = 0; i < (repair ? 1 : samples); i++) {
       const id = "marker-" + i;
-      const day = new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
-      const tx = { ...transaction(id), date: day };
+      const day = editExisting ? "2026-11-01" : new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10);
+      // Match transactionStep in desktop/src/steps.ts. Move the edited row to
+      // the visible date once, then change only the payee for subsequent saves.
+      const params = editExisting
+        ? { transaction: { id: "existing-0", payee: id, ...(i === 0 ? { date: day } : {}) },
+            removeFields: [], through: "2026-12-22" }
+        : { transaction: { ...transaction(id), date: day } };
       const token = (await writer.call("database_status")).token;
       const start = performance.now();
       const saved = await writer.call("edit_budget", {
         expectedToken: token,
         month: day.slice(0, 7),
         asOfMonth: day.slice(0, 7),
-        steps: [{ method: "saveTransaction", params: { transaction: tx } }],
+        steps: [{ method: "saveTransaction", params }],
       });
       const end = performance.now();
       assert.ok(!saved.review);
@@ -231,7 +247,7 @@ export async function rendered({ reader, writer, others, wake, transaction, samp
       console.log("register", JSON.stringify(sample));
       if (process.argv.includes("--require-deltas")) {
         assert.equal(sample.loads, 1, "Unexpected additional register reload");
-        assert.equal(sample.deltas, 1, "Register reloaded the full budget for a single addition");
+        assert.equal(sample.deltas, 1, "Register reloaded the full budget for a single transaction");
       }
       if (repair) {
         assert.ok(sample.http >= 0 && sample.http <= 35000, "Missed foreground repair deadline");
@@ -239,6 +255,9 @@ export async function rendered({ reader, writer, others, wake, transaction, samp
       }
       times.push(sample);
       await sleep(750);
+    }
+    if (editExisting) {
+      assert.deepEqual(await inspect(), { ...initial, payee: "marker-" + (times.length - 1) });
     }
     const percentile = (p) =>
       Object.fromEntries(
@@ -250,7 +269,7 @@ export async function rendered({ reader, writer, others, wake, transaction, samp
     const p95 = percentile(0.95);
     const fast = writer.fault.switches.fastSaves;
     const withinTarget = repair ? p95.http <= 35000 : p95.paint <= 1000 && (!fast || p95.total <= 2000);
-    console.log("rendered", JSON.stringify({ repair, fast, samples: times.length, median: percentile(0.5), p95, withinTarget }));
+    console.log("rendered", JSON.stringify({ repair, fast, editExisting, samples: times.length, median: percentile(0.5), p95, withinTarget }));
     if (process.argv.includes("--enforce-targets")) {
       assert.ok(repair || times.length >= 20, "Collect at least 20 edits for a release gate");
       assert.ok(withinTarget, "Missed the foreground timing target");
