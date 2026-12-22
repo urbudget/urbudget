@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.urbudget.nativeapp.BudgetPlan
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.PlanEdit
@@ -526,7 +527,8 @@ private const val SettleTime = 600L
 @Composable
 private fun TargetSheet(category: JSONObject, budget: JSONObject, summary: JSONObject?, month: String, vm: BudgetViewModel, close: () -> Unit) {
     val id = category.text("id")
-    val open = vm.state.value.month == month
+    val shown by vm.state.collectAsStateWithLifecycle()
+    val open = shown.month == month
     val read = rememberPage(vm, "planner:month", month, budget, open) {
         if (open) summary else vm.await("calculate", JSONObject().put("month", month).put("asOfMonth", month).put("asOfDate", LocalDate.now().toString())).getOrThrow()
     }

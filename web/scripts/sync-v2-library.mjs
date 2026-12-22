@@ -71,7 +71,7 @@ export async function libraryCases({ a, b, c, local, device, passphrase, signIn,
     await a.call("editor_checkpoint", { ...checkpoint, target: { kind: "transaction", id: "new" },
       baseline: {}, values: { amount: "-" } });
     await create("Another file", true);
-    await assert.rejects(a.call("library_evict", { id }), /Save, sync/);
+    await assert.rejects(a.call("library_evict", { id }), /Sync this budget and finish what you.re editing/);
     assert.equal((await row(id)).pending, false);
     await a.call("editor_discard", checkpoint);
     await a.restart();

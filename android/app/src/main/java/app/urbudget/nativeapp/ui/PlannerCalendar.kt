@@ -356,9 +356,9 @@ internal fun BudgetCalendar(view: PlannerView, list: LazyListState, scroll: Grid
         val count = calendar.months.size
         // Every month when they fit; otherwise as many as do and half of the next, which says there's more.
         val cell = if (least * count <= months) minOf(months / count, 116.dp) else months / (floor(months / least - .5f).coerceAtLeast(1f) + .5f)
-        remember(cell, months, count) { with(density) { scroll.size(cell.toPx(), months.toPx(), count) } }
+        with(density) { scroll.size(cell.toPx(), months.toPx(), count) }
         val drawn = "${calendar.months.firstOrNull()?.month} ${calendar.months.lastOrNull()?.month}"
-        remember(drawn) { scroll.place(drawn, calendar.current) }
+        scroll.place(drawn, calendar.current)
         LaunchedEffect(editor, editor?.from, editor?.end) {
             if (editor == null) return@LaunchedEffect
             val from = calendar.months.indexOfFirst { it.month == editor.from }
