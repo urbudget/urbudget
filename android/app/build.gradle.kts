@@ -89,10 +89,15 @@ val rustTarget = layout.buildDirectory.dir("rust-target")
 // Inspect resolved tasks: aggregate names (assemble/build) and abbreviations can include release.
 // This runs even when buildRustEngine is up to date, before a QA library can be packaged.
 val rustAppProject = project
+// The server a test copy uses instead of urbudget.app (cloud::site).
+val testSite = System.getenv("URBUDGET_SITE").orEmpty()
 gradle.taskGraph.whenReady {
     require(!rustDebug || allTasks.none {
         it.project == rustAppProject && (it.name.contains("release", true) || it.name.contains("preview", true))
     }) { "rustDebug is only for isolated debug instrumentation." }
+    require(testSite.isEmpty() || allTasks.none { it.project == rustAppProject && it.name.contains("release", true) }) {
+        "URBUDGET_SITE is only for test copies: a release always uses urbudget.app."
+    }
 }
 val nativeOutputs = layout.buildDirectory.dir("generated/rustJniLibs")
 val buildRust = tasks.register("buildRustEngine") {
@@ -101,6 +106,7 @@ val buildRust = tasks.register("buildRustEngine") {
     inputs.files(fileTree(repositoryRoot.resolve("crates")) { include("**/*.rs", "**/Cargo.toml", "**/Cargo.lock") })
     inputs.property("androidAbis", requestedAbis)
     inputs.property("rustDebug", rustDebug)
+    inputs.property("testSite", testSite)
     inputs.property("ndk", ndkHome ?: "")
     outputs.dir(nativeOutputs)
     doLast {

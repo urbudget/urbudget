@@ -1,4 +1,9 @@
 fn main() {
+    // A test copy's own server (cloud::site). Released builds always use urbudget.app.
+    println!("cargo:rerun-if-env-changed=URBUDGET_SITE");
+    if std::env::var_os("URBUDGET_SITE").is_some() && std::env::var("PROFILE").as_deref() == Ok("release") {
+        panic!("URBUDGET_SITE is only for test copies");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {

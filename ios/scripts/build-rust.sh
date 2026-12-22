@@ -16,6 +16,11 @@ case "${RUST_PROFILE:-${CONFIGURATION:-Debug}}" in
   *) PROFILE=debug; FLAG= ;;
 esac
 
+# A test copy's own server (cloud::site). The App Store build always uses urbudget.app.
+if [ -n "${URBUDGET_SITE:-}" ] && [ "${CONFIGURATION:-Debug}" = Release ]; then
+  echo "error: URBUDGET_SITE is only for test copies"; exit 1
+fi
+
 LIBS=""
 for ARCH in ${ARCHS:-arm64}; do
   case "$PLATFORM:$ARCH" in

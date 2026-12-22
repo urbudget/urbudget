@@ -24,13 +24,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// The website and API. Debug builds can point at `wrangler dev` with URBUDGET_API.
+/// The website and API. Debug builds can point at `wrangler dev` with URBUDGET_API. A test copy
+/// built with URBUDGET_SITE in the environment always uses that server instead (the separate sync
+/// server, web/wrangler.sync-test.jsonc); the store builds' scripts refuse to run with it set.
 pub fn site() -> String {
     #[cfg(debug_assertions)]
     if let Ok(url) = std::env::var("URBUDGET_API") {
         return url.trim_end_matches('/').to_owned();
     }
-    "https://urbudget.app".to_owned()
+    option_env!("URBUDGET_SITE").unwrap_or("https://urbudget.app").to_owned()
 }
 
 const ACCOUNT_SERVICE: &str = "com.urbudget.account";
