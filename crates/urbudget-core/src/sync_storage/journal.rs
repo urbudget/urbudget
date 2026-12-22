@@ -95,6 +95,8 @@ fn parent(db: &Connection) -> Result<[u8; 32]> {
     let mut input = db
         .blob_open("main", "sync_binding_v2", "data", 1, true)
         .map_err(err)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("parent_digest_bytes", input.len());
     let mut hash = Sha256::new();
     let mut buf = [0u8; 16384];
     loop {
@@ -169,6 +171,8 @@ pub(super) fn persist(
         execution,
     };
     let body = serde_json::to_vec(&journal).map_err(err)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("execution_write_bytes", body.len());
     let marker = format!("{FORMAT}{}", tag(&request, &body)?);
     let stored = request.replace(marker).0;
     super::write_record(tx, &stored)?;
@@ -197,6 +201,8 @@ impl Journal {
             .optional()
             .map_err(err)?
             .ok_or(BROKEN)?;
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("execution_read_bytes", body.len());
         if tag(request, &body)? != expected {
             return Err(BROKEN.into());
         }

@@ -1,3 +1,4 @@
+mod comparison;
 use super::*;
 use crate::test_support::purchase;
 use serde_json::Value;
@@ -16,6 +17,12 @@ fn edit(s: &mut Store, text: &str) {
 }
 
 fn fixture(rows: usize) -> (tempfile::TempDir, Store) {
+    let (dir, mut s) = clean(rows, |_| {});
+    edit(&mut s, "frozen");
+    (dir, s)
+}
+
+fn clean(rows: usize, customize: impl FnOnce(&mut Writers)) -> (tempfile::TempDir, Store) {
     let dir = tempfile::tempdir().unwrap();
     let mut s = Store::open(&dir.path().join("budget.db")).unwrap();
     let mut base = sample();
@@ -28,6 +35,7 @@ fn fixture(rows: usize) -> (tempfile::TempDir, Store) {
         writers.insert(format!("transactions/{}/memo", row.id), "prior".into());
         base.transactions.push(row);
     }
+    customize(&mut writers);
     let status = save(&mut s, &base);
     let binding = Binding {
         identity: identity(),
@@ -40,7 +48,6 @@ fn fixture(rows: usize) -> (tempfile::TempDir, Store) {
         },
     };
     s.bind_sync(&binding).unwrap();
-    edit(&mut s, "frozen");
     (dir, s)
 }
 
@@ -56,7 +63,7 @@ fn freeze(s: &mut Store, delta: bool) -> Result<UploadIntent> {
         UploadIntent {
             operation_id: "op".into(),
             identity: identity(),
-            expected_version: "1".into(),
+            expected_version: binding.remote_version.clone(),
             local_revision: cut,
             candidate: publication,
             manifest: json!({"editIds":[id],"editProofs":["proof"],

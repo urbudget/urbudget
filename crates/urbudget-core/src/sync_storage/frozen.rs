@@ -24,10 +24,14 @@ pub(super) fn read<T: serde::de::DeserializeOwned>(
         row.get_ref(0).map_err(err)?,
         rusqlite::types::ValueRef::Null
     ) {
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("record_read_bytes", row.get_ref(0).map_err(err)?.as_bytes().map_err(err)?.len());
         return super::json_column(row);
     }
     let id: i64 = row.get(1).map_err(err)?;
     let column = db.blob_open("main", table, "data", id, true).map_err(err)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("record_read_bytes", column.len());
     serde_json::from_reader(BufReader::with_capacity(CHUNK, column)).map_err(err)
 }
 
@@ -54,9 +58,16 @@ pub(super) fn matches(
         rusqlite::types::ValueRef::Null => {
             let id: i64 = row.get(1).map_err(err)?;
             let column = db.blob_open("main", table, "data", id, true).map_err(err)?;
+            #[cfg(feature = "test-support")]
+            crate::test_support::sync_metrics::count("comparison_input_bytes", column.len());
             compare(BufReader::with_capacity(CHUNK, column), value)
         }
-        text => compare(text.as_str().map_err(err)?.as_bytes(), value),
+        text => {
+            let bytes = text.as_str().map_err(err)?.as_bytes();
+            #[cfg(feature = "test-support")]
+            crate::test_support::sync_metrics::count("comparison_input_bytes", bytes.len());
+            compare(bytes, value)
+        }
     }
 }
 
@@ -143,6 +154,8 @@ impl Write for Size {
 // Count large ledgers before allocating to avoid repeated growth through
 // multi-megabyte buffers on each incoming edit.
 pub(super) fn binding_json(record: &super::BindingRecord<'_>) -> Result<String> {
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("binding_serializations", if record.base.transactions.len() < 8192 { 1 } else { 2 });
     if record.base.transactions.len() < 8192 {
         return serde_json::to_string(record).map_err(err);
     }
@@ -211,6 +224,8 @@ fn persist(
 ) -> Result<()> {
     if payload < 1024 * 1024 {
         let text = serde_json::to_string(value).map_err(err)?;
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("record_write_bytes", text.len());
         tx.execute(sql, params![key, text]).map_err(err)?;
         return Ok(());
     }
@@ -221,6 +236,8 @@ fn persist(
     // A failure must roll back the reservation along with the sequence.
     let mut size = Size(0);
     serde_json::to_writer(&mut size, value).map_err(err)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("record_write_bytes", size.0);
     // Bind separately so that the temporary padding is gone before
     // SQLite builds its record. RETURNING on an UPDATE also retains the old
     // record, so look up the row by its unique key under the same lock.

@@ -203,6 +203,8 @@ pub fn required_schema(budget: &Budget) -> u32 {
 /// The schema `budget`'s content requires, and why. Reads every record: callers keep the answer
 /// for a revision rather than asking again for each edit.
 pub fn required(budget: &Budget) -> Requirement {
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("format_scan_rows", budget.transactions.len());
     let mut r = Requirement::default();
     budget.accounts.iter().for_each(|a| account(a, &mut r));
     budget.categories.iter().for_each(|c| category(c, &mut r));

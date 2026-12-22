@@ -28,6 +28,15 @@ impl RegisterParent {
     }
 }
 
+// The two projections contain only selected transactions and their reference
+// data. Compare every field, including future fields, except the memo.
+fn memo_only(mut before: Budget, after: &Budget) -> bool {
+    for (old, new) in before.transactions.iter_mut().zip(&after.transactions) {
+        old.memo.clone_from(&new.memo);
+    }
+    before == *after
+}
+
 impl Store {
     /// Start a bounded read only with the exact local parent. A closed
     /// budget has no warm ledger to borrow and uses normal reconciliation.
@@ -94,8 +103,7 @@ impl Store {
             return Ok(None);
         }
         drop(binding);
-        let usage = validate_part(b, Usage::default())?;
-        format::check_checkpoint(b, 10)?;
+        let usage = crate::ordered_edits::effects::verified_usage(b)?;
         if let Some(o) = &own {
             let shared = o.view.shared(b);
             validate(&shared)?;
@@ -231,7 +239,18 @@ impl Store {
         }
         cache.content =
             std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
-        cache.totals = None;
+        // Compare the actual local result after restoring personal fields.
+        // The previous summary covers the untouched rows. Keep its original
+        // month, reference month and day so the normal lookup still checks
+        // all three. A different field (including hidden data) invalidates it.
+        cache.totals = cache.totals.take().filter(|totals| {
+            totals.token == parent.token
+                && cache.schema == result.after.schema_version
+                && memo_only(result.before, &result.after)
+        });
+        if let Some(totals) = cache.totals.as_mut() {
+            totals.token.clone_from(&status.token);
+        }
         cache.received.record(
             parent.access.clone(),
             &parent.token,
@@ -245,5 +264,171 @@ impl Store {
         base.cursor.version = version.into();
         base.cursor.changes = self.connection.total_changes();
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{purchase, sample};
+    use serde_json::json;
+
+    fn fixture() -> (tempfile::TempDir, Store, RemoteIdentity) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open(&dir.path().join("test.db")).unwrap();
+        let mut b = sample();
+        b.transactions.push(purchase());
+        let token = s.status().unwrap().token;
+        let status = s.save(&b, &token).unwrap();
+        let identity = RemoteIdentity {
+            account_id: "a".into(),
+            key_generation: "1".into(),
+            catalog_epoch: "e".into(),
+            budget_id: "id".into(),
+            incarnation: "i".into(),
+        };
+        s.bind_sync(&sync::Binding {
+            identity: identity.clone(),
+            remote_version: "1".into(),
+            acknowledged_local_revision: status.revision,
+            base: b,
+            writers: Default::default(),
+        })
+        .unwrap();
+        (dir, s, identity)
+    }
+
+    fn local(s: &mut Store, note: &str, month: &str, reference: &str, day: Option<&str>) -> Value {
+        let steps = json!([{"method":"saveTransaction","params":{"transaction":{"id":"tx","memo":note},"removeFields":[]}}]);
+        let token = s.status().unwrap().token;
+        let (_, summary) = s
+            .edit_steps(
+                &token,
+                serde_json::from_value(steps).unwrap(),
+                month,
+                Some(reference),
+                day,
+            )
+            .unwrap();
+        serde_json::to_value(summary).unwrap()
+    }
+
+    fn prime(s: &mut Store, day: Option<&str>) {
+        let (b, status) = s.saved_light().unwrap();
+        let summary = edit_totals(b, "2026-10", Some("2026-10"), day).unwrap();
+        s.cache.as_mut().unwrap().totals = Some(EditTotals {
+            token: status.token,
+            month: "2026-10".into(),
+            as_of: "2026-10".into(),
+            day: day.map(str::to_owned),
+            summary,
+        });
+    }
+
+    fn page(field: &str, value: Value) -> Value {
+        json!([{"id":"peer","groups":[{"writes":[format!("transactions/tx/{field}")],"structural":{},
+            "accounts":{},"categories":{},"transactions":{"tx":{(field):{"set":value}}},"extras":{}}]}])
+    }
+
+    #[test]
+    fn only_committed_memo_changes_carry_the_exact_calculation_context() {
+        for (month, reference, day, expected_calls) in [
+            ("2026-10", "2026-10", Some("2026-10-01"), 0),
+            ("2026-11", "2026-10", Some("2026-10-01"), 1),
+            ("2026-10", "2026-11", None, 1),
+            ("2026-10", "2026-10", Some("2026-10-02"), 1),
+        ] {
+            let (_dir, mut s, id) = fixture();
+            let primed_day = day.map(|_| "2026-10-01");
+            prime(&mut s, primed_day);
+            let parent = s.register_parent(&id, "2", None).unwrap().unwrap();
+            assert!(s
+                .receive_register(&parent, "2", vec![page("memo", json!("remote"))])
+                .unwrap());
+            let now = s.status().unwrap();
+            let totals = s.cache.as_ref().unwrap().totals.as_ref().unwrap();
+            assert_eq!(totals.token, now.token);
+            assert_eq!(totals.day.as_deref(), primed_day);
+            assert_eq!(totals.month, "2026-10");
+            crate::test_support::sync_metrics::start(|| 0);
+            let actual = local(&mut s, "local", month, reference, day);
+            let report = crate::test_support::sync_metrics::finish();
+            assert_eq!(report.get("totals").map_or(0, |m| m.calls), expected_calls);
+            let b = s.saved_light().unwrap().0;
+            let expected = edit_totals(b, month, Some(reference), day).unwrap();
+            assert_eq!(actual, serde_json::to_value(expected).unwrap());
+            assert_eq!(b.transactions[0].memo, "local");
+            assert_eq!(
+                s.sync_binding().unwrap().unwrap().base.transactions[0].memo,
+                "remote"
+            );
+        }
+    }
+
+    #[test]
+    fn rollback_preserves_totals_and_a_non_memo_change_invalidates_them() {
+        let (_dir, mut s, id) = fixture();
+        prime(&mut s, Some("2026-10-01"));
+        s.connection.execute_batch("CREATE TRIGGER stop BEFORE INSERT ON sync_received BEGIN SELECT RAISE(ABORT,'abort receipt'); END;").unwrap();
+        let parent = s.register_parent(&id, "2", None).unwrap().unwrap();
+        assert!(s
+            .receive_register(&parent, "2", vec![page("memo", json!("remote"))])
+            .is_err());
+        assert_eq!(
+            s.cache.as_ref().unwrap().totals.as_ref().unwrap().token,
+            parent.token
+        );
+        s.connection.execute_batch("DROP TRIGGER stop").unwrap();
+        let parent = s.register_parent(&id, "2", None).unwrap().unwrap();
+        assert!(s
+            .receive_register(&parent, "2", vec![page("payee", json!("changed"))])
+            .unwrap());
+        assert!(s.cache.as_ref().unwrap().totals.is_none());
+        let b = sample();
+        let mut row = purchase();
+        let mut next = b.clone();
+        next.transactions.push(row.clone());
+        assert!(!memo_only(b, &next));
+        let mut other = next.clone();
+        row.amount += 1;
+        other.transactions[0] = row;
+        assert!(!memo_only(next, &other));
+    }
+
+    #[test]
+    fn a_route_is_only_for_the_current_queue_and_is_invalidated_by_aba() {
+        let (dir, mut s, id) = fixture();
+        assert!(s.publication_hint(&id, "1", None).unwrap().is_none());
+        local(&mut s, "local", "2026-10", "2026-10", Some("2026-10-01"));
+        let hint = s.publication_hint(&id, "1", None).unwrap().unwrap();
+        let mut other = id.clone();
+        other.incarnation = "new".into();
+        assert!(s.publication_hint(&other, "1", None).unwrap().is_none());
+        assert!(s.publication_hint(&id, "2", None).unwrap().is_none());
+        let peer = Store::open(&dir.path().join("test.db")).unwrap();
+        peer.set_sync_blocked(true).unwrap();
+        assert!(s.publication_hint(&id, "1", None).unwrap().is_none());
+        peer.set_sync_blocked(false).unwrap();
+        let fresh = s.publication_hint(&id, "1", None).unwrap().unwrap();
+        assert_ne!(hint, fresh);
+        s.set_sync_blocked(true).unwrap();
+        s.set_sync_blocked(false).unwrap();
+        assert_ne!(fresh, s.publication_hint(&id, "1", None).unwrap().unwrap());
+        s.set_resource_access("a", "g", 1, "editor").unwrap();
+        assert!(s.publication_hint(&id, "1", None).unwrap().is_none());
+        for grant in [
+            ("other", 1, "editor", 0),
+            ("g", 2, "editor", 0),
+            ("g", 1, "editor", 1),
+            ("g", 1, "viewer", 0),
+        ] {
+            assert!(s.publication_hint(&id, "1", Some(grant)).unwrap().is_none());
+        }
+        let ok = Some(("g", 1, "editor", 0));
+        assert!(s.publication_hint(&id, "1", ok).unwrap().is_some());
+        s.connection
+            .execute("INSERT INTO sync_catchup VALUES(1,'2')", [])
+            .unwrap();
+        assert!(s.publication_hint(&id, "1", ok).unwrap().is_none());
     }
 }

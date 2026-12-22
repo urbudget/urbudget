@@ -242,6 +242,8 @@ impl Patch {
                 order: None,
             })
         }
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("patch_input_rows", before.transactions.len());
         let transactions = match targets {
             Some(ids)
                 if before.transactions.len() == after.transactions.len()

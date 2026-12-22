@@ -50,6 +50,24 @@ pub(crate) struct Applied {
     pub usage: Usage,
 }
 
+pub(crate) fn verified_usage(parent: &Budget) -> Result<Usage> {
+    let usage = validate_part(parent, Usage::default())?;
+    crate::format::check_checkpoint(parent, 10)?;
+    Ok(usage)
+}
+
+pub(super) fn projection(saved: &Budget, selected: Vec<Transaction>) -> Budget {
+    Budget {
+        schema_version: saved.schema_version,
+        name: saved.name.clone(),
+        currency: saved.currency.clone(),
+        accounts: saved.accounts.clone(),
+        categories: saved.categories.clone(),
+        transactions: selected,
+        ..Default::default()
+    }
+}
+
 impl RegisterPage {
     pub fn parse(input: Vec<Value>, schema: u32) -> Result<Option<Self>> {
         let pages: Vec<Vec<Save>> = input
@@ -92,15 +110,7 @@ impl RegisterPage {
         usage: Usage,
         own: Option<&OwnRecord>,
     ) -> Result<Option<Applied>> {
-        let before = Budget {
-            schema_version: saved.schema_version,
-            name: saved.name.clone(),
-            currency: saved.currency.clone(),
-            accounts: saved.accounts.clone(),
-            categories: saved.categories.clone(),
-            transactions: selected,
-            ..Default::default()
-        };
+        let before = projection(saved, selected);
         let Some(rest) = usage.excluding(validate_part(&before, Usage::default())?) else {
             return Ok(None);
         };

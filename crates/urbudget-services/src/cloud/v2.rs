@@ -406,6 +406,8 @@ fn check_upload_size(length: usize) -> Result<()> {
     } else { Ok(()) }
 }
 mod publish;
+#[cfg(feature = "test-support")]
+pub use publish::memo_comparison;
 mod conversion;
 #[cfg(test)]
 mod qualification;
@@ -2354,8 +2356,16 @@ fn up_to_date(binding: &Binding, own: &OwnRecord, head: &Head) -> bool {
     binding.remote_version == head.version && own.stamp >= head.access.as_ref().map_or(0, |a| a.personal)
 }
 
+fn upload_hint(store: &Store, desired: &RemoteIdentity, head: &Head)
+    -> Result<Option<urbudget_core::sync_storage::PublicationHint>>
+{
+    store.publication_hint(desired, &head.version, head.access.as_ref().map(|a|
+        (a.grant.as_str(), a.write_revision, a.role.as_str(), a.personal)))
+}
+
 /// What sealing this copy's next upload came to.
 enum Sealed {
+    Reconcile,
     /// Nothing to send now.
     Nothing,
     /// The person's own fields changed, and their devices have to have them first.
@@ -2372,6 +2382,7 @@ async fn send_saved(
     key: &crypto::Key,
     entry: &budgets::Listing,
     parent_head: Option<&Head>,
+    route: Option<(&RemoteIdentity, &urbudget_core::sync_storage::PublicationHint)>,
     outcome: &mut super::sync::BudgetSync,
 ) -> Result<()> {
     let access = ContentAccess::for_account(&library.lock().account_state(account)?, bootstrap, true).for_budget(parent_head);
@@ -2408,7 +2419,7 @@ async fn send_saved(
         sharing::content(key, bootstrap, h)?,
         sharing::scope(h)?,
     ))).transpose()?;
-    let seal = || library_api::with_store(db, library, &entry.id, |store| {
+    let seal = |first: bool| library_api::with_store(db, library, &entry.id, |store| {
         // Check while holding the store lock, before sealing a new revision.
         if transport.auth.cloud.live.pending(store.folder()) {
             return Ok(Sealed::Nothing);
@@ -2418,6 +2429,19 @@ async fn send_saved(
         }
         let status = store.status()?;
         let binding = store.sync_binding()?;
+        let own = store.own_record()?;
+        if let Some((desired, hint)) = route {
+            let head = parent_head.ok_or("Missing routed budget head.")?;
+            // An acknowledged personal push may advance the stamp. Always
+            // check the new snapshot again before resolving the budget.
+            if !binding.as_ref().is_some_and(|b| b.identity == *desired
+                && b.writers.gap.is_none() && up_to_date(b, &own, head))
+                || !upload_hint(store, desired, head)?.is_some_and(|now| !first || &now == hint)
+                || store.status()?.token != status.token
+            {
+                return Ok(Sealed::Reconcile);
+            }
+        }
         let remote = entry
             .remote_id
             .as_deref()
@@ -2453,7 +2477,6 @@ async fn send_saved(
             }
             None => (key, remote, key),
         };
-        let own = store.own_record()?;
         let mut local_revision = status.revision;
         let mut receipts = None;
         let publication = if let Some(binding) = binding.as_ref().filter(|_| expected != "0") {
@@ -2486,6 +2509,15 @@ async fn send_saved(
         }
         let (budget, writers) = publication.wire();
         let (bytes,payload) = publish::encode(seals, &mut context, budget, writers, publication.page())?;
+        #[cfg(feature = "test-support")]
+        if std::env::var_os("SYNC_QA_COMPARE_MEMO").is_some() && resource.is_none() {
+            if let (Some((_, hint)), Some((_, proofs))) = (route, &receipts) {
+                if let Some(check) = store.compare_private_memo(hint, local_revision, &publication, plan.delta())? {
+                    memo_comparison::verify(key, &context, &bytes, &proofs[0], check, plan.delta())?;
+                    eprintln!("private memo comparison passed");
+                }
+            }
+        }
         let mut manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":operation,"kind":if expected=="0" {"create"}else{"update"},"keyGeneration":identity.key_generation,"catalogEpoch":identity.catalog_epoch,"budgetId":remote,"expectedVersion":expected,"payload":payload});
         if let Some((_, _, _, scope)) = &resource { manifest["resource"] = scope.clone(); }
         if let Some((ids, proofs)) = receipts {
@@ -2514,7 +2546,12 @@ async fn send_saved(
     // what they say about a record that isn't there yet waits for it.
     let mut tries = 0;
     let intent = loop {
-        match seal()? {
+        match seal(tries == 0)? {
+            Sealed::Reconcile => {
+                outcome.state = "queued";
+                super::live::signal(transport.auth.cloud);
+                return Ok(());
+            }
             Sealed::Upload(intent) => break intent,
             Sealed::Own(own, next) if tries < 3 => {
                 tries += 1;
@@ -2655,7 +2692,7 @@ async fn process_budget(
             return Err("RECOVERY_REQUIRED: The account no longer recognizes this budget identity. Your local copy is preserved.".into());
         }
         let mut result = report_entry(entry, "uploaded", None);
-        send_saved(transport, db, library, account, bootstrap, key, entry, None, &mut result).await?;
+        send_saved(transport, db, library, account, bootstrap, key, entry, None, None, &mut result).await?;
         return Ok(result);
     };
     if head.key_generation != string(bootstrap, "keyGeneration")? {
@@ -2800,6 +2837,30 @@ async fn process_budget(
             return Ok(report_entry(entry, "downloaded", None));
         }
     }
+    // A dirty, already-current file used to load the full ledger here,
+    // drop it, then immediately read it again inside send_saved.
+    if entry.current && entry.lifecycle == "active"
+        && !jobs.iter().any(|j| j.local_budget_id.as_deref() == Some(&entry.id))
+        && entry.incarnation.as_deref() == Some(&head.incarnation)
+        && !library.lock().update_required(&entry.id)?
+    {
+        let hint = library_api::with_store(db, library, &entry.id, |store| {
+            let hint = upload_hint(store, &desired, &head)?;
+            if hint.is_some() && (store.read_recovery()?.is_some() || !store.editor_checkpoints()?.is_empty()) {
+                return Ok(None);
+            }
+            if hint.is_some() {
+                transport.auth.cloud.live.editor_blocked(store.folder(), false);
+            }
+            Ok(hint)
+        })?;
+        if let Some(hint) = hint {
+            let mut result = report_entry(entry, "uploaded", None);
+            send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head),
+                Some((&desired, &hint)), &mut result).await?;
+            return Ok(result);
+        }
+    }
     // `drafts`: anything unsaved kept in this file, which another incarnation must not replace.
     // `unsafe_editor`: what incoming changes to the same budget wait for, which leaves out a
     // checkpoint whose process has died. That one is a draft to recover, not an open form, and
@@ -2849,7 +2910,7 @@ async fn process_budget(
             drop(binding);
             drop(own);
             let mut result = report_entry(entry, "uploaded", None);
-            send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), &mut result).await?;
+            send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), None, &mut result).await?;
             return Ok(result);
         }
         return Ok(report_entry(entry, "synced", None));
@@ -2968,7 +3029,7 @@ async fn process_budget(
         catalog.activate_binding(&entry.id, account, remote_id, &head.incarnation)?;
     }
     if upload {
-        send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), &mut outcome).await?;
+        send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), None, &mut outcome).await?;
     }
     Ok(outcome)
 }

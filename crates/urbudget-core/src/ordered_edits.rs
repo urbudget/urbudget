@@ -988,6 +988,8 @@ pub(crate) fn verify_frozen(
     partial: bool,
     publication: Option<Evidence<'_>>,
 ) -> Result<Option<FrozenExecution>> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("execution_verify");
     let Some(ids) = intent.manifest.get("editIds") else {
         return if partial
             || matches!(

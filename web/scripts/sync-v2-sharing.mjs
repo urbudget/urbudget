@@ -88,6 +88,58 @@ export async function sharingChecks(kit) {
     Object.assign(b.transactions[0], { bankImportIds: ["bank:1"], importedPayee: "SHOP 0412" });
     return b;
   };
+  // The sender compares plaintext against its own durable queue. The other
+  // service sees just one normal request per edit, including equal writes.
+  if (process.env.SYNC_QA_COMPARE_MEMO) {
+    const who = account("memo_comparison", true);
+    check("private memo comparison sends exactly one request per revision", async () => {
+      const sender = await join(who, "memo-sender");
+      const id = await sender.call("create_budget", { budget: starting(size || 500) });
+      await sender.call("library_open", { id });
+      await settled(sender);
+      const peer = await join(who, "memo-peer", { program: process.env.SYNC_QA_PREVIOUS || binary });
+      await open(peer, (await only1(sender)).remoteId);
+      await settled(sender, peer);
+      const comparisons = () => sender.stderr.match(/private memo comparison passed/g)?.length ?? 0;
+      let count = comparisons();
+      async function save(memo) {
+        const expectedToken = (await sender.call("database_status")).token;
+        await sender.call("edit_budget", { expectedToken, ...month, steps: [
+          { method: "saveTransaction", params: { transaction: { id: "existing-3", memo }, removeFields: [] } },
+        ] });
+      }
+      for (const memo of ["A", "B", "A", "A"]) {
+        const sent = uploads(sender).length;
+        await save(memo);
+        await settled(sender, peer);
+        assert.equal((await row(peer, "existing-3")).memo, memo);
+        assert.equal(uploads(sender).length - sent, 1);
+        assert.equal(comparisons(), ++count, "the limited publisher must actually have run");
+      }
+      // Unlike the pre-journal reader in the downgrade fixture below, Stage
+      // 6.6 can recover the exact pending operation in either direction.
+      const compatible = process.env.SYNC_QA_JOURNAL_PEER;
+      if (!compatible) return;
+      const commits = () => sender.fault.requests.filter(r => r.path.endsWith("/commit") && r.status === 200).length;
+      for (const [program, next] of [[compatible, "earlier"], [binary, "current"]]) {
+        const drops = sender.fault.dropped;
+        await save("pending");
+        sender.fault.dropCommit = true;
+        await pass(sender);
+        assert.equal(sender.fault.dropped, drops + 1);
+        const committed = commits();
+        await save(next);
+        await sender.halt();
+        sender.start(program);
+        await sender.call("sync_unlock", { secret });
+        await sender.call("library_open", { id });
+        await settled(sender, peer);
+        assert.equal(commits(), committed + 1, "only the later memo should be newly committed");
+        for (const d of [sender, peer]) assert.equal((await row(d, "existing-3")).memo, next);
+      }
+    });
+  }
+
   async function share(a, n) {
     a.budget = await a.call("create_budget", { budget: starting(n) });
     await a.call("library_open", { id: a.budget });

@@ -1295,6 +1295,8 @@ pub(crate) fn json_column<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>)
 }
 
 fn matches_binding(db: &Connection, expected: &Binding) -> Result<bool> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("parent_verify");
     if suffix::tip(db)?.is_some() {
         return Ok(read_binding(db)?.as_ref() == Some(expected));
     }
@@ -1307,17 +1309,26 @@ fn matches_binding(db: &Connection, expected: &Binding) -> Result<bool> {
 }
 
 pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
-    connection
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("parent_load");
+    let result = connection
         .query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [],
             |r| Ok(frozen::read(connection, "sync_binding_v2", r).and_then(|b| suffix::replay(connection,b))))
         .optional().map_err(|e| e.to_string())?
-        .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))
+        .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))?;
+    #[cfg(feature = "test-support")]
+    if let Some(binding) = &result {
+        crate::test_support::sync_metrics::count("parent_writer_entries", binding.writers.confirmed.len());
+    }
+    Ok(result)
 }
 pub(crate) fn write_binding(connection: &Connection, binding: &Binding) -> Result<()> {
     write_binding_at(connection, binding, binding.acknowledged_local_revision)
 }
 
 pub(crate) fn write_binding_at(connection: &Connection, binding: &Binding, revision: i64) -> Result<()> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("parent_replace");
     valid_identity(&binding.identity)?;
     decimal(&binding.remote_version)?;
     crate::domain::validate(&binding.base)?;
@@ -1334,6 +1345,8 @@ pub(crate) fn write_binding_at(connection: &Connection, binding: &Binding, revis
         "INSERT INTO sync_binding_v2 VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
     ).map_err(|e| e.to_string())?;
     let json = frozen::binding_json(&record)?;
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("binding_write_bytes", json.len());
     statement.raw_bind_parameter(1, json).map_err(|e| e.to_string())?;
     statement.raw_execute().map_err(|e| e.to_string())?;
     Ok(())
@@ -1419,6 +1432,15 @@ pub(crate) fn write_notices(db: &Connection, binding: &Binding, notes: &[String]
         params![scope, binding.remote_version, crate::budgets::new_id(), serde_json::to_string(&messages).map_err(|e|e.to_string())?])
         .map_err(|e|e.to_string())?;
     Ok(())
+}
+
+/// An indexed routing hint. Equality never proves the contents of a binding.
+/// Re-read the binding, personal state and revision under the publication lock.
+#[derive(PartialEq, Eq, Debug)]
+pub struct PublicationHint {
+    token: String,
+    changes: u64,
+    personal: u64,
 }
 
 /// Scheduling only. Any delivery or local write still reads the full binding
@@ -1573,6 +1595,46 @@ impl Store {
             self.connection.execute("DELETE FROM sync_notices_v2 WHERE token=?1",[token]).map_err(|e|e.to_string())?;
         }
         Ok(())
+    }
+
+    /// Only bypass eager reconciliation for an ordinary queue with a matching
+    /// head. Upgrades, catch-up, prepared sends and unconfirmed legacy edits
+    /// stay on the original path. Read the small fields from one snapshot.
+    pub fn publication_hint(
+        &self,
+        identity: &RemoteIdentity,
+        version: &str,
+        shared: Option<(&str, u64, &str, u64)>,
+    ) -> Result<Option<PublicationHint>> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("route");
+        let tx = self.connection.unchecked_transaction().map_err(|e| e.to_string())?;
+        let plain: bool = tx.query_row(
+            "SELECT dirty AND NOT blocked AND NOT retired
+             AND EXISTS (SELECT 1 FROM sync_authored)
+             AND NOT EXISTS (SELECT 1 FROM sync_catchup)
+             AND NOT EXISTS (SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
+             FROM sync_local_state WHERE id=1", [], |r| r.get(0)
+        ).map_err(|e| e.to_string())?;
+        if !plain || version == "0" || !binding_header(&tx)?.is_some_and(|(id, v, ack)|
+            id == *identity && v == version && ack >= 0)
+        {
+            return Ok(None);
+        }
+        let personal = own_stamp(&tx)?;
+        match (shared, crate::store::access_stamp(&tx)?) {
+            (None, None) => {}
+            (Some((grant, revision, role, minimum)), Some((account, g, r, current)))
+                if account == identity.account_id && grant == g && u64::try_from(r) == Ok(revision)
+                    && role == current && matches!(role, "owner" | "editor")
+                    && personal >= minimum => {}
+            _ => return Ok(None),
+        }
+        Ok(Some(PublicationHint {
+            token: self.status()?.token,
+            changes: self.connection.total_changes(),
+            personal,
+        }))
     }
 
     pub fn sync_binding(&self) -> Result<Option<Binding>> {
@@ -1744,9 +1806,13 @@ impl Store {
     }
 
     pub fn own_record(&self) -> Result<OwnRecord> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("personal_read");
         let row: Option<(i64, String, Vec<u8>)> = self.connection.query_row("SELECT stamp,learned,known FROM own_record", [],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional().map_err(|e| e.to_string())?;
         let Some((stamp, learned, known)) = row else { return Ok(OwnRecord::default()) };
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("personal_read_bytes", learned.len() + known.len());
         Ok(OwnRecord {
             stamp: u64::try_from(stamp).map_err(|e| e.to_string())?,
             view: crate::audience::View { learned: serde_json::from_str(&learned).map_err(|e| e.to_string())? },
@@ -1784,6 +1850,8 @@ impl Store {
 
     /// Retry the exact wire bytes without reconstructing the local result.
     pub fn pending_request(&self) -> Result<Option<UploadIntent<()>>> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("retry");
         journal::request(&self.connection, None)
     }
     pub fn prepare_upload(&mut self, intent: &UploadIntent, expected_token: &str) -> Result<()> {
@@ -1815,6 +1883,8 @@ impl Store {
         expected_token: &str,
         publication: Option<crate::ordered_edits::Evidence<'_>>,
     ) -> Result<Cow<'a, UploadIntent>> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("freeze");
         self.check_sync_writable()?;
         let (saved, status) = self.publication_view()?;
         let partial =
@@ -1906,6 +1976,8 @@ impl Store {
         accepted_version: Option<&str>,
         receipt: &Value,
     ) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("acknowledge");
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)

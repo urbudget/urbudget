@@ -91,6 +91,8 @@ pub(super) fn pack(value: &impl Serialize) -> Result<Vec<u8>> {
         left: MAX_CIPHERTEXT - crypto::FRAME_BYTES,
         error: TOO_LARGE,
     };
+    #[cfg(feature = "test-support")]
+    urbudget_core::test_support::sync_metrics::count("gzip_passes", 1);
     let input = Limited {
         sink: flate2::write::GzEncoder::new(output, flate2::Compression::default()),
         left: crypto::MAX_PLAINTEXT as usize,
@@ -112,6 +114,8 @@ pub(super) fn encode(
     writers: &Writers,
     page: Option<&Value>,
 ) -> Result<(Vec<u8>, Payload)> {
+    #[cfg(feature = "test-support")]
+    let _time = urbudget_core::test_support::sync_metrics::span("encode");
     crate::format::check_checkpoint(budget, 10)?;
     let full = Checkpoint {
         format: 10,
@@ -126,6 +130,8 @@ pub(super) fn encode(
         }) {
             let mut size = Counter::default();
             serde_json::to_writer(&mut size, &full).map_err(|e| e.to_string())?;
+            #[cfg(feature = "test-support")]
+            urbudget_core::test_support::sync_metrics::count("wire_checkpoint_bytes", size.0);
             // Bound a 31-page suffix to <8 MiB. Compare actual sizes on high fan-out.
             if delta.len() + crypto::FRAME_BYTES <= 256 * 1024 {
                 let small =
@@ -153,6 +159,9 @@ pub(super) fn encode(
     check_upload_size(image.len() + crypto::FRAME_BYTES)?;
     seal_page(key, context, budget, &image)
 }
+
+#[cfg(feature = "test-support")]
+pub mod memo_comparison;
 
 #[cfg(test)]
 mod tests {

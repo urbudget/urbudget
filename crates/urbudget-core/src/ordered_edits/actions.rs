@@ -418,6 +418,29 @@ impl Action {
         std::iter::once(&self.first).chain(&self.then)
     }
 
+    // Exact whitelist. Even an additional guard, secondary command or
+    // empty legacy lifetime field changes what the interpreter may read.
+    #[cfg(feature = "test-support")]
+    pub(super) fn plain_memo<'a>(&'a self, writers: &Writers) -> Option<&'a str> {
+        let rows = self.first.rows()?;
+        let (id, fields) = rows.transactions.first_key_value()?;
+        let Write::Set(Value::String(_)) = fields.get("memo")? else { return None };
+        if fields.len() != 1 || writers.contains_key(&decisions::lifetime(id)) {
+            return None;
+        }
+        let expected = Self {
+            version: CURRENT,
+            action_id: self.action_id.clone(),
+            first: Operation::Records(Box::new(RowWrites {
+                lifetimes: Some(Writers::new()),
+                transactions: BTreeMap::from([(id.clone(), fields.clone())]),
+                ..Default::default()
+            })),
+            ..Default::default()
+        };
+        (self == &expected).then_some(id)
+    }
+
     pub(crate) fn is_unproven(&self) -> bool {
         self.unproven_predecessor
     }
@@ -1030,6 +1053,8 @@ pub(super) fn run(
         let mut log = Vec::new();
         let mut page = Vec::new();
         let mut at = None;
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("interpreter_clone_rows", budget.transactions.len());
         let result = attempt(
             budget.clone(),
             actions,

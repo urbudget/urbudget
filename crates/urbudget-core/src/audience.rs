@@ -245,6 +245,8 @@ impl View {
 
     /// What the others in the budget receive.
     pub fn shared<'a>(&self, b: &'a Budget) -> Cow<'a, Budget> {
+        #[cfg(feature = "test-support")]
+        crate::test_support::sync_metrics::count("audience_rows", b.transactions.len());
         let mut out: Option<Budget> = None;
         macro_rules! narrow {
             ($rows:ident) => {
@@ -268,6 +270,10 @@ impl View {
                     out.get_or_insert_with(|| b.clone()).transactions[i].splits[j].extra = fields.into();
                 }
             }
+        }
+        #[cfg(feature = "test-support")]
+        if out.is_some() {
+            crate::test_support::sync_metrics::count("filtered_clone_rows", b.transactions.len());
         }
         out.map_or(Cow::Borrowed(b), Cow::Owned)
     }
@@ -448,6 +454,8 @@ pub fn cell(entry: &str) -> String {
 /// person's devices agreed on. An entry for a record this device hasn't seen yet stays: another
 /// of the person's devices sends a record's own fields before the record itself.
 pub fn settle(view: &View, known: &Personal, base: &Budget, next: &Budget) -> Personal {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("personal_settle");
     let mut out = view.personal(next);
     let seen = |b: &Budget| -> HashSet<String> {
         known.keys().filter(|k| !out.contains_key(*k)).filter(|entry| {

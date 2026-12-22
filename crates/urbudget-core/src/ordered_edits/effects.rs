@@ -339,6 +339,8 @@ impl Store {
         effects: bool,
         view: Option<&View>,
     ) -> Result<Publication<'b>> {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("resolve");
         let queue: Vec<Action> = serde_json::from_value(actions).map_err(error)?;
         // Older pending edits keep their historical ownership semantics.
         // They may not describe every secondary effect. Publish the resulting
@@ -390,6 +392,10 @@ impl Store {
         // A reader checks the budget after every save. An edit a later one put right can leave it
         // invalid in between: the finished budget is then sent whole instead.
         // In a shared budget the reader is someone else, who starts from what they were sent.
+        #[cfg(feature = "test-support")]
+        if view.is_none() {
+            crate::test_support::sync_metrics::count("private_replay_clone_rows", base.transactions.len());
+        }
         let (parent, owners, end, ended) = match view {
             Some(view) => (view.shared(base).into_owned(), view.shared_writers(owners),
                 view.shared(&next), std::borrow::Cow::Owned(view.shared_writers(&frozen.writers))),
@@ -444,4 +450,7 @@ fn install_saves(
 }
 
 mod register;
-pub(crate) use register::{RegisterPage, WriterChanges};
+pub(crate) use register::{verified_usage, RegisterPage, WriterChanges};
+
+#[cfg(feature = "test-support")]
+pub(crate) mod comparison;

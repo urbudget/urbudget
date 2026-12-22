@@ -10,7 +10,7 @@ const BYTES: usize = 1024 * 1024;
 
 // Same-connection access writes need not change the content revision.
 type Access = Option<(String, String, i64, String)>;
-pub(super) fn access_stamp(db: &Connection) -> Result<Access> {
+pub(crate) fn access_stamp(db: &Connection) -> Result<Access> {
     if !crate::sync_storage::has_table(db, "resource_access")? {
         return Ok(None);
     }

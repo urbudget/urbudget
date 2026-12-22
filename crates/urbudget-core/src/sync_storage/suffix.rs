@@ -204,6 +204,8 @@ pub(super) fn replay(db: &Connection, mut binding: Binding) -> Result<Binding> {
 
 pub(crate) fn compact(db: &Connection) -> Result<()> {
     if tip(db)?.is_some() {
+        #[cfg(feature = "test-support")]
+        let _profile = crate::test_support::sync_metrics::span("suffix_compaction");
         let b = read_binding(db)?.ok_or("Missing checkpoint for sync suffix.")?;
         write_binding(db, &b)?;
     }

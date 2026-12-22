@@ -250,6 +250,8 @@ fn register_projection_includes_untouched_capacity_and_money() {
 }
 
 pub(crate) fn validate_part(b: &Budget, rest: Usage) -> Result<Usage, String> {
+    #[cfg(feature = "test-support")]
+    crate::test_support::sync_metrics::count("validation_rows", b.transactions.len());
     // A newer app's budget is refused as such, never read as an old one.
     crate::format::check_schema(b.schema_version)?;
     if b.schema_version == 0 {

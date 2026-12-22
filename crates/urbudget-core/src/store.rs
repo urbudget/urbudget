@@ -214,6 +214,8 @@ struct EditTotals {
 /// day rules (a loan minimum past due, `effectiveTarget.overdue`) match the next full
 /// `calculate`; else by its as-of month, as before. A day must be in the as-of month.
 pub fn edit_totals(b: &Budget, month: &str, as_of: Option<&str>, day: Option<&str>) -> Result<Summary> {
+    #[cfg(feature = "test-support")]
+    let _profile = crate::test_support::sync_metrics::span("totals");
     match day {
         Some(day) => crate::engine::calculate_in(b, month, &day_context(month, as_of, day)?),
         None => match as_of {
@@ -253,7 +255,8 @@ enum Candidate {
 mod incoming;
 mod register;
 pub use register::RegisterParent;
-use incoming::{access_stamp, Incoming};
+pub(crate) use incoming::access_stamp;
+use incoming::Incoming;
 
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
