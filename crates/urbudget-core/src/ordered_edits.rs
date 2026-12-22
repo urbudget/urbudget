@@ -309,7 +309,7 @@ pub(crate) fn without_tail(c: &Connection, id: i64, inverse: &Patch) -> Result<O
         return Ok(None);
     };
     if binding.writers.gap.is_some()
-        || Store::prepared_from(c)?.is_some_and(|f| f.local_revision >= id)
+        || crate::sync_storage::journal::request(c, None)?.is_some_and(|f| f.local_revision >= id)
     {
         return Ok(None);
     }
@@ -337,7 +337,7 @@ pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Bud
             )
             .map_err(error)?;
         remember(c, revision, &read_entry(&body)?.action)?;
-        if Store::prepared_from(c)?.is_some_and(|p|p.local_revision>=*id)
+        if crate::sync_storage::journal::request(c, None)?.is_some_and(|p|p.local_revision>=*id)
             || c.execute("DELETE FROM sync_authored WHERE revision=?1 AND revision=(SELECT max(revision) FROM sync_authored)",[id]).map_err(error)?!=1 {
             return Err("CONFLICT: Publication changed during Undo.".into());
         }
@@ -396,7 +396,7 @@ pub(crate) fn commit(c: &Connection, revision: i64, mut edit: Entry, saved: &Bud
         }
         return append(c, revision, edit);
     };
-    let frozen = Store::prepared_from(c)?.map_or(-1, |p| p.local_revision);
+    let frozen = crate::sync_storage::journal::request(c, None)?.map_or(-1, |p| p.local_revision);
     let tail: Option<(i64,Vec<u8>)> = c.query_row(
         "SELECT revision,body FROM sync_authored WHERE revision>?1 ORDER BY revision DESC LIMIT 1",
         [frozen], |r|Ok((r.get(0)?,r.get(1)?))).optional().map_err(error)?;
@@ -481,7 +481,7 @@ fn remember(c: &Connection, revision: i64, action: &Action) -> Result<()> {
 // Called in the receive transaction only after the Worker has proved
 // neither member of this isolated pair has a receipt at the new head.
 pub(crate) fn remember_withdrawal(c: &Connection, undo_id: &str) -> Result<()> {
-    if Store::prepared_from(c)?.is_some() {
+    if crate::sync_storage::journal::request(c, None)?.is_some() {
         return Err("CONFLICT: Upload started during receipt lookup".into());
     }
     let mut q = c
@@ -861,8 +861,8 @@ fn through(c: &Connection, revision: i64) -> Result<Vec<Action>> {
 // Private execution evidence is frozen in the same transaction as the
 // immutable bytes. A receipt after restart promotes these exact results.
 #[derive(Serialize, Deserialize)]
-struct FrozenExecution {
-    writers: Writers,
+pub(crate) struct FrozenExecution {
+    pub(crate) writers: Writers,
     results: Vec<FrozenResult>,
 }
 #[derive(Serialize, Deserialize)]
@@ -874,6 +874,15 @@ struct FrozenResult {
     reversal: Action,
     #[serde(default)]
     restored: Writers,
+}
+
+impl FrozenExecution {
+    pub(crate) fn needs_before(&self) -> bool {
+        self.results.iter().any(|result| {
+            result.trace["operations"].as_array()
+                .is_some_and(|ops| ops.iter().any(|op| op["reason"].is_string()))
+        })
+    }
 }
 
 fn capture_execution(
@@ -979,7 +988,7 @@ pub(crate) fn verify_frozen(
     intent: &crate::sync_storage::UploadIntent,
     partial: bool,
     publication: Option<Evidence<'_>>,
-) -> Result<()> {
+) -> Result<Option<FrozenExecution>> {
     let Some(ids) = intent.manifest.get("editIds") else {
         return if partial
             || matches!(
@@ -988,7 +997,7 @@ pub(crate) fn verify_frozen(
             ) {
             Err("An action upload must identify every edit.".into())
         } else {
-            Ok(())
+            Ok(None)
         };
     };
     let queue = through(c, intent.local_revision)?;
@@ -1003,16 +1012,7 @@ pub(crate) fn verify_frozen(
         Some(_) => return Err("CONFLICT: The publication inputs changed before freeze.".into()),
         None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
     };
-    c.execute(
-        "INSERT OR REPLACE INTO sync_execution(operation_id,digest,body) VALUES(?1,?2,?3)",
-        params![
-            intent.operation_id,
-            intent.digest,
-            serde_json::to_vec(&frozen).map_err(error)?
-        ],
-    )
-    .map_err(error)?;
-    Ok(())
+    Ok(Some(frozen))
 }
 
 pub(crate) fn acknowledged(
@@ -1021,6 +1021,7 @@ pub(crate) fn acknowledged(
     receipt: &Value,
     version: &str,
     prior: Option<&crate::sync_storage::Binding>,
+    restored: Option<FrozenExecution>,
 ) -> Result<Writers> {
     let Some(ids) = intent.manifest.get("editIds") else {
         return Ok(Writers::new());
@@ -1037,26 +1038,30 @@ pub(crate) fn acknowledged(
     }
     let mut writers = Writers::new();
     if let Some(binding) = prior {
-        use rusqlite::OptionalExtension;
-        let saved: Option<Vec<u8>> = c
-            .query_row(
-                "SELECT body FROM sync_execution WHERE operation_id=?1 AND digest=?2",
-                params![intent.operation_id, intent.digest],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(error)?;
-        let frozen: FrozenExecution = match saved {
-            Some(data) => serde_json::from_slice(&data).map_err(error)?,
-            None if matches!(
-                intent.manifest["payload"]["context"]["writer"].as_str(),
-                Some("effects-1" | "effects-base-1")
-            ) =>
-            {
-                return Err("Missing frozen execution evidence".into())
+        let frozen = if let Some(restored) = restored {
+            restored
+        } else {
+            use rusqlite::OptionalExtension;
+            let saved: Option<Vec<u8>> = c
+                .query_row(
+                    "SELECT body FROM sync_execution WHERE operation_id=?1 AND digest=?2",
+                    params![intent.operation_id, intent.digest],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(error)?;
+            match saved {
+                Some(data) => serde_json::from_slice(&data).map_err(error)?,
+                None if matches!(
+                    intent.manifest["payload"]["context"]["writer"].as_str(),
+                    Some("effects-1" | "effects-base-1")
+                ) =>
+                {
+                    return Err("Missing frozen execution evidence".into())
+                }
+                // Old pending bytes were created before local executions were pinned.
+                None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
             }
-            // Old pending bytes were created before local executions were pinned.
-            None => capture_execution(binding.clone(), &queue, &intent.candidate)?,
         };
         if frozen.results.len() != queue.len() {
             return Err("Missing frozen edit".into());

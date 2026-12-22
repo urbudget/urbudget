@@ -104,27 +104,30 @@ test("transaction summaries, legacy operations and redacted execution traces", (
   assert.equal(attempt.frozen[0].provisional, true);
   assert.deepEqual(attempt.frozen[0].details[0].previousWriters, ["prior"]);
   assert.equal(syncState(path, "other").frozen.length, 0);
-  assert.doesNotMatch(JSON.stringify([result, explained, attempt]), /secret|private/);
-});
-
-test("received changes advance the version, and only a later catch-up marker is outstanding", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "urbudget-sync-state-"));
-  t.after(() => rmSync(dir, { recursive: true }));
-  const path = join(dir, "test.db");
-  const db = new DatabaseSync(path);
-  db.exec(`
-    CREATE TABLE metadata(id,revision); INSERT INTO metadata VALUES(1,4);
-    CREATE TABLE sync_local_state(id,dirty,blocked,retired); INSERT INTO sync_local_state VALUES(1,0,0,0);
-    CREATE TABLE sync_binding_v2(id,data); INSERT INTO sync_binding_v2 VALUES(1,'{"remoteVersion":"3"}');
-    CREATE TABLE sync_catchup(id,through); INSERT INTO sync_catchup VALUES(1,'5');
-    CREATE TABLE sync_upload_v2(data,state); CREATE TABLE editor_checkpoints(id);
-    CREATE TABLE sync_authored(revision,body); CREATE TABLE sync_received(revision,version);
+  const upgraded = new DatabaseSync(path);
+  upgraded.exec(`
+    UPDATE sync_upload_v2 SET data=json_set(data,'$.candidate','urbudget-upload/1/marker');
+    UPDATE sync_execution SET body=json_object('execution',json(body),'patch',json('{"name":"secret"}'));
   `);
-  const state = () => { const { appliedThrough, fetchThrough } = syncState(path); return [appliedThrough, fetchThrough]; };
-  assert.deepEqual(state(), ["3", "5"], "nothing received: the marker means pages are missing");
-  db.exec("INSERT INTO sync_received VALUES(3,'4')");
-  assert.deepEqual(state(), ["4", "5"], "received short of the marker");
-  db.exec("INSERT INTO sync_received VALUES(4,'5')");
-  assert.deepEqual(state(), ["5", null], "received through the marker");
-  db.close();
+  assert.deepEqual(syncState(path, "2"), attempt);
+  upgraded.exec(`
+    DELETE FROM sync_upload_v2;
+    DELETE FROM sync_authored;
+    UPDATE sync_local_state SET dirty=0;
+    UPDATE sync_binding_v2 SET data=json_set(data,'$.acknowledgedLocalRevision',2);
+    INSERT INTO sync_catchup VALUES(1,'7');
+    CREATE TABLE sync_received(revision,parent,version,body);
+  `);
+  assert.equal(syncState(path).fetchThrough, "7");
+  upgraded.exec("INSERT INTO sync_received VALUES(3,'4','6',x'00'),(4,'6','7',x'00')");
+  const settled = syncState(path);
+  assert.equal(settled.fetchThrough, null);
+  assert.equal(settled.appliedThrough, "7");
+  assert.equal(settled.next, "No outstanding local writes");
+  upgraded.exec("UPDATE sync_catchup SET through='8'");
+  assert.throws(() => syncState(path), /catch-up marker/);
+  upgraded.exec("DELETE FROM sync_received WHERE revision=3");
+  assert.throws(() => syncState(path), /Incomplete received/);
+  upgraded.close();
+  assert.doesNotMatch(JSON.stringify([result, explained, attempt]), /secret|private/);
 });

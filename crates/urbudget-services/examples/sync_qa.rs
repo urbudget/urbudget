@@ -24,9 +24,19 @@ fn main() {
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
     match (args.first().map(String::as_str), args.get(1)) {
+        (Some("prepare-downgrade"), Some(file)) if args.len() == 2 => {
+            match urbudget_core::sync_storage::expand_prepared_upload(Path::new(file)) {
+                Ok(true) => println!("Expanded the pending upload for the previous reader."),
+                Ok(false) => println!("No incremental upload awaiting delivery."),
+                Err(error) => {
+                    eprintln!("{error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         (Some("device"), Some(folder)) => device(Path::new(folder)),
         _ => {
-            eprintln!("Usage: sync_qa device <folder>");
+            eprintln!("Usage: sync_qa device <folder> | prepare-downgrade <budget.sqlite3>");
             std::process::exit(2);
         }
     }

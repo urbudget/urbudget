@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use urbudget_core::{
     gate,
     store::Store,
-    sync_storage::{Binding, OwnRecord, RemoteIdentity},
+    sync_storage::{Binding, OwnRecord, RemoteIdentity, UploadIntent},
     test_support::{purchase, sample},
 };
 
@@ -32,7 +32,7 @@ unsafe impl GlobalAlloc for Counter {
     }
 }
 
-fn measure(rows: usize, edits: usize, shared: bool) -> usize {
+fn measure(rows: usize, edits: usize, shared: bool) -> (usize, usize) {
     let dir = tempfile::tempdir().unwrap();
     let mut store = Store::open(&dir.path().join("budget.db")).unwrap();
     let mut base = sample();
@@ -117,15 +117,72 @@ fn measure(rows: usize, edits: usize, shared: bool) -> usize {
     assert_eq!(reopened.remote_version, "3");
     assert_eq!(reopened.writers.confirmed["transactions/t0/memo"], "later");
     eprintln!("shared={shared}, {rows} transactions, {edits} edits: {cost} cumulative Rust allocation bytes");
-    cost
+    if edits != 1 {
+        return (cost, 0);
+    }
+    let status = store.status().unwrap();
+    let steps = json!([{"method":"saveTransaction","params":{
+        "transaction":{"id":"t0","memo":"next"},"removeFields":[]}}]);
+    store
+        .edit_steps(
+            &status.token,
+            serde_json::from_value(steps).unwrap(),
+            "2026-10",
+            Some("2026-10"),
+            None,
+        )
+        .unwrap();
+    let status = store.status().unwrap();
+    let binding = store.sync_binding().unwrap().unwrap();
+    let (cut, actions) = store.publication_prefix(&status, &binding.base).unwrap();
+    let id = actions[0]["actionId"].clone();
+    let candidate = if shared {
+        Store::resolve_shared(&binding, actions, true, &store.own_record().unwrap().view)
+    } else {
+        Store::resolve_upload(&binding, actions, true)
+    }
+    .unwrap();
+    assert!(candidate.page().is_some());
+    let intent = store
+        .prepare_publication(
+            UploadIntent {
+                operation_id: "op".into(),
+                identity,
+                expected_version: "3".into(),
+                local_revision: cut,
+                candidate,
+                manifest: json!({"editIds":[id],
+            "payload":{"context":{"writer":"effects-1"}}}),
+                payload: vec![42],
+                metadata: "sealed".into(),
+                digest: "digest".into(),
+            },
+            &status.token,
+        )
+        .unwrap()
+        .into_request();
+    drop(store);
+    drop(binding);
+    drop(reopened);
+    let cold = Store::open(&dir.path().join("budget.db")).unwrap();
+    let start = BYTES.load(Relaxed);
+    let request = cold.pending_request().unwrap().unwrap();
+    let retry = BYTES.load(Relaxed) - start;
+    assert_eq!(request, intent);
+    eprintln!("shared={shared}, {rows} transactions, one prepared retry: {retry} cumulative Rust allocation bytes");
+    (cost, retry)
 }
 
 #[test]
-fn warm_receive_allocates_for_changed_records() {
+fn warm_receive_and_prepared_retry_allocate_for_changed_records() {
     for shared in [false, true] {
-        let small = measure(500, 1, shared);
-        let large = measure(50_000, 1, shared);
-        let bulk = measure(50_000, 64, shared);
+        let (small, small_retry) = measure(500, 1, shared);
+        let (large, large_retry) = measure(50_000, 1, shared);
+        let (bulk, _) = measure(50_000, 64, shared);
+        assert!(
+            large_retry <= small_retry + 64 * 1024,
+            "one retry grew with the ledger: {small_retry} -> {large_retry}"
+        );
         assert!(
             large <= small + 64 * 1024,
             "one edit grew with the ledger: {small} -> {large}"

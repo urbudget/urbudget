@@ -119,17 +119,25 @@ fn apply_collection<T: Keyed>(items: &mut Vec<T>, change: Collection<T>) {
         let gone: HashSet<&str> = change.delete.iter().map(String::as_str).collect();
         items.retain(|x| !gone.contains(x.key()));
     }
-    let mut index: HashMap<String, usize> = items
-        .iter()
-        .enumerate()
-        .map(|(i, x)| (x.key().to_owned(), i))
-        .collect();
-    for item in change.upsert {
-        match index.get(item.key()) {
-            Some(&i) => items[i] = item,
-            None => {
-                index.insert(item.key().to_owned(), items.len());
-                items.push(item);
+    // Index the write set. Replaying one journal row should never allocate
+    // one key per untouched transaction. Later upserts of a new ID replace
+    // the first addition in place, preserving insertion order.
+    if !change.upsert.is_empty() {
+        let mut positions: HashMap<String, Option<usize>> = change.upsert.iter()
+            .map(|x| (x.key().to_owned(), None)).collect();
+        for (i, item) in items.iter().enumerate() {
+            if let Some(position) = positions.get_mut(item.key()) {
+                *position = Some(i);
+            }
+        }
+        for item in change.upsert {
+            let position = positions.get_mut(item.key()).expect("indexed upsert");
+            match *position {
+                Some(i) => items[i] = item,
+                None => {
+                    *position = Some(items.len());
+                    items.push(item);
+                }
             }
         }
     }
