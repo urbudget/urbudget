@@ -3400,7 +3400,7 @@ impl Budgets {
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
             let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
                 .map_err(error)?;
-            let intent = crate::sync_storage::frozen::prepared(&db, Some(op))?
+            let intent = crate::sync_storage::journal::request(&db, Some(op))?
                 .ok_or("Persist the budget upload intent before allocating account delivery.")?;
             if intent.identity.account_id != account
                 || intent.manifest != *manifest

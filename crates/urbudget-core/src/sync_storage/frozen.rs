@@ -42,14 +42,6 @@ pub(crate) fn slot(db: &Connection, account: &str) -> Result<Option<DeliverySlot
     .transpose()
 }
 
-pub(crate) fn prepared(db: &Connection, operation: Option<&str>) -> Result<Option<UploadIntent>> {
-    let sql = format!("SELECT {SOURCE} FROM sync_upload_v2 WHERE state='prepared' AND (?1 IS NULL OR operation_id=?1)");
-    db.query_row(&sql, [operation], |row| Ok(read(db, "sync_upload_v2", row)))
-        .optional()
-        .map_err(err)?
-        .transpose()
-}
-
 // Compare exact JSON bytes without building a second serialized ledger or
 // ciphertext array. A mismatching prefix is distinct from an I/O failure.
 pub(super) fn matches(
@@ -100,7 +92,7 @@ fn compare(source: impl BufRead, value: &impl Serialize) -> Result<bool> {
     Ok(check.source.fill_buf().map_err(err)?.is_empty())
 }
 
-pub(super) fn intent(tx: &Transaction<'_>, value: &UploadIntent) -> Result<()> {
+pub(super) fn intent<C: Serialize>(tx: &Transaction<'_>, value: &UploadIntent<C>) -> Result<()> {
     persist(
         tx,
         "sync_upload_v2",

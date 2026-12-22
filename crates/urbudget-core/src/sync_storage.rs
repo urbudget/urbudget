@@ -1,6 +1,9 @@
 //! Durable, account-bound sync state. Network delivery belongs to services; these methods
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
 pub(crate) mod frozen;
+pub(crate) mod journal;
+pub use journal::expand_prepared_upload;
+use std::borrow::Cow;
 pub(crate) mod suffix;
 pub use crate::ordered_edits::Publication;
 use crate::{domain::Budget, store::Store};
@@ -23,6 +26,7 @@ pub struct RemoteIdentity {
 #[cfg(test)]
 mod tests {
     mod register;
+    mod upload;
     use super::*;
     use crate::{
         budgets::{Budgets, LifecycleJob},
@@ -1345,7 +1349,7 @@ enum Resolution<'a> {
     FetchThrough(&'a str),
 }
 
-impl UploadIntent {
+impl<C> UploadIntent<C> {
     fn resolution<'a>(&self, state: &str, previous: Option<&str>, version: Option<&'a str>, receipt: &Value) -> Result<Resolution<'a>> {
         if receipt.get("outcome").is_some_and(|v| (v == "accepted") != version.is_some())
             || receipt.pointer("/budget/version").is_some_and(|v| version.is_some_and(|s| v != s)) {
@@ -1370,12 +1374,20 @@ impl UploadIntent {
 }
 
 pub(crate) fn write_intent(connection: &rusqlite::Transaction<'_>, intent: &UploadIntent) -> Result<()> {
+    validate_intent(intent)?;
+    write_record(connection, intent)
+}
+
+fn validate_intent(intent: &UploadIntent) -> Result<()> {
     valid_identity(&intent.identity)?;
     decimal(&intent.expected_version)?;
     if intent.operation_id.is_empty() || intent.digest.is_empty() {
         return Err("Upload intent requires an operation ID and request digest.".into());
     }
-    crate::domain::validate(&intent.candidate)?;
+    crate::domain::validate(&intent.candidate)
+}
+
+fn write_record<C: Serialize>(connection: &rusqlite::Transaction<'_>, intent: &UploadIntent<C>) -> Result<()> {
     let existing = connection
         .query_row(
             &format!("SELECT {},state FROM sync_upload_v2 WHERE operation_id=?1", frozen::SOURCE),
@@ -1767,10 +1779,15 @@ impl Store {
         Self::prepared_from(&self.connection)
     }
     pub(crate) fn prepared_from(connection: &Connection) -> Result<Option<UploadIntent>> {
-        frozen::prepared(connection, None)
+        journal::full(connection)
+    }
+
+    /// Retry the exact wire bytes without reconstructing the local result.
+    pub fn pending_request(&self) -> Result<Option<UploadIntent<()>>> {
+        journal::request(&self.connection, None)
     }
     pub fn prepare_upload(&mut self, intent: &UploadIntent, expected_token: &str) -> Result<()> {
-        self.freeze_upload(intent, expected_token, None)
+        self.freeze_upload(Cow::Borrowed(intent), expected_token, None).map(drop)
     }
 
     /// Move the exact candidate used to seal the request into the durable intent.
@@ -1789,16 +1806,15 @@ impl Store {
             operation_id, identity, expected_version, local_revision, candidate,
             manifest, payload, metadata, digest,
         };
-        self.freeze_upload(&intent, expected_token, Some(evidence))?;
-        Ok(intent)
+        self.freeze_upload(Cow::Owned(intent), expected_token, Some(evidence)).map(Cow::into_owned)
     }
 
-    fn freeze_upload(
+    fn freeze_upload<'a>(
         &mut self,
-        intent: &UploadIntent,
+        intent: Cow<'a, UploadIntent>,
         expected_token: &str,
         publication: Option<crate::ordered_edits::Evidence<'_>>,
-    ) -> Result<()> {
+    ) -> Result<Cow<'a, UploadIntent>> {
         self.check_sync_writable()?;
         let (saved, status) = self.publication_view()?;
         let partial =
@@ -1832,6 +1848,14 @@ impl Store {
         {
             return Err("SYNC_GAP: Fetch earlier edits before publishing again.".into());
         }
+        // The public retry API can receive an expanded copy of the same
+        // journal. Never turn that retry into a replacement execution.
+        if publication.is_none()
+            && intent.manifest["payload"]["context"]["writer"] == "effects-1"
+            && journal::full(&tx)?.as_ref() == Some(intent.as_ref())
+        {
+            return Ok(intent);
+        }
         // A newly sealed publication already borrows its exact parent.
         // Compare it to the persisted record inside this write transaction
         // without decoding a second ledger. Older uploads lack that proof.
@@ -1851,12 +1875,25 @@ impl Store {
             {
                 return Err("The upload does not match this budget's verified ancestry.".into());
             }
-            crate::ordered_edits::verify_frozen(&tx, binding, intent, partial, publication)?;
+            let compact = publication.is_some() && journal::eligible(&intent, binding);
+            if let Some(execution) = crate::ordered_edits::verify_frozen(&tx, binding, &intent, partial, publication)? {
+                if compact {
+                    validate_intent(&intent)?;
+                    let saved = journal::persist(&tx, intent.into_owned(), binding, execution)?;
+                    tx.commit().map_err(|e| e.to_string())?;
+                    return Ok(Cow::Owned(saved));
+                }
+                tx.execute(
+                    "INSERT OR REPLACE INTO sync_execution(operation_id,digest,body) VALUES(?1,?2,?3)",
+                    params![intent.operation_id, intent.digest, serde_json::to_vec(&execution).map_err(|e| e.to_string())?],
+                ).map_err(|e| e.to_string())?;
+            }
         } else if intent.expected_version != "0" || partial {
             return Err("An existing remote budget requires verified ancestry.".into());
         }
-        write_intent(&tx, intent)?;
-        tx.commit().map_err(|e| e.to_string())
+        write_intent(&tx, &intent)?;
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(intent)
     }
 
     /// Accepted content advances ancestry to the *captured* snapshot. Rejection/cancellation
@@ -1877,23 +1914,24 @@ impl Store {
             .query_row(
                 &format!("SELECT {},state,receipt FROM sync_upload_v2 WHERE operation_id=?1", frozen::SOURCE),
                 [operation_id],
-                |r| Ok((frozen::read::<UploadIntent>(&tx, "sync_upload_v2", r), r.get::<_,String>(2)?, r.get::<_,Option<String>>(3)?)),
+                |r| Ok((frozen::read::<journal::Stored>(&tx, "sync_upload_v2", r), r.get::<_,String>(2)?, r.get::<_,Option<String>>(3)?)),
             )
             .optional()
             .map_err(|e| e.to_string())?
             .ok_or("The sync operation is missing; preserve this budget for recovery.")?;
-        let mut intent = intent?;
-        // The request and receipt were verified before entering this transaction.
-        // Keep the frozen candidate and proof, release the ciphertext.
-        intent.payload = Vec::new();
-        if intent.digest != digest {
+        let intent = intent?;
+        if intent.operation_id != operation_id || intent.digest != digest {
             return Err("The receipt does not match the immutable request.".into());
         }
         let raw_receipt = serde_json::to_string(receipt).map_err(|e| e.to_string())?;
         let transition = intent.resolution(&state, previous.as_deref(), accepted_version, receipt)?;
         match transition {
             Resolution::Repeat => return Ok(()),
-            Resolution::Rejected => {}
+            Resolution::Rejected => {
+                if matches!(intent.candidate, journal::Candidate::Journal(_)) {
+                    journal::request(&tx, Some(operation_id))?.ok_or("Missing prepared upload.")?;
+                }
+            }
             Resolution::Advance(version) | Resolution::FetchThrough(version) => {
                 let mut prior = read_binding(&tx)?;
                 if prior
@@ -1905,12 +1943,17 @@ impl Store {
                             .into(),
                     );
                 }
+                let (mut intent, execution) = intent.materialize(
+                    &tx, prior.as_mut(), matches!(transition, Resolution::FetchThrough(_)),
+                )?;
+                intent.payload = Vec::new();
                 let confirmed = crate::ordered_edits::acknowledged(
                     &tx,
                     &intent,
                     receipt,
                     version,
                     prior.as_ref(),
+                    execution,
                 )?;
                 crate::ordered_edits::retire(&tx, intent.local_revision)?;
                 if matches!(transition, Resolution::FetchThrough(_)) {

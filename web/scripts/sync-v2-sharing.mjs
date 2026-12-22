@@ -2,6 +2,7 @@
 // Each check has accounts and devices of its own, so they run side by side on one local Worker.
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
 // later pre-sharing build (58125b25) that can already read effects. These are different gates.
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile, rename, rm } from "node:fs/promises";
@@ -791,6 +792,97 @@ export async function sharingChecks(kit) {
   // grant and account through both switches, including unacknowledged edits.
   const previous = process.env.SYNC_QA_PREVIOUS;
   if (previous) {
+    const jo = account("journal_owner", true), je = account("journal_editor");
+    check("upload journal survives a lost receipt, downgrade and later local edit", async () => {
+      const a = await join(jo, "journal-owner");
+      const b = await join(je, "journal-editor");
+      const uid = await share(a, Number(process.env.SYNC_QA_JOURNAL_ROWS || 100));
+      await invite(a, uid, b, "editor");
+      const before = mine(await budget(a));
+      const { databasePath } = await a.call("database_status");
+      assert.ok(databasePath.startsWith(a.folder + sep));
+      const { DatabaseSync } = await import("node:sqlite");
+      function pending() {
+        const db = new DatabaseSync(databasePath, { readOnly: true });
+        try {
+          return db.prepare(
+            "SELECT u.operation_id AS op, u.data AS data, length(e.body) AS evidence, " +
+            "(SELECT length(data) FROM sync_binding_v2) AS parent " +
+            "FROM sync_upload_v2 u JOIN sync_execution e USING(operation_id) WHERE u.state='prepared'"
+          ).get();
+        } finally { db.close(); }
+      }
+      async function reopen(program) {
+        await a.halt();
+        a.start(program);
+        await a.call("sync_unlock", { secret });
+        await a.call("library_open", { id: a.budget });
+      }
+      await clear(a, "existing-0");
+      a.fault.dropCommit = true;
+      await pass(a);
+      assert.equal(a.fault.dropped, 1);
+      const frozen = pending();
+      assert.ok(frozen);
+      assert.match(JSON.parse(frozen.data).candidate, /urbudget-upload\/1\/[a-f0-9]{64}$/);
+      const bytes = Buffer.byteLength(frozen.data) + frozen.evidence;
+      console.log("journal", JSON.stringify({ bytes, parent: frozen.parent }));
+      assert.ok(bytes < frozen.parent);
+      await clear(a, "existing-1");
+      assert.deepEqual(pending(), frozen);
+      const commits = () => a.fault.requests.filter(r => r.path.endsWith("/commit") && r.status === 200).length;
+      const accepted = commits();
+      // A previous build may retrieve the receipt. It cannot retire this
+      // operation, copy a patch into the binding or publish a new prefix.
+      await assert.rejects(reopen(previous), /Finish syncing in the newer UrBudget/);
+      assert.deepEqual(pending(), frozen);
+      assert.equal(commits(), accepted);
+      await reopen(binary);
+      await settled(a, b);
+      assert.equal(pending(), undefined);
+      assert.equal(commits(), accepted + 1, "only the later edit should publish");
+      assert.deepEqual(mine(await budget(a)), before);
+      for (const d of [a,b]) {
+        for (const id of ["existing-0", "existing-1"]) assert.equal((await row(d,id)).status,"cleared");
+      }
+      // Previous writers still use complete candidates. Recover one on
+      // the new reader before it prepares another incremental upload.
+      await clear(a, "existing-2");
+      a.fault.dropBlob = true;
+      await pass(a);
+      const { syncState } = await import("./sync-v2-state.mjs");
+      const compact = pending();
+      const { candidate, ...sent } = JSON.parse(compact.data);
+      assert.match(candidate, /urbudget-upload/);
+      const prediction = syncState(databasePath).frozen;
+      assert.deepEqual(prediction.map(edit => edit.editId), sent.manifest.editIds);
+      await a.halt();
+      execFileSync(binary, ["prepare-downgrade", databasePath]);
+      const full = pending();
+      const { candidate: whole, ...expanded } = JSON.parse(full.data);
+      const journalBytes = Buffer.byteLength(compact.data) + compact.evidence;
+      const fullBytes = Buffer.byteLength(full.data) + full.evidence;
+      console.log("rollback", JSON.stringify({ journalBytes, fullBytes }));
+      assert.ok(journalBytes < fullBytes);
+      assert.deepEqual(syncState(databasePath).frozen, prediction);
+      assert.deepEqual(expanded, sent);
+      assert.ok(Array.isArray(whole.transactions));
+      a.start(previous);
+      await a.call("sync_unlock", { secret });
+      await a.call("library_open", { id: a.budget });
+      await settled(a, b);
+      assert.equal((await row(b, "existing-2")).status, "cleared");
+      await clear(a, "existing-3");
+      a.fault.dropBlob = true;
+      await pass(a);
+      assert.ok(Array.isArray(JSON.parse(pending().data).candidate.transactions));
+      await reopen(binary);
+      await settled(a, b);
+      assert.equal(pending(), undefined);
+      assert.equal((await row(b, "existing-3")).status, "cleared");
+      assert.deepEqual(mine(await budget(a)), before);
+    });
+
     const o = account("upgrade_owner", true), e = account("upgrade_editor");
     check("shared budget upgrades in place and reopens on the previous reader", async () => {
       const a = await join(o, "upgrade-owner", { program: previous });
@@ -823,8 +915,8 @@ export async function sharingChecks(kit) {
       await settled(b);
       const ids = ["before-upgrade", "concurrent"];
       await reopen(binary, ids);
-      // The previous reader sees the ordinary checkpoint and a catch-up
-      // requirement. Reopening must reconcile it before authoring again.
+      // Stage 6.5 can read the suffix. A pre-6.5 reader must instead
+      // reconcile the catch-up marker before authoring again.
       await add(b, "received-on-new");
       ids.push("received-on-new");
       await settled(b);
@@ -833,7 +925,11 @@ export async function sharingChecks(kit) {
       await settled(b, a);
       assert.equal((await suffix(a)).count, 1);
       await reopen(previous, ids);
-      assert.equal((await suffix(a)).count, 0);
+      assert.equal((await suffix(a)).count, 1);
+      if (process.env.SYNC_QA_PRE_SUFFIX) {
+        await reopen(process.env.SYNC_QA_PRE_SUFFIX, ids);
+        assert.equal((await suffix(a)).count, 0);
+      }
       await add(a, "old-after-receive");
       ids.push("old-after-receive");
       await settled(a, b);

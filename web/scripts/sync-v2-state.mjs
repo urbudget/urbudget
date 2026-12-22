@@ -49,6 +49,34 @@ function describe({ rawTrace, ...row }) {
   };
 }
 
+// Stage 6.5 leaves a catch-up marker for older apps. Only a complete
+// chain anchored to the checkpoint represents already-applied pages.
+// Keep a real delivery gap visible, including on pre-6.5 databases.
+function receivedThrough(db, summary) {
+  if (!db.prepare("PRAGMA table_info(sync_received)").get()) return;
+  const rows = db.prepare(`
+    SELECT revision,parent,version,length(body) AS bytes
+    FROM sync_received ORDER BY revision LIMIT 32`).all();
+  if (!rows.length) return;
+  let { appliedThrough: version, checkpointRevision: revision } = summary;
+  let bytes = 0;
+  for (const row of rows) {
+    if (rows.length > 31 || (bytes += row.bytes) > 8 * 1024 * 1024 ||
+        row.parent !== version || !Number.isSafeInteger(revision) ||
+        row.revision !== revision + 1 ||
+        !/^(0|[1-9][0-9]*)$/.test(version) || !/^[1-9][0-9]*$/.test(row.version) ||
+        BigInt(row.version) <= BigInt(version) || BigInt(row.version) - BigInt(version) > 31n) {
+      throw Error("Incomplete received sync history.");
+    }
+    ({ version, revision } = row);
+  }
+  if (version !== summary.fetchThrough || revision !== summary.revision) {
+    throw Error("Received sync history differs from its catch-up marker or local revision.");
+  }
+  summary.appliedThrough = version;
+  summary.fetchThrough = null;
+}
+
 export function syncState(path, editId = null) {
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -58,6 +86,7 @@ export function syncState(path, editId = null) {
         `
       SELECT m.revision, l.dirty, l.blocked, l.retired,
         json_extract(b.data,'$.remoteVersion') AS appliedThrough,
+        json_extract(b.data,'$.acknowledgedLocalRevision') AS checkpointRevision,
         g.through AS fetchThrough,
         (SELECT COUNT(*) FROM editor_checkpoints) AS editorCheckpoints,
         (SELECT COUNT(*) FROM sync_authored) AS queued,
@@ -73,6 +102,8 @@ export function syncState(path, editId = null) {
       )
       .get();
     if (!summary) throw Error("No budget metadata.");
+    receivedThrough(db, summary);
+    delete summary.checkpointRevision;
     const recent = db
       .prepare(
         `
@@ -124,7 +155,9 @@ export function syncState(path, editId = null) {
             json_extract(r.value,'$.trace') AS rawTrace,
             json_extract(r.value,'$.count') AS targets, 'frozen' AS outcome
           FROM sync_execution x JOIN sync_upload_v2 u ON x.operation_id=u.operation_id
-          JOIN json_each(CAST(x.body AS TEXT),'$.results') r
+          JOIN json_each(CAST(x.body AS TEXT),
+            CASE json_type(u.data,'$.candidate')
+              WHEN 'text' THEN '$.execution.results' ELSE '$.results' END) r
           WHERE u.state='prepared' AND (?1 IS NULL OR json_extract(r.value,'$.id')=?1)
           ORDER BY r.key DESC LIMIT 10`).all({ "?1": editId }).map(describe)
       : [];

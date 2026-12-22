@@ -2360,7 +2360,7 @@ enum Sealed {
     Nothing,
     /// The person's own fields changed, and their devices have to have them first.
     Own(OwnRecord, urbudget_core::audience::Personal),
-    Upload(UploadIntent),
+    Upload(UploadIntent<()>),
 }
 
 async fn send_saved(
@@ -2413,7 +2413,7 @@ async fn send_saved(
         if transport.auth.cloud.live.pending(store.folder()) {
             return Ok(Sealed::Nothing);
         }
-        if let Some(intent) = store.pending_upload()? {
+        if let Some(intent) = store.pending_request()? {
             return Ok(Sealed::Upload(intent));
         }
         let status = store.status()?;
@@ -2508,7 +2508,7 @@ async fn send_saved(
             payload: bytes,
             metadata: payload.meta,
         };
-        store.prepare_publication(intent, &status.token).map(Sealed::Upload)
+        store.prepare_publication(intent, &status.token).map(|saved| Sealed::Upload(saved.into_request()))
     });
     // The person's own fields go first, to their own devices. If the budget's turn never comes,
     // what they say about a record that isn't there yet waits for it.
@@ -2537,7 +2537,6 @@ async fn send_saved(
     };
     // SQLite now owns the frozen candidate. Delivery verifies the durable
     // request, then reads its own slot before touching the network.
-    drop(intent.candidate);
     library.lock().prepare_delivery(
         account,
         &intent.operation_id,
@@ -3467,7 +3466,7 @@ async fn run_inner(
             // Normal open handles upgrades and reports unsupported or unreadable files.
             Ok(SyncProbe::Prepared) | Err(_) => {}
         }
-        let pending = match library_api::with_store(db, library, &entry.id, |s| s.pending_upload()) {
+        let pending = match library_api::with_store(db, library, &entry.id, |s| s.pending_request()) {
             Ok(pending) => pending,
             Err(error) => { library.lock().set_entry_status(&entry.id,"error")?; entry_errors.insert(entry.id.clone(),error); report.state="attention"; continue; }
         };
@@ -3477,7 +3476,6 @@ async fn run_inner(
                 continue;
             }
             let recovered = async {
-                drop(intent.candidate);
                 library.lock().prepare_delivery(&account, &intent.operation_id, Some(&entry.id), &intent.manifest, &intent.payload, &intent.metadata, &intent.digest)?;
                 drop(intent.payload);
                 deliver(&transport, db, library, &account).await
