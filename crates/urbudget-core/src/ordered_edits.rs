@@ -1326,7 +1326,7 @@ impl Store {
                 w
             }
         };
-        let mut out = actions::tracked(accepted.clone(), queue, &mut writers)?;
+        let mut out = actions::run(accepted, &queue, &mut writers, None, false, None)?;
         if let Some(b) = base {
             recovery(&mut out, b, accepted);
         }

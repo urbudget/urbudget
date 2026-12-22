@@ -898,22 +898,22 @@ fn check_binding(
     {
         return Err("Resolve the pending sync operation before receiving another version.".into());
     }
-    if let Some(previous) = crate::sync_storage::read_binding(tx)? {
-        if previous.identity != binding.identity {
+    if let Some((identity, version, acknowledged)) = crate::sync_storage::binding_header(tx)? {
+        if identity != binding.identity {
             if !adopting
-                || previous.identity.account_id != binding.identity.account_id
-                || previous.identity.budget_id != binding.identity.budget_id
+                || identity.account_id != binding.identity.account_id
+                || identity.budget_id != binding.identity.budget_id
             {
                 return Err("A different sync incarnation requires explicit safe adoption.".into());
             }
             let dirty: bool = tx
                 .query_row("SELECT dirty FROM sync_local_state WHERE id=1", [], |r| r.get(0))
                 .map_err(error)?;
-            if dirty || current.revision != previous.acknowledged_local_revision {
+            if dirty || current.revision != acknowledged {
                 return Err("Preserve local edits before adopting the restored cloud budget.".into());
             }
         } else if crate::sync_storage::decimal(&binding.remote_version)?
-            < crate::sync_storage::decimal(&previous.remote_version)?
+            < crate::sync_storage::decimal(&version)?
         {
             return Err("An older remote version cannot replace verified ancestry.".into());
         }
@@ -925,15 +925,14 @@ fn check_binding(
 
 /// The binding received content acknowledges and any frozen upload, at the revision just written.
 fn write_binding(
-    tx: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     status: &Status,
     binding: &crate::sync_storage::Binding,
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
-    let mut acknowledged = binding.clone();
-    acknowledged.acknowledged_local_revision = if dirty { -1 } else { status.revision };
-    crate::sync_storage::write_binding(tx, &acknowledged)?;
+    let revision = if dirty { -1 } else { status.revision };
+    crate::sync_storage::write_binding_at(tx, binding, revision)?;
     if let Some(intent) = intent {
         let mut captured = intent.clone();
         captured.local_revision = status.revision;

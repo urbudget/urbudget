@@ -2748,18 +2748,17 @@ async fn process_budget(
         }
         // Before anything of the budget is in it: from here on the file says whose it is.
         if let Some(a) = &head.access { store.set_resource_access(account, &a.grant, a.write_revision, &a.role)?; }
-        let budget = received.budget;
         let binding = Binding {
             identity: desired,
             remote_version: head.version.clone(),
             writers: WriterState { confirmed: received.writers, gap:None },
             acknowledged_local_revision: status.revision,
-            base: budget.clone(),
+            base: received.budget,
         };
         if action_stream(&head) {
-            store.receive_actions(&budget, &status.token, &binding, &[], false)?;
+            store.receive_actions(&binding.base, &status.token, &binding, &[], false)?;
         } else {
-            store.save_sync_v2(&budget, &status.token, &binding, None)?;
+            store.save_sync_v2(&binding.base, &status.token, &binding, None)?;
         }
         if let Some(own) = &received.own { store.set_own_record(own)?; }
         drop(store);
@@ -2883,13 +2882,9 @@ async fn process_budget(
         } else {
             std::borrow::Cow::Owned(saved.clone())
         };
-        let latest = store
-            .sync_binding()?
-            .ok_or("The local sync ancestry changed during download.")?;
-        if latest != binding {
+        if !store.matches_sync_binding(&binding)? {
             return Err("The local sync ancestry changed during download; retry sync.".into());
         }
-        drop(latest);
         let new_binding = Binding {
             identity: desired.clone(),
             remote_version: head.version.clone(),

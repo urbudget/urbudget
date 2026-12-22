@@ -3458,11 +3458,7 @@ impl Budgets {
             state: "prepared".into(),
             receipt: None,
         };
-        tx.execute(
-            "INSERT INTO delivery_slot VALUES(?1,?2)",
-            params![account, serde_json::to_string(&slot).map_err(error)?],
-        )
-        .map_err(error)?;
+        crate::sync_storage::frozen::prepare(&tx, account, &slot)?;
         tx.commit().map_err(error)?;
         Ok(slot)
     }
@@ -3491,11 +3487,7 @@ impl Budgets {
         }
         slot.state = "received".into();
         slot.receipt = Some(receipt.clone());
-        tx.execute(
-            "UPDATE delivery_slot SET data=?2 WHERE account_id=?1",
-            params![account, serde_json::to_string(&slot).map_err(error)?],
-        )
-        .map_err(error)?;
+        crate::sync_storage::frozen::receive(&tx, account, &slot)?;
         tx.commit().map_err(error)
     }
     /// Gives this library a new installation identity, for when the server has answered that

@@ -116,7 +116,10 @@ export async function sharingChecks(kit) {
       assert.ok(blob.requestBytes >= 49 * 1024 ** 2 && blob.requestBytes <= 50 * 1024 ** 2, String(blob.requestBytes));
       assert.ok(!a.fault.requests.some(r => r.completed > start && r.path.endsWith("/commit")));
       const uploaded = performance.now();
-      await a.restart();
+      // Change engines on the very same directory while both records are
+      // pending. A second reader alone only exercises wire compatibility.
+      await a.halt();
+      a.start(process.env.SYNC_QA_RESUME);
       await a.call("sync_unlock", { secret });
       await settled(a);
       const saved = await only1(a);
