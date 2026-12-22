@@ -4267,4 +4267,5 @@
     <string name="snoozed_until_month">Reporté, reprise en %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">En %2$s, le paiement supplémentaire pour %1$s ne sera pas demandé.</string>
     <string name="the_target_asks_for_nothing_until_then">D\'ici là, l\'objectif ne demande rien.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Seules les opérations planifiées ont encore besoin d\'argent.</string>
 </resources>

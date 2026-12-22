@@ -3991,4 +3991,5 @@
     <string name="snoozed_until_month">已暫停提醒，%1$s恢復</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">已暫停「%1$s」在 %2$s 的額外還款提醒。</string>
     <string name="the_target_asks_for_nothing_until_then">在此之前，此目標不會提醒需補足。</string>
+    <string name="only_what_s_scheduled_still_needs_money">只有已排程的交易仍需資金。</string>
 </resources>

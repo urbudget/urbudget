@@ -4267,4 +4267,5 @@
     <string name="snoozed_until_month">Adiado até %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">Em %2$s, o pagamento extra de %1$s não será pedido.</string>
     <string name="the_target_asks_for_nothing_until_then">Até lá, a meta não pede nada.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Só o que está agendado ainda precisa de dinheiro.</string>
 </resources>

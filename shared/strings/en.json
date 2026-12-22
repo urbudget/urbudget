@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"en":{"one":"Only the newest {count} are kept. Removed backups can't be recovered.","other":"Only the newest {count} are kept. Removed backups can't be recovered."},"ios":"Only the newest %lld are kept. Removed backups can't be recovered."},
   "only_these_accounts": {"en":"Only these accounts:","desktop":"Only these accounts:"},
   "only_these_categories": {"en":"Only these categories:","desktop":"Only these categories:"},
+  "only_what_s_scheduled_still_needs_money": {"en":"Only what's scheduled still needs money.","desktop":"Only what's scheduled still needs money.","android":"only_what_s_scheduled_still_needs_money","ios":"Only what's scheduled still needs money."},
   "open": {"en":"open","desktop":"open"},
   "open_2": {"en":"Open {arg1}?","ios":"Open %@?"},
   "open_a_group_to_see_its_categories": {"en":"Open a group to see its categories","ios":"Open a group to see its categories"},

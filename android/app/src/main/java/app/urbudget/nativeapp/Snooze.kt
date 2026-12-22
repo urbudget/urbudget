@@ -17,6 +17,16 @@ object Snooze {
     /** While it's snoozed, the month it asks again. */
     fun until(row: JSONObject?): String? = row?.takeIf { it.has("snoozedUntil") && !it.isNull("snoozedUntil") }?.optString("snoozedUntil")?.ifEmpty { null }
 
+    /** Whether the row is still short while it's snoozed: what's scheduled isn't snoozed with the target. */
+    fun hasBills(row: JSONObject?): Boolean = row?.optString("status") == "underfunded"
+
+    /** What a snoozed month still asks for: what's scheduled ([bills]), and a loan's minimum payment. */
+    fun detail(loan: Boolean, bills: Boolean): Int = when {
+        loan -> R.string.only_the_minimum_payment_is_asked_for_until_then
+        bills -> R.string.only_what_s_scheduled_still_needs_money
+        else -> R.string.the_target_asks_for_nothing_until_then
+    }
+
     /** The button's words for a month's row. [short] beside another button, where the month is plain. */
     fun label(on: Boolean, loan: Boolean, short: Boolean = false): Int = when {
         on -> R.string.end_snooze

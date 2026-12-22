@@ -4220,4 +4220,5 @@
     <string name="snoozed_until_month">Ertelendi, %1$s ayında devam eder</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">%1$s için ek ödeme ertelendi (%2$s).</string>
     <string name="the_target_asks_for_nothing_until_then">O zamana kadar hedef hiçbir şey istemez.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Yalnızca planlı işlemler için hâlâ para gerekiyor.</string>
 </resources>

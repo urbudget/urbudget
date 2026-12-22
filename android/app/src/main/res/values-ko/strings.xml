@@ -3991,4 +3991,5 @@
     <string name="snoozed_until_month">일시 중지됨 · %1$s에 다시 시작</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$s의 %1$s 추가 납부액을 일시 중지했어요.</string>
     <string name="the_target_asks_for_nothing_until_then">그때까지 목표가 금액을 요청하지 않아요.</string>
+    <string name="only_what_s_scheduled_still_needs_money">예약된 거래에만 아직 돈이 필요해요.</string>
 </resources>

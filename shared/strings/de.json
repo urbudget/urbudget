@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"one":"Nur das neueste ({count}) wird behalten. Entfernte Backups lassen sich nicht wiederherstellen.","other":"Nur die neuesten {count} werden behalten. Entfernte Backups lassen sich nicht wiederherstellen."},
   "only_these_accounts": "Nur diese Konten:",
   "only_these_categories": "Nur diese Kategorien:",
+  "only_what_s_scheduled_still_needs_money": "Nur geplante Buchungen brauchen noch Geld.",
   "open": "offen",
   "open_2": "{arg1} öffnen?",
   "open_a_group_to_see_its_categories": "Öffne eine Gruppe, um ihre Kategorien zu sehen",

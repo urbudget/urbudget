@@ -217,7 +217,7 @@ struct CategoryPlanView: View {
                                 Text(snooze.when)
                                 if snooze.pending { ChangedKey().frame(width: 14, height: 12).accessibilityLabel(Text("Not applied")) }
                             }
-                            Label("Snoozed", systemImage: "moon.zzz.fill").labelStyle(.titleAndIcon).font(.footnote)
+                            HStack(spacing: 5) { Image(systemName: "moon.zzz.fill").accessibilityHidden(true); Text("Snoozed") }.font(.footnote)
                                 .foregroundStyle(snooze.removed ? Color.secondary : .urSnooze)
                         }
                         .strikethrough(snooze.removed, color: .secondary)

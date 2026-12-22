@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "В категории «{category}» перерасход по карте на {amount}. Он не вычитается из «Не распределено»: это новый долг по карте без отложенных средств на его погашение."),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "Осталось на расходы: {amount}. Неизрасходованный остаток в конце месяца перенесётся на следующий."),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "В этом месяце нужно ещё {amount} — на цель и запланированные {amount2}."),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "Нужно ещё {amount} на запланированные {amount2}. Сама цель отложена."),
     ("Its target still needs {amount} this month.", "Для цели в этом месяце нужно ещё {amount}."),
     ("Its target is funded for this month.", "Цель на этот месяц полностью профинансирована."),
     ("How {category} adds up", "Из чего складывается «{category}»"),

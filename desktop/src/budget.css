@@ -625,25 +625,35 @@
   margin: 0;
 }
 .target-buttons {
-  margin-top: 0;
-}
-.target-buttons {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  margin-top: 0;
 }
+/* Little at their sides, so they stay beside each other as Snooze becomes End snooze. */
 .target-buttons > button {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   justify-content: center;
+  padding-inline: 8px;
+  white-space: nowrap;
 }
-.snooze-button svg {
+.secondary.snooze-button {
+  border-color: color-mix(in srgb, var(--snooze) 35%, transparent);
+  background: var(--snooze-soft);
   color: var(--snooze);
+}
+.secondary.snooze-button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--snooze) 18%, var(--surface));
+}
+/* On the note's own violet, the button is the plain surface. */
+.snooze-note .secondary.snooze-button {
+  background: var(--surface);
 }
 .snooze-note {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px;
+  gap: 8px;
+  padding: 10px 8px;
   border-radius: var(--radius);
   background: var(--snooze-soft);
 }
@@ -651,8 +661,8 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: color-mix(in srgb, var(--snooze) 16%, transparent);
   color: var(--snooze);

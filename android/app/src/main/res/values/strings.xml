@@ -4692,4 +4692,5 @@
     <string name="snoozed_until_month">Snoozed until %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">The extra payment for %1$s is snoozed for %2$s.</string>
     <string name="the_target_asks_for_nothing_until_then">The target asks for nothing until then.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Only what\'s scheduled still needs money.</string>
 </resources>

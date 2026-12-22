@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "{category} がカードで {amount} 超過しています。これは「未割り当て」からは差し引かれず、支払い用の資金が確保されていない新たなカード負債となります。"),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "あと {amount} 使えます。月末に残った金額はそのまま翌月に繰り越されます。"),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "目標および予定されている {amount2} のために、今月あと {amount} 必要です。"),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "予定されている {amount2} のために、あと {amount} 必要です。目標自体はスヌーズ中です。"),
     ("Its target still needs {amount} this month.", "目標達成には今月あと {amount} 必要です。"),
     ("Its target is funded for this month.", "今月の目標は資金充足済みです。"),
     ("How {category} adds up", "{category} の計算内訳"),

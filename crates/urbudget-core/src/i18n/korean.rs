@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "{category} 카테고리가 카드로 {amount} 초과되었어요. 미배정에서 차감되지 않고 납부 자금이 마련되지 않은 새 카드 부채가 돼요."),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "사용 가능 금액 {amount}이(가) 남았어요. 월말에 남은 금액은 다음 달로 그대로 이월돼요."),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "목표와 예약된 {amount2}을(를) 맞추려면 이번 달에 {amount}이(가) 더 필요해요."),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "예약된 {amount2}을(를) 맞추려면 {amount}이(가) 더 필요해요. 목표 자체는 일시 중지되어 있어요."),
     ("Its target still needs {amount} this month.", "목표를 채우려면 이번 달에 {amount}이(가) 더 필요해요."),
     ("Its target is funded for this month.", "이번 달 목표가 배정 완료되었어요."),
     ("How {category} adds up", "{category} 계산 내역"),

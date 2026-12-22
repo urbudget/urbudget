@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"one":"Zachowywana jest tylko {count} najnowsza. Usuniętych kopii zapasowych nie można odzyskać.","few":"Zachowywane są tylko {count} najnowsze. Usuniętych kopii zapasowych nie można odzyskać.","many":"Zachowywanych jest tylko {count} najnowszych. Usuniętych kopii zapasowych nie można odzyskać.","other":"Zachowywanych jest tylko {count} najnowszych. Usuniętych kopii zapasowych nie można odzyskać."},
   "only_these_accounts": "Tylko te konta:",
   "only_these_categories": "Tylko te kategorie:",
+  "only_what_s_scheduled_still_needs_money": "Pieniędzy wymagają jeszcze tylko zaplanowane transakcje.",
   "open": "otwarte",
   "open_2": "Otworzyć {arg1}?",
   "open_a_group_to_see_its_categories": "Otwórz grupę, aby zobaczyć jej kategorie",

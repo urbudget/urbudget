@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"one":"Yalnızca en yeni {count} tanesi saklanır. Kaldırılan yedeklemeler kurtarılamaz.","other":"Yalnızca en yeni {count} tanesi saklanır. Kaldırılan yedeklemeler kurtarılamaz."},
   "only_these_accounts": "Yalnızca şu hesaplar:",
   "only_these_categories": "Yalnızca şu kategoriler:",
+  "only_what_s_scheduled_still_needs_money": "Yalnızca planlı işlemler için hâlâ para gerekiyor.",
   "open": "açık",
   "open_2": "{arg1} açılsın mı?",
   "open_a_group_to_see_its_categories": "Kategorilerini görmek için bir grup açın",

@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"other":"僅保留最新的 {count} 份。已移除的備份無法復原。"},
   "only_these_accounts": "僅包含這些帳戶：",
   "only_these_categories": "僅包含這些類別：",
+  "only_what_s_scheduled_still_needs_money": "只有已排程的交易仍需資金。",
   "open": "開啟",
   "open_2": "開啟 {arg1}？",
   "open_a_group_to_see_its_categories": "展開群組以查看其類別",

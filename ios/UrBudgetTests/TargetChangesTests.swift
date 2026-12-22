@@ -606,7 +606,7 @@ final class TargetFormFixtureTests: XCTestCase {
         let names = ["plainAmountStaysPlain", "unchangedWeeklySavesAsItWas", "everyOtherWeekAmountOnlyKeepsAnchor",
                      "unchangedImportSavesAsItWas", "importWithoutStartStillHasNone", "intervalZeroReadsAsOne",
                      "monthDayZeroReadsAsTheFirst", "nullWholeAmountFlagStays", "typelessGoalIsMonthlyFunding",
-                     "importWithAMonthForItsDate", "aSnoozeStays", "storedChangeSavedAsItWas",
+                     "importWithAMonthForItsDate", "storedChangeSavedAsItWas",
                      "newChangeCarriesTheWeeksOn", "newChangeCopiesTheChangeInEffect", "newChangeLeavesTheMonthsSnoozeBehind"]
         for name in names {
             let item = try XCTUnwrap(Self.fixture["cases"].array.first { $0.text("name") == name }, name)

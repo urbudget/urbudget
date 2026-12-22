@@ -1419,6 +1419,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
      "بقي {amount} للإنفاق. وما يتبقى في نهاية الشهر يبقى هنا للشهر التالي."),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.",
      "ما زالت تحتاج إلى {amount} هذا الشهر، لهدفها وللدفعات المجدولة البالغة {amount2}."),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "ما زالت تحتاج إلى {amount} للدفعات المجدولة البالغة {amount2}. أما الهدف نفسه فمؤجَّل."),
     ("Its target still needs {amount} this month.", "ما زال هدفها يحتاج إلى {amount} هذا الشهر."),
     ("Its target is funded for this month.", "هدفها مموَّل لهذا الشهر."),
     ("How {category} adds up", "كيف يتكوّن المتاح في {category}"),

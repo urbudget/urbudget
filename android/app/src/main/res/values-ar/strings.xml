@@ -5275,4 +5275,5 @@
     <string name="snoozed_until_month">مؤجَّل، ويعود في \u2068%1$s\u2069</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">أُجِّلت الدفعة الإضافية لـ«\u2068%1$s\u2069» في \u2068%2$s\u2069.</string>
     <string name="the_target_asks_for_nothing_until_then">لا يطلب الهدف شيئًا حتى ذلك الحين.</string>
+    <string name="only_what_s_scheduled_still_needs_money">لا يحتاج إلى المال إلا ما هو مجدول.</string>
 </resources>

@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"other":"最新の{count}件のみが保持されます。削除されたバックアップは復元できません。"},
   "only_these_accounts": "対象口座のみ：",
   "only_these_categories": "対象カテゴリのみ：",
+  "only_what_s_scheduled_still_needs_money": "予定されている取引の分だけ、まだお金が必要です。",
   "open": "開く",
   "open_2": "{arg1}を開きますか？",
   "open_a_group_to_see_its_categories": "グループを開いてカテゴリを表示",

@@ -4266,4 +4266,5 @@
     <string name="snoozed_until_month">Posticipato fino a %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">A %2$s non sarà richiesto il pagamento extra per %1$s.</string>
     <string name="the_target_asks_for_nothing_until_then">Fino ad allora l\'obiettivo non richiede nulla.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Solo ciò che è pianificato richiede ancora denaro.</string>
 </resources>

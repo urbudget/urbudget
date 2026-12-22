@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"one":"Viene conservato solo il più recente ({count}). I backup rimossi non possono essere recuperati.","other":"Vengono conservati solo i {count} più recenti. I backup rimossi non possono essere recuperati."},
   "only_these_accounts": "Solo questi conti:",
   "only_these_categories": "Solo queste categorie:",
+  "only_what_s_scheduled_still_needs_money": "Solo ciò che è pianificato richiede ancora denaro.",
   "open": "aperto",
   "open_2": "Aprire {arg1}?",
   "open_a_group_to_see_its_categories": "Apri un gruppo per vederne le categorie",

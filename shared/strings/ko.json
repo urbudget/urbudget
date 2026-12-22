@@ -2981,6 +2981,7 @@
   "only_the_newest_count_are_kept_removed_backups": {"other":"최신 {count}개만 보관돼요. 제거된 백업은 복구할 수 없어요."},
   "only_these_accounts": "포함된 계좌만:",
   "only_these_categories": "포함된 카테고리만:",
+  "only_what_s_scheduled_still_needs_money": "예약된 거래에만 아직 돈이 필요해요.",
   "open": "열기",
   "open_2": "{arg1}을(를) 열까요?",
   "open_a_group_to_see_its_categories": "그룹을 열어 카테고리를 확인하세요",

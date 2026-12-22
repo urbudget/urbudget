@@ -36,6 +36,13 @@ enum Snooze {
         return loan ? String(localized: "Extra payment snoozed until \(month)") : String(localized: "Snoozed until \(month)")
     }
 
+    /// What a snoozed month still asks for: what's scheduled (`bills`: it's still short) and a
+    /// loan's minimum payment aren't snoozed with the target.
+    static func detail(loan: Bool, bills: Bool) -> LocalizedStringKey {
+        loan ? "Only the minimum payment is asked for until then."
+            : bills ? "Only what's scheduled still needs money." : "The target asks for nothing until then."
+    }
+
     /// Snoozes the month shown, or ends its snooze, at once, with Undo.
     @MainActor static func toggle(_ store: BudgetStore, category: JSON, row: JSON?) {
         guard let on = isOn(row) else { return }
@@ -52,6 +59,8 @@ enum Snooze {
 struct SnoozeNote<Actions: View>: View {
     var until: String
     var loan = false
+    /// It is still short for what's scheduled.
+    var bills = false
     @ViewBuilder var actions: Actions
 
     var body: some View {
@@ -71,9 +80,31 @@ struct SnoozeNote<Actions: View>: View {
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(Snooze.words(until: until, loan: loan)).font(.subheadline.weight(.semibold))
-            Text(loan ? "Only the minimum payment is asked for until then." : "The target asks for nothing until then.")
+            Text(Snooze.detail(loan: loan, bills: bills))
                 .font(.footnote).foregroundStyle(Color.secondary)
         }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// That a category's month is snoozed and until when, under its Available.
+struct SnoozedPill: View {
+    var until: String
+    var loan = false
+    /// It is still short for what's scheduled.
+    var bills = false
+
+    var body: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) { Image(systemName: "moon.zzz.fill"); Text(Snooze.words(until: until, loan: loan)) }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(Color.urSnooze)
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .background(Color.urSnooze.opacity(0.14), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            Text(Snooze.detail(loan: loan, bills: bills))
+                .font(.footnote).foregroundStyle(Color.secondary)
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .combine)
     }
 }
@@ -101,7 +132,7 @@ struct TargetButtons: View {
     }
 
     private func words(_ label: String, _ symbol: String) -> some View {
-        Label(label, systemImage: symbol).lineLimit(1).fixedSize().frame(maxWidth: .infinity)
+        TargetButtonWords(label: label, symbol: symbol, ink: .urAccent, wide: true)
     }
 }
 
@@ -114,11 +145,25 @@ struct SnoozeButton: View {
 
     var body: some View {
         Button(action: action) {
-            Label(label, systemImage: Snooze.symbol(on: on)).lineLimit(1).fixedSize().frame(maxWidth: wide ? .infinity : nil)
+            TargetButtonWords(label: label, symbol: Snooze.symbol(on: on), ink: .urSnooze, wide: wide)
         }
         .tint(.urSnooze)
         .buttonStyle(.bordered)
         .buttonBorderShape(.capsule)
         .font(.subheadline.weight(.semibold))
+    }
+}
+
+/// A button's symbol and words, in its own colour. Not a Label: a list draws one in a button as its
+/// symbol alone, or sets the two as far apart as its rows' are.
+private struct TargetButtonWords: View {
+    var label: String
+    var symbol: String
+    var ink: Color
+    var wide: Bool
+
+    var body: some View {
+        HStack(spacing: 6) { Image(systemName: symbol).accessibilityHidden(true); Text(label) }.foregroundStyle(ink)
+            .lineLimit(1).fixedSize().frame(maxWidth: wide ? .infinity : nil).padding(.vertical, 2)
     }
 }

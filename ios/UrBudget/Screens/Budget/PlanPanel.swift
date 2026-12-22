@@ -153,7 +153,7 @@ private struct PlanMonthEditor: View {
                 if !several, let row { StatePill(state: row.state, planned: edit.from > current) }
             }
             if edit.asleep, let until = edit.row?.snoozedUntil {
-                SnoozeNote(until: until, loan: edit.row?.loan == true) {
+                SnoozeNote(until: until, loan: edit.row?.loan == true, bills: edit.row?.state == .underfunded) {
                     SnoozeButton(label: String(localized: "End snooze"), on: true) { snooze(false) }
                 }
                 .padding(12)

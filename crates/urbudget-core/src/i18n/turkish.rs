@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "{category} kategorisinde kartla {amount} bütçe aşımı var. Bu tutar Ayrılmamış bölümünden düşülmez: ödemek için kenara ayrılmış parası olmayan yeni kart borcudur."),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "Harcanabilecek {amount} kaldı. Ay sonunda kalan tutar gelecek ay için burada kalır."),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "Bu ay hedefi ve planlı {amount2} için {amount} daha gerekiyor."),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "Planlı {amount2} için {amount} daha gerekiyor. Hedefin kendisi ertelendi."),
     ("Its target still needs {amount} this month.", "Hedefi için bu ay hâlâ {amount} gerekiyor."),
     ("Its target is funded for this month.", "Hedefi bu ay için fonlandı."),
     ("How {category} adds up", "{category} nasıl hesaplanır"),

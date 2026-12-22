@@ -22,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -265,7 +264,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     else -> stringResource(R.string.budget_available)
                 }, color = ur.muted, style = MaterialTheme.typography.bodyMedium)
                 if (line != null) line.text({ money(it, currency) }, budget.text("dateFormat") == "mdy").let { said -> Text(said,
-                    Modifier.padding(top = 6.dp).spokenAmounts(said), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium,
+                    Modifier.padding(top = 6.dp).spokenAmounts(said), fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
                     color = when (line.kind) { "needed" -> ur.warning; "eventually", "moreThanNeeded" -> ur.muted; else -> ur.positive }) }
                 if (state.progress != null) {
                     Text(stringResource(R.string.target_progress_percent, state.progress.toString()), Modifier.padding(top = 8.dp),
@@ -276,9 +275,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                             color = ur.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                     }
                     TargetBar(state.progress, state.status, Modifier.padding(top = 6.dp).fillMaxWidth(.7f), state.eventually > 0 && state.needed == 0L)
-                } else if (state.indicator == "snoozed") {
-                    SnoozedPill(Modifier.padding(top = 8.dp))
                 }
+                if (hasTarget) TargetControls(category, total, editPlan, snooze = { toggleSnooze(category, total, month, budget, vm, toast) }, buttons = !editingAssigned)
             }
             ListCard(Modifier.padding(horizontal = Gutter)) {
                 ListRow(stringResource(R.string.category_carried), value = money(total?.optLong("carried") ?: 0, currency), divider = true)
@@ -300,11 +298,13 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 val (from, through) = monthBounds(month)
                 ListRow(stringResource(R.string.budget_activity), value = money(total?.optLong("activity") ?: 0, currency),
                     onClick = { transactions(if (payment) RegisterTarget(account = paymentAccount, from = from, through = through) else RegisterTarget(category = id, from = from, through = through)) },
-                    divider = (total?.optLong("upcoming") ?: 0) > 0)
-                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency))
+                    divider = (total?.optLong("upcoming") ?: 0) > 0 || total?.optBoolean("hasTarget") == true)
+                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = total.optBoolean("hasTarget"))
+                val linked = EffectiveTargets.of(total)
+                if (linked != null) LinkedTargetRows(linked, currency, editPlan)
+                else if (shownTarget.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = rememberTargetWords(vm, budget, id, month),
+                    value = money(shownTarget.optLong("target"), currency), onClick = { page = "target" })
             }
-            if (hasTarget) TargetCard(category, total, shownTarget.optLong("target"), rememberTargetWords(vm, budget, id, month), currency, editPlan,
-                snooze = { toggleSnooze(category, total, month, budget, vm, toast) }, buttons = !editingAssigned)
             // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
             if (!editingAssigned && !payment) ActivityByChild(vm, budget, total, id, month, currency) { choice ->
                 val (from, through) = monthBounds(month)
@@ -324,7 +324,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
-                    // A target is edited on its own card above; without one, this makes it.
+                    // A target is edited under its progress above; without one, this makes it.
                     if (!hasTarget) SecondaryButton(stringResource(R.string.target_create), editPlan, Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -392,22 +392,18 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
 }
 
 /**
- * The month's target in one place: whether it's snoozed, what it asks for ([words] and [target], or a
- * linked loan's plan), and what can be done with it. The [buttons] step aside while an amount is typed.
+ * Under the target's progress, in sight as soon as the sheet opens: whether it's snoozed and until
+ * when, and what can be done with it. The [buttons] step aside while an amount is typed.
  */
 @Composable
-private fun TargetCard(category: JSONObject, total: JSONObject?, target: Long, words: String?, currency: String, edit: () -> Unit, snooze: () -> Unit, buttons: Boolean) {
-    val linked = EffectiveTargets.of(total)
+private fun TargetControls(category: JSONObject, total: JSONObject?, edit: () -> Unit, snooze: () -> Unit, buttons: Boolean) {
+    val loan = Snooze.isLoan(total)
     val on = Snooze.isOn(total)
-    Text(stringResource(R.string.target_label), Modifier.padding(start = Gutter + 4.dp, top = 16.dp, bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = ur.text)
-    ListCard(Modifier.padding(horizontal = Gutter).testTag("target-card")) {
-        Snooze.until(total)?.let { SnoozeNote(it, loan = linked != null) }
-        if (linked != null) LinkedTargetRows(linked, currency, edit)
-        else if (target > 0) ListRow(words ?: stringResource(R.string.target_label), value = money(target, currency))
-        if (buttons) EvenOrStacked(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = if (linked == null && target > 0) 0.dp else 10.dp, bottom = 12.dp)) {
-            SecondaryButton(stringResource(if (EffectiveTargets.linked(category, total)) R.string.target_edit_plan else R.string.target_edit), edit, icon = Icons.Outlined.Edit)
-            if (on != null) SnoozeButton(stringResource(Snooze.label(on, linked != null, short = true)), on, snooze)
-        }
+    Snooze.until(total)?.let { SnoozedPill(it, loan, Snooze.hasBills(total), Modifier.padding(top = 10.dp)) }
+    // Little at their sides, so they stay beside each other as Snooze becomes End snooze.
+    if (buttons) EvenOrStacked(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("target-controls")) {
+        SecondaryButton(stringResource(if (EffectiveTargets.linked(category, total)) R.string.target_edit_plan else R.string.target_edit), edit, icon = Icons.Outlined.Edit, sides = 10.dp)
+        if (on != null) SnoozeButton(stringResource(Snooze.label(on, loan, short = true)), on, snooze, sides = 10.dp)
     }
 }
 

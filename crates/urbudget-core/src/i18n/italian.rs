@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "{category} ha sforato di {amount} su carta. Questo importo non viene tolto da Non assegnato: diventa nuovo debito sulla carta, senza fondi accantonati per pagarlo."),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "{amount} ancora da spendere. Ciò che rimane a fine mese resta qui per il mese prossimo."),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "Servono altri {amount} questo mese, per il suo obiettivo e i {amount2} pianificati."),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "Servono altri {amount} per i {amount2} pianificati. L'obiettivo in sé è posticipato."),
     ("Its target still needs {amount} this month.", "Il suo obiettivo richiede ancora {amount} questo mese."),
     ("Its target is funded for this month.", "Il suo obiettivo è finanziato per questo mese."),
     ("How {category} adds up", "Come si calcola {category}"),

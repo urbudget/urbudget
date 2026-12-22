@@ -4220,4 +4220,5 @@
     <string name="snoozed_until_month">Pausiert bis %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">Die Zusatzzahlung für „%1$s“ ist im %2$s pausiert.</string>
     <string name="the_target_asks_for_nothing_until_then">Bis dahin fordert das Ziel nichts an.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Nur geplante Buchungen brauchen noch Geld.</string>
 </resources>

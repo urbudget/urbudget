@@ -377,7 +377,7 @@ struct CategorySheet: View {
                     // Every kind of the engine's words shows here, "Funded" and "Fully spent" too.
                     if let line = state.line {
                         Text(amounts: line.words(currency: currency, monthFirst: store.monthFirst))
-                            .font(.subheadline.weight(.semibold))
+                            .font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
                             .foregroundStyle(line.kind == "needed" ? Color.urWarning
                                              : line.kind == "eventually" || line.kind == "moreThanNeeded" ? .secondary : Color.urPositive)
                             .padding(.top, 4)
@@ -391,11 +391,8 @@ struct CategorySheet: View {
                         }
                         TargetBar(progress: progress, status: state.status, optionalBalance: state.eventually > 0)
                             .frame(maxWidth: 220).accessibilityHidden(true)
-                    } else if state.indicator == "snoozed" {
-                        Label("Snoozed", systemImage: "moon.zzz.fill").font(.footnote.weight(.semibold)).foregroundStyle(Color.urSnooze)
-                            .padding(.horizontal, 10).padding(.vertical, 4).background(Color.urSnooze.opacity(0.14), in: Capsule())
-                            .padding(.top, 4)
                     }
+                    targetControls(category, target: target)
                 }
                 .frame(maxWidth: .infinity)
                 .listRowBackground(Color.clear)
@@ -433,8 +430,14 @@ struct CategorySheet: View {
                 if let upcoming = total?.long("upcoming"), upcoming > 0 {
                     ValueRow(title: String(localized: "Upcoming"), value: money(upcoming, currency), subtitle: String(localized: "Scheduled this month"))
                 }
+                if let linked = EffectiveTarget.of(total) {
+                    LinkedTargetRows(target: linked, currency: currency)
+                } else if target > 0 {
+                    NavigationLink(value: CategoryRoute.target) {
+                        ValueRow(title: String(localized: "Target"), value: money(target, currency), subtitle: targetWords.value)
+                    }
+                }
             }
-            targetSection(category, target: target, currency: currency)
             // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
             if !editingAssigned && !payment && SubcategoryChoice.has(store.subcategories, parent: categoryId) {
                 ActivitySpendingSection(categoryId: categoryId, month: month) { choice in
@@ -561,27 +564,18 @@ struct CategorySheet: View {
         target > 0 || category["goal"].isObject || EffectiveTarget.linked(category: category, summary: total)
     }
 
-    /// The month's target in one place: whether it's snoozed, what it asks for, and what can be
-    /// done with it. The buttons step aside while an amount is typed.
-    @ViewBuilder private func targetSection(_ category: JSON, target: Int64, currency: String) -> some View {
+    /// Under the target's progress, in sight as soon as the sheet opens: whether it's snoozed and
+    /// until when, and what can be done with it. The buttons step aside while an amount is typed.
+    @ViewBuilder private func targetControls(_ category: JSON, target: Int64) -> some View {
         if hasTarget(category, target: target) {
-            let linked = EffectiveTarget.of(total), snoozed = Snooze.isOn(total)
-            Section("Target") {
-                if let until = total?.text("snoozedUntil"), !until.isEmpty {
-                    SnoozeNote(until: until, loan: linked != nil) {}
-                        .listRowBackground(Color.urSnooze.opacity(0.12))
-                }
-                if let linked {
-                    LinkedTargetRows(target: linked, currency: currency)
-                } else if target > 0 {
-                    ValueRow(title: targetWords.value ?? String(localized: "Target"), value: money(target, currency))
-                }
-                if !editingAssigned {
-                    TargetButtons(edit: editTarget(category), snooze: snoozed.map { on in
-                        (Snooze.label(total, short: true), on, { Snooze.toggle(store, category: category, row: total) })
-                    })
-                    .listRowSeparator(.hidden, edges: .top)
-                }
+            if let until = total?.text("snoozedUntil"), !until.isEmpty {
+                SnoozedPill(until: until, loan: EffectiveTarget.of(total) != nil, bills: total?.text("status") == "underfunded").padding(.top, 8)
+            }
+            if !editingAssigned {
+                TargetButtons(edit: editTarget(category), snooze: Snooze.isOn(total).map { on in
+                    (Snooze.label(total, short: true), on, { Snooze.toggle(store, category: category, row: total) })
+                })
+                .padding(.top, 12)
             }
         }
     }

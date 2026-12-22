@@ -12,7 +12,7 @@ import { t } from "./i18n";
 export const snoozeTarget = (categoryId: string, month: string, snoozed: boolean) => ({ type: "snoozeTarget", categoryId, month, snoozed });
 
 /** A month's row as far as its snooze goes. A linked loan's is its plan's optional extra. */
-type SnoozeRow = Pick<CategorySummary, "snooze" | "snoozedUntil" | "effectiveTarget">;
+type SnoozeRow = Pick<CategorySummary, "snooze" | "snoozedUntil" | "effectiveTarget" | "status">;
 
 /** Snooze, or End snooze while it's on. */
 export function SnoozeButton({ on, label, onClick, className = "secondary" }: { on: boolean; label?: string; onClick: () => void; className?: string }) {
@@ -31,6 +31,11 @@ export function snoozedWords(row: SnoozeRow): string {
   return row.effectiveTarget ? t("Extra payment snoozed until {month}", { month }) : t("Snoozed until {month}", { month });
 }
 
+/** What a snoozed month still asks for: what's scheduled, and a loan's minimum payment, aren't snoozed with the target. */
+const snoozedDetail = (row: SnoozeRow) =>
+  row.effectiveTarget ? t("Only the minimum payment is asked for until then.")
+    : row.status === "underfunded" ? t("Only what's scheduled still needs money.") : t("The target asks for nothing until then.");
+
 /** That the month is snoozed and until when, with the way out of it (`children`) beside it. */
 export function SnoozeNote({ row, children }: { row: SnoozeRow; children?: ReactNode }) {
   if (!row.snoozedUntil) return null;
@@ -41,7 +46,7 @@ export function SnoozeNote({ row, children }: { row: SnoozeRow; children?: React
       </span>
       <span className="snooze-words">
         <strong>{snoozedWords(row)}</strong>
-        <span>{row.effectiveTarget ? t("Only the minimum payment is asked for until then.") : t("The target asks for nothing until then.")}</span>
+        <span>{snoozedDetail(row)}</span>
       </span>
       {children}
     </div>

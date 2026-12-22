@@ -1183,6 +1183,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("{category} is {amount} over on a card. That isn't taken from Unassigned: it's new card debt, with nothing set aside to pay it.", "{category} 在信用卡上超支了 {amount}。這不會從「未分配」扣除，而是變成新的卡債，尚未預留還款資金。"),
     ("{amount} left to spend. What's left at the end of the month stays here for next month.", "還有 {amount} 可供支出。月底沒花完的部分會留在此類別供下個月使用。"),
     ("{amount} more is needed this month, for its target and the {amount2} scheduled.", "本月還需要 {amount}，以達成目標並支應已排程的 {amount2}。"),
+    ("{amount} more is needed for the {amount2} scheduled. The target itself is snoozed.", "已排程的 {amount2} 還需要 {amount}。目標本身已暫停提醒。"),
     ("Its target still needs {amount} this month.", "其目標本月尚需 {amount}。"),
     ("Its target is funded for this month.", "其目標本月已資金充足。"),
     ("How {category} adds up", "{category} 的金額組成"),

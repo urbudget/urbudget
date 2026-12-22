@@ -199,7 +199,7 @@ private fun ColumnScope.MonthEditor(view: PlannerView, editor: PlanEditor, categ
                 if (ending != null) add(MonthFigure(stringResource(R.string.available_at_the_end_of_month, monthAbbrev(from)), ending, tone = true))
             }, view)
         }
-        if (asleep && until != null) SnoozeNote(until, open.last().loan, Modifier.clip(RoundedCornerShape(14.dp))) {
+        if (asleep && until != null) SnoozeNote(until, open.last().loan, open.last().status == "underfunded", Modifier.clip(RoundedCornerShape(14.dp))) {
             SnoozeButton(stringResource(R.string.end_snooze), true, { view.snooze(id, from, editor.end, false) })
         } else if (can) {
             val adds = base.addsUp(id, from)

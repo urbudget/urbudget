@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.R
@@ -51,10 +53,10 @@ internal fun snoozeIcon(on: Boolean): ImageVector = if (on) Icons.Outlined.WbSun
 
 /** Snooze, or End snooze while it's [on], in the snooze's own colour. */
 @Composable
-internal fun SnoozeButton(text: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun SnoozeButton(text: String, on: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, sides: Dp = 18.dp) {
     OutlinedButton(onClick, modifier.heightIn(min = 46.dp).testTag("snooze"), shape = RoundedCornerShape(23.dp),
         border = BorderStroke(1.dp, ur.snooze.copy(alpha = .35f)), colors = ButtonDefaults.outlinedButtonColors(containerColor = ur.snoozeSoft, contentColor = ur.snooze),
-        contentPadding = PaddingValues(horizontal = 18.dp)) {
+        contentPadding = PaddingValues(horizontal = sides)) {
         Icon(snoozeIcon(on), null, Modifier.size(19.dp))
         Spacer(Modifier.width(8.dp))
         Text(text, fontWeight = FontWeight.SemiBold)
@@ -63,7 +65,7 @@ internal fun SnoozeButton(text: String, on: Boolean, onClick: () -> Unit, modifi
 
 /** That a month is snoozed and [until] when it is, with the way out of it ([action]) beside it, or under it where there isn't the room. */
 @Composable
-internal fun SnoozeNote(until: String, loan: Boolean, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+internal fun SnoozeNote(until: String, loan: Boolean, bills: Boolean, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     val words = @Composable {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).clip(CircleShape).background(ur.snooze.copy(alpha = .16f)), contentAlignment = Alignment.Center) {
@@ -73,7 +75,7 @@ internal fun SnoozeNote(until: String, loan: Boolean, modifier: Modifier = Modif
             Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stringResource(if (loan) R.string.extra_payment_snoozed_until_month else R.string.snoozed_until_month, monthLabel(until)),
                     style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, color = ur.text)
-                Text(stringResource(if (loan) R.string.only_the_minimum_payment_is_asked_for_until_then else R.string.the_target_asks_for_nothing_until_then),
+                Text(stringResource(Snooze.detail(loan, bills)),
                     style = MaterialTheme.typography.bodySmall, color = ur.text2)
             }
         }
@@ -83,12 +85,17 @@ internal fun SnoozeNote(until: String, loan: Boolean, modifier: Modifier = Modif
     }
 }
 
-/** The state by a snoozed month: the moon and "Snoozed", as a pill. */
+/** That a category's month is snoozed and [until] when it is, under its Available. */
 @Composable
-internal fun SnoozedPill(modifier: Modifier = Modifier) {
-    Row(modifier.clip(RoundedCornerShape(12.dp)).background(ur.snoozeSoft).padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Bedtime, null, Modifier.size(14.dp), tint = ur.snooze)
-        Spacer(Modifier.width(5.dp))
-        Text(stringResource(R.string.category_snoozed), color = ur.snooze, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+internal fun SnoozedPill(until: String, loan: Boolean, bills: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier.semantics(mergeDescendants = true) {}.testTag("snoozed"), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.clip(RoundedCornerShape(17.dp)).background(ur.snoozeSoft).padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Bedtime, null, Modifier.size(16.dp), tint = ur.snooze)
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(if (loan) R.string.extra_payment_snoozed_until_month else R.string.snoozed_until_month, monthLabel(until)),
+                color = ur.snooze, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+        }
+        Text(stringResource(Snooze.detail(loan, bills)),
+            style = MaterialTheme.typography.bodySmall, color = ur.muted, textAlign = TextAlign.Center)
     }
 }

@@ -4678,4 +4678,5 @@
     <string name="snoozed_until_month">Odłożone. Wraca: %1$s</string>
     <string name="the_extra_payment_for_name_is_snoozed_for_month">Odłożono dodatkową płatność dla %1$s (%2$s).</string>
     <string name="the_target_asks_for_nothing_until_then">Do tego czasu cel o nic nie prosi.</string>
+    <string name="only_what_s_scheduled_still_needs_money">Pieniędzy wymagają jeszcze tylko zaplanowane transakcje.</string>
 </resources>
