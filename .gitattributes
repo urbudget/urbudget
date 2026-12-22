@@ -1,0 +1,5 @@
+# Generated JSON fixtures are compared byte for byte with the Rust exports.
+shared/fixtures/*.json text eol=lf
+
+# The validation scripts run under Bash on Windows, Linux and macOS.
+*.sh text eol=lf

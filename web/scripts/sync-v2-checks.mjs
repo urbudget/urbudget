@@ -1,6 +1,6 @@
 // Plan section 11 checks that cross devices (Requests 35 and 36), run with real Rust service
 // processes, distinct local SQLite stores and the local workerd D1/R2 of sync-v2-local.mjs.
-// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa
+// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 //   node scripts/sync-v2-checks.mjs [--only A11,X01] [--old <sync_qa of a released build>]...
 // `--old` (repeatable; or URBUDGET_SYNC_QA_OLD, separated by the path delimiter) names older
 // builds of the same example, such as desktop-v1.0.20's. They only ever talk to this local Worker.

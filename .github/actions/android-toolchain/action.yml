@@ -1,0 +1,40 @@
+# What every Android job builds with: JDK 17, Gradle, the SDK pieces the app targets, NDK 30, and
+# Rust for the given Android targets with its build cached. Used by android-native.yml and
+# android-release.yml; android-native.yml runs when this file changes.
+name: Android toolchain
+description: JDK, Gradle, Android SDK and NDK, and Rust for Android targets
+inputs:
+  rust-targets:
+    description: Rust targets to install, comma-separated
+    required: true
+  cache-key:
+    description: An extra key for the Rust cache, for a job that builds differently from the others
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: 17
+    - uses: gradle/actions/setup-gradle@v4
+    - uses: android-actions/setup-android@v3
+      with:
+        packages: platform-tools
+        cmdline-tools-version: '15859902'
+    - name: Install the SDK platform, build tools and NDK
+      shell: bash
+      run: |
+        sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.16248370"
+        # Both names: the build reads ANDROID_NDK_HOME first, and the runner sets it to its own older
+        # NDK, which links the Rust engine with 4 KB pages (Play needs 16 KB).
+        echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.rust-targets }}
+    - uses: swatinem/rust-cache@v2
+      with:
+        workspaces: crates -> ../android/app/build/rust-target
+        key: ${{ inputs.cache-key }}

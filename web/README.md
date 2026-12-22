@@ -232,8 +232,8 @@ To watch the app update itself from this server, see [desktop/README.md › Tryi
 
 Tests: `npm run check` (types and the API tests, on an in-memory D1 and R2).
 
-Sync between installs, end to end: build `cargo build -p urbudget-services --example sync_qa`
-(from `crates/`), then run the scripts in `scripts/sync-v2-*.mjs`. Each starts its own local Worker
+To test sync between installs, run `cargo build -p urbudget-services --example sync_qa --features keyring`
+from `crates/`, then run the scripts in `scripts/sync-v2-*.mjs`. Each starts its own local Worker
 and drives several `sync_qa device` processes, each with its own data folder, through edits apart
 and together, offline edits, races, resets, the move from the first sync protocol and more;
 [SYNC_V2.md](SYNC_V2.md#ordered-edit-regression-tests) lists the runs.

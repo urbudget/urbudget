@@ -3,7 +3,7 @@
 //! several of these, each with its own folder and secrets vault, sync with a local server as
 //! several devices would.
 //!
-//!   cargo build -p urbudget-services --example sync_qa
+//!   cargo build -p urbudget-services --example sync_qa --features keyring
 //!   sync_qa device <folder>
 //!
 //! It answers one {"id"?, "method", "params"} line on stdin at a time with one

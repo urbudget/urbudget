@@ -31,11 +31,18 @@ test("shared native code, dependencies, scripts, CI changes and unknown app path
 });
 
 test("phone apps are checked by their own workflows", () => {
-  assert.deepEqual(selectChecks(["shared/android/src/main/java/app/urbudget/SecretStore.kt"]), none);
+  assert.deepEqual(selectChecks(["android/app/src/main/java/app/urbudget/SecretStore.kt"]), none);
   assert.deepEqual(selectChecks(["crates/urbudget-android/src/lib.rs", "android/app/build.gradle.kts"]), none, "Compose-only changes run the separate Native Android workflow");
   assert.deepEqual(selectChecks(["crates/urbudget-ios/src/lib.rs", "ios/UrBudget/App/UrBudgetApp.swift"]), none, "SwiftUI-only changes run the separate Native iOS workflow");
   assert.deepEqual(selectChecks(["desktop/src-tauri/tauri.windows.conf.json"]), { ...none, frontend: true, desktop: true });
   assert.deepEqual(selectChecks(["desktop/src-tauri/gen/schemas/desktop-schema.json"]), all, "Desktop builds read the generated schemas");
+});
+
+test("every app's words run the shared checks, whose test reads every app's string files", () => {
+  for (const path of ["shared/strings/de.json", "scripts/strings.mjs", "android/app/src/main/res/values-ar/strings.xml",
+    "android/app/src/main/res/values/strings.xml", "ios/UrBudget/Localizable.xcstrings"]) {
+    assert.deepEqual(selectChecks([path]), { ...none, frontend: true }, path);
+  }
 });
 
 test("unrelated publishing/site changes and documentation do not rebuild apps", () => {

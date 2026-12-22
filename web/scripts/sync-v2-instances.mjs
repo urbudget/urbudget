@@ -1,5 +1,5 @@
 // Real Rust service processes, distinct local SQLite stores, and local workerd D1/R2.
-// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa
+// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 // Host listeners send automatic wakes. Explicit passes let fixtures control publication order.
 import assert from "node:assert/strict";
 import { spawn, execFile } from "node:child_process";

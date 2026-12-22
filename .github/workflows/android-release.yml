@@ -26,7 +26,11 @@ concurrency:
   group: android-release-${{ github.ref }}
 
 jobs:
+  integrity:
+    uses: ./.github/workflows/financial-integrity.yml
+
   bundle:
+    needs: integrity
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: google-play
@@ -52,28 +56,9 @@ jobs:
           fi
           echo "version=$(node --input-type=module -e 'import { readVersions } from "./scripts/versions.mjs"; console.log(readVersions().android)')" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/android-toolchain
         with:
-          distribution: temurin
-          java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-          cmdline-tools-version: '15859902'
-      - name: Install Android toolchain
-        run: |
-          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;30.0.16248370"
-          # Both names: the build reads ANDROID_NDK_HOME first, and the runner sets it to its own older
-          # NDK, which links the Rust engine with 4 KB pages (Play needs 16 KB).
-          echo "NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,x86_64-linux-android
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: crates -> ../android/app/build/rust-target
+          rust-targets: aarch64-linux-android,x86_64-linux-android
 
       - name: Test, lint and build the signed bundle
         working-directory: android

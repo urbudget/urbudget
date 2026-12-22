@@ -8,8 +8,7 @@
 # TAURI_SIGNING_PRIVATE_KEY, the updater key that signs the update packages installed copies fetch
 # (desktop/README.md › The updater signing key). Without it the build stops.
 # Publishing the draft release puts the installers on urbudget.app (publish.yml).
-# It runs no tests of its own: app.yml runs the whole suite, the updater and save tests included, on
-# every push to main that changes the desktop app, so tag a commit whose App validation run passed.
+# The financial integrity gate tests the tagged revision before building installers.
 name: Release
 
 on:
@@ -24,7 +23,11 @@ concurrency:
   group: release-${{ github.ref }}
 
 jobs:
+  integrity:
+    uses: ./.github/workflows/financial-integrity.yml
+
   build:
+    needs: integrity
     timeout-minutes: 60
     strategy:
       fail-fast: false

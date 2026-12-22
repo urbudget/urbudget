@@ -519,13 +519,14 @@ and the old actions flag independently. All current clients still write effects.
 before commit and a lost successful response.
 
 From the project root, run the storage tests and the three-client scenarios
-with the web dependencies installed. The scenarios start a local Worker and
-use synthetic accounts.
+with the web dependencies installed. Linux also needs the D-Bus development
+headers and pkg-config. On Ubuntu, install `libdbus-1-dev` and `pkg-config`.
+The scenarios start a local Worker and use synthetic accounts.
 
 ```sh
 cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-core --test ordered_storage --test ordered_edits --test atomic_operations
 cargo test --locked --manifest-path crates/Cargo.toml -p urbudget-sync-transport
-cargo build --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa
+cargo build --locked --manifest-path crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 node web/scripts/sync-v2-checks.mjs --actions
 node web/scripts/sync-v2-checks.mjs --actions --live-off
 node web/scripts/sync-v2-checks.mjs --atomic

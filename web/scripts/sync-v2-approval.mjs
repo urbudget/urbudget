@@ -1,7 +1,7 @@
 // Device approval and the recovery code, end to end: real Rust service processes with their
 // own data folders and vaults, and a local workerd D1/R2. See
 // docs/plans/2026-11-24-sync-device-approval.md.
-// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa
+// Run after: cargo build --manifest-path ../crates/Cargo.toml -p urbudget-services --example sync_qa --features keyring
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
