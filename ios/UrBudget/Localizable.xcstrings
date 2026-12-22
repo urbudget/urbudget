@@ -335060,6 +335060,88 @@
           }
         }
       }
+    },
+    "This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سيؤدي هذا أيضًا إلى إغلاق كل الميزانيات المشتركة التي تملكها. سيفقد الجميع إمكانية الوصول إليها. انقل الملكية أولًا لإبقاء الميزانية مشتركة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dadurch werden auch alle deine gemeinsamen Budgets geschlossen. Alle verlieren den Zugriff. Übertrage zuerst die Inhaberschaft, um ein Budget weiter zu teilen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Esto también cierra todos los presupuestos compartidos de tu propiedad. Todos perderán el acceso. Transfiere primero la propiedad para seguir compartiendo un presupuesto."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tous les budgets partagés dont vous êtes propriétaire seront également fermés. Personne ne pourra plus y accéder. Transférez d’abord la propriété du budget pour maintenir le partage."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verranno chiusi anche tutti i budget condivisi di tua proprietà. Tutti perderanno l’accesso. Per mantenere la condivisione di un budget, trasferiscine prima la proprietà."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたが所有する共有予算もすべて閉じられ、全員がアクセスできなくなります。共有を続けるには、先に予算の所有権を譲渡してください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "내가 소유한 모든 공유 예산도 닫히며 모두가 접근 권한을 잃습니다. 예산 공유를 계속하려면 먼저 소유권을 이전하세요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zamkniesz też wszystkie udostępnione budżety, które należą do Ciebie. Wszyscy utracą dostęp. Aby nadal udostępniać budżet, najpierw przenieś jego własność."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Isso também fecha todos os orçamentos compartilhados que pertencem a você. Todos perderão o acesso. Para manter um orçamento compartilhado, transfira a propriedade primeiro."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Все общие бюджеты, которыми вы владеете, также будут закрыты. Доступ потеряют все. Чтобы сохранить общий доступ к бюджету, сначала передайте право владения."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sahibi olduğunuz tüm paylaşılan bütçeler de kapatılır. Herkes erişimini kaybeder. Bütçeyi paylaşmaya devam etmek için önce sahipliği devredin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这也会关闭你拥有的所有共享预算。所有人都将失去访问权限。若要继续共享预算，请先转移所有权。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "這也會關閉你擁有的所有共享預算。所有人都會失去存取權限。若要繼續共享預算，請先轉移擁有權。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

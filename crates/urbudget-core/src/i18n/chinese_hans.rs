@@ -55,6 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "请保存或放弃您在此预算中正在编辑的内容，以便接收其他设备的更改。"),
     ("This budget belongs to another account.", "此预算属于另一个账号。"),
     ("Sign in to the account that owns this budget.", "请登录拥有此预算的账号。"),
+    ("Recovered local changes", "已恢复的本地更改"),
     ("Unlock sync on this device first.", "请先在此设备上解锁同步。"),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "此设备无法安全保存同步密钥，因此无法在这里设置或重置同步。"),
     ("Restore this budget or recover it as a copy before opening it.", "打开此预算前，请先还原，或将其恢复为副本。"),

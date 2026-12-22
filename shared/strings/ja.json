@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"other":"{count}件の予算を同期中"},
   "cloud_cant_unlock": "ロック解除できませんか？",
   "cloud_check_email": "メールでサインインコードを確認してください。",
+  "cloud_close_shared": "あなたが所有する共有予算もすべて閉じられ、全員がアクセスできなくなります。共有を続けるには、先に予算の所有権を譲渡してください。",
   "cloud_code": "メールのコード",
   "cloud_delete_account": "アカウントとクラウドデータを削除",
   "cloud_delete_confirm": "アカウントを削除",

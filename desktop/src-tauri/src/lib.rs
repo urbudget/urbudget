@@ -44,7 +44,10 @@ fn secret_store() -> Option<&'static str> {
 #[tauri::command(async)]
 fn export_budget(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Option<Patch>, recovery: Option<bool>) -> Result<Option<String>, String> {
     let (name, data) = {
-        let budget = runtime.db.store()?.full_draft(patch)?;
+        runtime.guard_current()?;
+        let mut store = runtime.db.store()?;
+        store.require_resource_owner()?;
+        let budget = store.full_draft(patch)?;
         if recovery == Some(true) {
             (save::dated(&format!("{} recovery draft", budget.name), "json"), store::export_recovery_draft(&budget)?)
         } else {
@@ -58,7 +61,10 @@ fn export_budget(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Opti
 #[tauri::command(async)]
 fn export_ynab_csv(window: WebviewWindow, runtime: State<'_, Runtime>, patch: Option<Patch>) -> Result<Option<String>, String> {
     let (name, files) = {
-        let budget = runtime.db.store()?.full_draft(patch)?;
+        runtime.guard_current()?;
+        let mut store = runtime.db.store()?;
+        store.require_resource_owner()?;
+        let budget = store.full_draft(patch)?;
         (save::dated(&format!("{} for YNAB", budget.name), ""), store::export_ynab(&budget)?)
     };
     let Some(directory) = save::ask(&window, &name, save::Kind::Folder) else {
@@ -80,7 +86,12 @@ fn export_transactions(
     account_id: Option<String>,
     ids: Option<Vec<String>>,
 ) -> Result<Option<String>, String> {
-    let budget = runtime.db.store()?.full_draft(patch)?;
+    runtime.guard_current()?;
+    let budget = {
+        let mut store = runtime.db.store()?;
+        store.require_resource_owner()?;
+        store.full_draft(patch)?
+    };
     let ids: Option<std::collections::HashSet<String>> = ids.map(|v| v.into_iter().collect());
     let data = ynab::export_register_for(
         &budget,

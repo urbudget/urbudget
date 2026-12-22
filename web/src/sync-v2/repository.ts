@@ -1,5 +1,5 @@
 import { isEffects } from "./protocol";
-import { leaveAll, address, authorize, published, addressed, capture, fanout, rekey, release } from "./resources";
+import { ownedShares, leaveAll, address, authorize, published, addressed, capture, fanout, rekey, release } from "./resources";
 import { dispatch } from "./live";
 import type { Env } from "../env";
 import { reclaimObjects } from "./objects";
@@ -133,7 +133,7 @@ function decision(m: Manifest, commit: boolean) {
     // The exact generation and protocol above also fence the one-time reset
     // of an unmigrated account. No intermediate v1 key update can be lost.
     if (m.kind === "keyReset") checks += `
-      WHEN EXISTS(SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid) WHERE r.user_id=$user AND r.role='owner' AND i.key_epoch>0) THEN 'shared_resources'
+      WHEN COALESCE(json_extract(s.manifest,'$.closeOwned'),'[]') <> ${ownedShares} THEN 'shared_resources'
       WHEN a.protocol=1 AND $enabled=0 THEN 'activation_disabled'
       WHEN a.protocol=1 AND NOT ${entitlement} THEN 'subscription_required'
       WHEN ${scope} IS NULL THEN 'no_key'
@@ -229,8 +229,10 @@ function receiptSql(applied: string) {
       'edits',json(CASE WHEN s.decision='ok' AND ${applied} THEN
         (SELECT json_group_array(json_object('id',e.value,'ordinal',e.key)) FROM json_each(s.manifest,'$.editIds') e)
         ELSE '[]' END),
-      'acceptedVersion',CASE WHEN s.decision='ok' AND ${applied} AND json_type(s.manifest,'$.resource')='object'
-        THEN CAST(CAST(json_extract(s.manifest,'$.expectedVersion') AS INTEGER)+1 AS TEXT) END,
+      'acceptedVersion',CASE WHEN s.decision='ok' AND ${applied} THEN
+        CASE WHEN json_type(s.manifest,'$.resource')='object'
+        THEN CAST(CAST(json_extract(s.manifest,'$.expectedVersion') AS INTEGER)+1 AS TEXT)
+        ELSE (SELECT version FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget) END END,
       'budget',json((SELECT ${headJson()} FROM sync_heads_v2 h JOIN sync_budget_identities i USING(user_id,budget_id)
         WHERE h.user_id=$user AND h.budget_id=$budget AND i.key_epoch=0 AND json_type(s.manifest,'$.resource') IS NULL)))
       FROM sync_staging_v2 s JOIN sync_accounts_v2 a ON a.user_id=s.user_id WHERE s.user_id=$user AND s.installation_id=$id)

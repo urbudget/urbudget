@@ -246,6 +246,10 @@ syncV2.get("/catalog/changes", async c => {
   if (rows.results.some((row,i)=>BigInt(row.sequence)!==BigInt(after)+BigInt(i+1)) ||
       (rows.results.length<limit && BigInt(after)+BigInt(rows.results.length)!==BigInt(through)))
     throw new ApiError(410,"cursor_expired","Refresh the catalog snapshot.");
+  // December readers accept only budget events. A membership event invalidates
+  // their catalog, so use the existing snapshot fallback (including pagination).
+  if (!capable(c) && rows.results.some(row => ["access","refresh"].includes(JSON.parse(row.event).type)))
+    throw new ApiError(410, "cursor_expired", "Refresh the catalog snapshot.");
   const next = rows.results.length === limit ? rows.results.at(-1)!.sequence : through;
   return c.json({ catalogEpoch: a.catalog_epoch, keyGeneration: a.key_generation, through, cursor: next, hasMore: BigInt(next) < BigInt(through), events: rows.results.map(r => ({ sequence: r.sequence, ...JSON.parse(r.event) })) });
 });
@@ -256,9 +260,9 @@ syncV2.post("/budgets/status", async c => {
   // Distinguish an actual withdrawal from an invalid credential or missing
   // envelope. A transient key failure must never retire a local download.
   const rows = await statement(c.env.DB, `SELECT q.value AS budget_id,
-      CASE WHEN h.budget_id IS NOT NULL AND (r.key_epoch=0 OR ($capable=1 AND r.sealed IS NOT NULL)) THEN ${visibleHead()} END AS head,
+      CASE WHEN h.budget_id IS NOT NULL AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL ELSE r.role='owner' END) THEN ${visibleHead()} END AS head,
       CASE WHEN $capable=1 AND NOT (${validSession}) THEN 'session'
-       WHEN r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active') AND r.sealed IS NULL THEN 'key' END AS hold
+       WHEN $capable=1 AND r.key_epoch>0 AND r.status='active' AND (r.role='owner' OR h.state='active') AND r.sealed IS NULL THEN 'key' END AS hold
     FROM json_each($ids) q LEFT JOIN sync_access r ON r.user_id=$user AND r.alias=q.value
     LEFT JOIN sync_heads_v2 h ON h.user_id=r.owner_id AND h.budget_id=r.storage_id AND r.status='active'
       AND (r.role='owner' OR h.state='active')
@@ -319,13 +323,14 @@ syncV2.get("/budgets/:id/edits/:edit", async c => {
 syncV2.get("/budgets/:id/content", async c => {
   const a = await scope(c);
   const expected = counter(c.req.query("version"), "version"), incarnation = c.req.query("incarnation");
-  const read = () => statement(c.env.DB, `SELECT h.object_key,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
-    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; head: string }>();
+  const read = () => statement(c.env.DB, `SELECT h.object_key,(r.key_epoch>0 AND $capable=0) AS newer,${visibleHead()} AS head FROM ${readable} WHERE r.user_id=$user AND r.alias=$budget AND r.generation=$generation AND r.epoch=$epoch
+    AND EXISTS(SELECT 1 FROM sessions WHERE id=$session AND user_id=$user AND expires_at>$at)`, { ...reader(c),generation:a.key_generation,epoch:a.catalog_epoch,budget: c.req.param("id") }).first<{ object_key: string | null; newer:number; head: string }>();
   const row = await read();
   const head: Head | null = row ? JSON.parse(row.head) : null;
   if (!head) throw new ApiError(404, "unknown_budget", "The account has no such budget identity.");
   if (head.version !== expected || head.incarnation !== incarnation) throw new ApiError(409, "version_changed", "The budget head changed.", { head });
   if (!row!.object_key || head.state === "purged" || (head.state === "trashed" && (!head.retainedUntil || head.retainedUntil <= now()))) throw new ApiError(410, "gone", "The retained payload is no longer available.", { head });
+  if (row!.newer) throw new ApiError(409,"UPDATE_REQUIRED","Update UrBudget to open this budget.");
   // The current head check above fences concurrent restore and compaction.
   // A reader may walk back only within this authenticated incarnation.
   const at = c.req.query("at");

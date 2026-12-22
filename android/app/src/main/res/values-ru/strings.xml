@@ -4671,4 +4671,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Ваш месяц стоит %1$s, плюс долг %2$s по вашим картам. У вас есть %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Ваш месяц стоит %1$s. У вас есть %2$s.</string>
     <string name="change">Изменить</string>
+    <string name="cloud_close_shared">Все общие бюджеты, которыми вы владеете, также будут закрыты. Доступ потеряют все. Чтобы сохранить общий доступ к бюджету, сначала передайте право владения.</string>
 </resources>

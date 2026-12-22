@@ -3983,4 +3983,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">월 필요 금액은 %1$s이며, 카드 미납액 %2$s이(가) 있어요. 보유 자금은 %3$s이에요.</string>
     <string name="your_month_costs_cost_you_have_have">월 예상 지출은 %1$s이고, 보유 자금은 %2$s이에요.</string>
     <string name="change">변경</string>
+    <string name="cloud_close_shared">내가 소유한 모든 공유 예산도 닫히며 모두가 접근 권한을 잃습니다. 예산 공유를 계속하려면 먼저 소유권을 이전하세요.</string>
 </resources>

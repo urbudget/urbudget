@@ -73,6 +73,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "احفظ ما تعدّله في هذه الميزانية أو تجاهله، لتصل التغييرات من أجهزتك الأخرى."),
     ("This budget belongs to another account.", "هذه الميزانية تابعة لحساب آخر."),
     ("Sign in to the account that owns this budget.", "سجّل الدخول إلى الحساب الذي يملك هذه الميزانية."),
+    ("Recovered local changes", "تغييرات محلية مستردّة"),
     ("Unlock sync on this device first.", "افتح قفل المزامنة على هذا الجهاز أولًا."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "لا يستطيع هذا الجهاز حفظ مفتاح المزامنة بأمان، لذلك لا يمكن إعداد المزامنة أو إعادة تعيينها هنا."),
     ("Restore this budget or recover it as a copy before opening it.", "استعد هذه الميزانية أو استعدها كنسخة قبل فتحها."),

@@ -88,14 +88,68 @@ enum Inside {
 fn inside(name: &str) -> Inside {
     match name {
         "transaction" => Inside::Record,
-        "schedules" | "splits" => Inside::Records,
+        "schedules" | "splits" | "categoryGroups" | "ynabMonths" | "payees" => Inside::Records,
         // The other side of a transfer: its memo and flag are on screen and in search.
         "transferSource" => Inside::Showing(&["memo", "flag_color"]),
         _ => Inside::Whole,
     }
 }
+// A compound financial value (e.g. loan history) may contain library extensions.
+// Keep connector material private at any depth, even within a shared field.
+fn restricted(name: &str) -> bool {
+    matches!(name, "raw" | "attachment" | "credentials" | "token" | "secret" | "accessToken"
+        | "draft" | "simplefin" | "fileImport" | "smsImportedMessageIds" | "assistantNotes"
+        | "importAudit" | "importedPayee" | "transferImportedPayee" | "sourceExport")
+}
+fn split_nested(value: &Value) -> Option<(Value, Value)> {
+    let mut own = Map::new();
+    let mut public = None;
+    match value {
+        Value::Object(fields) => {
+            for (k, v) in fields {
+                if restricted(k) {
+                    public.get_or_insert_with(|| value.clone()).as_object_mut()?.remove(k);
+                    if audience(k) != Some(Audience::Device) { own.insert(k.clone(), v.clone()); }
+                } else if let Some((shared, hidden)) = split_nested(v) {
+                    public.get_or_insert_with(|| value.clone())[k] = shared;
+                    own.insert(k.clone(), hidden);
+                }
+            }
+        }
+        Value::Array(rows) => {
+            for (i, row) in rows.iter().enumerate() {
+                if let Some((shared, hidden)) = split_nested(row) {
+                    public.get_or_insert_with(|| value.clone())[i] = shared;
+                    own.insert(row_name("", i, row), hidden);
+                }
+            }
+        }
+        _ => {}
+    }
+    public.map(|v| (v, Value::Object(own)))
+}
+fn restore_nested(shared: &mut Value, own: &Value) {
+    let Some(own) = own.as_object() else { return };
+    match shared {
+        Value::Object(fields) => {
+            for (name, value) in own {
+                if restricted(name) {
+                    fields.insert(name.clone(), value.clone());
+                } else if let Some(child) = fields.get_mut(name) {
+                    restore_nested(child, value);
+                }
+            }
+        }
+        Value::Array(rows) => {
+            for (i, row) in rows.iter_mut().enumerate() {
+                if let Some(hidden) = own.get(&row_name("", i, row)) { restore_nested(row, hidden); }
+            }
+        }
+        _ => {}
+    }
+}
 fn row_name(name: &str, index: usize, row: &Value) -> String {
-    let id = if name == "splits" { crate::sync_changes::split_key(row) } else { row["id"].as_str() };
+    let id = if name == "ynabMonths" { row["month"].as_str() } else if name == "splits" { crate::sync_changes::split_key(row) } else { row["id"].as_str() };
     id.map_or_else(|| format!("#{index}"), str::to_owned)
 }
 fn line_name(index: usize, extra: &Extra) -> String {
@@ -156,6 +210,7 @@ impl View {
             (Inside::Showing(names), Value::Object(fields)) if fields.keys().any(|k| !names.contains(&k.as_str())) =>
                 Some(Value::Object(fields.iter().filter(|(k, _)| names.contains(&k.as_str()))
                     .map(|(k, v)| (k.clone(), v.clone())).collect())),
+            (Inside::Whole, _) => split_nested(value).map(|(shared, _)| shared),
             _ => None,
         }
     }
@@ -181,6 +236,7 @@ impl View {
             }).collect(),
             (Inside::Showing(names), Value::Object(fields)) => fields.iter()
                 .filter(|(k, _)| !names.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect(),
+            (Inside::Whole, _) => return split_nested(value).map(|(_, own)| own),
             _ => return None,
         };
         (!part.is_empty()).then_some(Value::Object(part))
@@ -357,6 +413,9 @@ fn restore(fields: &mut Map<String, Value>, own: &Map<String, Value>) {
 }
 fn restore_field(fields: &mut Map<String, Value>, name: &str, own: &Value) {
     match (inside(name), own) {
+        (Inside::Whole, _) if audience(name) == Some(Audience::Shared) => {
+            if let Some(there) = fields.get_mut(name) { restore_nested(there, own); }
+        }
         (Inside::Whole, _) => { fields.insert(name.into(), own.clone()); }
         // The rest has a shared part. Without that, the others removed it.
         (Inside::Record | Inside::Showing(_), Value::Object(own)) => {

@@ -4212,4 +4212,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Dein Monat kostet %1$s, plus %2$s Schulden auf deinen Karten. Du hast %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
+    <string name="cloud_close_shared">Dadurch werden auch alle deine gemeinsamen Budgets geschlossen. Alle verlieren den Zugriff. Übertrage zuerst die Inhaberschaft, um ein Budget weiter zu teilen.</string>
 </resources>

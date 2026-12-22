@@ -23,6 +23,10 @@ impl Transport<'_> {
         let (mut confirmed, mut writers) = loop {
             let version = cursor.to_string();
             if let Some(verified) = base.filter(|b| b.remote_version == version) {
+                if head.access.is_some() {
+                    let view=urbudget_core::audience::View::default();
+                    break (view.shared(&verified.base).into_owned(),view.shared_writers(&verified.writers.confirmed))
+                }
                 break (verified.base.clone(), verified.writers.confirmed.clone());
             }
             let at = (!pages.is_empty()).then_some(version.as_str());
@@ -78,6 +82,17 @@ impl Transport<'_> {
             };
             crate::format::check_checkpoint(&confirmed, 6)?;
         }
+        if head.access.is_some() {
+            // Reattach only this account's confirmed personal data. Pending local
+            // edits replay afterwards against that base, including local deletions.
+            let view=urbudget_core::audience::View::default();
+            if let std::borrow::Cow::Owned(filtered)=view.shared(&confirmed){confirmed=filtered}
+            writers=view.shared_writers(&writers);
+            if let Some(previous)=base{
+                confirmed=urbudget_core::audience::join(confirmed,&view.personal(&previous.base));
+                writers=view.join_writers(writers,&previous.writers.confirmed);
+            }
+        }
         Ok((confirmed, writers))
     }
 
@@ -91,7 +106,13 @@ impl Transport<'_> {
         library: &Library,
         entry: &budgets::Listing,
     ) -> Result<(Budget, Writers)> {
-        let received = self.read_stream(bootstrap, key, account, head, base).await;
+        let received = self.read_stream(bootstrap, key, account, head, base).await
+            .and_then(|(budget, writers)| {
+                if head.access.is_some() && base.is_none() {
+                    let uid = head.budget_uid.as_deref().ok_or("Missing resource")?;
+                    Ok((sharing::reattach(library, account, key, uid, budget)?, writers))
+                } else { Ok((budget, writers)) }
+            });
         match &received {
             Ok(_) => forget_newer_cloud_copy(library, &entry.id)?,
             Err(e) if crate::format::is_update_required(e) => {

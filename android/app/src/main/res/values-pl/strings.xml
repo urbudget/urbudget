@@ -4670,4 +4670,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Twój miesiąc kosztuje %1$s, plus %2$s zadłużenia na kartach. Masz %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Twój miesiąc kosztuje %1$s. Masz %2$s.</string>
     <string name="change">Zmień</string>
+    <string name="cloud_close_shared">Zamkniesz też wszystkie udostępnione budżety, które należą do Ciebie. Wszyscy utracą dostęp. Aby nadal udostępniać budżet, najpierw przenieś jego własność.</string>
 </resources>

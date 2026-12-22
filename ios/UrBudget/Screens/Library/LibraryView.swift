@@ -255,11 +255,13 @@ struct LibraryView: View {
         let trashed = ["trashed", "purged"].contains(entry.text("lifecycle"))
         let remote = ["remote", "evicted"].contains(entry.text("availability"))
         let recovery = entry.text("lifecycle") == "recovery"
+        let readable = entry["access"].flag("canRead", true)
+        let manageable = entry["access"].flag("canManage", true)
         let resuming = trashed && entry.text("status") == "waiting"
         let account = entry.text("scope") == "account"
         // Learn's practice budget: kept on this device, never offered to sync.
         let practice = GuidePractice.isPractice(entry: entry.text("id"))
-        return Button { if !trashed && !recovery { open(entry) } } label: {
+        return Button { if readable && !trashed && !recovery { open(entry) } } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
                 // A copy kept after sync was reset or its account copy went away: a tap doesn't open
@@ -273,16 +275,16 @@ struct LibraryView: View {
             }
         }
         .contextMenu {
-            if !remote && !entry.flag("missing") {
+            if !recovery && !remote && !entry.flag("missing") && entry["access"].flag("canWrite", true) {
                 Button("Recover unfinished edits") {
                     run { drafts = try await store.service("editor_recovery", ["budgetId": entry["id"]]).array }
                 }
             }
             if !trashed && !recovery {
-                if !entry.flag("updateRequired") {
+                if readable && !entry.flag("updateRequired") {
                     Button { open(entry) } label: { Label("Open", systemImage: "folder") }
                 }
-                if account && !remote && !entry.flag("pending") {
+                if readable && account && !remote && !entry.flag("pending") {
                     Button { libraryAction("evict", entry) } label: { Label("Remove download", systemImage: "icloud") }
                 }
                 if !account && !practice && sync.status?["sync"]["protocol"].int == 2 {
@@ -292,11 +294,13 @@ struct LibraryView: View {
                         }
                     }
                 }
-                Button(role: .destructive) { deleting = entry } label: { Label("Move to Trash", systemImage: "trash") }
-            } else if entry.text("lifecycle") == "trashed" && !resuming {
+                if manageable {
+                    Button(role: .destructive) { deleting = entry } label: { Label("Move to Trash", systemImage: "trash") }
+                }
+            } else if readable && manageable && entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }
             }
-            if entry.text("lifecycle") == "recovery" || (trashed && !remote && !entry.flag("missing")) {
+            if recovery || (readable && manageable && trashed && !remote && !entry.flag("missing")) {
                 Button { libraryAction("recover", entry) } label: { Label("Recover as a new budget", systemImage: "doc.on.doc") }
             }
             if LibraryTrash.onDeviceOnly(entry) {
@@ -304,11 +308,11 @@ struct LibraryView: View {
             }
         }
         .swipeActions {
-            if !trashed && !recovery { Button(role: .destructive) { deleting = entry } label: { Label("Trash", systemImage: "trash") } }
+            if manageable && !trashed && !recovery { Button(role: .destructive) { deleting = entry } label: { Label("Trash", systemImage: "trash") } }
             if LibraryTrash.onDeviceOnly(entry) { Button(role: .destructive) { purging = entry } label: { Label("Delete", systemImage: "trash.slash") } }
         }
         .swipeActions(edge: .leading) {
-            if entry.text("lifecycle") == "trashed" && !resuming {
+            if readable && manageable && entry.text("lifecycle") == "trashed" && !resuming {
                 Button { libraryAction("restore", entry) } label: { Label("Restore", systemImage: "arrow.uturn.backward") }.tint(.urAccent)
             }
         }

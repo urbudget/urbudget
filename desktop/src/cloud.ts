@@ -52,7 +52,7 @@ export type CloudStatus = {
 export type Overview = {
   user: { id: string; email: string; createdAt: string };
   subscription: { status: string; renewsAt: string | null; endsAt: string | null } | null;
-  sync: { active: boolean; budgets: number; bytes: number };
+  sync: { active: boolean; guestSetup?: boolean; ownedShares?: string; budgets: number; bytes: number };
 };
 
 export const cloud = {
@@ -62,7 +62,7 @@ export const cloud = {
   start: (email: string) => call<{ ok: true; devCode?: string; reviewAccess?: boolean }>("account_start", { email }),
   verify: (email: string, code: string) => call<CloudStatus>("account_verify", { email, code }),
   signOut: () => call<CloudStatus>("account_sign_out"),
-  deleteAccount: (confirm: string) => call<CloudStatus>("account_delete", { confirm }),
+  deleteAccount: (confirm: string, closeOwned?: string) => call<CloudStatus>("account_delete", { confirm, ...(closeOwned && { closeOwned }) }),
   /** Opens a page of urbudget.app in the browser, signed in when this computer is. */
   open: (next: string) => call<void>("account_open", { next }),
   syncNow: (openClean: boolean, automatic = false) => call<SyncReport>("sync_now", { openClean, automatic }),
@@ -75,7 +75,7 @@ export const cloud = {
   /** Unlocks sync here with whatever was typed: a code another device shows, the recovery code, or the passphrase. */
   syncUnlock: (secret: string) => call<SyncUnlocked>("sync_unlock", { secret }),
   /** A new key and a new recovery code. The cloud copies made with the old key are deleted. An account still on protocol 1 moves to the new sync with it. */
-  syncReset: () => call<SyncUnlocked>("sync_reset", { passphrase: null }),
+  syncReset: (closeOwned?: string) => call<SyncUnlocked>("sync_reset", { passphrase: null, ...(closeOwned && { closeOwned }) }),
   /** Where sync is unlocked: another recovery code. What the key was first made from keeps working. */
   syncRecoveryCreate: () => call<{ recoveryCode: string }>("sync_recovery_create"),
   /** The recovery code this computer still holds because nobody has said they saved it. */

@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"other":"{count} 个预算正在同步"},
   "cloud_cant_unlock": "无法解锁？",
   "cloud_check_email": "请查收电子邮件以获取登录验证码。",
+  "cloud_close_shared": "这也会关闭你拥有的所有共享预算。所有人都将失去访问权限。若要继续共享预算，请先转移所有权。",
   "cloud_code": "电子邮件中的验证码",
   "cloud_delete_account": "删除账号与云端数据",
   "cloud_delete_confirm": "删除账号",

@@ -10,10 +10,14 @@ use serde_json::{json, Value};
 pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories: &Histories, method: &str, p: &Value) -> Result<Value, String> {
     let text = |key: &str| p.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| format!("Missing {key}."));
     let budget = || p.get("budgetId").and_then(Value::as_str).map_or_else(|| library.lock().current().to_owned(), str::to_owned);
+    if method.starts_with("editor_") && !can_reopen(cloud,library,&budget())? {
+        return Err("ACCESS_CHANGED: Unlock the correct account first.".into())
+    }
     let mut reply = match method {
         "library_snapshot" => {
             let mut view = snapshot(db, library)?;
             filter_locked(cloud, library, &mut view);
+            cloud::v2::withdrawal::list(cloud,library,&mut view)?;
             return Ok(view);
         }
         "library_open" => {
@@ -43,6 +47,7 @@ pub async fn dispatch(cloud: &Cloud, db: &Database, library: &Library, histories
     };
     if let Some(view) = reply.get_mut("library") {
         filter_locked(cloud, library, view);
+        cloud::v2::withdrawal::list(cloud,library,view)?;
     }
     if let Some(active) = reply.get_mut("active") { histories.mark(db, active); }
     Ok(reply)
@@ -180,17 +185,27 @@ pub fn fill_new(library: &mut crate::budgets::Budgets, id: &str, budget: &urbudg
 /// The store of the budget the library had open, at launch. One a newer UrBudget made, its file
 /// or its cloud copy, is left closed and remembered as needing the update, so the app still
 /// starts and the copy here isn't opened for writing.
-pub fn open_current(library: &mut crate::budgets::Budgets) -> Result<Option<Store>, String> {
-    let id = library.current().to_owned();
+pub(crate) fn can_reopen(cloud:&Cloud,library:&Library,id:&str)->Result<bool,String>{
+    let Some(entry)=library.lock().sync_entry(id)? else {return Ok(false)};
+    if entry.access.is_none(){return Ok(true)}
+    let Some(account)=entry.account_id.as_deref() else {return Ok(false)};
+    Ok(entry.lifecycle=="active" && entry.access.is_some_and(|a|a.can_read) && cloud::v2::shared_unlocked(cloud,account,library))
+}
+
+pub fn open_current(cloud:&Cloud,lib:&Library) -> Result<Option<Store>, String> {
+    let id = lib.lock().current().to_owned();
     if id.is_empty() {
         return Ok(None);
     }
+    let allowed=can_reopen(cloud,lib,&id)?;
+    let mut library=lib.lock();
     let path = library.database(&id)?;
-    if !path.is_file() || library.cloud_update_required(&id)? {
+    if !allowed || !path.is_file() || library.cloud_update_required(&id)? {
         library.clear_current()?;
         return Ok(None);
     }
-    match open_store(library, &path, &id) {
+    match open_store(&mut library, &path, &id) {
+        Ok(store) if store.require_resource_reader().is_err() => {library.clear_current()?; Ok(None)}
         Ok(store) => Ok(Some(store)),
         Err(error) if crate::format::is_update_required(&error) => {
             library.clear_current()?;
@@ -305,11 +320,19 @@ fn filter_locked(cloud: &Cloud, library: &Library, view: &mut Value) {
     let selected = cloud.selected_account();
     let mut unlocked = None;
     if let Some(rows) = view["entries"].as_array_mut() {
-        rows.retain(|e| {
+        rows.retain_mut(|e| {
             if e["access"].is_null() { return true; }
             let Some(account) = e["accountId"].as_str() else { return false; };
-            selected.as_deref() == Some(account)
-                && *unlocked.get_or_insert_with(|| cloud::v2::shared_unlocked(cloud, account, library))
+            if selected.as_deref() != Some(account) || cloud.token().is_none() { return false; }
+            if *unlocked.get_or_insert_with(|| cloud::v2::shared_unlocked(cloud, account, library)) {
+                return true;
+            }
+            // Trash and purge are account actions. Do not grant content access.
+            if e["access"]["canManage"] != true { return false; }
+            e["access"]["canRead"] = json!(false);
+            e["access"]["canWrite"] = json!(false);
+            e["status"] = json!("locked");
+            true
         });
     }
     if !view["entries"].as_array().is_some_and(|rows| rows.iter().any(|e| e["id"] == view["activeId"])) {
@@ -339,12 +362,19 @@ pub async fn lifecycle(
     kind: &str,
     id: &str,
 ) -> Result<Value, String> {
+    if let Some(source)=id.strip_prefix("withdrawn-") {
+        let recovered=cloud::v2::withdrawal::act(cloud,library,source,kind)?;
+        return Ok(json!({"library":snapshot(db,library)?,"active":active_snapshot(db)?,"recoveredId":recovered}));
+    }
     let entry = library
         .lock()
         .sync_entry(id)?
         .ok_or("That budget no longer exists.")?;
     if let Some(access) = &entry.access {
-        if !cloud::v2::shared_unlocked(cloud, entry.account_id.as_deref().unwrap_or_default(), library) {
+        let account = entry.account_id.as_deref().unwrap_or_default();
+        let owner_cleanup = matches!(kind, "trash" | "purge") && access.can_manage
+            && cloud.selected_account().as_deref() == Some(account) && cloud.token().is_some();
+        if !owner_cleanup && !cloud::v2::shared_unlocked(cloud, account, library) {
             return Err("ACCESS_CHANGED: Unlock the correct account first.".into());
         }
         if kind != "evict" && !access.can_manage {

@@ -17,7 +17,7 @@ import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
 export { SyncLive } from "./sync-v2/live";
-import { leaveAll } from "./sync-v2/resources";
+import { closure, leaveAll } from "./sync-v2/resources";
 import { dispatch as dispatchSync,notify } from "./sync-v2/live";
 import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
@@ -43,14 +43,14 @@ api.get("/me", requireUser, async (c) => {
   const user = c.get("user");
   await refreshGooglePurchases(c.env, user.id);
   await settleAppleSubscriptions(c.env, user.id);
-  const [subscription, synced] = await Promise.all([
+  const [subscription, synced, owned] = await Promise.all([
     c.env.DB.prepare(
       `SELECT id, status, current_period_end, cancel_at FROM subscriptions
        WHERE user_id = ?1 ORDER BY (status IN ('active', 'trialing', 'past_due')) DESC, updated_at DESC LIMIT 1`,
     )
       .bind(user.id)
       .first<{ id: string; status: string; current_period_end: string | null; cancel_at: string | null }>(),
-    syncUsage(c.env.DB, user.id),
+    syncUsage(c.env.DB, user.id), closure(c.env.DB,user.id),
   ]);
   return c.json({
     user: { id: user.id, email: user.email, createdAt: user.created_at },
@@ -63,6 +63,8 @@ api.get("/me", requireUser, async (c) => {
     },
     sync: {
       active: await syncActive(c.env.DB, user.id),
+      ...(c.env.SYNC_V2_ENABLED === "1" && c.env.SYNC_SHARING_ENABLED === "1" ? { guestSetup: true } : {}),
+      ...(owned ? {ownedShares:owned} : {}),
       budgets: synced?.budgets ?? 0,
       bytes: synced?.bytes ?? 0,
     },
@@ -84,8 +86,8 @@ api.delete("/me", requireUser, async (c) => {
     .bind(user.id, token, now(), new Date(Date.now() - 5 * 60_000).toISOString()).first();
   if (!claimed) throw new ApiError(409, "account_deleting", "Account deletion is already in progress. Try again shortly.");
   try {
-    if (await c.env.DB.prepare(`SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
-      WHERE r.user_id=?1 AND r.role='owner' AND i.key_epoch>0 LIMIT 1`).bind(user.id).first())
+    const owned = await closure(c.env.DB,user.id);
+    if (owned && body.closeOwned !== owned)
       throw new ApiError(409, "shared_resources", "Leave, transfer or close shared budgets before deleting the account.");
     // If a payment provider cannot be reached, keep the account and cloud copies.
     await cancelSubscriptions(c.env, user.id);

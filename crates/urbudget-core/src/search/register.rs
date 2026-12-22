@@ -95,6 +95,9 @@ impl RegisterReads {
 
     /// `register_release`: `{handle}`, or `{all: true}` when the budget closes, the app locks or
     /// the profile changes.
+    pub fn invalidate(&self) {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).indexes.clear();
+    }
     pub fn release(&self, params: &Value) {
         let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
         if params.get("all").and_then(Value::as_bool) == Some(true) {

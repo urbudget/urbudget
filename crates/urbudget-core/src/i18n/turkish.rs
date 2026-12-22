@@ -55,6 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "Diğer cihazlarınızdaki değişikliklerin gelebilmesi için bu bütçede düzenlediklerinizi kaydedin veya atın."),
     ("This budget belongs to another account.", "Bu bütçe başka bir hesaba ait."),
     ("Sign in to the account that owns this budget.", "Bu bütçenin ait olduğu hesapta oturum açın."),
+    ("Recovered local changes", "Kurtarılan yerel değişiklikler"),
     ("Unlock sync on this device first.", "Önce bu cihazda eşitlemenin kilidini açın."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "Bu cihaz eşitleme anahtarını güvenle saklayamıyor, bu yüzden eşitleme burada kurulamaz veya sıfırlanamaz."),
     ("Restore this budget or recover it as a copy before opening it.", "Bu bütçeyi açmadan önce geri yükleyin veya kopya olarak kurtarın."),

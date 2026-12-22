@@ -10,9 +10,9 @@ export const validSession = `EXISTS(SELECT 1 FROM sessions WHERE id=$session AND
  AND EXISTS(SELECT 1 FROM sync_installations_v2 WHERE user_id=$user AND installation_id=$id AND status='active' AND cut_off=0)`;
 export const readable = `sync_heads_v2 h JOIN sync_access r ON h.user_id=r.owner_id AND h.budget_id=r.storage_id
  AND r.status='active' AND (r.role='owner' OR h.state='active')
- AND (r.key_epoch=0 OR (r.sealed IS NOT NULL AND $capable=1 AND ${validSession}))`;
+ AND (r.key_epoch=0 OR CASE WHEN $capable=1 THEN r.sealed IS NOT NULL AND ${validSession} ELSE r.role='owner' END)`;
 export function visibleHead() {
-  return `CASE WHEN r.key_epoch=0 THEN ${headJson()} ELSE json_set(${headJson()},
+  return `CASE WHEN r.key_epoch=0 OR $capable=0 THEN ${headJson()} ELSE json_set(${headJson()},
     '$.budgetId',r.alias,'$.keyGeneration',r.generation,'$.device','',
     '$.updatedSequence','0','$.legacy',NULL,
     '$.access',json_object('grant',r.grant_id,'role',r.role,'writeRevision',r.write_revision,
@@ -172,16 +172,9 @@ export function rekey(db: D1Database, p: Params) {
       `UPDATE sync_accounts_v2 SET min_cursor=catalog_sequence WHERE user_id=$owner AND $keyEpoch=0 AND ${applied}`,
       p,
     ),
-    ...["sync_action_receipts", "sync_installations_v2"].map((table) =>
-      statement(
-        db,
-        `UPDATE ${table}
-      SET receipt=json_set(receipt,'$.acceptedVersion',json_extract(receipt,'$.budget.version'),'$.budget',NULL)
-      WHERE ${table === "sync_action_receipts" ? "budget_uid=$uid" : "user_id=$owner"} AND $keyEpoch=0 AND ${applied}
-      AND json_extract(receipt,'$.budget.budgetId')=$address`,
-        p,
-      ),
-    ),
+    // Prior personal receipts stay with the original installation. December
+    // readers still require budget.version to settle a lost acknowledgment.
+    // Shared receipts omit the head from creation, even after a rotation.
     // The successor supplied a fresh checkpoint and authenticated envelopes.
     // The old chain has already been compacted by this transaction.
     statement(db, `DELETE FROM sync_conversion_backups WHERE ${addressed} AND ${transfer}`, p),
@@ -321,13 +314,23 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
 // Reset and deletion withdraw all memberships under the same transaction as
 // credential destruction. Batch a recipient's affected resources into one
 // refresh event. No account identifier or list of resources enters the wire.
+// Exact set shown to the signed-in owner, including every membership revision.
+// A stale confirmation cannot close a newly shared or transferred budget.
+export const ownedShares = `(SELECT json_group_array(json_array(budget_uid,roster,key_epoch))
+  FROM (SELECT budget_uid,roster,key_epoch FROM sync_budget_identities
+    WHERE user_id=$user AND key_epoch>0 ORDER BY budget_uid))`;
+export async function closure(db:D1Database,user:string) {
+  const value = await statement(db,`SELECT ${ownedShares} AS owned`,{user}).first<string>("owned");
+  return value && value !== "[]" ? value : undefined;
+}
+
 export function leaveAll(db: D1Database, p: Params, allowed: string) {
   const exists = `EXISTS(SELECT 1 FROM sync_members m WHERE m.budget_uid=i.budget_uid AND m.user_id=$user`;
   return [
     statement(
       db,
       `UPDATE sync_budget_identities AS i SET claim=$claim,roster=roster+1,successor=NULL,consent=0,
-      rotating=MAX(rotating,${exists} AND m.status='active')) WHERE ${exists}) AND ${allowed}`,
+      rotating=MAX(rotating,${exists} AND m.status='active')) WHERE (${exists}) OR (i.user_id=$user AND i.key_epoch>0)) AND ${allowed}`,
       p,
     ),
     statement(
@@ -344,7 +347,7 @@ export function leaveAll(db: D1Database, p: Params, allowed: string) {
     statement(
       db,
       `INSERT INTO sync_delivery_targets SELECT DISTINCT $claim,r.user_id,'' FROM sync_readers r
-      JOIN sync_budget_identities i USING(budget_uid) WHERE i.claim=$claim AND r.status='active'`,
+      JOIN sync_budget_identities i USING(budget_uid) WHERE i.claim=$claim AND r.status='active' AND r.user_id<>$user`,
       p,
     ),
     statement(
@@ -362,6 +365,8 @@ export function leaveAll(db: D1Database, p: Params, allowed: string) {
       p,
     ),
     statement(db, "DELETE FROM sync_delivery_targets WHERE claim=$claim", p),
+    // Only inside the same reset/delete transaction as the guarded head deletion.
+    statement(db, "UPDATE sync_budget_identities SET key_epoch=0 WHERE claim=$claim AND user_id=$user",p),
     statement(db, "UPDATE sync_budget_identities SET claim=NULL WHERE claim=$claim", p),
   ];
 }

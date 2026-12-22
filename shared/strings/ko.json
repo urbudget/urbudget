@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"other":"예산 {count}개 동기화 중"},
   "cloud_cant_unlock": "잠금을 해제할 수 없나요?",
   "cloud_check_email": "이메일에서 로그인 코드를 확인하세요.",
+  "cloud_close_shared": "내가 소유한 모든 공유 예산도 닫히며 모두가 접근 권한을 잃습니다. 예산 공유를 계속하려면 먼저 소유권을 이전하세요.",
   "cloud_code": "이메일로 받은 코드",
   "cloud_delete_account": "계정 및 클라우드 데이터 삭제",
   "cloud_delete_confirm": "계정 삭제",

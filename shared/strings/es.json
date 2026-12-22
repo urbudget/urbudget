@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"one":"{count} presupuesto se está sincronizando","other":"{count} presupuestos se están sincronizando"},
   "cloud_cant_unlock": "¿No puedes desbloquear?",
   "cloud_check_email": "Revisa tu correo para obtener un código de inicio de sesión.",
+  "cloud_close_shared": "Esto también cierra todos los presupuestos compartidos de tu propiedad. Todos perderán el acceso. Transfiere primero la propiedad para seguir compartiendo un presupuesto.",
   "cloud_code": "Código del correo",
   "cloud_delete_account": "Eliminar cuenta y datos en la nube",
   "cloud_delete_confirm": "Eliminar cuenta",

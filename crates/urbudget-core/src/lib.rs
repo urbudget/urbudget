@@ -22,6 +22,7 @@ pub mod domain;
 pub mod edit_review;
 pub mod engine;
 pub mod flex;
+pub mod gate;
 mod financial;
 pub mod forecast_past;
 pub mod forecast_treatment;

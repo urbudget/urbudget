@@ -3983,4 +3983,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">您每月的开支为 %1$s，加上信用卡欠款 %2$s。目前手头有 %3$s。</string>
     <string name="your_month_costs_cost_you_have_have">您每月的开支为 %1$s，目前手头有 %2$s。</string>
     <string name="change">更改</string>
+    <string name="cloud_close_shared">这也会关闭你拥有的所有共享预算。所有人都将失去访问权限。若要继续共享预算，请先转移所有权。</string>
 </resources>

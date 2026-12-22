@@ -155,3 +155,25 @@ fn every_field_the_engine_names_has_an_audience() {
         assert!(audience(name).is_some(), "{name}");
     }
 }
+
+#[test]
+fn loan_history_and_bank_matches_survive_without_nested_credentials_or_stale_amounts() {
+    let mut b = full();
+    b.transactions[0].extra.insert("bankImportMatches".into(), json!({"cash":"matched"}));
+    b.extra.insert("freshStartHistory".into(), json!({"loanPeriods":[
+        {"id":"one","amount":42,"extension":{"accessToken":"private","frequency":3}},
+        {"id":"two","amount":75}
+    ]}));
+    let view = View::default();
+    let mut shared = view.shared(&b).into_owned();
+    assert!(!serde_json::to_string(&shared).unwrap().contains("private"));
+    assert_eq!(shared.transactions[0].extra["bankImportMatches"]["cash"], "matched");
+    let rows = shared.extra.get_mut("freshStartHistory").unwrap()["loanPeriods"].as_array_mut().unwrap();
+    rows[0]["amount"] = json!(85);
+    rows.reverse();
+    let joined = join(shared, &view.personal(&b));
+    let rows = &joined.extra["freshStartHistory"]["loanPeriods"];
+    assert_eq!(rows[1]["amount"], 85);
+    assert_eq!(rows[1]["extension"]["accessToken"], "private");
+    assert!(rows[0].get("extension").is_none());
+}

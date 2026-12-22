@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"one":"{count} budget est en cours de synchronisation","other":"{count} budgets sont en cours de synchronisation"},
   "cloud_cant_unlock": "Impossible de déverrouiller ?",
   "cloud_check_email": "Vérifiez vos e-mails pour trouver un code de connexion.",
+  "cloud_close_shared": "Tous les budgets partagés dont vous êtes propriétaire seront également fermés. Personne ne pourra plus y accéder. Transférez d’abord la propriété du budget pour maintenir le partage.",
   "cloud_code": "Code reçu par e-mail",
   "cloud_delete_account": "Supprimer le compte et les données dans le cloud",
   "cloud_delete_confirm": "Supprimer le compte",

@@ -55,6 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "他のデバイスでの変更を受け取れるように、この予算で編集中の内容を保存または破棄してください。"),
     ("This budget belongs to another account.", "この予算は別のアカウントのものです。"),
     ("Sign in to the account that owns this budget.", "この予算を所有しているアカウントにサインインしてください。"),
+    ("Recovered local changes", "復元されたローカルの変更"),
     ("Unlock sync on this device first.", "先にこのデバイスで同期のロックを解除してください。"),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "このデバイスでは同期キーを安全に保管できないため、ここで同期を設定またはリセットすることはできません。"),
     ("Restore this budget or recover it as a copy before opening it.", "この予算を開く前に、元に戻すか、コピーとして復元してください。"),

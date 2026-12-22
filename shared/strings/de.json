@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"one":"{count} Budget synchronisiert","other":"{count} Budgets synchronisieren"},
   "cloud_cant_unlock": "Entsperren nicht möglich?",
   "cloud_check_email": "Prüfe deine E-Mails auf einen Anmeldecode.",
+  "cloud_close_shared": "Dadurch werden auch alle deine gemeinsamen Budgets geschlossen. Alle verlieren den Zugriff. Übertrage zuerst die Inhaberschaft, um ein Budget weiter zu teilen.",
   "cloud_code": "Code aus der E-Mail",
   "cloud_delete_account": "Konto und Cloud-Daten löschen",
   "cloud_delete_confirm": "Konto löschen",

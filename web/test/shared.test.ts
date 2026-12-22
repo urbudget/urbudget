@@ -408,3 +408,36 @@ it("reclaims expired invitations without reusing the old grant", async () => {
   await guest("/sharing/membership", { uid, roster: 4, grant: old.grant, action: "accept" }, 409);
   await guest("/sharing/membership", { uid, roster: 4, grant: fresh.grant, action: "accept" });
 });
+
+it("requires the current owner's exact shared set for a locked reset and withdraws guests",async()=>{
+  await household();
+  const me=await app.request("/api/v1/me",{headers:{Authorization:"Bearer owner"}},env);
+  const {sync}=await me.json() as any;
+  expect(sync.ownedShares).toBeTruthy();
+  const reset={accountId:"owner",installationId:device,kind:"keyReset",catalogEpoch:"owner",keyGeneration:"0",
+    expectedProtocol:2,key:{salt:"abcdefghijklmnop",check:"new"}};
+  const stale=await owner("/mutations/3/prepare",{...reset,operationId:"stale",closeOwned:"[]"});
+  expect(stale.receipt.code).toBe("shared_resources");
+  const p=await owner("/mutations/4/prepare",{...reset,operationId:"confirmed",closeOwned:sync.ownedShares});
+  const answer=await owner("/mutations/4/commit",{digest:p.digest});
+  expect(answer.receipt.code).toBe("accepted");
+  expect((await guest("/catalog/snapshot")).budgets.map((r:any)=>r.budgetId)).toEqual(["same_id"]);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM sync_members").first("n")).toBe(0);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM sync_envelopes").first("n")).toBe(0);
+});
+
+it("deletes the owner's account only after confirming the exact set, leaving guests' other budgets intact", async () => {
+  await household();
+  const headers = { Authorization: "Bearer owner", "Content-Type": "application/json" };
+  const me = await app.request("/api/v1/me", { headers }, env);
+  const { sync, user } = await me.json() as any;
+  const remove = (closeOwned?: string) => app.request("/api/v1/me", {
+    method: "DELETE", headers, body: JSON.stringify({ confirm: user.email, closeOwned }),
+  }, env);
+  expect((await remove()).status).toBe(409);
+  expect((await remove("[]")).status).toBe(409);
+  const deleted = await remove(sync.ownedShares);
+  expect(deleted.ok, await deleted.text()).toBe(true);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM users WHERE id='owner'").first("n")).toBe(0);
+  expect((await guest("/catalog/snapshot")).budgets.map((r: any) => r.budgetId)).toEqual(["same_id"]);
+});

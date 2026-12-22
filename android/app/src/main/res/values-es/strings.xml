@@ -4258,4 +4258,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Tu mes cuesta %1$s, más %2$s adeudados en tus tarjetas. Tienes %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Tu mes cuesta %1$s. Tienes %2$s.</string>
     <string name="change">Cambiar</string>
+    <string name="cloud_close_shared">Esto también cierra todos los presupuestos compartidos de tu propiedad. Todos perderán el acceso. Transfiere primero la propiedad para seguir compartiendo un presupuesto.</string>
 </resources>

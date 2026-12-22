@@ -10,7 +10,7 @@ use crate::edit_history::Histories;
 pub struct Runtime {
     pub db: Database,
     pub library: Library,
-    pub cloud: cloud::Cloud,
+    pub cloud: std::sync::Arc<cloud::Cloud>,
     pub assistant: assistant::Assistant,
     pub simplefin: simplefin::SimpleFin,
     pub ibkr: ibkr::Ibkr,
@@ -925,15 +925,32 @@ mod tests {
     fn shared_guests_can_read_but_cannot_create_backups_exports_or_connections() {
         let folder = tempfile::tempdir().unwrap();
         let (runtime, _, _) = imported_budget(folder.path());
+        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|true));
         for (i, role) in ["viewer", "editor"].into_iter().enumerate() {
-            runtime.db.store().unwrap().set_resource_access("grant", i as u64 + 1, role).unwrap();
+            runtime.db.store().unwrap().set_resource_access("account","1","grant", i as u64 + 1, role).unwrap();
             assert!(runtime.call("load_budget", json!({})).is_ok());
             for method in ["backup_database", "export_budget", "list_backups", "fresh_start", "simplefin_connect", "restore_budget"] {
                 assert!(runtime.call(method, json!({})).unwrap_err().starts_with("OWNER_REQUIRED"), "{method}");
             }
         }
-        runtime.db.store().unwrap().set_resource_access("grant", 3, "owner").unwrap();
+        runtime.db.store().unwrap().set_resource_access("account","1","grant", 3, "owner").unwrap();
         assert!(runtime.call("export_budget", json!({})).is_ok());
+    }
+
+    #[test]
+    fn shared_search_and_register_handles_expire_with_their_grant() {
+        let folder = tempfile::tempdir().unwrap();
+        let (runtime, token) = budget_with_a_purchase(folder.path());
+        let id = runtime.db.store().unwrap().id().to_owned();
+        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|true));
+        runtime.db.store().unwrap().set_resource_access("account","1","grant",1,"editor").unwrap();
+        let context = search_context(&id, &token, "open");
+        let opened = runtime.call("search_open", json!({"contract":urbudget_core::search::contract::CONTRACT_VERSION,
+            "context":context,"expectedToken":token})).unwrap();
+        let register = runtime.call("register_prepare",json!({"expectedToken":token})).unwrap();
+        urbudget_core::gate::install(folder.path(),std::sync::Arc::new(|_,_|false));
+        assert!(runtime.call("search_query",json!({"context":context,"request":{"session":opened["session"],"request":1,"text":"shop"}})).is_err());
+        assert!(runtime.search.register.index(register["handle"].as_str().unwrap()).is_err());
     }
 
     #[test]
@@ -1782,10 +1799,17 @@ impl Runtime {
         vault::init(data_dir);
         let mut library = budgets::Budgets::load(data_dir)?;
         crate::library_api::repair_local_catalog(&mut library)?;
-        let store = crate::library_api::open_current(&mut library)?;
+        let cloud=std::sync::Arc::new(cloud::Cloud::new(data_dir));
+        let session=std::sync::Arc::downgrade(&cloud);
+        urbudget_core::gate::install(data_dir, std::sync::Arc::new(move |account, generation| {
+            session.upgrade().is_some_and(|cloud| cloud.selected_account().as_deref() == Some(account)
+                && cloud.token().is_some() && cloud::v2::read_key(&cloud, account, generation).is_some())
+        }));
+        let library=Library(Mutex::new(library));
+        let store=crate::library_api::open_current(&cloud,&library)?;
         Ok(Self {
-            db: Database::new(store), library: Library(Mutex::new(library)),
-            cloud: cloud::Cloud::new(data_dir), assistant: assistant::Assistant::new(data_dir.to_path_buf()),
+            db: Database::new(store), library,
+            cloud, assistant: assistant::Assistant::new(data_dir.to_path_buf()),
             simplefin: simplefin::SimpleFin::new(data_dir), ibkr: ibkr::Ibkr::new(), pending_import: ynab_capture::PendingImport::default(),
             data_dir: data_dir.to_path_buf(),
             usage,
@@ -1796,14 +1820,35 @@ impl Runtime {
         })
     }
 
+    /// A different process may have locked the account or changed grants.
+    /// Never trust a cached editor just because the financial revision matches.
+    pub fn guard_current(&self) -> Result<(),String> {
+        let id = {
+            let Ok(store)=self.db.store() else {return Ok(())};
+            if !store.is_shared()? {return Ok(())}
+            store.id().to_owned()
+        };
+        if !crate::library_api::can_reopen(&self.cloud,&self.library,&id)? {
+            let mut catalog=self.library.lock();
+            let mut active=self.db.0.lock().unwrap_or_else(|e|e.into_inner());
+            if active.as_ref().is_some_and(|s|s.id()==id) {
+                *active=None;
+                if catalog.current()==id {catalog.clear_current()?;}
+            }
+        }
+        Ok(())
+    }
+
     /// A complete snapshot for native clients. Unlike the desktop IPC light serializer this
     /// carries import metadata as well, for lossless existing-Android JSON migration/export.
     pub fn load(&self) -> Result<Value, String> {
+        self.guard_current()?;
         self.history.snapshot(&self.db, false)
     }
 
     /// `load` for a client that keeps the light copy and lets the store hold the rest.
     pub fn load_light(&self) -> Result<Value, String> {
+        self.guard_current()?;
         self.history.snapshot(&self.db, true)
     }
 
@@ -1975,6 +2020,12 @@ impl Runtime {
 
     async fn route(&self, method: &str, p: Value) -> Result<Value, String> {
         let text = |key: &str| field::<String>(&p, key);
+        if !independent(method) {self.guard_current()?;}
+        match method {
+            "search_open" | "search_refresh" | "register_prepare" => self.search.checked(&self.db, true)?,
+            "search_query" | "search_resolve" | "search_sources" | "register_query" => self.search.checked(&self.db, false)?,
+            _ => {}
+        }
         // Authoring and reading use the store's normal gates. These commands
         // cross the resource boundary or replace the complete shared ledger.
         if matches!(method, "backup_database" | "list_backups" | "restore_backup_file"

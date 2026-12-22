@@ -565,9 +565,9 @@ pub async fn sync_upgrade(cloud: &Cloud, db: &Database, library: &Library, passp
 /// (`v2::reenroll_after_reset`). The reset stands whatever that pass meets. Offline, or with no
 /// subscription, the budgets stay in the library waiting to upload, and the next pass takes
 /// them up. An imported account moves and resets in the same v2 transaction.
-pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>) -> Result<Value, String> {
+pub async fn sync_reset(cloud: &Cloud, db: &Database, library: &Library, passphrase: Option<String>,close_owned:Option<String>) -> Result<Value, String> {
     let passphrase = passphrase.filter(|typed| !typed.is_empty());
-    let reset = super::v2::try_setup(cloud, db, library, passphrase.as_deref(), true)
+    let reset = super::v2::unlock_confirmed(cloud, db, library, passphrase.as_deref().map_or(super::v2::Secret::Generate,super::v2::Secret::Passphrase),true,close_owned.as_deref())
         .await?.ok_or_else(unavailable)?;
     // Its answer may carry the new recovery code, so nothing after the reset can fail it.
     let _ = sync_now(cloud, db, library, true).await;

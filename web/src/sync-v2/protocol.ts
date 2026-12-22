@@ -20,7 +20,7 @@ export type Manifest = {
   keyGeneration: string | null; catalogEpoch: string | null;
   writer?: "ordered-1" | "actions-1" | "effects-1"; budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
   editIds?: string[]; editProofs?: string[]; payload?: Payload; source?: { incarnation: string; version: string; sha256: string | null };
-  expectedProtocol?: number; key?: KeyDetails;
+  expectedProtocol?: number; key?: KeyDetails; closeOwned?: string;
 };
 /**
  * What the server keeps about an account key, none of which opens anything. The key is made from
@@ -84,11 +84,13 @@ export function parseCancellationManifest(value: Record<string, unknown>, accoun
   return value;
 }
 export function parseManifest(value: Record<string, unknown>, account: string, installation: string): Manifest {
-  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "writer", "editIds", "editProofs", "resource"]);
+  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "writer", "editIds", "editProofs", "resource", "closeOwned"]);
   if (Object.keys(value).some(k => !allowed.has(k))) invalid("The manifest contains an unsupported field.");
   if (value.accountId !== account || value.installationId !== installation) invalid("The manifest belongs to another account or installation.");
   if (!validId(value.operationId)) invalid("The operation ID is invalid.");
   const kinds: Kind[] = ["convertLegacy", "create", "update", "trash", "restore", "purge", "keySetup", "keyReset", "migrateProtocol"];
+  if (value.closeOwned !== undefined && (value.kind !== "keyReset" || typeof value.closeOwned !== "string" || value.closeOwned.length>65536))
+    invalid("Invalid shared budget closure.");
   if (!kinds.includes(value.kind as Kind)) invalid("The mutation kind is invalid.");
   if (value.keyGeneration !== null) counter(value.keyGeneration, "keyGeneration");
   if (value.catalogEpoch !== null && !validId(value.catalogEpoch)) invalid("The catalog epoch is invalid.");

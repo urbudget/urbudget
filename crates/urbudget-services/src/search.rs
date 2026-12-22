@@ -125,6 +125,7 @@ fn checked(sources: &ClientSources) -> Result<(), String> {
 /// Every open search session, one per scene or window.
 #[derive(Default)]
 pub struct Sessions {
+    shared: Mutex<Option<String>>,
     pub register: Arc<urbudget_core::search::register::RegisterReads>,
     list: Mutex<HashMap<String, Arc<Session>>>,
     counter: AtomicU64,
@@ -135,6 +136,29 @@ fn no_session() -> String {
 }
 
 impl Sessions {
+    // These indexes outlive the store lock. Once a shared file has supplied
+    // data, every cached read must still have access to that same file.
+    pub(crate) fn checked(&self, db: &crate::Database, preparing: bool) -> Result<(), String> {
+        let previous = self.shared.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !preparing && previous.is_none() { return Ok(()); }
+        let current = {
+            let store = db.store();
+            match store {
+                Ok(s) if s.is_shared()? && s.require_resource_reader().is_ok() => Some(s.id().to_owned()),
+                _ => None,
+            }
+        };
+        if previous.is_some() && previous != current {
+            for (_, session) in self.list.lock().unwrap_or_else(|e|e.into_inner()).drain() {
+                session.retire();
+            }
+            self.register.invalidate();
+        }
+        if preparing {
+            *self.shared.lock().unwrap_or_else(|e| e.into_inner()) = current;
+        } else if previous != current { return Err(no_session()); }
+        Ok(())
+    }
     fn get(&self, id: &str) -> Result<Arc<Session>, String> {
         self.list.lock().unwrap_or_else(|e| e.into_inner()).get(id).cloned().ok_or_else(no_session)
     }

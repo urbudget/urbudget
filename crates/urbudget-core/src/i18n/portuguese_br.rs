@@ -55,6 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "Salve ou descarte o que você está editando neste orçamento para que as alterações dos seus outros dispositivos possam chegar."),
     ("This budget belongs to another account.", "Este orçamento pertence a outra conta."),
     ("Sign in to the account that owns this budget.", "Entre na conta à qual este orçamento pertence."),
+    ("Recovered local changes", "Alterações locais recuperadas"),
     ("Unlock sync on this device first.", "Desbloqueie a sincronização neste dispositivo primeiro."),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "Este dispositivo não consegue guardar a chave de sincronização com segurança, por isso não é possível configurar nem redefinir a sincronização aqui."),
     ("Restore this budget or recover it as a copy before opening it.", "Restaure este orçamento ou recupere-o como cópia antes de abri-lo."),

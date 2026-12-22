@@ -96,6 +96,9 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
         val trashed = entry.text("lifecycle") in setOf("trashed", "purged")
         val recovery = entry.text("lifecycle") == "recovery"
+        val access = entry.optJSONObject("access")
+        val readable = access?.optBoolean("canRead", true) != false
+        val manageable = access?.optBoolean("canManage", true) != false
         val resuming = trashed && entry.text("status") == "waiting"
         val remote = entry.text("availability") in setOf("remote", "evicted")
         val missing = entry.optBoolean("missing") && !remote
@@ -106,28 +109,28 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         Box {
             ListRow(entry.text("name"), subtitle = (if (practice) stringResource(R.string.guide_practice_budget) + " · " else "") + if (updateRequired) stringResource(R.string.library_update_required) else "${entry.text("currency")} · ${stringResource(if (resuming) R.string.sync_state_waiting else if (trashed) R.string.library_trash else if (recovery) R.string.library_kept_copy else if (entry.optBoolean("pending")) R.string.sync_state_waiting else if (remote) R.string.library_available_online else if (current) R.string.library_open_now else if (missing) R.string.library_file_missing else R.string.library_on_device)}",
                 icon = Icons.Outlined.AccountBalanceWallet, iconTint = if (current) ur.accent else ur.text2, iconFill = if (current) ur.accentSoft else ur.zeroSoft,
-                onClick = { if (current) dialog = "settings" else if (!state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
+                onClick = { if (current) dialog = "settings" else if (readable && !state.busy && !missing && !trashed && !recovery && !updateRequired) vm.service("library_open", JSONObject().put("id", entry.text("id"))) },
                 onLongClick = { menu = true }, chevron = !current,
                 trailing = if (current) ({ TagChip(stringResource(R.string.library_open_chip), fill = ur.accentSoft, color = ur.accent) }) else null, divider = divider)
             UrMenu(menu, { menu = false }) {
-                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = !state.busy && !missing && !trashed && !recovery && !updateRequired,
+                UrMenuItem(text = { Text(stringResource(R.string.common_open)) }, leadingIcon = { Icon(Icons.Outlined.FolderOpen, null) }, enabled = readable && !state.busy && !missing && !trashed && !recovery && !updateRequired,
                     onClick = { menu = false; vm.service("library_open", JSONObject().put("id", entry.text("id"))) })
-                if (!missing && !remote) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
+                if (!recovery && !missing && !remote && access?.optBoolean("canWrite", true) != false) UrMenuItem(text = { Text(stringResource(R.string.library_unfinished_edits)) }, onClick = {
                     menu = false; vm.service("editor_recovery", JSONObject().put("budgetId", entry.text("id"))) { drafts = (it as? JSONArray)?.objects().orEmpty() }
                 })
-                if (entry.text("lifecycle") == "trashed" && !resuming) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
+                if (readable && manageable && entry.text("lifecycle") == "trashed" && !resuming) UrMenuItem(text = { Text(stringResource(R.string.common_restore)) }, onClick = {
                     menu = false; vm.service("library_restore", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
-                if (account && !trashed && !remote && !entry.optBoolean("pending")) UrMenuItem(text = { Text(stringResource(R.string.library_remove_download)) }, onClick = {
+                if (readable && account && !trashed && !remote && !entry.optBoolean("pending")) UrMenuItem(text = { Text(stringResource(R.string.library_remove_download)) }, onClick = {
                     menu = false; vm.service("library_evict", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
-                if (entry.text("lifecycle") == "recovery" || (trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
+                if (recovery || (readable && manageable && trashed && !missing && !remote)) UrMenuItem(text = { Text(stringResource(R.string.library_recover_copy)) }, onClick = {
                     menu = false; vm.service("library_recover", JSONObject().put("id", entry.text("id"))) { revision++ }
                 })
-                if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed && !practice) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {
+                if (syncStatus?.optJSONObject("sync")?.optInt("protocol") == 2 && !account && !trashed && !recovery && !practice) UrMenuItem(text = { Text(stringResource(R.string.library_add_account)) }, onClick = {
                     menu = false; vm.service("sync_enable", JSONObject().put("enabled", true).put("ids", JSONArray().put(entry.text("id")))) { revision++ }
                 })
-                if (!trashed && !recovery) UrMenuItem(text = { Text(stringResource(R.string.library_move_trash), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative) },
+                if (manageable && !trashed && !recovery) UrMenuItem(text = { Text(stringResource(R.string.library_move_trash), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = ur.negative) },
                     enabled = !state.busy, onClick = { menu = false; selected = entry; dialog = "delete" })
                 if (deviceTrash(entry)) UrMenuItem(text = { Text(stringResource(R.string.library_delete_forever), color = ur.negative) }, leadingIcon = { Icon(Icons.Outlined.DeleteForever, null, tint = ur.negative) },
                     enabled = !state.busy, onClick = { menu = false; selected = entry; dialog = "purge" })

@@ -479,10 +479,10 @@ pub async fn account_open(cloud: &Cloud, next: String) -> Result<(), String> {
 }
 
 /// Delete the signed-in account without sending Android users through a payment website.
-pub async fn account_delete(cloud: &Cloud, confirm: String) -> Result<Status, String> {
+pub async fn account_delete(cloud: &Cloud, confirm: String, close_owned:Option<String>) -> Result<Status, String> {
     let _one = cloud.sync.operation().await?;
     let account = cloud.selected_account();
-    cloud.call(reqwest::Method::DELETE, "/me", Some(json!({ "confirm": confirm })), true).await?;
+    cloud.call(reqwest::Method::DELETE, "/me", Some(json!({ "confirm": confirm, "closeOwned":close_owned })), true).await?;
     // Signing out keeps a recovery code nobody has confirmed saving, for when they sign back
     // in. A deleted account has nothing left for it to open.
     if let Some(account) = account {

@@ -63,7 +63,7 @@ function Confirm({
   );
 }
 
-function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
+function DeleteAccount({ cloud: state, owned }: { cloud: Cloud; owned?: string }) {
   const [open, setOpen] = useState(false);
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
@@ -73,13 +73,14 @@ function DeleteAccount({ cloud: state }: { cloud: Cloud }) {
     <button className="secondary danger-text" data-search-anchor="settings.deleteAccount" onClick={() => { setConfirm(""); setError(""); setOpen(true); }}>{t("Delete account")}</button>
     {open && <Modal title={t("Delete your UrBudget account?")} close={() => { if (!busy) setOpen(false); }}>
       <p>{t("This deletes your account and cloud budgets and stops subscription renewals. Budgets saved on your devices stay there. Purchase records may be retained as described in the privacy policy.")}</p>
+      {owned && <p role="alert">{t("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")}</p>}
       <label>{t("Type {email} to confirm", { email })}<input type="email" value={confirm} onChange={e => setConfirm(e.target.value)} autoComplete="off" disabled={busy} /></label>
       {error && <p role="alert" className="notice error">{error}</p>}
       <div className="modal-actions">
         <button className="secondary" disabled={busy} onClick={() => setOpen(false)}>{t("Cancel")}</button>
         <button className="danger" disabled={busy || !email || confirm.trim().toLowerCase() !== email.toLowerCase()} onClick={async () => {
           setBusy(true); setError("");
-          try { state.setStatus(await cloud.deleteAccount(confirm)); setOpen(false); }
+          try { state.setStatus(await cloud.deleteAccount(confirm, owned)); setOpen(false); }
           catch (e) { setError(errorText(e)); }
           finally { setBusy(false); }
         }}><BusyLabel busy={busy} idle={t("Delete account and cloud data")} working={t("Deleting…")} /></button>
@@ -669,7 +670,7 @@ export function SyncSettings({
   const subscribed = overview?.sync.active ?? report?.state === "ok";
   /** Where the page is: signed out, the account couldn't be read, still reading it, no plan,
    *  sync off or locked on this computer, or sync on. */
-  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed ? "plan" : !status?.sync.unlocked ? "locked" : "on";
+  const phase = !email ? "out" : overviewError && !overview ? "error" : !overview && !report ? "loading" : !subscribed && !overview?.sync.guestSetup ? "plan" : !status?.sync.unlocked ? "locked" : "on";
   const on = phase === "on";
   // The list is asked for while sync is on here, and again after a device is added; kept per
   // account, so the panel opens on it. The devices that sync with the account, this computer
@@ -722,7 +723,7 @@ export function SyncSettings({
         <>
           {/* An account still on protocol 1 moves to the new sync with its new key (sync.rs `reset_and_move`). */}
           <p>{t("Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted.")}</p>
-          <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>
+          {overview?.sync.ownedShares ? <p>{t("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")}</p> : <p>{t("This computer uploads the budgets it was syncing again, and they keep syncing.")}</p>}
           <p>{t("Your other devices are unlocked with the new recovery code, or added from this computer.")}</p>
           <p>{t("Each of them then receives those budgets and keeps its own copy in the budget library. Recover as a copy brings back anything only that device had.")}</p>
           {locked && <p>{t("If another device of yours still syncs, add this computer from it instead. Nothing is deleted that way.")}</p>}
@@ -731,7 +732,7 @@ export function SyncSettings({
       label: t("Reset sync"),
       danger: true,
       action: async () => {
-        const { recoveryCode } = await cloud.syncReset();
+        const { recoveryCode } = await cloud.syncReset(overview?.sync.ownedShares);
         if (recoveryCode) setRecoveryCode(recoveryCode);
         await state.refresh().catch(() => null);
         void state.syncNow();
@@ -881,7 +882,7 @@ export function SyncSettings({
       </section>
 
       {/* The plan takes room only when there's something to do or to know about it. */}
-      {phase === "plan" ? (
+      {(phase === "plan" || (!subscribed && overview?.sync.guestSetup)) ? (
         <section className="panel" data-search-anchor="settings.billing">
           <h2>{tc("subscription", "Plan")}</h2>
           <div className="plan-offer">
@@ -1053,7 +1054,7 @@ export function SyncSettings({
               </button>
             </p>
             <p className="sync-footer">
-              <DeleteAccount cloud={state} />
+              <DeleteAccount cloud={state} owned={overview?.sync.ownedShares} />
             </p>
           </details>
         </section>

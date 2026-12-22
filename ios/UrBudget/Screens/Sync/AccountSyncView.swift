@@ -182,8 +182,8 @@ struct AccountSyncView: View {
                 notice = String(localized: "This account now uses the new sync.")
             }
         }
-        .sheet(isPresented: $deletingAccount) { DeleteAccountSheet(email: signedIn, appStore: overview?["subscription"].text("provider") == "apple") { confirm in
-            _ = try await store.service("account_delete", ["confirm": .string(confirm)])
+        .sheet(isPresented: $deletingAccount) { DeleteAccountSheet(email: signedIn, closesShared: !ownedShares.isEmpty, appStore: overview?["subscription"].text("provider") == "apple") { confirm in
+            _ = try await store.service("account_delete", ["confirm": .string(confirm), "closeOwned": .text(orNull: ownedShares.isEmpty ? nil : ownedShares)])
             await sync.refreshStatus()
         } }
         .confirmationDialog("Sign out of UrBudget?", isPresented: $confirmSignOut, titleVisibility: .visible) {
@@ -315,7 +315,7 @@ struct AccountSyncView: View {
                 }
                 .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                 .listRowSeparator(.hidden)
-                .disabled(looksBusy || overview?["sync"]["active"] == JSON.bool(false))
+                .disabled(looksBusy || (overview?["sync"]["active"] == JSON.bool(false) && overview?["sync"]["guestSetup"] != JSON.bool(true)))
             case .asking:
                 if let keyInfoError {
                     FormErrorView(message: keyInfoError)
@@ -685,8 +685,10 @@ struct AccountSyncView: View {
     /// What a reset does: this device uploads the budgets it was syncing by itself, and every
     /// other device receives them and keeps its own copy to recover from the budget library. An
     /// account still on protocol 1 moves to the new sync with its new key (sync.rs `sync_reset`).
+    private var ownedShares: String { overview?["sync"].text("ownedShares") ?? "" }
     private var resetMessage: String {
         var parts = [String(localized: "Sync gets a new key and a new recovery code, and the cloud copies made with the old key are deleted. This device uploads the budgets it was syncing again, and they keep syncing. Your other devices are unlocked with the new recovery code, or added from this device. Each of them then receives those budgets and keeps its own copy in the budget library, where Recover as a new budget brings back anything only that device had.")]
+        if !ownedShares.isEmpty { parts.append(String(localized: "This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.")) }
         // Asked from a device that can't unlock: there may be a way that deletes nothing.
         if !sync.unlocked {
             parts.append(String(localized: "If another device of yours still syncs, add this device from it instead. Nothing is deleted that way."))
@@ -700,7 +702,7 @@ struct AccountSyncView: View {
 
     private func reset() {
         run {
-            recoveryCode = RecoveryCode(try await store.service("sync_reset")) ?? recoveryCode
+            recoveryCode = RecoveryCode(try await store.service("sync_reset", ownedShares.isEmpty ? [:] : ["closeOwned": .string(ownedShares)])) ?? recoveryCode
             typedSecret = ""
             try await sync.syncNow()
         }
@@ -790,6 +792,7 @@ private struct MoveSyncSheet: View {
 /// Deleting the account needs its email typed, as on Android.
 private struct DeleteAccountSheet: View {
     var email: String
+    var closesShared: Bool
     /// Sync is an App Store subscription, which only its subscriber can cancel.
     var appStore: Bool
     var delete: (String) async throws -> Void
@@ -801,6 +804,7 @@ private struct DeleteAccountSheet: View {
             try await delete(confirmation)
         } content: {
             Section {
+                if closesShared { Text("This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.") }
                 TextField("Type \(email) to confirm", text: $confirmation).emailKeyboard().autocorrectionDisabled()
             } footer: {
                 Text(appStore

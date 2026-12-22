@@ -80,6 +80,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         if (signedIn.isBlank()) null else withContext(Dispatchers.IO) { NativeServices.read("account_overview") as JSONObject }
     }
     val overview = overviewPage.value
+    val owned = overview?.optJSONObject("sync")?.optString("ownedShares")?.takeIf { it.isNotBlank() }
     var catalog by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -189,8 +190,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     }
     val key = syncKey(status, keyInfo)
     val secretKind = syncSecret(status, keyInfo)
-    // Turning sync on is offered to an account with no key, unless it's known to have no plan to sync with.
-    val turnOn = key == SyncKey.None && overview?.optJSONObject("sync")?.let { !it.optBoolean("active") } != true
+    // A guest can set up a device without subscribing to personal sync.
+    val turnOn = key == SyncKey.None && overview?.optJSONObject("sync")?.let { !it.optBoolean("active") && !it.optBoolean("guestSetup") } != true
     val askKey = key == SyncKey.Unknown && !askingKey
     // The engine keeps a recovery code on this device until it's confirmed saved, so one that was
     // never confirmed (the app closed, the answer was lost) is shown again when this screen opens.
@@ -474,10 +475,11 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             Text(stringResource(R.string.cloud_reset_devices))
             if (newSync) Text(stringResource(R.string.cloud_reset_copies))
             // Asked from a device that can't unlock: there may be a way that deletes nothing.
+            if (owned != null) Text(stringResource(R.string.cloud_close_shared))
             if (!unlocked) Text(stringResource(R.string.cloud_reset_instead))
             error?.let { FormError(it) }
         } },
-        confirmButton = { TextButton({ call("sync_reset") { dialog = ""; vm.service("sync_now") } }, enabled = !busy) { Text(stringResource(R.string.cloud_reset_sync), color = ur.negative) } },
+        confirmButton = { TextButton({ call("sync_reset", JSONObject().put("closeOwned", owned)) { dialog = ""; vm.service("sync_now") } }, enabled = !busy) { Text(stringResource(R.string.cloud_reset_sync), color = ur.negative) } },
         dismissButton = { TextButton({ dialog = "" }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
     // The code or passphrase the key was made from can't be shown again, so a lost one is replaced. Only a reset retires it.
     if (dialog == "newCode") AlertDialog(onDismissRequest = { if (!busy) dialog = "" }, title = { Text(stringResource(R.string.cloud_new_code_title)) },
@@ -503,8 +505,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         }
     }
     if (dialog == "deleteAccount") FormDialog(stringResource(R.string.cloud_delete_title), { dialog = "" }, stringResource(R.string.cloud_delete_confirm), enabled = !busy && confirmation.trim().equals(signedIn, ignoreCase = true), onConfirm = {
-        call("account_delete", JSONObject().put("confirm", confirmation)) { dialog = "" }
-    }) { Text(stringResource(R.string.cloud_delete_message)); Field(confirmation, { confirmation = it }, stringResource(R.string.cloud_delete_type, signedIn)) }
+        call("account_delete", JSONObject().put("confirm", confirmation).put("closeOwned", owned)) { dialog = "" }
+    }) { Text(stringResource(R.string.cloud_delete_message)); if (owned != null) Text(stringResource(R.string.cloud_close_shared)); Field(confirmation, { confirmation = it }, stringResource(R.string.cloud_delete_type, signedIn)) }
     // Last, so it rises over whatever else is open.
     if (recoveryCode.isNotBlank()) RecoveryCodeDialog(recoveryCode, busy) { codeSaved() }
 }

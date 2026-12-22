@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"one":"{count} bütçe eşitleniyor","other":"{count} bütçe eşitleniyor"},
   "cloud_cant_unlock": "Kilidi açamıyor musunuz?",
   "cloud_check_email": "Oturum açma kodu için e-postanızı kontrol edin.",
+  "cloud_close_shared": "Sahibi olduğunuz tüm paylaşılan bütçeler de kapatılır. Herkes erişimini kaybeder. Bütçeyi paylaşmaya devam etmek için önce sahipliği devredin.",
   "cloud_code": "E-postadaki kod",
   "cloud_delete_account": "Hesabı ve bulut verilerini sil",
   "cloud_delete_confirm": "Hesabı sil",

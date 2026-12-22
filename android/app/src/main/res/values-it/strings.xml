@@ -4258,4 +4258,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Il tuo mese costa %1$s, più %2$s dovuti sulle tue carte. Hai %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Il tuo mese costa %1$s. Hai %2$s.</string>
     <string name="change">Cambia</string>
+    <string name="cloud_close_shared">Verranno chiusi anche tutti i budget condivisi di tua proprietà. Tutti perderanno l’accesso. Per mantenere la condivisione di un budget, trasferiscine prima la proprietà.</string>
 </resources>

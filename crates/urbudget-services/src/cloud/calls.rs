@@ -75,7 +75,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         "account_overview" => super::account_overview(cloud).await,
         "account_sign_out" => value(super::account_sign_out(cloud).await?),
         "account_open" => done(super::account_open(cloud, text("next")?).await),
-        "account_delete" => value(super::account_delete(cloud, text("confirm")?).await?),
+        "account_delete" => value(super::account_delete(cloud, text("confirm")?,optional(p,"closeOwned")?).await?),
         "sync_resources"|"sync_membership"=>v2::resources(cloud,library,(method=="sync_membership").then_some(p)).await,
         "sync_now" => {
             let open_clean = optional::<bool>(p, "openClean")?.unwrap_or(true);
@@ -103,7 +103,7 @@ async fn call(cloud: &Cloud, db: &Database, library: &Library, method: &str, p: 
         // Whatever was scanned or typed: a device code, the recovery code or the passphrase.
         "sync_unlock" => sync::sync_unlock(cloud, db, library, text("secret")?).await,
         "sync_upgrade" => sync::sync_upgrade(cloud, db, library, optional(p, "passphrase")?).await,
-        "sync_reset" => sync::sync_reset(cloud, db, library, optional(p, "passphrase")?).await,
+        "sync_reset" => sync::sync_reset(cloud, db, library, optional(p, "passphrase")?,optional(p,"closeOwned")?).await,
         "sync_recovery_create" => recovery::create(cloud, library).await,
         "sync_recovery_unsaved" => recovery::unsaved_code(cloud, library),
         "sync_recovery_saved" => done(recovery::saved(cloud, library)),

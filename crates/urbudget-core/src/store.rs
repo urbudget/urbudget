@@ -420,6 +420,11 @@ fn adopt(tx: &Connection, schema: u32) -> Result<()> {
     Ok(())
 }
 /// The records of a budget file as stored, at `schema`, before normalizing or validating.
+pub(crate) fn has_resource_grant(db:&Connection)->Result<bool>{
+    let exists:bool=db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='resource_access')",[],|r|r.get(0)).map_err(error)?;
+    if !exists {return Ok(false)}
+    db.query_row("SELECT EXISTS(SELECT 1 FROM resource_access)",[],|r|r.get(0)).map_err(error)
+}
 fn read_rows(tx: &Connection, schema: u32) -> Result<Budget> {
     let (name, currency) = tx
         .query_row("SELECT name,currency FROM metadata WHERE id=1", [], |r| {
@@ -1085,6 +1090,9 @@ impl Store {
             .busy_timeout(Duration::from_secs(3))
             .map_err(error)?;
         let tx = connection.transaction().map_err(error)?;
+        if with_budget && has_resource_grant(&tx)? {
+            return Err("ACCESS_CHANGED: Open this shared budget from its account.".into());
+        }
         let (storage, schema) = versions(&tx)?;
         let status = Self::status_from(&tx, path, id)?;
         let budget = if with_budget { read_rows(&tx, schema).ok() } else { None };
@@ -1287,6 +1295,30 @@ impl Store {
         Ok((budget, status))
     }
 
+    /// Freeze an old grant before taking a recovery image. The bridge cannot
+    /// read this file again. An interrupted archive can retry on the same grant.
+    pub fn freeze_withdrawal(&mut self, grant:&str, revision:u64) -> Result<Option<Value>> {
+        self.connection.execute("INSERT INTO resource_access VALUES(1,?1,?2,'revoked')
+            ON CONFLICT(id) DO UPDATE SET role='revoked' WHERE grant_id=?1",
+            rusqlite::params![grant,i64::try_from(revision).map_err(|e|e.to_string())?]).map_err(error)?;
+        let revoked:bool=self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM resource_access WHERE grant_id=?1 AND role='revoked')",
+            [grant],|row|row.get(0)).map_err(error)?;
+        if !revoked {return Err("ACCESS_CHANGED: Could not retire the previous grant.".into())}
+        let drafts=self.editor_checkpoints()?;
+        let recovery=match std::fs::read(self.recovery_path()) {
+            Ok(bytes)=>Some(serde_json::from_slice::<Value>(&bytes).map_err(error)?),
+            Err(e) if e.kind()==std::io::ErrorKind::NotFound=>None,
+            Err(e)=>return Err(error(e))
+        };
+        if !self.sync_dirty()? && drafts.is_empty() && recovery.is_none(){return Ok(None)}
+        let tx=self.connection.transaction().map_err(error)?;
+        let (_,schema)=check_versions(&tx)?;
+        let budget=read_rows(&tx,schema)?;
+        validate(&budget)?;
+        tx.commit().map_err(error)?;
+        Ok(Some(serde_json::json!({"budget":budget,"drafts":drafts,"recovery":recovery})))
+    }
     fn read(&mut self) -> Result<(Budget, Status)> {
         self.check_resource(false)?;
         let tx = self.connection.transaction().map_err(error)?;

@@ -3983,4 +3983,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">1か月の費用は%1$s、さらにカード利用残高が%2$sあります。手元資金は%3$sです。</string>
     <string name="your_month_costs_cost_you_have_have">1か月の費用は%1$s、手元資金は%2$sです。</string>
     <string name="change">変更</string>
+    <string name="cloud_close_shared">あなたが所有する共有予算もすべて閉じられ、全員がアクセスできなくなります。共有を続けるには、先に予算の所有権を譲渡してください。</string>
 </resources>

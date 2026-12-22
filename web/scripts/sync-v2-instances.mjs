@@ -6,7 +6,7 @@ import { spawn, execFile } from "node:child_process";
 import { connect } from "node:net";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
-import { mkdir, writeFile, readFile, cp, rm } from "node:fs/promises";
+import { mkdir, writeFile, readFile, cp, rm, rename } from "node:fs/promises";
 import { resolve } from "node:path";
 import { startLocal, web } from "./sync-v2-local.mjs";
 const pause = ms => new Promise(r => setTimeout(r, ms));
@@ -27,7 +27,7 @@ const slow = process.argv.includes("--slow-saves");
 const repairMode = process.argv.includes("--shadow") ? "shadow" : process.argv.includes("--live-off") ? "off" : undefined;
 if (repairMode || batch || process.argv.includes("--preflight")) assert.ok(!process.env.URBUDGET_QA_URL, "Repair tests must control their own local Worker.");
 const local = process.env.URBUDGET_QA_URL ? { url: process.env.URBUDGET_QA_URL, email: process.env.URBUDGET_QA_EMAIL, stop() {}, logs() { return ""; } } : await startLocal({ sharing, legacyFixtures: process.argv.includes("--legacy"), port: Number(process.env.SYNC_V2_QA_PORT ?? 8789), repairMode, slow });
-const binary = profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
+const binary = sharing && process.env.SYNC_QA_LOCAL_BINARY ? resolve(process.env.SYNC_QA_LOCAL_BINARY) : profile && process.env.SYNC_QA_BASELINE ? resolve(process.env.SYNC_QA_BASELINE)
   : resolve(web, `../crates/target/debug/examples/sync_qa${process.platform === "win32" ? ".exe" : ""}`);
 let passphrase = "correct horse battery staple";
 function positiveArgument(name, fallback) {
@@ -63,6 +63,19 @@ async function proxy() {
         result.budgets=result.budgets.map(row=>row.budgetId===state.deferKey ? {budgetId:row.budgetId,hold:"key"} : row);
         bytes=Buffer.from(JSON.stringify(result));
       }
+      if (state.unapproved && upstream.ok) {
+        if(request.url.endsWith("/bootstrap")) bytes=Buffer.from(JSON.stringify({...JSON.parse(bytes),sharingMaintenance:true}));
+        if(request.url.endsWith("/sharing/resources")){
+          const response=JSON.parse(bytes);
+          for(const row of response.resources)row.maintenance=1;
+          bytes=Buffer.from(JSON.stringify(response));
+        }
+        if(request.url.endsWith("/roster")){
+          const response=JSON.parse(bytes);
+          response.readers.push({...state.unapproved,grantId:"not-invited",role:"editor",status:"accepted",roster:response.readers[0].roster});
+          bytes=Buffer.from(JSON.stringify(response));
+        }
+      }
       const completed = performance.now();
       state.requests.push({ method: request.method, path: request.url, status: upstream.status,
         elapsedMs: Math.round(completed-started), completed, requestBytes: body.length, responseBytes: bytes.length });
@@ -92,6 +105,7 @@ async function proxy() {
   await new Promise(r => server.listen(0, "127.0.0.1", r));
   return { ...state, get offline() { return state.offline; }, set offline(v) { state.offline = v; }, get dropCommit() { return state.dropCommit; }, set dropCommit(v) { state.dropCommit = v; }, get dropped() { return state.dropped; },
     set deferKey(v) { state.deferKey=v; },
+    set unapproved(v) { state.unapproved=v; },
     set dropDownload(v) { state.dropDownload = v; },
     set dropBlob(v) { state.dropBlob = v; },
     get legacy() { return state.legacy; }, set legacy(v) { state.legacy = v; },
@@ -104,11 +118,11 @@ async function proxy() {
     hold(kind) { let arrived, release; const reached = new Promise(r => { arrived = r; }), wait = new Promise(r => { release = r; }); state.hold = { kind, arrived, wait }; return { reached, release }; },
     url: `http://127.0.0.1:${server.address().port}`, stop: () => { server.closeAllConnections(); server.close(); } };
 }
-async function device(name) {
+async function device(name, executable=binary) {
   const fault = await proxy(), folder = resolve(root, name); await mkdir(folder, { recursive: true });
   const d = { name, fault, folder, pending: new Map(), child: null, stderr: "", next: 0 };
   d.start = () => {
-    d.child = spawn(binary, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+    d.child = spawn(executable, ["device", folder], { cwd: web, env: { ...process.env, URBUDGET_API: fault.url, LOCAL_BUDGET_DATA_DIR: folder, COMPUTERNAME: name }, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
     d.child.stderr.on("data", data => { d.stderr += data; });
     createInterface({ input: d.child.stdout }).on("line", line => {
       try { const reply = JSON.parse(line), pending = d.pending.get(reply.id); if (!pending) return; d.pending.delete(reply.id); clearTimeout(pending.timer); reply.ok ? pending.resolve(reply.value) : pending.reject(new Error(`${name}: ${pending.method}: ${reply.error}`)); } catch (error) { d.stderr += `${error}\n${line}\n`; }
@@ -149,19 +163,89 @@ try {
       }
       const size=positiveArgument("--sharing-size",0);
       const base=initial();
+      Object.assign(base,{ynabMonths:[{month:"2026-01-01",note:"shared January"}],
+        smsImportedMessageIds:["message-one"],assistantNotes:["only for me"],loanPeriods:[],
+        categoryGroups:[{name:"test",id:"daily",source:"private import"}]});
+      base.accounts[0].simplefin={id:"private-link"};
       base.transactions=Array.from({length:size},(_,i)=>transaction("existing-"+i));
+      if(size>0)Object.assign(base.transactions[0],{bankImportMatches:{checking:"matched-row"},importedPayee:"owner raw payee"});
       a.id=await a.call("create_budget",{budget:base});
       await a.call("library_open",{id:a.id});
       await settle(2);
       const resource=async d=>(await d.call("sync_resources")).resources.find(r=>!a.uid||r.uid===a.uid);
       const control=async(d,action,extra={})=>{
-        const {uid,grantId,roster}=await resource(d);
+        const {uid,grantId,roster,budgetId}=await resource(d);
+        if(action==="promote") extra.budgetId=budgetId;
+        if(action==="invite") extra.verifiedRecipient=(await members.find(m=>m.account===extra.target).call("sync_resources")).contact;
+        if(action==="accept") extra.verifiedOwner=(await a.call("sync_resources")).contact;
         return d.call("sync_membership",{uid,action,grant:grantId,roster,...extra});
       };
       a.uid=(await resource(a)).uid;
-      await control(a,"promote");
+      const unapproved = async () => {
+        a.fault.unapproved=(await b.call("sync_resources")).contact;
+        const before=a.fault.requests.length;
+        const report=await wake(a);
+        a.fault.unapproved=null;
+        const requests=a.fault.requests.slice(before);
+        assert.ok(requests.some(r=>r.path.endsWith("/roster")),"fixture must reach roster validation");
+        assert.ok(!requests.some(r=>r.path.endsWith("/prepare")),"unapproved recipient must never reach publication");
+        assert.equal(report.state,"attention"); assert.match(report.message,/Verify the people/);
+      };
+      await unapproved();
+      const transition = process.argv.includes("--sharing-transition");
+      if(transition) {
+        const extra=await device("other-owner");
+        await signIn(extra);
+        await extra.call("sync_unlock",{secret:passphrase});
+        await wake(extra);
+        await open(extra,(await resource(a)).budgetId);
+        await edit(extra,x=>x.ynabMonths[0].note="shared January with receipt");
+        extra.fault.dropCommit=true;
+        await wake(extra);
+        assert.equal(extra.fault.dropped,1);
+        await extra.halt();
+        // A released installation also has an accepted personal upload in
+        // flight. A later promotion must not rewrite its receipt.
+        let old;
+        if(process.env.SYNC_QA_DECEMBER) {
+          old=await device("december",process.env.SYNC_QA_DECEMBER);
+          await signIn(old); await old.call("sync_unlock",{secret:passphrase});
+          await wake(old);
+          await open(old,(await resource(a)).budgetId);
+          await edit(old,x=>x.name="December accepted edit");
+          old.fault.dropCommit=true;
+          await wake(old);
+          assert.equal(old.fault.dropped,1);
+          await old.halt();
+        }
+        await wake(a);
+        if(old)assert.equal((await a.call("load_budget")).budget.name,"December accepted edit");
+        await control(a,"promote");
+        await wake(a); await wake(a);
+        assert.equal((await resource(a)).epoch,1);
+        extra.start();
+        await extra.call("create_budget",{budget:{...initial(),name:"Other owner personal"}});
+        await wake(extra); await extra.restart();
+        await wake(extra); await wake(a);
+        const ownerResource=await resource(extra);
+        await extra.call("sync_membership",{action:"approve",grant:ownerResource.grantId,uid:ownerResource.uid,budgetId:ownerResource.budgetId});
+        await wake(extra);
+        assert.ok((await open(extra,ownerResource.budgetId)).access.canManage);
+        assert.ok((await snapshot(a)).entries.some(e=>e.name==="Other owner personal"),"old acknowledgment blocked private upload");
+        assert.equal((await a.call("load_budget")).budget.ynabMonths[0].note,"shared January with receipt");
+        await edit(a,x=>x.ynabMonths[0].note="shared January");
+        await wake(a);
+        if(old) {
+          old.start();
+          await wake(old);
+          await old.call("create_budget",{budget:{...initial(),name:"December personal"}});
+          await wake(old); await wake(a);
+          assert.ok((await snapshot(a)).entries.some(e=>e.name==="December personal"));
+        }
+      }else await control(a,"promote");
       await settle(2);
       assert.equal((await resource(a)).epoch,1);
+      await unapproved();
       for (const d of [b,c]){
         await control(a,"invite",{target:d.account,role:d===b?"editor":"viewer"});
         await control(d,"accept");
@@ -170,6 +254,24 @@ try {
         assert.equal(r.status,"active");
         d.id=(await open(d,r.budgetId)).id;
       }
+      for(const d of members){
+        const {budget}=await d.call("load_budget");
+        assert.equal(budget.ynabMonths[0].note,"shared January");
+        assert.equal(budget.accounts[0].simplefin?.id,d===a?"private-link":undefined);
+        assert.equal(budget.smsImportedMessageIds?.[0],d===a?"message-one":undefined);
+        assert.equal(budget.assistantNotes?.[0],d===a?"only for me":undefined);
+        assert.equal(budget.categoryGroups[0].source,d===a?"private import":undefined);
+        if(size>0){
+          const row=budget.transactions.find(t=>t.id==="existing-0");
+          assert.equal(row.bankImportMatches.checking,"matched-row");
+          assert.equal(row.importedPayee,d===a?"owner raw payee":undefined);
+        }
+      }
+      await edit(b,x=>x.ynabMonths[0].note="changed January");
+      await settle(2);
+      await a.restart();
+      for(const d of members)assert.equal((await d.call("load_budget")).budget.ynabMonths[0].note,"changed January");
+      assert.equal((await a.call("load_budget")).budget.accounts[0].simplefin.id,"private-link");
       if (!repairMode) {
         let running=true;
         const failures=[];
@@ -181,6 +283,47 @@ try {
         }).map(p=>p.catch(error=>failures.push(error)));
         try{
           await pause(1200);
+          if(process.argv.includes("--measure-shared")){
+            assert.ok(size>=8);
+            const status=async d=>(await d.call("database_status")).token;
+            const trials=positiveArgument("--samples",12);
+            const elapsed=[];
+            for(let i=0;i<trials;i++){
+              const [left,token,right]=await Promise.all(members.map(status));
+              const start=performance.now(),kind=i%4===0?"add":"clear";
+              const step=kind==="clear"
+                ? {method:"workflow",params:{action:{type:"bulk",operation:"status",value:"cleared",accountId:"checking",ids:["existing-"+i]}}}
+                : {method:"saveTransaction",params:{transaction:transaction("timed-"+i)}};
+              const saved=await b.call("edit_budget",{expectedToken:token,month:"2026-10",asOfMonth:"2026-10",steps:[step]});
+              assert.ok(!saved.review);
+              const end=performance.now();
+              await Promise.all([[a,left],[c,right]].map(async([device,before])=>{
+                while((await status(device))===before){
+                  if(failures.length) throw failures[0];
+                  assert.ok(performance.now()-start<20000,"No automatic catch-up");
+                  await pause(20);
+                }
+              }));
+              const done=performance.now(), sent=b.fault.requests.filter(r=>r.completed>start);
+              const commit=sent.find(r=>r.path.endsWith("/commit") && r.status===200);
+              const upload=sent.find(r=>r.path.endsWith("/blob"));
+              assert.ok(commit && upload);
+              elapsed.push(Math.round(done-start));
+              console.log("observed",i,kind,JSON.stringify({save:Math.round(end-start),toCommit:Math.round(commit.completed-end),
+                peers:Math.round(done-commit.completed),total:elapsed.at(-1),bytes:upload.requestBytes}));
+              await pause(750);
+            }
+            for(const d of [a,c]){
+              const rows=(await d.call("load_budget")).budget.transactions;
+              const byId=new Map(rows.map(t=>[t.id,t]));
+              for(let i=0;i<trials;i++){
+                if(i%4===0)assert.ok(byId.has("timed-"+i));
+                else assert.equal(byId.get("existing-"+i).status,"cleared");
+              }
+            }
+            console.log("Local observation p95 (ms)",elapsed.sort((a,b)=>a-b)[Math.ceil(trials*0.95)-1]);
+            return;
+          }
           const start=performance.now();
           await edit(b,x=>x.transactions.push(transaction("guest-edit")));
           for(const d of [a,c]) {
@@ -208,6 +351,16 @@ try {
         await settle(3);
       }
       for(const d of members)assert.equal((await d.call("load_budget")).budget.transactions.length,size+1);
+      if(transition && process.env.SYNC_QA_DECEMBER) {
+        const old=devices.find(d=>d.name==="december");
+        const report=await wake(old);
+        assert.ok(report.budgets.some(e=>e.state==="update_app"),"December must pause just the promoted budget");
+        const personal=(await snapshot(old)).entries.find(e=>e.name==="December personal");
+        await old.call("library_open",{id:personal.id});
+        await edit(old,x=>x.name="December personal changed");
+        await wake(old); await wake(a);
+        assert.ok((await snapshot(a)).entries.some(e=>e.name==="December personal changed"));
+      }
       await assert.rejects(edit(c,x=>x.name="viewer edit"));
       for (const d of [b, c]) {
         for (const method of ["export_budget", "backup_database", "library_recover", "library_trash"]) {
@@ -267,6 +420,106 @@ try {
       await open(b,rejoined.budgetId);
       assert.equal((await b.call("load_budget")).budget.transactions.length,size+2);
       await assert.rejects(edit(b,x=>x.name="rejoined viewer"));
+      await control(a,"role",{grant:rejoined.grantId,role:"editor"});
+      await settle(2);
+      b.fault.offline=true;
+      await edit(b,x=>x.transactions.push(transaction("offline-removal")));
+      await b.call("sync_lock");
+      await control(a,"remove",{grant:rejoined.grantId});
+      b.fault.offline=false;
+      await settle(2);
+      await b.restart();
+      assert.equal((await b.call("load_budget")).budget,null);
+      assert.equal((await snapshot(b)).entries.length,0);
+      await b.call("sync_unlock",{secret:passphrase});
+      await settle(2);
+      const recovered=(await snapshot(b)).entries.filter(e=>e.lifecycle==="recovery");
+      assert.equal(recovered.length,1,"locked offline edits must have a recovery entry");
+      const {recoveredId}=await b.call("library_recover",{id:recovered[0].id});
+      await b.call("library_open",{id:recoveredId});
+      assert.ok((await b.call("load_budget")).budget.transactions.some(t=>t.id==="offline-removal"));
+      await settle(2);
+      assert.equal((await a.call("load_budget")).budget.transactions.some(t=>t.id==="offline-removal"),false);
+      assert.equal((await snapshot(b)).entries.find(e=>e.id===recoveredId).remoteId,null);
+      // Losing the local account record across a crash must not reopen even a
+      // previously valid shared editor or let cached data reach a native view.
+      await c.halt();
+      const identityPath=resolve(c.folder,"account.json");
+      const savedIdentity=await readFile(identityPath);
+      await writeFile(identityPath,"{}");
+      c.start();
+      assert.equal((await c.call("load_budget")).budget,null);
+      assert.equal((await snapshot(c)).entries.length,0);
+      await c.halt();
+      await writeFile(identityPath,savedIdentity);
+      c.start();
+      if(process.argv.includes("--sharing-missing-vault")){
+        // The local debug vault belongs solely to this synthetic process.
+        const vault=resolve(c.folder,"secrets-dev.bin");
+        await wake(c);
+        const before=await open(c,(await resource(c)).budgetId);
+        await c.halt();
+        await rename(vault,vault+".saved");
+        try{
+          c.start();
+          assert.equal((await c.call("load_budget")).budget,null);
+          assert.equal((await snapshot(c)).entries.length,0);
+          await assert.rejects(c.call("library_open",{id:before.id}));
+          await assert.rejects(c.call("editor_recovery",{budgetId:before.id}));
+        }finally{
+          await c.halt();
+          await rename(vault+".saved",vault);
+          c.start();
+        }
+        await wake(c);
+        await open(c,(await resource(c)).budgetId);
+      }
+      if(process.argv.includes("--sharing-transfer")){
+        await local.execute(`INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at)
+          VALUES ('comp:next','${c.account}','synthetic','active','2026-01-01','2026-01-01')`);
+        const next=await resource(c);
+        await control(a,"offer",{grant:next.grantId});
+        await control(c,"consent",{budgetId:next.budgetId,verifiedMembers:[]});
+        await settle(4);
+        const owner=await resource(c);
+        assert.equal(owner.role,"owner");
+        assert.equal(owner.uid,a.uid);
+        await open(c,owner.budgetId);
+        const copy=(await c.call("load_budget")).budget;
+        assert.equal(copy.smsImportedMessageIds,undefined);
+        assert.equal(copy.accounts[0].simplefin,undefined);
+        assert.equal(copy.ynabMonths[0].note,"changed January");
+        assert.equal((await snapshot(a)).entries.some(e=>e.id===a.id),false);
+        return;
+      }
+      if(!transition){
+        await a.call("library_evict",{id:a.id});
+        await a.call("library_open",{id:a.id});
+        const reloaded=(await a.call("load_budget")).budget;
+        assert.equal(reloaded.smsImportedMessageIds[0],"message-one");
+        assert.equal(reloaded.accounts[0].simplefin.id,"private-link");
+        assert.equal(reloaded.transactions.filter(t=>t.id==="lost-response").length,1);
+      }
+      await a.call("sync_lock");
+      const lockedOwner=(await snapshot(a)).entries.find(e=>e.id===a.id);
+      assert.ok(lockedOwner.access.canManage && !lockedOwner.access.canRead && !lockedOwner.access.canWrite);
+      await assert.rejects(a.call("library_open",{id:a.id}));
+      if(transition){
+        await a.call("library_trash",{id:a.id});
+        await wake(a); await wake(c);
+        assert.equal((await snapshot(a)).entries.find(e=>e.id===a.id).lifecycle,"trashed");
+        assert.equal((await snapshot(c)).entries.length,0);
+      }else{
+        const closeOwned=(await a.call("account_overview")).sync.ownedShares;
+        assert.ok(closeOwned);
+        await a.call("sync_reset",{passphrase:"a brand new replacement passphrase",closeOwned});
+        await wake(a); await wake(c);
+        const owned=(await snapshot(a)).entries.find(e=>e.id===a.id);
+        assert.ok(owned?.remoteId && !owned.access,JSON.stringify(owned));
+        await a.call("library_open",{id:a.id});
+        assert.equal((await a.call("load_budget")).budget.smsImportedMessageIds[0],"message-one");
+        assert.equal((await snapshot(c)).entries.length,0);
+      }
     });
   }else{
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }

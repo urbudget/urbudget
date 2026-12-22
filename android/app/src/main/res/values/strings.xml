@@ -4684,4 +4684,5 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
     <string name="change">Change</string>
+    <string name="cloud_close_shared">This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.</string>
 </resources>

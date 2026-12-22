@@ -58,18 +58,24 @@ mod tests {
         let path=dir.path().join("budget.db");
         let mut sync=Store::open(&path).unwrap();
         let mut binding=bound(&mut sync);
-        sync.set_resource_access("grant",1,"editor").unwrap();
+        sync.set_resource_access("account-a","1","grant",1,"editor").unwrap();
+        assert!(sync.saved().is_err(), "no host session");
+        crate::gate::install(dir.path(), std::sync::Arc::new(|account, generation| account=="account-a" && generation=="1"));
         let mut window=Store::open(&path).unwrap();
         let (mut local,before)=window.saved().unwrap();
         local.name="stale".into();
-        sync.set_resource_access("grant",2,"viewer").unwrap();
+        crate::gate::install(dir.path(), std::sync::Arc::new(|_,_|false));
+        assert!(window.saved().is_err());
+        assert!(window.save(&local,&before.token).is_err());
+        crate::gate::install(dir.path(), std::sync::Arc::new(|_,_|true));
+        sync.set_resource_access("account-a","1","grant",2,"viewer").unwrap();
         assert!(window.save(&local,&before.token).is_err());
         let token=sync.status().unwrap().token;
         binding.remote_version="2".into();
         binding.base.name="Accepted server edit".into();
         sync.receive_actions(&binding.base,&token,&binding,&[],false).unwrap();
         assert_eq!(window.saved().unwrap().0.name,"Accepted server edit");
-        sync.set_resource_access("grant",3,"revoked").unwrap();
+        sync.set_resource_access("account-a","1","grant",3,"revoked").unwrap();
         assert!(window.saved().is_err());
         drop(window);
         assert!(Store::open(&path).unwrap().saved().is_err());
@@ -796,6 +802,7 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS sync_history_roots(id INTEGER PRIMARY KEY CHECK(id=1), revisions TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_reversals(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_authored(revision INTEGER PRIMARY KEY, body BLOB NOT NULL);
+        CREATE TABLE IF NOT EXISTS resource_session(id INTEGER PRIMARY KEY CHECK(id=1),account TEXT NOT NULL,generation TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS resource_access(id INTEGER PRIMARY KEY CHECK(id=1),grant_id TEXT NOT NULL,revision INTEGER NOT NULL,role TEXT NOT NULL);
         CREATE TRIGGER IF NOT EXISTS check_resource_write BEFORE INSERT ON sync_authored
           WHEN EXISTS(SELECT 1 FROM resource_access WHERE role NOT IN ('editor','owner'))
@@ -1224,11 +1231,27 @@ impl Store {
     /// content counts as not uploaded yet. Returns the identity it had, `None` if it had none.
     pub fn detach_sync(&mut self) -> Result<Option<RemoteIdentity>> {
         self.check_sync_writable()?;
+        self.detach_binding(None)
+    }
+    /// Only after an accepted owner reset. Remove the verified grant in
+    /// the same transaction as its old binding, including on crash retry.
+    pub fn detach_closed_share(&mut self, grant: &str) -> Result<()> {
+        self.check_receive()?;
+        self.detach_binding(Some(grant)).map(|_| ())
+    }
+    fn detach_binding(&mut self, closed: Option<&str>) -> Result<Option<RemoteIdentity>> {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
         let previous = read_binding(&tx)?;
+        if let Some(grant) = closed {
+            tx.execute("DELETE FROM resource_session", []).map_err(|e|e.to_string())?;
+            let removed = tx.execute("DELETE FROM resource_access WHERE grant_id=?1 AND role IN ('owner','locked')", [grant]).map_err(|e| e.to_string())?;
+            if removed != 1 && (previous.is_some() || tx.query_row("SELECT EXISTS(SELECT 1 FROM resource_access)", [], |r| r.get::<_,bool>(0)).map_err(|e| e.to_string())?) {
+                return Err("The closed owner grant no longer matches this file.".into());
+            }
+        }
         tx.execute_batch(
             "DELETE FROM sync_execution; DELETE FROM sync_local_lineage; DELETE FROM local_requests; DELETE FROM sync_history_roots; DELETE FROM sync_reversals; DELETE FROM sync_edit_log; DELETE FROM sync_catchup; DELETE FROM sync_authored; DELETE FROM sync_binding_v2; DELETE FROM sync_notices_v2; DELETE FROM sync_upload_v2; UPDATE sync_local_state SET dirty=1 WHERE id=1;",
         )
@@ -1257,19 +1280,31 @@ impl Store {
             .map_err(|e| e.to_string())?;
         Ok(())
     }
+    pub fn is_shared(&self)->Result<bool>{
+        self.connection.query_row("SELECT EXISTS(SELECT 1 FROM resource_access)",[],|r|r.get(0)).map_err(|e|e.to_string())
+    }
     pub fn lock_resource(&self)->Result<()>{
         self.connection.execute("UPDATE resource_access SET role='locked' WHERE role NOT IN ('revoked','locked')",[]).map_err(|e|e.to_string())?;
         Ok(())
     }
-    pub fn set_resource_access(&self,grant:&str,revision:u64,role:&str)->Result<()>{
-        if grant.is_empty() || !matches!(role,"viewer"|"editor"|"owner"|"revoked"){return Err("Invalid resource access".into())}
-        self.connection.execute("INSERT INTO resource_access VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=?2,role=?3
-            WHERE grant_id=?1 AND role<>'revoked' AND (revision<>?2 OR role<>?3)",params![grant,i64::try_from(revision).map_err(|e|e.to_string())?,role]).map_err(|e|e.to_string())?;
-        Ok(())
+    pub fn set_resource_access(&self, account:&str, generation:&str, grant:&str, revision:u64, role:&str) -> Result<()> {
+        if account.is_empty() || generation.is_empty() || grant.is_empty() || !matches!(role,"viewer"|"editor"|"owner"|"revoked") {
+            return Err("Invalid resource access".into());
+        }
+        let tx=self.connection.unchecked_transaction().map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO resource_session VALUES(1,?1,?2) ON CONFLICT(id) DO NOTHING",
+            params![account,generation]).map_err(|e| e.to_string())?;
+        let matches:bool=tx.query_row("SELECT account=?1 AND generation=?2 FROM resource_session",params![account,generation],|r|r.get(0)).map_err(|e|e.to_string())?;
+        if !matches {return Err("ACCESS_CHANGED: This file belongs to a different session.".into())}
+        tx.execute("INSERT INTO resource_access VALUES(1,?1,?2,?3) ON CONFLICT(id) DO UPDATE SET revision=?2,role=?3
+            WHERE grant_id=?1 AND role<>'revoked' AND revision<=?2",
+            params![grant,i64::try_from(revision).map_err(|e|e.to_string())?,role]).map_err(|e|e.to_string())?;
+        tx.commit().map_err(|e|e.to_string())
     }
     /// A full export, new linked budget or connection can outlive access.
     /// Keep the check on the open file so a second window sees a demotion.
     pub fn require_resource_owner(&self) -> Result<()> {
+        self.check_resource(false)?;
         let denied: bool = self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM resource_access WHERE role<>'owner')",
             [], |row| row.get(0),
@@ -1284,9 +1319,16 @@ impl Store {
         self.check_resource(false)
     }
     pub(crate) fn check_resource(&self,author:bool)->Result<()>{
-        let denied=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM resource_access WHERE role IN ('locked','revoked') OR (?1 AND role='viewer'))",
-            [author],|r|r.get::<_,bool>(0)).map_err(|e|e.to_string())?;
-        if denied{ return Err("ACCESS_CHANGED: This budget is no longer editable.".into()) }
+        let access = self.connection.query_row(
+            "SELECT role,account,generation FROM resource_access LEFT JOIN resource_session USING(id)",
+            [], |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))
+        ).optional().map_err(|e|e.to_string())?;
+        if let Some((role, account, generation)) = access {
+            if !(matches!(role.as_str(),"owner"|"editor") || !author && role=="viewer")
+                || !crate::gate::allows(self.folder(), &account, &generation) {
+                return Err("ACCESS_CHANGED: This budget is no longer available for this operation.".into());
+            }
+        }
         Ok(())
     }
     pub(crate) fn check_sync_writable(&self)->Result<()>{
@@ -1544,6 +1586,7 @@ impl Store {
             .collect())
     }
     pub fn clear_editor_checkpoint(&self, editor_id: &str, epoch: &str) -> Result<()> {
+        self.check_resource(true)?;
         let removed = self.connection
             .execute(
                 "DELETE FROM editor_checkpoints WHERE editor_id=?1 AND epoch=?2",

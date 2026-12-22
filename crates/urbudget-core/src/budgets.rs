@@ -1873,6 +1873,9 @@ impl Budgets {
             let mut binding = Value::Null;
             let mut readable = false;
             if let Ok(db) = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                // A revoked or unbound shared file must never be rediscovered as
+                // a personal copy. Only the account's sealed recovery is listed.
+                if crate::store::has_resource_grant(&db).unwrap_or(true) { continue; }
                 readable = db
                     .query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0))
                     .is_ok_and(|s| s == "ok");
@@ -1933,6 +1936,7 @@ impl Budgets {
    CREATE TABLE IF NOT EXISTS app_state(id INTEGER PRIMARY KEY CHECK(id=1),initialized INTEGER NOT NULL,current_id TEXT,library_version INTEGER NOT NULL);INSERT OR IGNORE INTO app_state VALUES(1,0,NULL,0);
    CREATE TABLE IF NOT EXISTS local_budgets(id TEXT PRIMARY KEY,folder TEXT NOT NULL UNIQUE,last_opened TEXT,account_id TEXT,remote_id TEXT,incarnation TEXT,lifecycle TEXT NOT NULL DEFAULT 'active',availability TEXT NOT NULL DEFAULT 'local',evicted INTEGER NOT NULL DEFAULT 0,name TEXT NOT NULL DEFAULT 'My budget',currency TEXT NOT NULL DEFAULT 'SAR',status TEXT);
    CREATE UNIQUE INDEX IF NOT EXISTS library_remote_binding ON local_budgets(account_id,remote_id) WHERE account_id IS NOT NULL AND remote_id IS NOT NULL;
+   CREATE TABLE IF NOT EXISTS withdrawn_work(account_id TEXT NOT NULL,id TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,id));
    CREATE TABLE IF NOT EXISTS private_ledger(account_id TEXT NOT NULL,uid TEXT NOT NULL,sealed BLOB NOT NULL,PRIMARY KEY(account_id,uid));
    CREATE TABLE IF NOT EXISTS account_catalog(account_id TEXT NOT NULL,remote_id TEXT NOT NULL,data TEXT NOT NULL CHECK(json_valid(data)),PRIMARY KEY(account_id,remote_id));
    CREATE TABLE IF NOT EXISTS account_sync(account_id TEXT PRIMARY KEY,installation_id TEXT NOT NULL,next_sequence TEXT NOT NULL DEFAULT '1',data TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(data)));
@@ -2777,6 +2781,26 @@ impl Budgets {
             "SELECT data FROM sync_hints WHERE local_budget_id=?1",
             id,
         )
+    }
+    pub fn keep_withdrawn(&self,account:&str,id:&str,sealed:&[u8])->Result<()> {
+        self.connection.execute("INSERT OR IGNORE INTO withdrawn_work VALUES(?1,?2,?3)",params![account,id,sealed]).map_err(error)?;
+        Ok(())
+    }
+    pub fn withdrawn_ids(&self,account:&str)->Result<Vec<String>> {
+        let mut statement=self.connection.prepare("SELECT id FROM withdrawn_work WHERE account_id=?1 ORDER BY rowid").map_err(error)?;
+        let rows=statement.query_map([account],|r|r.get(0)).map_err(error)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(error)
+    }
+    pub fn withdrawn(&self,account:&str,id:&str)->Result<Vec<u8>> {
+        self.connection.query_row("SELECT sealed FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id],|r|r.get(0)).map_err(error)
+    }
+    pub fn forget_withdrawn(&self,account:&str,id:&str)->Result<()> {
+        self.connection.execute("DELETE FROM withdrawn_work WHERE account_id=?1 AND id=?2",params![account,id]).map_err(error)?;
+        bump(&self.connection)
+    }
+    pub fn archived_private(&self,account:&str,uid:&str)->Result<Option<Vec<u8>>>{
+        self.connection.query_row("SELECT sealed FROM private_ledger WHERE account_id=?1 AND uid=?2",
+            params![account,uid],|row|row.get(0)).optional().map_err(error)
     }
     pub fn archive_private(&self,account:&str,uid:&str,sealed:&[u8])->Result<()>{
         self.connection.execute("INSERT INTO private_ledger VALUES(?1,?2,?3) ON CONFLICT(account_id,uid) DO UPDATE SET sealed=excluded.sealed",params![account,uid,sealed]).map_err(error)?;

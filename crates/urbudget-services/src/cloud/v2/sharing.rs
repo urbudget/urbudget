@@ -1,5 +1,6 @@
 //! Account secrets are always encrypted with the existing recovery/unlock key.
 //! Resource keys live only for the operation that needs them.
+pub(super) mod approval;
 use super::*;
 use hpke::{
     aead::ChaCha20Poly1305, kdf::HkdfSha256, kem::X25519HkdfSha256 as Kem, Deserializable,
@@ -193,181 +194,9 @@ pub(super) fn matches(c: &Value, h: &Head, account: &str) -> bool {
         }
 }
 
-// The same allow-list applies to imports, key changes and normal saves.
-// Anything unfamiliar remains in the account's sealed private snapshot.
-// Never pass a raw authored action, before-image or connector material to a peer.
-pub(super) fn ledger(source: &Budget) -> std::borrow::Cow<'_, Budget> {
-    use std::borrow::Cow;
-    fn private(key: &str) -> bool {
-        matches!(
-            key,
-            "simplefin"
-                | "bankImportRows"
-                | "importAudit"
-                | "sourceExport"
-                | "raw"
-                | "attachment"
-                | "credentials"
-                | "token"
-                | "secret"
-                | "accessToken"
-                | "draft"
-                | "smsImportedMessageIds"
-        )
-    }
-    fn allowed(key: &str) -> bool {
-        matches!(
-            key,
-            "receivables"
-                | "reimbursementDeposit"
-                | "loanAccountIds"
-                | "loanPeriods"
-                | "payoffPlan"
-                | "linesOfCredit"
-                | "periodAdjustments"
-                | "sourceLegGeneration"
-                | "transferLegGeneration"
-                | "expectedIncomeChanges"
-                | "categoryGroups"
-                | "groupOrder"
-                | "categoryOrder"
-                | "dateFormat"
-                | "numberFormat"
-                | "createdAt"
-                | "goal"
-                | "flagNames"
-                | "flag"
-                | "hidden"
-                | "hiddenUntil"
-                | "accountType"
-                | "onBudget"
-                | "closed"
-                | "paymentAccountId"
-                | "creditLimit"
-                | "startingBalance"
-                | "unassigned"
-                | "payday"
-                | "note"
-                | "payees"
-                | "payeeRules"
-                | "scheduledTransactions"
-                | "schedules"
-                | "scheduledSubtransactions"
-                | "scheduledDate"
-                | "scheduleId"
-                | "transferAccountId"
-                | "transferStatus"
-                | "parentId"
-                | "legId"
-                | "loans"
-                | "loanAllocations"
-                | "loanCharge"
-                | "loanInterest"
-                | "loanPauseReason"
-                | "investments"
-                | "investment"
-                | "targetChanges"
-                | "approved"
-                | "memo"
-                | "moneyMoves"
-                | "expectedIncome"
-                | "reimburses"
-                | "forecastEveryday"
-                | "forecastTreatment"
-                | "keepCategory"
-                | "netWorth"
-                | "payee"
-                | "parentPayee"
-                | "subcategoryId"
-                | "subcategories"
-                | "confirmReconciledChanges"
-                | "calculationAsOfDate"
-                | "calculationAsOfMonth"
-        )
-    }
-    fn clean(value: &Value) -> bool {
-        match value {
-            Value::Object(m) => m.iter().all(|(k, v)| !private(k) && clean(v)),
-            Value::Array(rows) => rows.iter().all(clean),
-            _ => true,
-        }
-    }
-    fn public(m: &serde_json::Map<String, Value>) -> bool {
-        m.iter().all(|(k, v)| allowed(k) && clean(v))
-    }
-    // Most saves already contain only ledger fields. In that case we can
-    // publish the verified view directly without copying every transaction.
-    if public(&source.extra)
-        && source.accounts.iter().all(|a| public(&a.extra))
-        && source.categories.iter().all(|c| public(&c.extra))
-        && source.assignments.iter().all(|a| public(&a.extra))
-        && source
-            .transactions
-            .iter()
-            .all(|t| public(&t.extra) && t.splits.iter().all(|s| public(&s.extra)))
-    {
-        return Cow::Borrowed(source);
-    }
-    fn strip_secrets(value: &mut Value) {
-        match value {
-            Value::Object(m) => m.retain(|k, v| {
-                if private(k) {
-                    return false;
-                }
-                strip_secrets(v);
-                true
-            }),
-            Value::Array(rows) => rows.iter_mut().for_each(strip_secrets),
-            _ => {}
-        }
-    }
-    let retain = |k: &String, v: &mut Value| {
-        strip_secrets(v);
-        allowed(k)
-    };
-    let mut budget = source.clone();
-    budget.extra.retain(retain);
-    for a in &mut budget.accounts {
-        a.extra.retain(retain)
-    }
-    for c in &mut budget.categories {
-        c.extra.retain(retain)
-    }
-    for a in &mut budget.assignments {
-        a.extra.retain(retain)
-    }
-    for t in &mut budget.transactions {
-        if !public(&t.extra) {
-            t.extra.retain(retain);
-        }
-        for s in &mut t.splits {
-            if !public(&s.extra) {
-                s.extra.retain(retain);
-            }
-        }
-    }
-    Cow::Owned(budget)
-}
-// One resolved group contains only final values. A batch can contain
-// intermediate import metadata even if the last edit removes it. In that
-// case send the checked public checkpoint with the same ordered receipts.
-pub(super) fn delta<'a>(
-    base: &Budget,
-    candidate: &Budget,
-    public: &Budget,
-    page: Option<&'a Value>,
-) -> Option<&'a Value> {
-    let page = page?;
-    let [save] = page.as_array()?.as_slice() else {
-        return None;
-    };
-    let [group] = save["groups"].as_array()?.as_slice() else {
-        return None;
-    };
-    (group["reason"].is_null()
-        && std::ptr::eq(candidate, public)
-        && matches!(ledger(base), std::borrow::Cow::Borrowed(_)))
-    .then_some(page)
+// The engine owns classification for both checkpoints and resolved edits.
+pub(super) fn ledger(source:&Budget)->std::borrow::Cow<'_,Budget>{
+    urbudget_core::audience::View::default().shared(source)
 }
 pub(super) fn archive(
     library: &Library,
@@ -376,13 +205,32 @@ pub(super) fn archive(
     uid: &str,
     budget: &Budget,
 ) -> Result<()> {
-    let raw = serde_json::to_vec(budget).map_err(|e| e.to_string())?;
+    // An empty projection is meaningful too. It prevents an older archive
+    // resurrecting a link or an import record that the owner removed.
+    let own = urbudget_core::audience::View::default().personal(budget);
+    let raw = serde_json::to_vec(&json!({"format":"personal/1","fields":own})).map_err(|e| e.to_string())?;
     let sealed = crypto::seal(
         key,
         canonical(&json!(["private", account, uid])).as_bytes(),
         &crypto::compress(&raw)?,
     )?;
     library.lock().archive_private(account, uid, &sealed)
+}
+pub(super) fn reattach(
+    library: &Library, account: &str, key: &crypto::Key, uid: &str, budget: Budget,
+) -> Result<Budget> {
+    let Some(sealed) = library.lock().archived_private(account, uid)? else { return Ok(budget) };
+    let aad = canonical(&json!(["private", account, uid]));
+    let raw = crypto::open(key, aad.as_bytes(), &sealed)?;
+    let mut value: Value = serde_json::from_slice(&crypto::decompress(&raw)?).map_err(|e|e.to_string())?;
+    let fields = if value["format"] == "personal/1" {
+        serde_json::from_value(value["fields"].take()).map_err(|e|e.to_string())?
+    } else {
+        // Pre-4.5 archives contain an entire budget. Never restore its ledger.
+        let original: Budget = serde_json::from_value(value).map_err(|e|e.to_string())?;
+        urbudget_core::audience::View::default().personal(&original)
+    };
+    Ok(urbudget_core::audience::join(budget, &fields))
 }
 async fn query(transport: &Transport<'_>, b: &Value, path: &str) -> Result<Value> {
     transport
@@ -395,6 +243,7 @@ async fn query(transport: &Transport<'_>, b: &Value, path: &str) -> Result<Value
 
 pub(super) async fn checkpoint(
     transport: &Transport<'_>,
+    library: &Library, remote: &str,
     b: &Value,
     key: &crypto::Key,
     uid: &str,
@@ -403,6 +252,7 @@ pub(super) async fn checkpoint(
     context: &mut Value,
 ) -> Result<(Secret, Value)> {
     let response = query(transport, b, &format!("/sharing/{uid}/roster")).await?;
+    approval::authorize(library,b,key,uid,remote,roster,response["readers"].as_array().ok_or(BAD_KEY)?)?;
     let keys = Keys::open(key, b)?;
     let secret = Zeroizing::new(crypto::random::<32>()?);
     let mut wraps = Vec::new();
@@ -449,7 +299,7 @@ async fn rotate(
     let op = budgets::new_id();
     let mut context = json!({"format":"v2","operationId":op,"parentVersion":head.version,"incarnation":head.incarnation});
     let (secret, wraps) = checkpoint(
-        transport,
+        transport, library, &remote,
         b,
         key,
         &uid,
@@ -458,6 +308,7 @@ async fn rotate(
         &mut context,
     )
     .await?;
+    let writers=urbudget_core::audience::View::default().shared_writers(&writers);
     let (bytes, payload) = publish::encode(&secret, &mut context, &public, &writers, None)?;
     let manifest = json!({"accountId":account,"installationId":transport.installation,"operationId":op,"kind":"update",
         "keyGeneration":b["keyGeneration"],"catalogEpoch":b["catalogEpoch"],"budgetId":remote,"expectedVersion":head.version,
@@ -556,29 +407,27 @@ pub(super) fn fence(
         let lost_write =
             prior.is_some_and(|p| p.grant != a.grant || p.write_revision != a.write_revision);
         let (retire, copy) = library_api::with_store(db, library, &e.id, |s| {
-            let pending = s.sync_dirty()?
-                || !s.editor_checkpoints()?.is_empty()
-                || s.read_recovery()?.is_some();
-            let retire = removed || ((lost_write || a.role == "viewer") && pending);
-            let copy = if retire && pending && key.is_some() {
-                s.saved().ok().map(|x| x.0)
-            } else {
-                None
-            };
-            if key.is_none() && !retire {
+            let pending = s.sync_dirty()? || !s.editor_checkpoints()?.is_empty()
+                || s.folder().join("recovery.json").exists();
+            let retire = removed || lost_write && pending || a.role=="viewer" && pending;
+            if retire {
+                let old=prior.unwrap_or(a);
+                return Ok((true,s.freeze_withdrawal(&old.grant,old.write_revision)?));
+            }
+            if key.is_none() {
                 s.lock_resource()?
             } else {
                 s.set_resource_access(
-                    &a.grant,
+                    account, &heads.get(remote).ok_or(BAD_KEY)?.key_generation, &a.grant,
                     a.write_revision,
-                    if retire { "revoked" } else { &a.role },
+                    &a.role,
                 )?;
             }
-            Ok((retire, copy))
+            Ok((false, None))
         })?;
         if retire {
-            if let (Some(key), Some(copy), Some(uid)) = (key, copy, e.budget_uid.as_ref()) {
-                archive(library, account, key, uid, &copy)?;
+            if let Some(copy)=copy {
+                super::withdrawal::keep(library,account,&e.id,&copy)?;
             }
             if db.store().is_ok_and(|s| s.id() == e.id) {
                 db.replace(None)
@@ -683,7 +532,7 @@ mod tests {
             "simplefin",
             "unknownField",
             "sourceExport",
-            "bankImportRows",
+            "importAudit",
             "smsImportedMessageIds",
         ] {
             b.extra.insert(k.into(), json!("sensitive"));

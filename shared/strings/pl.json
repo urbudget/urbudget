@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"one":"{count} budżet jest synchronizowany","few":"{count} budżety są synchronizowane","many":"{count} budżetów jest synchronizowanych","other":"{count} budżetów jest synchronizowanych"},
   "cloud_cant_unlock": "Nie możesz odblokować?",
   "cloud_check_email": "Sprawdź e-mail, aby znaleźć kod logowania.",
+  "cloud_close_shared": "Zamkniesz też wszystkie udostępnione budżety, które należą do Ciebie. Wszyscy utracą dostęp. Aby nadal udostępniać budżet, najpierw przenieś jego własność.",
   "cloud_code": "Kod z wiadomości e-mail",
   "cloud_delete_account": "Usuń konto i dane w chmurze",
   "cloud_delete_confirm": "Usuń konto",

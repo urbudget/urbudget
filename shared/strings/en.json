@@ -1165,6 +1165,7 @@
   "cloud_budgets_syncing": {"en":{"one":"{count} budget is syncing","other":"{count} budgets are syncing"},"android":"cloud_budgets_syncing","ios":"%lld budgets are syncing"},
   "cloud_cant_unlock": {"en":"Can’t unlock?","android":"cloud_cant_unlock"},
   "cloud_check_email": {"en":"Check your email for a sign-in code.","android":"cloud_check_email"},
+  "cloud_close_shared": {"en":"This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.","desktop":"This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared.","android":"cloud_close_shared","ios":"This also closes every shared budget you own. Everyone loses access. Transfer ownership first to keep a budget shared."},
   "cloud_code": {"en":"Code from the email","android":"cloud_code","ios":"Code from the email"},
   "cloud_delete_account": {"en":"Delete account and cloud data","desktop":"Delete account and cloud data","android":"cloud_delete_account","ios":"Delete account and cloud data"},
   "cloud_delete_confirm": {"en":"Delete account","desktop":"Delete account","android":"cloud_delete_confirm","ios":"Delete account"},

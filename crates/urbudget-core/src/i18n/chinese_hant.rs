@@ -55,6 +55,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Save or discard what you're editing in this budget, so changes from your other devices can come in.", "請儲存或捨棄您在此預算中正在編輯的內容，以便接收其他裝置的變更。"),
     ("This budget belongs to another account.", "此預算屬於另一個帳號。"),
     ("Sign in to the account that owns this budget.", "請登入擁有此預算的帳號。"),
+    ("Recovered local changes", "已復原的本機變更"),
     ("Unlock sync on this device first.", "請先在此裝置上解鎖同步。"),
     ("This device can't keep the sync key safely, so sync can't be set up or reset here.", "此裝置無法安全保存同步金鑰，因此無法在這裡設定或重設同步。"),
     ("Restore this budget or recover it as a copy before opening it.", "開啟此預算前，請先還原，或將其復原為副本。"),
