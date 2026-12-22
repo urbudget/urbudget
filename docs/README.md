@@ -8,18 +8,19 @@ for the account, encrypted sync, assistant and bank services.
 | Topic | Current guide |
 | --- | --- |
 | Development, architecture, data, desktop releases | [Desktop guide](../desktop/README.md) |
-| Rust accounting, YNAB/Actual comparison and engine audit | [Rust engine](RUST-ENGINE.md) |
+| Rust accounting, its YNAB/Actual comparison and limits | [Rust engine](RUST-ENGINE.md) |
 | How the phone apps are built, where their code is, secrets, CI and store setup | [Mobile guide](MOBILE.md) |
 | Native Kotlin Android client, shared services, billing and feature coverage | [Native Android](../android/README.md) |
 | Native SwiftUI iOS client, its Rust adapter and feature coverage | [Native iOS](../ios/README.md) |
-| English and Arabic: the language setting, right to left, the Arabic style guide and glossary | [Languages](LOCALIZATION.md) |
+| The 14 languages: the shared string catalog (`shared/strings`), the language setting, right to left, style guides and glossaries | [Languages](LOCALIZATION.md) |
 | Versions, tags and release workflows for each app | [Releasing](../RELEASING.md) |
 | Published versions and remaining release work | [Release status](RELEASE-STATUS.md) |
 | Agreed work not done yet | [Follow-ups](FOLLOW-UPS.md) |
 | Changes by release | [Changelog](../desktop/CHANGELOG.md) |
 | Website/API operation and deployment | [Website guide](../web/README.md), [API reference](../web/API.md) |
 | Local test artifacts and retained evidence | [Artifact retention](ARTIFACTS.md) |
-| Earlier investigations and research | [Historical archive](archive/README.md) |
+| Current plans, and earlier plans and reviews the code still cites | [Plans](plans/), [reviews](reviews/) |
+| Earlier investigations, research and finished plans | [Historical archive](archive/README.md) |
 
 When behavior changes, update its guide and user-facing copy in the same change. Record current
 release state in RELEASE-STATUS.md. Store listings, screenshots, the Play checklist and marketing

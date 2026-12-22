@@ -1,22 +1,19 @@
 # Rust budget engine
 
-The accounting modules now live in `crates/urbudget-core`. Desktop re-exports their
-public API, and the native Android client calls the same crate through
-`crates/urbudget-android` (JNI). `crates/urbudget-services` contains the shared
-SQLite application runtime, cloud account and encrypted sync protocols, Play
-subscription verification, vault, bank networking and assistant. Run current
-shared tests from the repository root:
-`cargo test --manifest-path crates/Cargo.toml`. Desktop's `npm test` includes both
-the shared suite and the remaining Tauri tests. The dated audit commands below
-describe their original source layout.
+The accounting modules live in `crates/urbudget-core`. The desktop app calls them from its Tauri
+host, Android through `crates/urbudget-android` (JNI) and the iPhone through `crates/urbudget-ios`.
+`crates/urbudget-services` holds the shared SQLite application runtime, the cloud account and
+sync, Play subscription verification, the vault, bank networking and the assistant. Run the
+shared tests from the repository root with `cargo test --manifest-path crates/Cargo.toml`;
+desktop's `npm test` runs them and the Tauri host's tests.
 
 The Rust engine implements a cash-backed envelope budget with YNAB-style credit card payment
 categories. Actual Budget is a useful comparison, but its credit-card and debt model is different.
 Matching Actual's results is therefore not a substitute for checking YNAB behavior.
 
-This guide describes the current implementation. The audit observations and performance
-measurement below are dated **2026-10-20**. They establish coverage for the documented scenarios,
-not complete equivalence to every YNAB feature or imported budget.
+This guide describes the current implementation. Its YNAB comparison covers the documented
+scenarios, not complete equivalence to every YNAB feature or imported budget. The October 2026
+audit and performance history behind it is in Git (`git log -- docs/RUST-ENGINE.md`).
 
 ## Calculation path
 
@@ -99,6 +96,106 @@ Quick Assign confirmation displays a native calculated result, including future 
 Applying it checks and temporarily freezes its reference month, then restores the original
 metadata. Queuing a confirmation across rollover requires a refreshed preview.
 
+## Automatic sync and financial calculations
+
+Rust owns budgeting decisions and the ledger. The Worker orders encrypted
+saves for one budget incarnation, checks the expected parent, issues a receipt
+for each save and notifies peers. A missed notification delays catch-up. It
+does not change the accepted order. Startup, reconnect and resume use the same
+reader. Sync never asks the user which plan, transaction or version to keep.
+
+### Applying edit replies
+
+The [Rust edit service](../crates/urbudget-services/src/edit_history.rs) sends an
+`editResult` with version 1. A `patch` or `unchanged` result names the
+`baseToken` the host must still hold. A `snapshot` supplies a replacement
+budget. Each host decodes the result before adopting its revision token.
+On an unsupported result or a stale base, refresh from SQLite without sending the
+edit again. A replayed request can return current state after another save.
+
+[Funding history](../crates/urbudget-core/src/funding.rs) borrows one immutable
+budget and keeps its calculation context and occurrences together. Summaries
+and reservations share this context. The caller supplies the date or month.
+Reusing a summary for a local edit requires the matching revision and period
+and an edit that preserves the calculation inputs.
+
+### Ordered edits and Undo
+
+[Commands](../crates/urbudget-core/src/commands.rs) record ordered operations.
+An absolute assignment writes the chosen amount, including an explicit zero.
+A move records a source, a destination and an amount. If a competing save is
+accepted first, the sender executes pending operations on that parent. Two
+separate purchases both count, and an overassigned plan stays overassigned.
+The most recently accepted valid write to a scalar wins. An incompatible
+posting route can be superseded without discarding an independent memo.
+Movement history uses the actual change at that position. Assigning 130
+and then 120 from an initial 100 produces movements of +30 and −10.
+
+[Execution](../crates/urbudget-core/src/ordered_edits/actions.rs) also
+captures local reversal evidence. Before an upload the sender checks that the
+[mechanical reader](../crates/urbudget-core/src/ordered_edits/effects.rs)
+reproduces its rows and writers. The promoted stream contains the resulting
+writes or a checkpoint. Its reader never runs Quick Assign, import matching,
+schedule selection or another feature decision on the accepted save.
+Compatibility readers remain available for older ciphertext.
+
+[Publication](../crates/urbudget-core/src/ordered_edits.rs) keeps the candidate,
+optional effect page and private execution record together until the request
+is stored. A different parent or journal invalidates the preparation even
+if replay would produce the same visible budget. The old merger and its
+review types compile only for historical tests.
+
+Desktop, iOS and Android use the [same example replies](../shared/fixtures/edit-results.json)
+to test decoding and application. A patch requires an object and the
+expected predecessor token. An unchanged result also requires an empty
+patch and the same token. A snapshot replaces the entire view and carries
+a budget object with no predecessor. Its optional patch can only be an
+empty object. A malformed tagged reply requires an automatic reload.
+
+A retry uses immutable upload bytes. A pending Undo waits behind an uncertain
+request. A proven unpublished tail can be withdrawn, including an isolated
+rejected pair after receipt lookup. For an accepted save, Undo and Redo use
+the actual private before-values and check ownership on the whole parent.
+An intervening writer can protect an entire connected movement while a memo
+remains independently reversible. An identical write by another device also
+counts. Ordinary editing protections such as confirmation for changing a
+reconciled entry belong to the authoring UI.
+
+The [SQLite tests](../crates/urbudget-core/tests/atomic_operations.rs) exercise
+receipt transitions, interruption, independent arithmetic and ownership.
+The [multi-device tests](../web/scripts/sync-v2-execution.mjs) exercise real
+Rust clients with a disposable Worker. See the [protocol and release
+controls](../web/SYNC_V2.md#what-each-encrypted-update-contains).
+
+### Adding an edit to the shared engine
+
+1. Describe the selected fields in [CommandWrites](../crates/urbudget-core/src/commands.rs)
+   and handle the variant in the [writer](../crates/urbudget-core/src/ordered_edits/actions/writer.rs).
+   Preserve explicit equal values, removal, and empty collections. A missing
+   field should convey no instruction. A value comparison alone cannot express
+   which rows a user selected.
+2. Put the prerequisites for one indivisible decision in the
+   [operation](../crates/urbudget-core/src/ordered_edits/actions/decisions.rs).
+   A transfer route must be valid as a whole. Its memo is independent. Bind
+   an option to its feed and account, and a clearing to its posting leg.
+   Evaluate the decision on the accepted parent before mutating anything.
+3. Give shared relationships a stable [ownership path](../crates/urbudget-core/src/ordered_edits/actions/owners.rs).
+   Moving a feed between two accounts changes the same assignment. A later
+   reassignment must block an old Undo even if it touches a different account.
+   Use the [recording scope](../crates/urbudget-core/src/ordered_edits/actions/recording.rs)
+   to capture the before-values, inverse and forward effects together. Keep
+   full recording for any operation whose entire footprint is unknown. A
+   scalar optimization must account for every guard and side effect.
+4. Keep feature decisions out of hosts, WebSocket handlers and effect readers.
+   A reader must be able to apply the recorded values and owners mechanically.
+   If pending work needs different replay semantics, version the private codec
+   and test it alongside old queued edits.
+5. Add a [multi-device test](../web/scripts/sync-v2-decisions.mjs) covering
+   both arrival orders, an equal decision, a changed prerequisite and an
+   independent field. Assert the expected values, relevant ownership and
+   Undo behavior as well as convergence and empty queues. Include a case
+   with a receipt boundary and one with the predecessor still pending.
+
 ## YNAB and Actual Budget comparison
 
 The following comparisons use official documentation reviewed on 2026-10-20. Actual's envelope
@@ -145,202 +242,56 @@ Additional YNAB rules guide the edge cases:
   instead express a debt-repayment plan.
   [Underfunded logic](https://support.ynab.com/en_us/underfunded-a-guide-BJwPhQO09).
 
-## Audit fixes: 2026-10-20
-
-The audit identified seven calculation defects and added regression coverage in
-[engine.rs](../crates/urbudget-core/src/engine.rs), [targets.rs](../crates/urbudget-core/src/targets.rs)
-and [workflows.rs](../crates/urbudget-core/src/workflows.rs):
-
-| Defect | Corrected behavior |
-| --- | --- |
-| Transfers crossing the budget boundary always used cash-category arithmetic. | Use the actual budget-side account's cash or credit rules, including when the transaction is stored on the tracking side. |
-| A card-to-card debt transfer was treated as a cash payment into the receiving card. | Leave both payment envelopes unchanged for manual reassignment. |
-| A positive card balance repeatedly removed money from its payment reserve in otherwise idle months. | Preserve explicitly assigned payment money and positive carry until activity or an assignment changes it. |
-| Reordering native transactions could change which card received funding for same-day purchases. | Use recorded creation timestamps for tied transaction dates. Legacy/date-only imports retain their existing fallback order. |
-| Transfers and uncategorized outflows did not consume the positive-card cash pool used by later purchases. | Consume that cash once, so later same-day purchases correctly create debt and reserve payment money. |
-| Explicit as-of calculations used a different clock for refill targets. | Pass one reference month through the entire calculation and target evaluation. |
-| A payment category without a target reported no funding requirement despite uncovered debt. | Include the selected month's debt shortfall in Underfunded, respecting existing payment reserves and excluding later posted transactions. |
-
-The no-target payment requirement uses the month being calculated, not the sidebar's all-ledger
-working balance. Its workflow regression covers opening debt, funded purchases and a posted
-charge dated in a future month. Explicit payment targets continue to express the user's chosen
-repayment plan instead of automatically requesting the entire balance.
-
-These fixes preserve the source budget records. They change derived balances or funding
-requirements; no imported assignments or account balances are silently rewritten to force an
-audit match.
-
-## Four-stage follow-up implementation
-
-Each stage passed its tests before work started on the next stage.
-
-| Stage | Changes | Native gate |
-| --- | --- | --- |
-| 1. Accounting correctness | Enforce one valid payment category per on-budget card; reject payment-category expenses and unclassified boundary transfers; reject ambiguous imported links; preserve card/category dependencies during sync; post loan interest from either transfer orientation; prevent unsafe account-kind conversion. | 302 passed |
-| 2. Funding guidance | Include scheduled card payments; expire completed dated balance targets; distinguish global and selected undated balance goals; interleave weekly deadlines; preserve scheduled/overspending warnings while snoozed; expose intermediate future shortages. | 317 passed |
-| 3. Performance and calculation lifecycle | Reuse ledger, schedule and assignment indexes; retain fewer historical summaries; reuse credit-only buffers; release read locks; cancel obsolete queued reads; make rollover, retry and confirmation contexts explicit. | 326 passed |
-| 4. Compatibility and hardening | Count original cash outflow transactions for Age of Money; validate loan-solver inputs and returned feasibility; reject malformed import/target dates and references before arithmetic; bound derived numeric totals and expansion work. | 354 passed |
+## Funding, Age of Money and limits
 
 Funding priority follows [YNAB's Underfunded guide](https://support.ynab.com/en_us/underfunded-a-guide-BJwPhQO09):
-resolve an overspent category's requirement, then dated obligations and weekly checkpoints,
-monthly end-of-month targets, future targets, and card payment obligations. An undated balance
-goal remains available for selected-category funding. A scheduled category's whole remaining
-monthly amount is funded as one obligation; using its earliest due date for ordering is a local
-choice that still needs a captured YNAB comparison.
+an overspent category's requirement, then dated obligations and weekly checkpoints, monthly
+end-of-month targets, future targets, and card payment obligations. A payment category without a
+target asks for the selected month's uncovered debt. An undated balance goal stays available for
+funding a selected category. A scheduled category's remaining monthly amount is funded as one
+obligation, ordered by its earliest due date (a local choice, not yet compared with YNAB).
 
-Age of Money now nets all qualifying cash legs of each original saved transaction before FIFO
-aging. Expense parts and refunds in one split transaction count as one outflow; cash transfers
-between budget cash accounts net to zero, while card payments consume cash. The ten-transaction
-window and weighted FIFO behavior have representation-invariance regressions. Each outflow keeps
-its exact weighted age; the window's ages are summed, divided by ten (also before there are ten)
-and rounded to the nearest day, which matched YNAB in every full-window month of an imported
-plan where rounding each age down had come out a day low in 12 of 27. Opening cash
-still uses the first recorded date because its actual receipt dates are unknown, so this remains
-an estimate for imported/opening balances.
+Age of Money nets the cash legs of each saved transaction before FIFO aging: a split's expense
+parts and refunds are one outflow, transfers between budget cash accounts net to zero, and card
+payments consume cash. The last ten outflows' weighted ages are summed, divided by ten (also before
+there are ten) and rounded to the nearest day. Opening cash uses the first recorded date, so the
+figure is an estimate for imported and opening balances.
 [YNAB Age of Money](https://support.ynab.com/en_us/age-of-money-H1ZS84W1s).
 
-Input protection now includes canonical four-digit dates, valid account references before
-import lookup, checked CSV arithmetic, and validated consumed target metadata. Unknown optional
-target fields are preserved. Loan payoff-by-date searches verify a supported feasible upper
-bound and the final projection; malformed lump sums or impossible amounts return errors.
-Snooze metadata accepts RFC3339 timestamps as specified by the
-[official YNAB API model](https://github.com/ynab/ynab-sdk-python/blob/main/docs/CategoryBase.md),
-as well as legacy local month/date values. Importing preserves the exact source timestamp;
-other target date fields remain date-only.
+Inputs are checked before arithmetic: four-digit dates, account and category references, CSV
+amounts, target metadata (unknown optional target fields are kept), and loan payoff searches,
+which verify a feasible bound and the final projection. Snoozes take RFC3339 timestamps, as in
+the [YNAB API model](https://github.com/ynab/ynab-sdk-python/blob/main/docs/CategoryBase.md),
+and older month or date values.
 
-Money remains integer cents with a per-item limit of 1,000,000,000,000 cents. Aggregate recorded
-money plus target exposure, derived summary columns and scheduled monthly requirements must
-stay within 9,000,000,000,000,000. Forecasts bound cumulative absolute exposure too. Resource
-limits include 500,000 expanded ledger entries, 1,000,000 recorded splits, 2,000 schedules,
-100 splits per template, 10,000 occurrences per schedule, 1,000,000 occurrences per calculation,
-and 500,000 forecast events. Historical calculations allow at most 2,000,000 account/category
-rows or credit matrix cells, and 50,000,000 credit-cell/month operations. These are conservative
-implementation limits, not YNAB rules. Rejected work does not silently truncate a result.
+Money is integer cents, at most 1,000,000,000,000 per item; recorded money plus target exposure,
+summary columns and scheduled monthly requirements must stay within 9,000,000,000,000,000
+(`domain.rs`). Other limits: 500,000 expanded ledger entries, 1,000,000 recorded splits, 2,000
+schedules, 10,000 occurrences per schedule and 1,000,000 per calculation. These are implementation
+limits, not YNAB rules; work past them is refused, never silently truncated.
 
-## Split-transfer performance
+## Performance
 
-The old ledger expansion cloned a complete parent transaction for every split leg. A parent
-with `S` splits consequently copied its split vector `S` times, creating quadratic split-copy
-work. It also repeatedly searched the account list while classifying transfer legs.
-
-The revised [ledger expansion](../crates/urbudget-core/src/ledger.rs) constructs each leg from the
-parent fields and only that leg's split. Ordinary transactions remain borrowed. An account
-on-budget lookup is created lazily when split expansion needs it; transaction-level opening
-classification is computed once per parent. Metadata and split-transfer statuses are retained.
-
-The synthetic `benchmark_split_expansion` test measured **953.563 ms before and 252.970 ms after**
-for 1,000 parent transactions with 100 splits each, averaging five expansions in an unoptimized
-development build. That is about **3.77 times faster**, or **73.5% less elapsed time**, for this
-specific expansion workload. It is not an end-to-end engine, import, UI or release-build
-benchmark, and it contains no personal budget data.
-
-From `desktop/src-tauri`, reproduce the measurement with:
-
-```powershell
-cargo test --lib ledger::tests::benchmark_split_expansion --offline -- --ignored --nocapture
-```
-
-## End-to-end performance verification
-
-The ignored synthetic test in `desktop/src-tauri/tests/performance.rs` covers 10,000 transactions
-over 60 months, 30,000 transactions over 120 months, and a schedule-heavy case with 48 schedules.
-It measures selected summaries, full history, reports and filtered reports, with one warmup and
-the median of three repetitions. Serialization and SHA-256 hashing are outside the timed region.
-All twelve complete outputs matched their pre-optimization hashes at the stage 3 gate.
-
-The final stage 4 benchmark used normal host access, matching the baseline execution context.
-Each cell below shows **baseline → final milliseconds**:
-
-| Synthetic workload | Selected month | Full history | Reports | Filtered reports |
-| --- | --- | --- | --- | --- |
-| 10,000 transactions / 60 months | 40.0 → 50.9 | 41.5 → 54.9 | 101.7 → 87.8 | 92.3 → 68.5 |
-| 30,000 transactions / 120 months | 174.7 → 197.7 | 170.2 → 193.1 | 502.8 → 293.8 | 438.8 → 277.0 |
-| 48 recurring schedules | 50.6 → 11.1 | 48.8 → 16.2 | 9.0 → 8.6 | 8.3 → 7.6 |
-
-Schedule-heavy calculations and reports improved; ordinary selected/history calculations were
-slower in the final run. Timings also varied between runs, with the same optimized representative
-report ranging from about 59 to 132 ms. Some intermediate runs used the restricted execution
-context, and concurrent machine load was not controlled. These development-build measurements
-establish a repeatable schedule-work improvement, not a universal or release-build speedup.
-
-All six selected/history hashes still match the pre-optimization baseline. The six report
-fingerprints were deliberately updated after stage 4's Age of Money correction, supported by
-regressions for original-transaction counting, split netting and weighted FIFO aging. The
-original stage 3 hashes, both stage 4 benchmark runs, and final test logs are retained locally
-under `reports/engine-stages-20261020`.
-
-From `desktop`, run the end-to-end fixture explicitly:
-
-```powershell
-cargo test --manifest-path src-tauri/Cargo.toml --test performance --offline -- --ignored --nocapture
-```
-
-The engine still replays accounting history, so an edit's totals grow with the ledger. Incremental
-month caching and controlled release-profile benchmarks remain separate future work
+The engine replays accounting history, so an edit's totals grow with the ledger. Incremental
+month caching and release-profile benchmarks are separate future work
 ([follow-up](FOLLOW-UPS.md#what-fast-edits-on-android-left)). Persistence is already incremental:
-`Store::commit` writes the rows a `Patch` changed, and desktop's saves, Android's `edit_budget` and
-undo through `patchOnly` all take that path.
+the store writes only the rows an edit changed (`Store::edit` and `edit_steps`), and every app's
+edits, Undo and Redo take that path (`edit_budget`, `undo_budget` and `redo_budget`, with one
+history in `crates/urbudget-services/src/edit_history.rs`).
 
-An ignored benchmark prints the cost of one edit at 2,742 and 10,000 transactions. From the
-repository root:
+Three ignored synthetic benchmarks print timings when run explicitly, from the repository root:
 
-```powershell
+```sh
+cargo test --manifest-path crates/Cargo.toml -p urbudget-core --lib ledger::tests::benchmark_split_expansion -- --ignored --nocapture
 cargo test --manifest-path crates/Cargo.toml -p urbudget-android --release --test edit_cost -- --ignored --nocapture
+cargo test --manifest-path desktop/src-tauri/Cargo.toml --test performance -- --ignored --nocapture
 ```
 
-## Verification and remaining parity work
+## Not yet verified against YNAB
 
-The final review exercised invalid drafts, failed refreshes and retained import metadata as
-well as successful calculations. It found and corrected these additional interactions:
-
-- A calculation error had hidden the controls needed to recover. Month navigation, Undo/Redo,
-  confirmed reload and budget selection remain available without stale financial figures.
-  A separately named `recovery-draft-*.json` export preserves invalid unsaved data for repair;
-  ordinary backups, imports and saves still validate. Export does not alter the saved budget.
-- Desktop reports, phone reports and forecasts now bind results and errors to the exact budget
-  snapshot and filter/month context. A pending or rejected replacement cannot display old
-  figures under new labels or open an obsolete drilldown. Retry and forecast range controls
-  remain available after an error.
-- Report counts and newly entered loan payments use saved transaction identity. Retained
-  provider `parentId` metadata can no longer merge distinct spending counts, skip new payment
-  interest, or exclude an older same-day payment from the interest balance.
-- Loan helpers validate draft input before ledger expansion, date slicing or balance arithmetic.
-  Malformed dates and amounts return errors without changing the existing draft or saved data.
-- Scheduled imports reject unknown category references instead of silently turning them into
-  Uncategorized. Known internal/Ready to Assign roles and null categories remain supported.
-
-The audit uses synthetic regression cases for accounting changes and metadata-preservation
-tests for split expansion. Target tests additionally cover monthly and weekly future refills.
-Run the Rust library suite from `desktop/src-tauri` with:
-
-```powershell
-cargo test --lib --offline
-```
-
-The final-review 2026-10-20 Rust library run passed **359 tests, with zero failures and one ignored
-benchmark**. All **521 frontend tests across 70 files** passed. The production frontend build and
-Windows native debug build (`--no-bundle --ci --no-sign`) both succeeded. Tests cover all-field selected/history comparisons,
-recurring refill balances, snapshot isolation, queue ordering, rollover, rejected stale
-confirmations, transfer orientation, import failures and numeric/resource boundaries. The full
-native run required normal host access for existing loopback, temporary-file and credential
-fixtures. Performance fixtures are synthetic and use no personal budget data. Final-review
-evidence is retained under `reports/engine-final-review-20261020`; the earlier stage gates and
-performance runs remain under `reports/engine-stages-20261020`.
-Both ignored synthetic benchmarks also passed when run explicitly. All twelve engine/report
-output fingerprints still match the stage 4 expectations after the final-review fixes.
-
-The subsequent 1.0.6 release review also covered the companion API and earlier UI/import
-changes. It passed 361 Rust tests, 529 frontend tests, 330 API tests and 6 CI-selector tests,
-plus the frontend/Windows builds and both explicit benchmarks. Bank previews now validate
-raw dates and draft amounts before indexing; loan previews and payment-save retries retain
-their correct input context. Release evidence is in `reports/release-1.0.6-20261020/`.
-
-This result is not evidence that every YNAB scenario is matched. The existing `ynab::audit`
-compares source account balances and monthly assignment/activity/available values. Rechecking
-a known source export after changes gives stronger compatibility evidence than synthetic tests
-alone.
-
-The following areas remain unverified or unsupported:
+`ynab::audit` compares a source export's account balances and monthly assigned, activity and
+available values; rechecking a known export after a change is stronger evidence than synthetic
+tests alone. These areas still need captured source examples before their rules change:
 
 - Date-only imported transactions do not establish intraday order. Exact allocation across
   multiple cards, refunds crossing zero or arriving on an already-positive card, and transfers

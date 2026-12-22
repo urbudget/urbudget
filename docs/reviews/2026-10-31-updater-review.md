@@ -67,7 +67,8 @@ Core implementation: [native Store orchestration](../../desktop/src-tauri/src/up
 
 Local evidence is retained under `reports/update-audit-20261031/`: `store-native-query.jsonl`,
 `store-query-filtered.jsonl`, `native-tests.log`, and the isolated WebView profile cleanup manifest. The probe source
-and reproduction instructions are in [Store diagnostics](../../desktop/scripts/qa/store-probe/README.md).
+and reproduction instructions were in `desktop/scripts/qa/store-probe/`, removed on 21 December 2026
+(in Git history before that date).
 
 ## Release boundary
 

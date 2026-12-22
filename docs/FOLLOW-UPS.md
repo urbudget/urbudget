@@ -407,7 +407,7 @@ of this date.
 **iPhone, phase 5 of the plan** (`ios/UrBudget/Core/BudgetStore.swift`, `BudgetPatch.swift`):
 
 - Built on 11 November 2026: iPhone's changes, undo and redo, previews, reports and exports run in
-  the store (`edit_budget`, `query_budget`, `patchOnly`), on the light copy, and it keeps its retry
+  the store (`edit_budget`, `query_budget`, `undo_budget` and `redo_budget`), on the light copy, and it keeps its retry
   after a conflict. `save_budget` is left for a backup that replaces the open budget, which comes
   whole from its file. `EngineEditTests` holds it to the store's own copy after every kind of change,
   and to an import's `source` and `sourceExport` surviving edits, and the Simulator tests pass.

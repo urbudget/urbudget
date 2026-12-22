@@ -33,10 +33,11 @@ JSON text and shows the reply. An engine request carries the budget it's about, 
 `{"version": 1, "method": "calculate", "budget": {...}, "params": {...}}`, and the engine forgets
 it after the call. A service request works on the budget the shared store has open.
 
-Both apps' edits, previews and totals send no budget: they go to the service methods
-`edit_budget` and `query_budget`, run on the store's copy, and the app keeps only a light copy
-([the contract](plans/engine-edits.md#as-built)); Android since 5 November 2026 and iOS since the
-11th. Engine requests are left for what has no open budget behind it: a new budget, a file being
+Both apps' edits, Undo and Redo, previews and totals send no budget: they go to the service
+methods `edit_budget`, `undo_budget`, `redo_budget` and `query_budget`, run on the store's copy,
+and the app keeps only a light copy ([the contract](plans/engine-edits.md#as-built)). Undo and Redo
+keep one history per open budget, shared with the desktop app
+(`crates/urbudget-services/src/edit_history.rs`). Engine requests are left for what has no open budget behind it: a new budget, a file being
 read, a loan's sums. An engine request gets the same
 answer on both, because the iOS adapter passes engine requests straight to the Android one's
 `invoke_json`. On iOS the requests go through `Core/NativeCore.swift`, on Android through
@@ -53,8 +54,8 @@ which are declared in `ios/UrBudget/Bridge/UrBudgetCore.h`.
 `buildRustEngine` task in `android/app/build.gradle.kts` runs `cargo build` on
 `crates/urbudget-android` once for each phone architecture (arm64-v8a, x86_64), using the
 Android NDK's compiler. It puts `liburbudget_android.so` in the app, and `NativeBridge.kt` calls
-it through JNI. `shared/android` holds the app's Keystore keeper (`SecretStore.kt`) and Play billing client,
-kept apart from the rest because the Tauri Android project compiled them too.
+it through JNI. The Keystore keeper (`SecretStore.kt`) and the Play billing client are in the
+`app.urbudget` package beside the app's own (`android/app/src/main/java/app/urbudget`).
 
 So you open the folder in Xcode or Android Studio and press Run. The Rust part builds itself
 first, and the first build takes a few minutes. Each README covers its own commands:
@@ -74,7 +75,6 @@ first, and the first build takes a few minutes. Each README covers its own comma
 | `android/app/src/main/java/app/urbudget/nativeapp/ui` | Every screen and shared control (`App.kt` is the root) |
 | `android/app/src/test`, `src/androidTest` | Unit tests on the computer, and tests on an emulator |
 | `crates/urbudget-ios`, `crates/urbudget-android` | The two adapters: request handling for each system, and their tests |
-| `shared/android` | Kotlin shared by Android builds: Keystore and Play billing |
 | `shared/fixtures` | Sample budgets and bank files the tests use |
 
 Android's code is six folders down (`app/src/main/java/app/urbudget/nativeapp`) because Kotlin
@@ -95,7 +95,7 @@ key) are in the same sealed `secrets.bin` as on a computer
 keeps keys:
 
 - **iOS:** the Keychain, as on macOS.
-- **Android:** [`SecretStore.kt`](../shared/android/src/main/java/app/urbudget/SecretStore.kt)
+- **Android:** [`SecretStore.kt`](../android/app/src/main/java/app/urbudget/SecretStore.kt)
   seals the key with AES-GCM under a key that never leaves the Android Keystore, in the app's
   `no_backup` folder, which backups and device transfers skip. Rust calls it over JNI
   ([`keystore.rs`](../crates/urbudget-services/src/keystore.rs)), so it works from any thread.
@@ -124,20 +124,28 @@ phone yet.
 ## Checks on GitHub
 
 - **Native Android** ([android-native.yml](../.github/workflows/android-native.yml)) runs on Linux
-  when `android/`, the shared crates (except the iOS adapter), `shared/android` or
-  `shared/fixtures` change: the whole Rust workspace's tests, then Kotlin tests, lint, and debug
-  and release builds for both architectures, and a separate job runs `SyncV2RuntimeTest` on an
-  emulator. **Run workflow** also builds preview and keeps the APKs to install. The other
-  instrumented checks aren't in CI: [how to run them](../android/README.md#instrumented-checks).
+  when `android/`, the shared crates (except the iOS adapter), `shared/fixtures` or the sync
+  server change: the Android adapter's Rust tests, then Kotlin tests, lint, and debug and release
+  builds for both architectures, and a separate job runs `SyncV2RuntimeTest` on an emulator
+  against a local sync server. **Run workflow** also builds preview and keeps the APKs to install.
+  The other instrumented checks aren't in CI: [how to run them](../android/README.md#instrumented-checks).
 - **Native iOS** ([ios-native.yml](../.github/workflows/ios-native.yml)) runs when `ios/`,
-  `crates/urbudget-ios`, `crates/urbudget-core` or `crates/urbudget-services` change: the adapter's
-  Rust tests on Linux, then the app's tests on the iOS Simulator. The iOS release workflow runs
-  the Simulator tests again before every upload.
+  `crates/urbudget-ios`, `crates/urbudget-core`, `crates/urbudget-services` or `shared/fixtures`
+  change: the adapter's Rust tests on Linux, then the app's tests on the iOS Simulator. The iOS
+  release workflow runs the Simulator tests again before every upload.
+- **Financial integrity** ([financial-integrity.yml](../.github/workflows/financial-integrity.yml))
+  runs the whole Rust workspace's tests and the desktop's UI tests before every release build
+  (each release workflow calls it), and on pull requests that change an app's own code, because
+  the assistant guide's test checks each app's text. Shared-crate changes are tested by
+  [app.yml](../.github/workflows/app.yml) on Linux and Windows.
 - Releases have their own workflows and tags: [RELEASING.md](../RELEASING.md).
 
 CI uses Rust stable, Java 17, Android command-line tools 23.0 (build 15859902), SDK package
 `platforms;android-37.0`, Build-Tools 36.0.0 and NDK 30.0.16248370 (API 37.0 needs command-line
-tools 22 or newer), and GitHub's current macOS image with its Xcode.
+tools 22 or newer), all set up by one shared step,
+[`.github/actions/android-toolchain`](../.github/actions/android-toolchain/action.yml). The iOS
+checks use GitHub's current macOS image with its Xcode; the iOS release uses Xcode 27.1 on the
+`xcode-27` image.
 
 ## Store releases
 
@@ -193,39 +201,25 @@ Notifications for renewals, billing retry, expiry and refunds, before granting o
 Only the subscriber can cancel an App Store subscription, in their Apple Account settings, so
 deleting an account says so instead of cancelling it.
 
-### Android launch configuration
+### Google Play configuration
 
-[Release status](RELEASE-STATUS.md) and the owner's private Play checklist say which of these are
-done.
+Android is in Production on Google Play ([release status](RELEASE-STATUS.md)); the owner's private
+Play checklist says what is left to test with real purchases. What the app and the server rely on:
 
-1. Follow the verified account status and remaining owner actions in the Play checklist. The
-   owner already created a Personal account; do not restart registration. Complete the outstanding verification, then reserve `app.urbudget`.
-   Answer Console declarations accurately and resolve any account-type request Google makes.
-2. Create the subscription **urbudget_sync**, with the auto-renewing base plan **monthly**,
-   one-month billing and no introductory offer. Set its price and countries in Console. The
-   website's price is $3 a month; Android shows Play's localized price. Configure license testers
-   (Play's name for test buyers) and test the subscription through a Play testing track.
-3. Authorize a Google service account for the Android Publisher API and this app's purchases. Put
-   its JSON in the Worker secret **GOOGLE_PLAY_SERVICE_ACCOUNT**, never in the app, the repository
-   or the frontend. Configure authenticated Pub/Sub notifications with **GOOGLE_PLAY_PUSH_EMAIL**
-   and **GOOGLE_PLAY_PUSH_AUDIENCE**; see `../web/README.md`.
-4. Deploy the web migrations and API/privacy updates before the app: the reports inbox, the
-   checkout-free `/privacy/app/`, purchase verification, refund/expiry refresh and Play
-   notifications.
-5. Make and back up an upload key, enable Play App Signing, and store the key in the `google-play`
-   environment's four `ANDROID_UPLOAD_*` secrets ([RELEASING.md](../RELEASING.md)). An
-   `android-v1.2.3` tag then builds the signed bundle; it doesn't upload or publish anything. Never
-   use the debug key for submission.
-6. Configure a dedicated review account with synthetic data. Optional **PLAY_REVIEW_EMAIL** and
-   **PLAY_REVIEW_CODE_HASH** enable reusable app-only review access; normal accounts keep using
-   email codes. Put the access code and instructions only in Play Console's App access section, and
-   give that account the sync it needs. Never enable `DEV_LOGIN_CODES` in production.
-   Setup and rotation are in `../web/README.md`.
-7. Complete the listing, Data safety, financial features, audience and content rating, ads
-   declaration, privacy and deletion URLs, and distribution details, from the owner's draft
-   listing copy.
-8. Try a real signed Play build: buy and restore, a pending payment completing with the app open
-   and closed, refund, renewal, grace period, hold and expiry, account deletion, and another
-   account's receipt. Read Play's pre-launch report. Test physical devices (ARM, low memory, 16 KB
-   pages), accessibility, large imports, bank and sign-in flows, and desktop-to-phone sync with
-   conflicts. Emulators and mocked providers can't establish these.
+- The subscription **urbudget_sync**, with the auto-renewing base plan **monthly**, one-month
+  billing and no introductory offer. Its price and countries are set in Play Console (the
+  website's price is $3 a month; Android shows Play's localized price). License testers (Play's
+  name for test buyers) test it through a Play testing track.
+- A Google service account for the Android Publisher API and this app's purchases. Its JSON is the
+  Worker secret **GOOGLE_PLAY_SERVICE_ACCOUNT**, never in the app, the repository or the frontend.
+  Authenticated Pub/Sub notifications use **GOOGLE_PLAY_PUSH_EMAIL** and
+  **GOOGLE_PLAY_PUSH_AUDIENCE**; see `../web/README.md`.
+- The upload key, backed up, in the `google-play` environment's four `ANDROID_UPLOAD_*` secrets
+  ([RELEASING.md](../RELEASING.md)); Play App Signing holds the key that signs what people install.
+  An `android-v1.2.3` tag builds the signed bundle, and sends it to Play only once the environment
+  has a `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON` secret. Never use the debug key for submission.
+- A dedicated review account with synthetic data. Optional **PLAY_REVIEW_EMAIL** and
+  **PLAY_REVIEW_CODE_HASH** enable reusable app-only review access; normal accounts keep using
+  email codes. The access code and instructions go only in Play Console's App access section,
+  and that account gets the sync it needs. Never enable `DEV_LOGIN_CODES` in production. Setup
+  and rotation are in `../web/README.md`.

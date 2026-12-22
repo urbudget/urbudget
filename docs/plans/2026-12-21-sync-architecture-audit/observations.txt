@@ -1,0 +1,115 @@
+UrBudget sync audit   2026-12-21   synthetic test run excerpts
+
+The assertions express the required behavior. Several probes test the same cause.
+The match line shows batching, X status, Y status and the duplicate flag on reimport.
+The restart result is from the second device in offline tests and the observer in races.
+The local mismatch ID has been redacted. No budget files or authentication data are included.
+
+Protocol 2  ·  action stream enabled  ·  live enabled
+PASS independent (1.5s) two purchases, a memo and a clear survive racing commits
+restored-journal {"states":[["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."]],"appliedThrough":"4","queued":1,"local":"initial","observer":"later"}
+FAIL restored-journal (1.7s) an older device image containing a delivered edit drains without reapplying it
+category-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL category-offline (1.4s) two locally valid saves leave a readable stream
+splits-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL splits-offline (1.4s) two locally valid saves leave a readable stream
+category-race racing upload queued
+category-race {"observed":[["first","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":"4","queued":0,"dirty":1}],["observer","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL category-race (1.4s) two locally valid saves leave a readable stream
+splits-race racing upload queued
+splits-race {"observed":[["first","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":"4","queued":0,"dirty":1}],["observer","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL splits-race (1.4s) two locally valid saves leave a readable stream
+match true cleared uncleared true
+PASS match-batched (1.4s) bank ownership survives a withdrawn competing match
+match false uncleared uncleared false
+FAIL match-separate (1.4s) bank ownership survives a withdrawn competing match
+moves 100 { coffee: 100, dining: 100, food: 900 } history 2
+FAIL moves100 (1.4s) moves from the same source preserve both commands
+moves 200 { dining: 200, food: 800 } history 1
+FAIL moves200 (1.4s) moves from the same source preserve both commands
+FAIL undo-create (1.2s) Undo jointly removes a new category and its sole purchase
+  Error: first: undo_budget: ACTION_MISMATCH: [id] did not reproduce its local write. Nothing was committed.
+undo-lock -1000 cleared
+FAIL undo-lock (1.5s) Undo cannot invalidate a later reconciliation
+SUMMARY 2 passed, 10 failed, 0 not run
+
+Protocol 2  ·  action stream enabled  ·  live disabled
+PASS independent (1.7s) two purchases, a memo and a clear survive racing commits
+restored-journal {"states":[["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."]],"appliedThrough":"4","queued":1,"local":"initial","observer":"later"}
+FAIL restored-journal (1.8s) an older device image containing a delivered edit drains without reapplying it
+category-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL category-offline (1.6s) two locally valid saves leave a readable stream
+splits-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL splits-offline (1.5s) two locally valid saves leave a readable stream
+category-race racing upload queued
+category-race {"observed":[["first","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":"4","queued":0,"dirty":1}],["observer","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL category-race (1.5s) two locally valid saves leave a readable stream
+splits-race racing upload queued
+splits-race {"observed":[["first","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":"4","queued":0,"dirty":1}],["observer","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL splits-race (1.5s) two locally valid saves leave a readable stream
+match true cleared uncleared true
+PASS match-batched (1.4s) bank ownership survives a withdrawn competing match
+match false uncleared uncleared false
+FAIL match-separate (1.4s) bank ownership survives a withdrawn competing match
+moves 100 { coffee: 100, dining: 100, food: 900 } history 2
+FAIL moves100 (1.4s) moves from the same source preserve both commands
+moves 200 { dining: 200, food: 800 } history 1
+FAIL moves200 (1.4s) moves from the same source preserve both commands
+FAIL undo-create (1.2s) Undo jointly removes a new category and its sole purchase
+  Error: first: undo_budget: ACTION_MISMATCH: [id] did not reproduce its local write. Nothing was committed.
+undo-lock -1000 cleared
+FAIL undo-lock (1.5s) Undo cannot invalidate a later reconciliation
+SUMMARY 2 passed, 10 failed, 0 not run
+
+Protocol 2  ·  action stream disabled  ·  live disabled
+PASS independent (1.7s) two purchases, a memo and a clear survive racing commits
+restored-journal {"states":[["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."],["error","edit_reused: Sync operation rejected. Local changes have been preserved."]],"appliedThrough":"4","queued":1,"local":"initial","observer":"later"}
+FAIL restored-journal (1.7s) an older device image containing a delivered edit drains without reapplying it
+category-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL category-offline (1.5s) two locally valid saves leave a readable stream
+splits-offline {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"error"}
+FAIL splits-offline (1.4s) two locally valid saves leave a readable stream
+category-race racing upload queued
+category-race {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"synced"}
+FAIL category-race (1.4s) two locally valid saves leave a readable stream
+splits-race racing upload queued
+splits-race {"observed":[["first","synced",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":"2","fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":"3","fetchThrough":null,"queued":0,"dirty":0}]],"restart":"synced"}
+FAIL splits-race (1.4s) two locally valid saves leave a readable stream
+match true cleared uncleared true
+PASS match-batched (1.4s) bank ownership survives a withdrawn competing match
+match false uncleared uncleared false
+FAIL match-separate (1.4s) bank ownership survives a withdrawn competing match
+moves 100 { coffee: 100, dining: 100, food: 900 } history 2
+FAIL moves100 (1.4s) moves from the same source preserve both commands
+moves 200 { dining: 200, food: 800 } history 1
+FAIL moves200 (1.4s) moves from the same source preserve both commands
+FAIL undo-create (1.2s) Undo jointly removes a new category and its sole purchase
+  Error: first: undo_budget: ACTION_MISMATCH: [id] did not reproduce its local write. Nothing was committed.
+undo-lock -1000 cleared
+FAIL undo-lock (1.7s) Undo cannot invalidate a later reconciliation
+SUMMARY 2 passed, 10 failed, 0 not run
+
+Protocol 1  ·  snapshot path
+category-offline {"observed":[["first","synced",null,{"appliedThrough":null,"fetchThrough":null,"queued":0,"dirty":1}],["second","error","A monthly assignment is invalid or duplicated.",{"appliedThrough":null,"fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":null,"fetchThrough":null,"queued":0,"dirty":1}]],"restart":"error"}
+FAIL category-offline (2.4s) two locally valid saves leave a readable stream
+splits-offline {"observed":[["first","synced",null,{"appliedThrough":null,"fetchThrough":null,"queued":0,"dirty":1}],["second","error","A transaction needs at least one category, or Unassigned.",{"appliedThrough":null,"fetchThrough":null,"queued":1,"dirty":1}],["observer","downloaded",null,{"appliedThrough":null,"fetchThrough":null,"queued":0,"dirty":1}]],"restart":"error"}
+FAIL splits-offline (4.2s) two locally valid saves leave a readable stream
+match true cleared uncleared true
+PASS match-batched (6.7s) bank ownership survives a withdrawn competing match
+match false uncleared uncleared false
+FAIL match-separate (2.9s) bank ownership survives a withdrawn competing match
+moves 100 { coffee: 100, dining: 100, food: 900 } history 2
+FAIL moves100 (2.3s) moves from the same source preserve both commands
+moves 200 { dining: 200, food: 800 } history 1
+FAIL moves200 (3.1s) moves from the same source preserve both commands
+FAIL undo-create (3.1s) Undo jointly removes a new category and its sole purchase
+  Error: first: undo_budget: ACTION_MISMATCH: [id] did not reproduce its local write. Nothing was committed.
+undo-lock -1000 cleared
+FAIL undo-lock (3.5s) Undo cannot invalidate a later reconciliation
+SUMMARY 1 passed, 7 failed, 0 not run
+
+Rust  ·  same stored actions and writer map, applied together and separately
+together X="cleared" Y="uncleared"
+apart X="uncleared" Y="uncleared"
+same budget = false, same writer map = true
+page boundaries changed replay

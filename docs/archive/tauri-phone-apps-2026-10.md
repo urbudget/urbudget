@@ -23,7 +23,7 @@ phone live in its own private app folder; sync is how they reach a computer.
 Secrets (the assistant's API keys and ChatGPT sign-in, a remembered YNAB token, the account's
 session, the sync key) are in the same sealed `secrets.bin` as on a computer (README › Secrets),
 and its key goes where each system keeps keys. iOS has the Keychain, as macOS does. On Android,
-[`SecretStore.kt`](../../shared/android/src/main/java/app/urbudget/SecretStore.kt), compiled by both Android projects, seals the key with AES-GCM under a key that never leaves the
+[`SecretStore.kt`](../../android/app/src/main/java/app/urbudget/SecretStore.kt), compiled by both Android projects, seals the key with AES-GCM under a key that never leaves the
 Android Keystore, and saves it in the app's `no_backup` folder, which backups and device
 transfers skip (the Keystore key couldn't follow it anyway). A `secrets.bin` restored from a
 backup without it cannot be opened. The app preserves the ciphertext and blocks credential writes; signing in again cannot silently replace the vault. When key access returns, reads retry without a restart. If the key is permanently lost, first export/share the readable budgets and retain the old vault for diagnosis. There is no in-app vault-reset action yet; arrange an explicit credential reset with support rather than clearing app storage and losing budgets. Rust calls it over JNI
