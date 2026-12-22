@@ -22,7 +22,89 @@ pub(super) struct Received {
     pub(super) own: Option<OwnRecord>,
 }
 
+pub(super) type Downloaded = std::collections::VecDeque<(Payload, Vec<u8>)>;
+
+fn effects_page(
+    key: &crypto::Key,
+    account: &str,
+    head: &Head,
+    bytes: &[u8],
+    cursor: u64,
+) -> Result<Value> {
+    let mut envelope = open_page(key, account, head, bytes)?;
+    let parent = cursor
+        .checked_sub(1)
+        .ok_or("Invalid effect version")?
+        .to_string();
+    if envelope["format"] != 10
+        || !head
+            .payload
+            .as_ref()
+            .is_some_and(|p| p.context["parentVersion"] == parent)
+    {
+        return Err("Invalid effect page or parent.".into());
+    }
+    Ok(envelope["saves"].take())
+}
+
 impl Transport<'_> {
+    // Hold no store lock during I/O. Keep a bounded set of ciphertexts to
+    // reuse on a concurrent local write, structural effect or checkpoint.
+    pub(super) async fn receive_register(
+        &self,
+        bootstrap: &Value,
+        key: &crypto::Key,
+        account: &str,
+        head: &Head,
+        db: &Database,
+        library: &Library,
+        entry: &budgets::Listing,
+        desired: &RemoteIdentity,
+        downloaded: &mut Downloaded,
+    ) -> Result<bool> {
+        let cursor = library_api::with_store(db, library, &entry.id, |store| {
+            store.register_parent(
+                desired,
+                &head.version,
+                head.access.as_ref().map(|a| a.personal),
+            )
+        })?;
+        let Some(cursor) = cursor else {
+            return Ok(false);
+        };
+        let secret = sharing::content(key, bootstrap, head)?;
+        let upper = urbudget_core::sync_storage::decimal(&head.version)?;
+        let lower = urbudget_core::sync_storage::decimal(cursor.version())?;
+        let mut pages = Vec::new();
+        let mut size = 0;
+        for n in (lower + 1..=upper).rev() {
+            let version = n.to_string();
+            let pair = self
+                .page(bootstrap, head, (n != upper).then_some(version.as_str()))
+                .await?;
+            size += pair.1.len();
+            downloaded.push_back(pair);
+            let (payload, bytes) = downloaded.back().unwrap();
+            if payload.context["writer"] != "effects-1" || size > 8 * 1024 * 1024 {
+                return Ok(false);
+            }
+            let page = Head {
+                version,
+                payload: Some(payload.clone()),
+                ..head.clone()
+            };
+            pages.push(effects_page(&secret, account, &page, bytes, n)?);
+        }
+        pages.reverse();
+        library_api::with_store(db, library, &entry.id, |store| {
+            let committed = store.receive_register(&cursor, &head.version, pages)?;
+            if committed {
+                self.auth.cloud.live.editor_blocked(store.folder(), false);
+            }
+            Ok(committed)
+        })
+    }
+
     // Read only the missing suffix. The authenticated installation and
     // current head are checked on every read, including during compaction.
     pub(super) async fn read_stream(
@@ -32,6 +114,18 @@ impl Transport<'_> {
         account: &str,
         head: &Head,
         base: Option<Verified<'_>>,
+    ) -> Result<(Budget, Writers)> {
+        self.read_downloaded(bootstrap, key, account, head, base, Downloaded::new()).await
+    }
+
+    async fn read_downloaded(
+        &self,
+        bootstrap: &Value,
+        key: &crypto::Key,
+        account: &str,
+        head: &Head,
+        base: Option<Verified<'_>>,
+        mut downloaded: Downloaded,
     ) -> Result<(Budget, Writers)> {
         let secret=sharing::content(key,bootstrap,head)?;
         let key=&*secret;
@@ -46,7 +140,10 @@ impl Transport<'_> {
                 break base.map(|b| (b.budget.into_owned(), b.writers.into_owned())).unwrap_or_default();
             }
             let at = (!pages.is_empty()).then_some(version.as_str());
-            let (payload, bytes) = self.page(bootstrap, head, at).await?;
+            let (payload, bytes) = match downloaded.pop_front() {
+                Some(pair) => pair,
+                None => self.page(bootstrap, head, at).await?,
+            };
             let effects = payload.context["writer"] == "effects-1";
             let delta = effects || payload.context["writer"] == "actions-1";
             let page = Head {
@@ -63,16 +160,12 @@ impl Transport<'_> {
                 };
                 break (budget, owners);
             }
-            let mut envelope = open_page(key, account, &page, &bytes)?;
             if effects {
-                if envelope["format"] != 10 || page.payload.as_ref().unwrap().context["parentVersion"]
-                    != cursor.checked_sub(1).ok_or("Invalid effect version")?.to_string() {
-                    return Err("Invalid effect page or parent.".into());
-                }
-                pages.push((true,envelope["saves"].take()));
+                pages.push((true, effects_page(key, account, &page, &bytes, cursor)?));
                 cursor -= 1;
                 continue;
             }
+            let mut envelope = open_page(key, account, &page, &bytes)?;
             if !matches!(envelope["format"].as_u64(), Some(6..=9))
                 || !envelope["actions"].is_array()
             {
@@ -112,6 +205,7 @@ impl Transport<'_> {
         own: OwnRecord,
         library: &Library,
         entry: &budgets::Listing,
+        downloaded: Downloaded,
     ) -> Result<Received> {
         let from = base.map(|b| match head.access {
             // The stream of a shared budget has only what everyone in it may see.
@@ -122,7 +216,7 @@ impl Transport<'_> {
             },
             None => b.into(),
         });
-        let received = self.read_stream(bootstrap, key, account, head, from).await;
+        let received = self.read_downloaded(bootstrap, key, account, head, from, downloaded).await;
         match &received {
             Ok(_) => forget_newer_cloud_copy(library, &entry.id)?,
             Err(e) if crate::format::is_update_required(e) => {

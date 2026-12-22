@@ -2,7 +2,7 @@
 //! row belongs to the file's binding. Revision is also the immutable upper
 //! bound in a prepared upload. Receiving a head never appends an edit.
 pub(crate) mod actions;
-mod effects;
+pub(crate) mod effects;
 use crate::sync_storage::Writers;
 use crate::{
     domain::Budget,
@@ -927,7 +927,9 @@ fn freeze_results(
 pub struct Publication<'a> {
     candidate: Budget,
     /// In a shared budget, what the others get of the candidate and its writers.
-    shared: Option<(Budget, Writers)>,
+    // None inside the pair means the audience filter returned the
+    // candidate unchanged. The writers always pass through their own filter.
+    shared: Option<(Option<Budget>, Writers)>,
     page: Option<Value>,
     evidence: Evidence<'a>,
 }
@@ -936,6 +938,12 @@ pub(crate) struct Evidence<'a> {
     binding: Option<&'a crate::sync_storage::Binding>,
     queue: Vec<Action>,
     frozen: FrozenExecution,
+}
+
+impl<'a> Evidence<'a> {
+    pub(crate) fn parent(&self) -> Option<&'a crate::sync_storage::Binding> {
+        self.binding
+    }
 }
 
 impl<'a> Publication<'a> {
@@ -957,7 +965,7 @@ impl<'a> Publication<'a> {
     /// The budget and writers to upload: everything in a private budget, and in a shared one
     /// what everyone in it may see. The page always matches these.
     pub fn wire(&self) -> (&Budget, &Writers) {
-        self.shared.as_ref().map_or((&self.candidate, self.writers()), |(b, w)| (b, w))
+        self.shared.as_ref().map_or((&self.candidate, self.writers()), |(b, w)| (b.as_ref().unwrap_or(&self.candidate), w))
     }
 
     pub(crate) fn into_parts(self) -> (Budget, Evidence<'a>) {

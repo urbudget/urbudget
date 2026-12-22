@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile, rename, rm } from "node:fs/promises";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 const secret = "correct horse battery staple";
 const month = { month: "2026-10", asOfMonth: "2026-10" };
@@ -24,6 +24,24 @@ export async function sharingChecks(kit) {
   // Direct D1 fixture writes use a separate Wrangler process. Run them without
   // concurrent Worker writers so a SQLite lock cannot masquerade as a protocol error.
   const fixture = (name, run) => { if (!only || name.includes(only)) fixtures.push([name, run]); };
+
+  // Inspect the disposable receiver only. The checkpoint must stay put
+  // while the suffix and the compatibility fence advance together.
+  async function suffix(d) {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { databasePath } = await d.call("database_status");
+    assert.ok(databasePath.startsWith(d.folder + sep));
+    const file = new DatabaseSync(databasePath, { readOnly: true });
+    try {
+      const { count, bytes, version, through } = file.prepare(
+        "SELECT count(*) AS count, coalesce(sum(length(body)),0) AS bytes, " +
+        "(SELECT version FROM sync_received ORDER BY revision DESC LIMIT 1) AS version, " +
+        "(SELECT through FROM sync_catchup) AS through FROM sync_received"
+      ).get();
+      assert.equal(version, through);
+      return { count, bytes };
+    } finally { file.close(); }
+  }
 
   async function join(who, name, { setup = true, program } = {}) {
     const d = await device(name, program);
@@ -432,6 +450,11 @@ export async function sharingChecks(kit) {
           Object.assign(sample, { wakes:wakes-priorWakes, requests:traffic.length,
             downloads:traffic.filter(r=>r.path.includes("/content")).length,
             bodyBytes:traffic.reduce((n,r)=>n+r.requestBytes+r.responseBytes,0) });
+          if (process.env.SYNC_QA_REQUIRE_SUFFIX) {
+            const stats = await suffix(to[0]);
+            console.log("suffix", i, JSON.stringify(stats));
+            if (i === 1) assert.ok(stats.count > 0, "the receiver should have used register replay");
+          }
           console.log("observed", i, add ? "add" : "clear", JSON.stringify(sample));
           times.push(sample);
           savedIds.push({id, add});
@@ -800,6 +823,25 @@ export async function sharingChecks(kit) {
       await settled(b);
       const ids = ["before-upgrade", "concurrent"];
       await reopen(binary, ids);
+      // The previous reader sees the ordinary checkpoint and a catch-up
+      // requirement. Reopening must reconcile it before authoring again.
+      await add(b, "received-on-new");
+      ids.push("received-on-new");
+      await settled(b);
+      await add(b, "received-in-same-batch");
+      ids.push("received-in-same-batch");
+      await settled(b, a);
+      assert.equal((await suffix(a)).count, 1);
+      await reopen(previous, ids);
+      assert.equal((await suffix(a)).count, 0);
+      await add(a, "old-after-receive");
+      ids.push("old-after-receive");
+      await settled(a, b);
+      await reopen(binary, ids);
+      await add(b, "received-before-local");
+      ids.push("received-before-local");
+      await settled(b, a);
+      assert.equal((await suffix(a)).count, 1);
       await add(a, "before-rollback");
       ids.push("before-rollback");
       await reopen(previous, ids);

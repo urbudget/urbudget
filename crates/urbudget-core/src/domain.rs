@@ -207,6 +207,49 @@ pub(crate) fn valid_posting_text(row:&Transaction) -> bool {
 }
 
 pub fn validate(b: &Budget) -> Result<(), String> {
+    validate_part(b, Usage::default()).map(|_| ())
+}
+
+/// Contributions from records outside a transaction-only projection. The same
+/// validator checks a complete budget and a subset with unmodified totals.
+#[derive(Clone, Copy, Default, Debug, Eq, PartialEq)]
+pub(crate) struct Usage {
+    rows: usize,
+    splits: usize,
+    entries: usize,
+    amount: i128,
+}
+
+impl Usage {
+    pub(crate) fn excluding(self, part: Self) -> Option<Self> {
+        Some(Self {
+            rows: self.rows.checked_sub(part.rows)?,
+            splits: self.splits.checked_sub(part.splits)?,
+            entries: self.entries.checked_sub(part.entries)?,
+            amount: self.amount.checked_sub(part.amount).filter(|n| *n >= 0)?,
+        })
+    }
+}
+
+#[test]
+fn register_projection_includes_untouched_capacity_and_money() {
+    let mut subset = crate::test_support::sample();
+    subset.transactions.push(crate::test_support::purchase());
+    let used = validate_part(&subset, Usage::default()).unwrap();
+    for outside in [
+        Usage { rows: 200_000, ..Default::default() },
+        Usage { entries: MAX_LEDGER_ENTRIES, ..Default::default() },
+        Usage { splits: MAX_TRANSACTION_SPLITS, ..Default::default() },
+        Usage { amount: i128::from(MAX_SAFE_TOTAL) - used.amount + 1, ..Default::default() },
+    ] {
+        assert!(validate_part(&subset, outside).is_err());
+    }
+    let rest = Usage { rows: 199_999, entries: MAX_LEDGER_ENTRIES - 1,
+        splits: MAX_TRANSACTION_SPLITS - 1, amount: i128::from(MAX_SAFE_TOTAL) - used.amount };
+    assert_eq!(validate_part(&subset, rest).unwrap().excluding(used), Some(rest));
+}
+
+pub(crate) fn validate_part(b: &Budget, rest: Usage) -> Result<Usage, String> {
     // A newer app's budget is refused as such, never read as an old one.
     crate::format::check_schema(b.schema_version)?;
     if b.schema_version == 0 {
@@ -217,7 +260,7 @@ pub fn validate(b: &Budget) -> Result<(), String> {
     }
     if b.accounts.len() > 1000
         || b.categories.len() > 5000
-        || b.transactions.len() > 200_000
+        || b.transactions.len().saturating_add(rest.rows) > 200_000
         || b.assignments.len() > 200_000
     {
         return Err(t!("This budget exceeds the supported size."));
@@ -258,9 +301,9 @@ pub fn validate(b: &Budget) -> Result<(), String> {
     let mut payment_categories = HashSet::new();
     let mut ids = HashSet::new();
     let mut assignment_ids = HashSet::new();
-    let mut absolute_total: i128 = 0;
-    let mut ledger_entries = 0usize;
-    let mut split_count = 0usize;
+    let mut absolute_total = rest.amount;
+    let mut ledger_entries = rest.entries;
+    let mut split_count = rest.splits;
     for a in &b.accounts {
         if !valid_id(&a.id)
             || !valid_text(&a.name)
@@ -397,7 +440,12 @@ pub fn validate(b: &Budget) -> Result<(), String> {
     }
     crate::subcategories::validate_lists(b)?;
     crate::schedules::validate_schedules(b)?;
-    Ok(())
+    Ok(Usage {
+        rows: b.transactions.len() + rest.rows,
+        splits: split_count,
+        entries: ledger_entries,
+        amount: absolute_total,
+    })
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

@@ -2394,9 +2394,7 @@ impl Budgets {
                     // Capture the installed parent and the immutable outgoing
                     // prefix from ONE snapshot, even if its reply is being applied.
                     let file = db.unchecked_transaction().map_err(error)?;
-                    let binding = read_json::<crate::sync_storage::Binding>(
-                        &file, "SELECT data FROM sync_binding_v2 WHERE id=?1", "1",
-                    )?;
+                    let binding = crate::sync_storage::read_binding(&file)?;
                     let publication = read_json::<Value>(&file,
                         "SELECT json_object('operationId',operation_id,'digest',json_extract(data,'$.digest'),
                                 'revision',json_extract(data,'$.localRevision'))
