@@ -4691,7 +4691,6 @@
     <string name="household_more">Ещё для %1$s</string>
     <string name="household_paste">Вставьте полученное приглашение</string>
     <string name="household_paste_help">Можно вставить всё сообщение. Вы увидите отправителя, прежде чем присоединиться.</string>
-    <string name="household_people">Участники %1$s</string>
     <string name="household_qr">QR-код приглашения</string>
     <string name="household_role">Что можно делать</string>
     <string name="household_scan_help">Вы рядом? Этот код можно отсканировать в UrBudget на телефоне: «Присоединиться к бюджету».</string>

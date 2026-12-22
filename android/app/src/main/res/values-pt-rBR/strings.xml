@@ -4279,7 +4279,6 @@
     <string name="household_more">Mais opções para %1$s</string>
     <string name="household_paste">Cole o convite que você recebeu</string>
     <string name="household_paste_help">Pode ser a mensagem inteira. Você verá de quem é antes de entrar.</string>
-    <string name="household_people">Pessoas em %1$s</string>
     <string name="household_qr">Código QR do convite</string>
     <string name="household_role">O que a pessoa pode fazer</string>
     <string name="household_scan_help">Estão juntos agora? A pessoa pode escanear isto no UrBudget do celular dela, em Entrar em um orçamento.</string>

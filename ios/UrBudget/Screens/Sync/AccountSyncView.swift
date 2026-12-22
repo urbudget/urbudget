@@ -64,9 +64,11 @@ struct AccountSyncView: View {
     private var household: Bool {
         overview?["sync"].flag("household") == true && overview?["user"].text("email") == signedIn
     }
-    /// They've just joined a budget from here: Shared budgets, where it is and opens.
+    /// They've just joined a budget from here: Shared budgets follows, where it is and opens.
     @State private var joined = false
-    @State private var showingLibrary = false
+    /// The page open from this one.
+    @State private var opened: Opened?
+    private enum Opened: Hashable { case library, shared }
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
     @State private var moving = false
@@ -107,15 +109,20 @@ struct AccountSyncView: View {
             if !signedIn.isEmpty {
                 if household {
                     Section {
-                        NavigationLink { SharedBudgetsView() } label: {
-                            Label {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Shared budgets")
-                                    Text("Invite people, and join budgets shared with you.").font(.footnote).foregroundStyle(Color.secondary)
+                        Button { opened = .shared } label: {
+                            HStack(spacing: 8) {
+                                Label {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Shared budgets").foregroundStyle(Color.primary)
+                                        Text("Invite people, and join budgets shared with you.").font(.footnote).foregroundStyle(Color.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "person.2").foregroundStyle(Color.urAccent)
                                 }
-                            } icon: {
-                                Image(systemName: "person.2").foregroundStyle(Color.urAccent)
+                                Spacer(minLength: 0)
+                                Image(systemName: "chevron.forward").font(.footnote.weight(.semibold)).foregroundStyle(Color.urTertiary).accessibilityHidden(true)
                             }
+                            .contentShape(Rectangle())
                         }
                     }
                 }
@@ -147,12 +154,20 @@ struct AccountSyncView: View {
         .onChange(of: signedIn) {
             joining = nil
             joined = false
+            if opened == .shared { opened = nil }
             if held == nil { sync.heldInvitation = nil }
         }
         .task(id: "\(held != nil)|\(sync.unlocked)|\(busy)") { finishJoining() }
-        .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
         // Not over a recovery code: that is saved first.
-        .navigationDestination(isPresented: Binding(get: { joined && recoveryCode == nil }, set: { if !$0 { joined = false } })) { SharedBudgetsView(joined: true) }
+        .onChange(of: joined && recoveryCode == nil) { if joined && recoveryCode == nil { opened = .shared } }
+        .onChange(of: opened) { if opened != .shared { joined = false } }
+        // One destination for both: with two, the page open closed itself when the phone went light or dark.
+        .navigationDestination(item: $opened) { page in
+            switch page {
+            case .library: LibraryView()
+            case .shared: SharedBudgetsView(joined: joined)
+            }
+        }
         .navigationTitle("Account & sync")
         .inlineTitle()
         .pageProgress(updating: looksBusy)
@@ -626,7 +641,7 @@ struct AccountSyncView: View {
             .buttonStyle(.bordered)
         // A copy kept after a reset is brought back in the library.
         case .library:
-            Button("Budget library") { showingLibrary = true }
+            Button("Budget library") { opened = .library }
                 .buttonStyle(.bordered)
         case .none:
             EmptyView()

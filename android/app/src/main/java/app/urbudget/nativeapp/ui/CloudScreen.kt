@@ -72,6 +72,8 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     // same, what acts on the account's status taking no taps until it's back.
     val statusPage = rememberPage(vm, "cloud:status", Unit, visit, Fresh.of(shownTimes)) { withContext(Dispatchers.IO) { NativeServices.read("cloud_status") as JSONObject } }
     val status = statusPage.value
+    // The same status, with the shared budgets the library has (NativeServices.refreshSyncStatus).
+    val sharing by NativeServices.syncStatus.collectAsStateWithLifecycle()
     val signedIn = status?.text("email").orEmpty()
     var overviewRevision by remember { mutableIntStateOf(0) }
     // Optional subscription details, asked for on their own: a slow /me request must not hold up the
@@ -497,7 +499,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     if (dialog == "signOut") AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(stringResource(R.string.sign_out_of_urbudget)) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.sync_stops_on_this_device_and_it_forgets_the))
-            if ((status?.optJSONArray("shared")?.length() ?: 0) > 0) Text(stringResource(R.string.household_sign_out))
+            if ((sharing?.optJSONArray("shared")?.length() ?: 0) > 0) Text(stringResource(R.string.household_sign_out))
         } },
         confirmButton = { TextButton({ dialog = ""; call("account_sign_out") }) { Text(stringResource(R.string.assistant_sign_out), color = ur.negative) } },
         dismissButton = { TextButton({ dialog = "" }) { Text(stringResource(R.string.common_cancel)) } })

@@ -99,6 +99,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history.", "먼저 모든 기기를 업데이트하세요. 이전 앱은 이 예산의 동기화를 중단합니다. 구성원은 전체 거래 내역을 볼 수 있습니다."),
     ("Check the account and invitation. It may have expired or been withdrawn.", "계정과 초대를 확인하세요. 초대가 만료되었거나 취소되었을 수 있습니다."),
     ("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", "이 초대는 {person} 계정에서 사용할 수 없습니다. 다른 주소로 보낸 초대이거나, 만료되었거나, 취소되었을 수 있습니다."),
+    ("You already have this budget. It's under Shared budgets.", "이미 이 예산을 가지고 있습니다. 공유 예산에서 찾을 수 있습니다."),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "“{name}”에 대한 변경을 다른 기기의 변경과 합칠 수 없어 반영하지 않았어요. 내용을 확인하고 여전히 필요하면 다시 변경하세요."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "변경 사항 중 하나를 다른 기기의 변경과 합칠 수 없어 반영하지 않았어요. 이 예산에서 마지막으로 변경한 내용을 확인하세요."),
     ("Update UrBudget to open this budget.", "이 예산을 열려면 UrBudget을 업데이트하세요."),

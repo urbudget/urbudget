@@ -197,7 +197,7 @@ export function Household({ email, unlocked, passAt, budgetId, open, changed }: 
       <article className="household-budget" key={budget.uid ?? budget.title} aria-label={budget.title}>
         <div className="setting-row">
           <span>
-            <strong dir="auto">{budget.title}</strong>
+            <strong><bdi>{budget.title}</bdi></strong>
             <small>{[budget.info, budget.summary].filter(Boolean).join(" · ")}</small>
             {budget.about && <small>{budget.about}</small>}
             {budget.note && <small className="warning-text">{budget.note}</small>}
@@ -223,7 +223,7 @@ export function Household({ email, unlocked, passAt, budgetId, open, changed }: 
             <li className="setting-row">
               <Avatar name={email} />
               <span className="household-who">
-                <strong dir="auto">{email}</strong>
+                <strong><bdi>{email}</bdi></strong>
                 <small>{t("You")}</small>
               </span>
               <span className="household-role">{budget.info}</span>
@@ -351,7 +351,7 @@ function PersonRow({ person, busy, working, role, show, more }: {
     <li className="setting-row">
       <Avatar name={person.title} />
       <span className="household-who">
-        <strong dir="auto">{person.title}{person.tag && <em className="household-tag">{person.tag}</em>}</strong>
+        <strong><bdi>{person.title}</bdi>{person.tag && <em className="household-tag">{person.tag}</em>}</strong>
         {person.note && <small>{person.note}</small>}
       </span>
       <span className="sync-actions">

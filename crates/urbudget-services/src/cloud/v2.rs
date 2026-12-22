@@ -275,6 +275,12 @@ pub(super) fn decorate_status(cloud: &Cloud, catalog: &budgets::Budgets, status:
     // another language.
     status.last = status.last.take().map(super::sync::Report::told);
 }
+/// A budget shared with an account that was signed in here before. The library leaves it out
+/// (`library_api::leave_out_others`), so sync says nothing of it either: counted, it would keep
+/// "Sync paused" up for whoever is signed in now, with nothing they could do about it.
+fn someone_elses(entry: &budgets::Listing, account: &str) -> bool {
+    entry.account_id.as_deref() != Some(account) && entry.closed == Some(urbudget_core::gate::Answer::SignIn)
+}
 fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync::Status) {
     let Some(account) = cloud.selected_account() else {
         return;
@@ -306,7 +312,7 @@ fn describe(cloud: &Cloud, catalog: &budgets::Budgets, status: &mut super::sync:
     let mut last = status.last.clone().unwrap_or_else(|| super::sync::Report::new("ok", None));
     let mut rows = Vec::with_capacity(entries.len());
     let throttled = state["blockedDelivery"]["message"].as_str().is_some_and(rate_limited);
-    for entry in entries {
+    for entry in entries.into_iter().filter(|entry| !someone_elses(entry, &account)) {
         let prior = last.budgets.iter().find(|r| r.id == entry.id).cloned();
         let blocked = state["blockedDelivery"]["localBudgetId"].as_str() == Some(entry.id.as_str());
         let phase = if blocked && throttled {
@@ -2097,6 +2103,13 @@ fn is_sample(budget: &Budget) -> bool {
     older || budget.extra.get("sample").is_some_and(|sample| sample.is_object() || sample == true)
 }
 
+/// Whether the account's own budgets sync here: it's on, and there's a plan for them. A guest
+/// needs none for a budget someone shares, and their own then stay on the device, not marked as
+/// failing to sync, until a pass finds a plan and takes them in.
+fn takes_private(state: &Value) -> bool {
+    state["enabled"] == true && state["protocol"] == 2 && state["bootstrap"]["entitlement"]["active"] == true
+}
+
 /// Budgets sync unless someone says otherwise: every budget kept on this device with no
 /// account joins the signed-in account, as a new budget there, once sync is on and unlocked.
 /// Left alone are:
@@ -2110,8 +2123,7 @@ fn is_sample(budget: &Budget) -> bool {
 /// becomes a second budget there, for the person to keep or remove. Returns how many joined.
 fn enroll_local(library: &Library, account: &str, known: &std::collections::BTreeSet<String>) -> Result<usize> {
     let mut library = library.lock();
-    let state = library.account_state(account)?;
-    if state["enabled"] != true || state["protocol"] != 2 {
+    if !takes_private(&library.account_state(account)?) {
         return Ok(0);
     }
     let mut joined = 0;
@@ -2163,8 +2175,7 @@ pub fn create_with_scope(
 }
 pub fn create_owned(cloud: &Cloud, library: &mut budgets::Budgets) -> Result<String> {
     if let Some(account) = cloud.selected_account() {
-        let state = library.account_state(&account)?;
-        if state["enabled"] == true && state["protocol"] == 2 {
+        if takes_private(&library.account_state(&account)?) {
             return library.create_owned(Some(&account));
         }
     }
@@ -3472,7 +3483,7 @@ async fn run_inner(
         }
     }
     // Budgets sync unless someone says otherwise. Without a plan nothing could upload, so
-    // nothing is given an identity it can't use.
+    // nothing is given an identity it can't use (`takes_private`).
     if access == ContentAccess::Publish {
         enroll_local(library, &account, &account_budgets)?;
     }
@@ -3482,7 +3493,7 @@ async fn run_inner(
     // In these someone else's device has to send this account the present key.
     let waiting_for_key = |entry: &budgets::Listing| entry.account_id.as_deref() == Some(&account)
         && state["resourceHolds"].as_array().is_some_and(|held| held.iter().any(|id| id.as_str() == entry.remote_id.as_deref()));
-    for entry in entries {
+    for entry in entries.into_iter().filter(|entry| !someone_elses(entry, &account)) {
         let mut outcome = if let Some(error) = entry_errors.remove(&entry.id) {
             report_entry(&entry,"error",Some(error))
         } else if entry.account_id.is_none() {
@@ -3997,5 +4008,45 @@ mod newer_cloud_copy_tests {
         decrypt_entry(&runtime.library, &entry, &key, "account", &head, &bytes).unwrap();
         assert!(!runtime.library.lock().update_required(&id).unwrap());
         save("Edited after the update").unwrap();
+    }
+
+    #[test]
+    fn a_guests_own_budgets_stay_here_until_there_is_a_plan_for_them() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let state = |active: bool| json!({"enabled":true,"protocol":2,"bootstrap":{"entitlement":{"active":active,"available":true}}});
+        let id = {
+            let mut catalog = runtime.library.lock();
+            let id = catalog.create().unwrap();
+            crate::library_api::fill_new(&mut catalog, &id, &Budget::default()).unwrap();
+            catalog.set_account_state("lina", &state(false)).unwrap();
+            id
+        };
+        let account = || runtime.library.lock().list_all().into_iter().find(|entry| entry.id == id).unwrap().account_id;
+        assert_eq!(enroll_local(&runtime.library, "lina", &Default::default()).unwrap(), 0);
+        assert_eq!(account(), None);
+        assert!(!runtime.library.lock().device_only(&id).unwrap(), "nobody chose to keep it here");
+        runtime.library.lock().set_account_state("lina", &state(true)).unwrap();
+        assert_eq!(enroll_local(&runtime.library, "lina", &Default::default()).unwrap(), 1);
+        assert_eq!(account().as_deref(), Some("lina"));
+    }
+
+    #[test]
+    fn sync_says_nothing_of_a_budget_shared_with_someone_who_was_signed_in_here_before() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|account| if account == "sam" { urbudget_core::gate::Answer::Open } else { urbudget_core::gate::Answer::SignIn }));
+        let mut catalog = runtime.library.lock();
+        for (account, remote, name, metadata) in [("sam", "own", "Home", json!({"access": {"role": "owner"}})),
+            ("lina", "grant_1", "Home, as shared with Lina", json!({"access": {"role": "viewer"}})), ("lina", "hers", "Lina's own", json!({}))] {
+            catalog.observe_catalog(&budgets::CatalogHead {
+                account_id: account.into(), key_generation: "1".into(), catalog_epoch: "epoch".into(), budget_id: remote.into(), incarnation: "first".into(),
+                version: "1".into(), state: "active".into(), name: name.into(), currency: "SAR".into(), metadata,
+            }).unwrap();
+        }
+        // Her own private budget keeps its line: the library lists it, and it isn't syncing.
+        let mut said: Vec<_> = catalog.sync_entries().unwrap().into_iter().filter(|entry| !someone_elses(entry, "sam")).map(|entry| entry.name).collect();
+        said.sort();
+        assert_eq!(said, ["Home", "Lina's own"]);
     }
 }

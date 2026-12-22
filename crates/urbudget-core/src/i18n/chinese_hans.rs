@@ -99,6 +99,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history.", "请先更新所有设备。旧版应用将停止同步此预算。成员可查看全部交易记录。"),
     ("Check the account and invitation. It may have expired or been withdrawn.", "请检查账户和邀请。邀请可能已过期或被撤回。"),
     ("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", "此邀请不适用于 {person}。它可能是发给其他地址的，或者已过期或被撤回。"),
+    ("You already have this budget. It's under Shared budgets.", "你已拥有此预算。可在“共享预算”中找到它。"),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "您对“{name}”的更改无法与另一台设备的更改合并，因此未保留。请检查，如仍需要，请重新更改。"),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "您的一项更改无法与另一台设备的更改合并，因此未保留。请检查您在此预算中最后更改的内容。"),
     ("Update UrBudget to open this budget.", "请更新 UrBudget 以打开此预算。"),

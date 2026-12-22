@@ -2034,7 +2034,7 @@
   "household_more": {"en":"More for {person}","desktop":"More for {person}","android":"household_more","ios":"More for %@"},
   "household_paste": {"en":"Paste the invitation you were sent","desktop":"Paste the invitation you were sent","android":"household_paste","ios":"Paste the invitation you were sent"},
   "household_paste_help": {"en":"The whole message is fine. You'll see who it's from before you join.","desktop":"The whole message is fine. You'll see who it's from before you join.","android":"household_paste_help","ios":"The whole message is fine. You'll see who it's from before you join."},
-  "household_people": {"en":"People in {budget}","desktop":"People in {budget}","android":"household_people","ios":"People in %@"},
+  "household_people": {"en":"People in {budget}","desktop":"People in {budget}"},
   "household_qr": {"en":"QR code of the invitation","desktop":"QR code of the invitation","android":"household_qr","ios":"QR code of the invitation"},
   "household_role": {"en":"What they can do","desktop":"What they can do","android":"household_role","ios":"What they can do"},
   "household_row": {"en":"Invite people, and join budgets shared with you.","android":"household_row","ios":"Invite people, and join budgets shared with you."},

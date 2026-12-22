@@ -4232,7 +4232,6 @@
     <string name="household_more">Mehr zu %1$s</string>
     <string name="household_paste">Füge die erhaltene Einladung ein</string>
     <string name="household_paste_help">Gern die ganze Nachricht. Du siehst vor dem Beitritt, von wem sie ist.</string>
-    <string name="household_people">Personen in %1$s</string>
     <string name="household_qr">QR-Code der Einladung</string>
     <string name="household_role">Was die Person darf</string>
     <string name="household_scan_help">Gerade zusammen? Die Person kann den Code in UrBudget auf ihrem Handy unter „Budget beitreten“ scannen.</string>

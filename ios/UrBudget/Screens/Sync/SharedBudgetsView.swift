@@ -355,6 +355,7 @@ private struct PersonRow: View {
     var person: SharedPerson?
     var start: (SharingAction) -> Void = { _ in }
     @ScaledMetric(relativeTo: .body) private var mark = PersonMark.side
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(name: String, detail: Text) {
         self.name = name
@@ -371,7 +372,10 @@ private struct PersonRow: View {
         HStack(spacing: 12) {
             PersonMark(name: name)
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: name).lineLimit(1).truncationMode(.middle)
+                // At the largest text sizes an address wraps, after its @ where it can.
+                Text(verbatim: typeSize.isAccessibilitySize ? name.replacing("@", with: "@\u{200B}") : name)
+                    .lineLimit(typeSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle)
+                    .accessibilityLabel(Text(verbatim: name))
                 if let detail { detail.font(.footnote).foregroundStyle(Color.secondary) }
                 if let person { standing(person) }
             }

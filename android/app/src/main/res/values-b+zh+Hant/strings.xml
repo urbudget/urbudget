@@ -4003,7 +4003,6 @@
     <string name="household_more">%1$s 的更多操作</string>
     <string name="household_paste">貼上您收到的邀請</string>
     <string name="household_paste_help">可以貼上整則訊息。加入前您會看到傳送者。</string>
-    <string name="household_people">%1$s 中的成員</string>
     <string name="household_qr">邀請 QR 碼</string>
     <string name="household_role">對方可以做什麼</string>
     <string name="household_scan_help">你們在一起嗎？對方可以用手機上的 UrBudget，在「加入預算」中掃描此碼。</string>

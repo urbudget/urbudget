@@ -4003,7 +4003,6 @@
     <string name="household_more">%1$s のその他の操作</string>
     <string name="household_paste">届いた招待を貼り付けてください</string>
     <string name="household_paste_help">メッセージ全体で構いません。参加する前に送信者を確認できます。</string>
-    <string name="household_people">%1$s の参加者</string>
     <string name="household_qr">招待の QR コード</string>
     <string name="household_role">できること</string>
     <string name="household_scan_help">一緒にいますか?相手のスマートフォンの UrBudget で「予算に参加」からスキャンできます。</string>

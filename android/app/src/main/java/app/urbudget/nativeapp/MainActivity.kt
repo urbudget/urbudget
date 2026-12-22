@@ -231,6 +231,8 @@ class MainActivity : AppCompatActivity() {
     private fun takeSyncLink(intent: Intent?) {
         val uri = intent?.data ?: return
         if (intent.action != Intent.ACTION_VIEW || !uri.scheme.equals("urbudget", ignoreCase = true)) return
+        // Opened again from the recent apps, Android hands over the link that first opened it: it was dealt with then.
+        if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         // A widget's, the tile's or a shortcut's place in the app (widgets/WidgetLinks.kt), not a sync code.
         if (uri.host.equals("open", ignoreCase = true)) {
             app.urbudget.nativeapp.widgets.AppLink.parse(uri.toString())?.let { PageRequests.link.value = it }

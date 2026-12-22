@@ -4278,7 +4278,6 @@
     <string name="household_more">Altro per %1$s</string>
     <string name="household_paste">Incolla l’invito che hai ricevuto</string>
     <string name="household_paste_help">Va bene l’intero messaggio. Vedrai da chi arriva prima di partecipare.</string>
-    <string name="household_people">Persone in %1$s</string>
     <string name="household_qr">Codice QR dell’invito</string>
     <string name="household_role">Cosa può fare</string>
     <string name="household_scan_help">Siete insieme? Può scansionarlo in UrBudget sul suo telefono, da Partecipa a un budget.</string>

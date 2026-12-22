@@ -86,6 +86,8 @@ mod tests {
         assert!(window.editor_checkpoints().unwrap().is_empty());
         assert!(window.checkpoint_editor(&draft).is_err());
         assert!(window.save(&local,&before.token).is_err());
+        // Each sync pass opens the file for itself.
+        let mut sync=Store::open(&path).unwrap();
         let token=sync.status().unwrap().token;
         binding.remote_version="2".into();
         binding.base.name="Accepted server edit".into();

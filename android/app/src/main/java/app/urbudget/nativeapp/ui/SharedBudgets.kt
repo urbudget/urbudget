@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -382,7 +383,11 @@ private fun PersonLine(name: String, trailing: (@Composable () -> Unit)? = null,
         PersonMark(name)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            Text(Money.own(name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            // One line cut in the middle keeps both ends of an address; at the largest text sizes it
+            // wraps whole, after its @ where it can.
+            val large = LocalDensity.current.fontScale >= 1.5f
+            Text(Money.own(if (large) name.replace("@", "@\u200B") else name), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text,
+                maxLines = if (large) 3 else 1, overflow = if (large) TextOverflow.Ellipsis else TextOverflow.MiddleEllipsis)
             under()
         }
         trailing?.invoke()

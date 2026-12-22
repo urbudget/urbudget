@@ -66,6 +66,12 @@ class SyncApprovalTest {
         assertFalse(syncCodeIsRequest("urbudget://join/1/abc"))
     }
 
+    /** The app opens from each of the engine's codes (crates/urbudget-services/src/cloud/codes.rs), tapped or scanned with the phone's own camera. */
+    @Test fun everyKindOfCodeOpensTheApp() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        for (kind in listOf("pair", "ask", "join")) assertTrue(kind, manifest.contains("""<data android:scheme="urbudget" android:host="$kind" />"""))
+    }
+
     /** Only the open budget's own access decides, found by the file it's open from: its library id is another name. */
     @Test fun aBudgetSharedForViewingSaysSoWhileItIsOpen() {
         val entries = org.json.JSONArray("""[{"id":"e1","path":"/b/1"},{"id":"e2","path":"/b/2","access":{"role":"viewer","canWrite":false}},{"id":"e3","path":"/b/3","access":{"role":"editor","canWrite":true}}]""")

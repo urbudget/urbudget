@@ -99,6 +99,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Update all devices first. Older apps will stop syncing this budget. Members can see its full transaction history.", "Najpierw zaktualizuj wszystkie urządzenia. Starsze aplikacje przestaną synchronizować ten budżet. Członkowie zobaczą całą historię transakcji."),
     ("Check the account and invitation. It may have expired or been withdrawn.", "Sprawdź konto i zaproszenie. Mogło wygasnąć lub zostać wycofane."),
     ("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", "To zaproszenie nie działa dla {person}. Może być dla innego adresu, wygasło lub zostało wycofane."),
+    ("You already have this budget. It's under Shared budgets.", "Masz już ten budżet. Znajdziesz go w sekcji Udostępnione budżety."),
     ("Your change to “{name}” couldn't be combined with a change from another device, so it wasn't kept. Check it, and make the change again if you still need it.", "Twojej zmiany w „{name}” nie udało się połączyć ze zmianą z innego urządzenia, więc nie została zachowana. Sprawdź ją i wprowadź ponownie, jeśli nadal jej potrzebujesz."),
     ("One of your changes couldn't be combined with a change from another device, so it wasn't kept. Check what you changed last in this budget.", "Jednej z Twoich zmian nie udało się połączyć ze zmianą z innego urządzenia, więc nie została zachowana. Sprawdź, co ostatnio zmieniono w tym budżecie."),
     ("Update UrBudget to open this budget.", "Zaktualizuj UrBudget, aby otworzyć ten budżet."),

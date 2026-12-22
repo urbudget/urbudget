@@ -4232,7 +4232,6 @@
     <string name="household_more">%1$s için diğer işlemler</string>
     <string name="household_paste">Size gönderilen daveti yapıştırın</string>
     <string name="household_paste_help">Mesajın tamamı olabilir. Katılmadan önce kimden geldiğini görürsünüz.</string>
-    <string name="household_people">%1$s içindeki kişiler</string>
     <string name="household_qr">Davetin QR kodu</string>
     <string name="household_role">Neler yapabilir</string>
     <string name="household_scan_help">Şu anda birlikte misiniz? Telefonundaki UrBudget\'te Bir bütçeye katıl bölümünden bunu tarayabilir.</string>

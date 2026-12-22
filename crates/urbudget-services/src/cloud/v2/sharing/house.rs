@@ -339,6 +339,16 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
     Ok(answer)
 }
 
+/// Whether the shared budget `uid` is here for the account signed in: it joined before, or owns it.
+fn has(cloud: &Cloud, library: &Library, uid: &str) -> bool {
+    let (Some(account), Ok(entries)) = (cloud.selected_account(), library.lock().sync_entries()) else { return false };
+    entries.iter().any(|entry| shared_with(entry, &account, uid))
+}
+fn shared_with(entry: &budgets::Listing, account: &str, uid: &str) -> bool {
+    entry.account_id.as_deref() == Some(account) && entry.budget_uid.as_deref() == Some(uid)
+        && entry.access.is_some() && entry.closed.is_none() && entry.lifecycle == "active"
+}
+
 /// Joins a budget with the invitation its owner passed on. An account that doesn't sync yet
 /// claims it first, which is what lets it set sync up, and answers `{needsSync: true}`.
 async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: &str) -> Result<Value> {
@@ -348,7 +358,9 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
     // Only the grant goes over the wire. The owner contact must match the private invitation.
     let transport = Transport::new(cloud, String::new())?;
     let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await.map_err(|error| match cloud.email() {
-        // The server says no more than that, so nobody learns whose it is by trying.
+        // The server says no more than that, so nobody learns whose it is by trying. An invitation
+        // works once: opened again, it's this device that knows they're in.
+        Some(_) if error.starts_with("invitation_unavailable:") && has(cloud, library, uid) => t!("You already have this budget. It's under Shared budgets."),
         Some(person) if error.starts_with("invitation_unavailable:") =>
             t!("This invitation doesn't work for {person}. It may be for another address, or have expired or been withdrawn.", person = person),
         _ => error,
@@ -387,4 +399,31 @@ async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: 
         }
     }
     Err(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use urbudget_core::gate::Answer;
+
+    #[test]
+    fn only_a_shared_budget_this_account_can_open_is_one_it_has() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        urbudget_core::gate::install(folder.path(), std::sync::Arc::new(|account| if account == "sam" { Answer::Open } else { Answer::SignIn }));
+        let mut catalog = runtime.library.lock();
+        for (account, remote, uid, access) in [("sam", "grant_1", "shared", json!({"role": "viewer"})), ("sam", "own", "private", Value::Null), ("lina", "grant_2", "hers", json!({"role": "viewer"}))] {
+            catalog.observe_catalog(&budgets::CatalogHead {
+                account_id: account.into(), key_generation: "1".into(), catalog_epoch: "epoch".into(), budget_id: remote.into(), incarnation: "first".into(),
+                version: "1".into(), state: "active".into(), name: uid.into(), currency: "SAR".into(), metadata: json!({"budgetUid": uid, "access": access}),
+            }).unwrap();
+        }
+        let entries = catalog.sync_entries().unwrap();
+        let had = |account: &str, uid: &str| entries.iter().any(|entry| shared_with(entry, account, uid));
+        assert!(had("sam", "shared"));
+        assert!(!had("sam", "private"), "a budget nobody shares takes no invitations");
+        assert!(!had("lina", "hers"), "closed until she signs in here");
+        assert!(!had("sam", "hers"));
+        assert!(!had("sam", "unknown"));
+    }
 }
