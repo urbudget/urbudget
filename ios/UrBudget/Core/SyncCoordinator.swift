@@ -336,6 +336,7 @@ func syncInvalidatesActive(_ report: JSON, library: JSON, identity: String?, rev
     let active = rows.first { $0.text("id") == library.text("activeId") }
     let activePath = active.map { $0.text("path") }.flatMap { $0.isEmpty ? nil : $0 }
     if activePath != identity { return true }
+    if let id = active?.text("id"), report.rows("accessChanges").contains(where: { $0.text("id") == id }) { return true }
     guard report.has("changedBudgets") else { return report.flag("openChanged") }
     guard let id = rows.first(where: { $0.text("path") == identity })?.text("id") else { return false }
     return report.rows("changedBudgets").contains { $0.text("id") == id && ($0.text("revision").isEmpty || $0.text("revision") != revision) }

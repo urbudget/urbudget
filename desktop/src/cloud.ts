@@ -22,6 +22,7 @@ export type SyncReport = {
   message: string | null;
   budgets: BudgetSync[];
   openChanged: boolean;
+  accessChanges?: { id:string; accessRevision:string; canRead:boolean; canWrite:boolean; canManage:boolean }[];
   changedBudgets?: { id: string; revision: string }[];
   libraryVersion?: string;
 };
@@ -118,8 +119,9 @@ export function syncCanReconcile(status: Pick<CloudStatus, "email" | "sync"> | n
 }
 
 /** Evaluate against the currently displayed identity, which may have switched during sync. */
-export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets">, id: string, revision: string, activeId?: string | null) {
+export function syncInvalidatesActive(report: Pick<SyncReport, "openChanged" | "changedBudgets" | "accessChanges">, id: string, revision: string, activeId?: string | null) {
   if (activeId !== undefined && (activeId ?? "") !== id) return true;
+  if (report.accessChanges?.some(change => change.id === id)) return true;
   return report.changedBudgets !== undefined
     ? report.changedBudgets.some(change => change.id === id && (!change.revision || change.revision !== revision))
     : report.openChanged;

@@ -509,6 +509,7 @@ final class SyncInvalidationTests: XCTestCase {
         let report: JSON = ["openChanged": false, "changedBudgets": [["id": "current", "revision": "next"]]]
         XCTAssertTrue(syncInvalidatesActive(report, library: library, identity: "/current", revision: "old"))
         XCTAssertFalse(syncInvalidatesActive(report, library: library, identity: "/current", revision: "next"))
+        XCTAssertTrue(syncInvalidatesActive(["changedBudgets": [], "accessChanges": [["id": "current", "canWrite": false]]], library: library, identity: "/current", revision: "next"))
         var empty = library
         empty["activeId"] = .null
         XCTAssertTrue(syncInvalidatesActive(["openChanged": false, "changedBudgets": []], library: empty, identity: "/current", revision: "next"))

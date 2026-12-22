@@ -476,6 +476,7 @@ export type LibraryMutation = { library: LibrarySnapshot; active: OpenSnapshot |
 export type BudgetListing = {
   /** Stable resource ID when published. Local commands continue to use id. */
   budgetUid?: string;
+  access?: { role: "owner" | "editor" | "viewer"; accessRevision: string; canRead: boolean; canWrite: boolean; canManage: boolean };
   scope?: "local" | "account";
   accountId?: string;
   lifecycle?: "active" | "trashed" | "purged" | "recovery";

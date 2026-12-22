@@ -9,6 +9,9 @@ internal fun syncInvalidatesActive(report: JSONObject, library: JSONObject, iden
     val active = rows.firstOrNull { it.optString("id") == library.optString("activeId") }
     val activePath = active?.optString("path")?.ifBlank { null }
     if (activePath != identity) return true
+    report.optJSONArray("accessChanges")?.let { rows ->
+        if (active != null && (0 until rows.length()).any { rows.getJSONObject(it).optString("id") == active.optString("id") }) return true
+    }
     if (!report.has("changedBudgets")) return report.optBoolean("openChanged")
     val id = rows.firstOrNull { it.optString("path") == identity }?.optString("id") ?: return false
     val changes = report.optJSONArray("changedBudgets") ?: return false
