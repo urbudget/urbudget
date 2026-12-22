@@ -812,7 +812,7 @@ try {
     const stopped=await wake(a); assert.equal(stopped.state,"attention");
     const other=await b.call("create_budget",{budget:{...initial(),name:"Download during blocked delivery"}}); await wake(b);
     const remote=(await snapshot(b)).entries.find(e=>e.id===other).remoteId;
-    await a.restart(); await assert.rejects(a.call("sync_setup",{passphrase}),/sequence_gap/);
+    await a.restart(); await assert.rejects(a.call("sync_setup",{passphrase}),error=>/Injected local protocol failure/.test(error.message)&&!/sequence_gap/.test(error.message));
     const status=await a.call("cloud_status"); assert.equal(status.sync.last.state,"attention");
     const result=await wake(a); assert.equal(result.state,"attention");
     const downloaded=await entry(a,remote); assert.ok(downloaded && !downloaded.missing,JSON.stringify(result));
@@ -914,7 +914,7 @@ try {
     const key = "sync-v2:prepare:" + local.accountId;
     const window = new Date(Math.floor(Date.now() / 3600000) * 3600000).toISOString();
     await local.execute(`INSERT INTO rate_limits(key,count,window_start) VALUES ('${key}',1200,'${window}') ON CONFLICT(key) DO UPDATE SET count=1200,window_start='${window}';`);
-    const report = await wake(a); assert.match(JSON.stringify(report), /rate_limited/);
+    const report = await wake(a); assert.match(JSON.stringify(report), /Sync is busy right now/); assert.doesNotMatch(JSON.stringify(report), /rate_limited/);
     assert.equal(report.budgets.find(row=>row.id===a.id)?.state,"queued");
     assert.equal((await a.call("cloud_status")).sync.last.state,"waiting");
     const attempts = () => a.fault.requests.filter(req => req.path.endsWith("/prepare")).length;

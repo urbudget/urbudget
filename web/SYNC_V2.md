@@ -326,7 +326,11 @@ financial values, record identifiers, paths, keys, payloads and drafts.
 On device, `sync_edit_log` links original paths to their observed writers
 before and after each acknowledged save. The local trace records the
 accepted paths and skip reason per operation. A partially applied save
-keeps its original input for recovery. Ordinary entries age out after
+keeps its original input for recovery. When a save or part of it was set
+aside, the device that made it also stores one sentence naming what it
+changed as a notice on the budget (`ordered_edits::acknowledged`), shown until
+the person dismisses it. An Undo of something changed since, and an entry or
+deletion another device already made, store none. Ordinary entries age out after
 256 receipts. Superseded actions retain their original input locally until
 the binding is cleared. Treat this database as sensitive budget data.
 
