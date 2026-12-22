@@ -214,7 +214,7 @@ impl Patch {
     /// membership or order, so only allocate before-images for changed keys.
     pub(crate) fn capture(before: &Budget, after: &Budget, targets: Option<&[String]>) -> Self {
         fn rows<T: Keyed + PartialEq + Clone>(prior: &[T], next: &[T]) -> Option<Collection<T>> {
-            if prior.len() != next.len() {
+            if prior.len() > next.len() {
                 return diff_collection(prior, next);
             }
             let mut upsert = vec![];
@@ -226,6 +226,8 @@ impl Patch {
                     upsert.push(new.clone());
                 }
             }
+            // Matching prefix keys imply the remaining rows are appends.
+            upsert.extend_from_slice(&next[prior.len()..]);
             (!upsert.is_empty()).then_some(Collection {
                 upsert,
                 delete: vec![],
@@ -411,6 +413,22 @@ mod tests {
         assert_eq!(t.delete, ["t20"]);
         assert!(t.order.is_none());
         assert!(patch.accounts.is_none() && patch.categories.is_none());
+    }
+
+    #[test]
+    fn append_with_an_update_and_insert_in_the_middle_roundtrip() {
+        let mut before = sample();
+        before.transactions.push(purchase());
+        let mut after = before.clone();
+        after.transactions[0].memo = "Revised".into();
+        let mut added = purchase();
+        added.id = "new".into();
+        after.transactions.push(added);
+        let rows = roundtrip(&before, &after).transactions.unwrap();
+        assert_eq!(rows.upsert, after.transactions);
+        assert!(rows.order.is_none());
+        after.transactions.reverse();
+        assert!(roundtrip(&before, &after).transactions.unwrap().order.is_some());
     }
 
     #[test]

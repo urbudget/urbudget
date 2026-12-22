@@ -124,7 +124,7 @@ final class SyncCoordinator {
             // A headless BGTask may have completed before the foreground coordinator started.
             if let store, let report = lastReport, report != consumedReport {
                 consumedReport = report
-                if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reload() }
+                if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reloadAfterSync(report, library: library) }
             }
         }
     }
@@ -247,7 +247,7 @@ final class SyncCoordinator {
         catch { await refreshStatus(); throw error }
         let library = try await store.service("library_snapshot")
         consumedReport = report
-        if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reload() }
+        if syncInvalidatesActive(report, library: library, identity: store.identity, revision: store.revision) { store.reloadAfterSync(report, library: library) }
         await refreshStatus()
         return report
     }
@@ -338,6 +338,15 @@ private final class SyncBackgroundCompletion: @unchecked Sendable {
         completed = true
         task.setTaskCompleted(success: success)
     }
+}
+
+/// Explicit opens, legacy reports, access changes and library switches need a snapshot.
+func syncRefreshRevision(_ report: JSON, library: JSON, from: String) -> String? {
+    let id = library.text("activeId")
+    guard !id.isEmpty, from.hasPrefix(id + ":"), report.rows("accessChanges").isEmpty,
+          let to = report.rows("changedBudgets").first(where: { $0.text("id") == id })?.text("revision"),
+          to.hasPrefix(id + ":"), to != from else { return nil }
+    return to
 }
 
 /// The UI may have switched budgets while awaiting the network. Resolve its identity on completion.

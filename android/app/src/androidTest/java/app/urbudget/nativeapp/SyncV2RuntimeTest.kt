@@ -177,6 +177,22 @@ class SyncV2RuntimeTest {
             assertEquals("Edited on desktop", shared.getString("name"))
             val sources = shared.getJSONArray("smsImportedMessageIds")
             assertTrue((0 until sources.length()).any { sources.getString(it) == sms.id })
+            val repository = BudgetRepository(SqliteBudgetStorage(context))
+            val shown = runBlocking { repository.load() }
+            val from = requireNotNull(shown.revision)
+            peer("transaction")
+            val report = NativeServices.call("sync_now") as JSONObject
+            val library = NativeServices.call("library_snapshot") as JSONObject
+            val to = requireNotNull(syncRefreshRevision(report, library, from)) { report.toString() }
+            val delta = NativeServices.call("load_budget", JSONObject().put("light", true).put("sinceToken", from)) as JSONObject
+            assertNotNull(BudgetEdit.receive(delta, from, to))
+            val refreshed = runBlocking { repository.loadAfterSync(requireNotNull(shown.budget), from, to) }
+            assertEquals(to, refreshed.revision)
+            val next = requireNotNull(refreshed.budget)
+            assertNotNull(next.getJSONArray("transactions").let { rows ->
+                (0 until rows.length()).map(rows::getJSONObject).firstOrNull { it.optString("id") == "desktop-row" }
+            })
+            assertTrue(sameBudget(next, (NativeServices.call("load_budget", JSONObject().put("light", true)) as JSONObject).getJSONObject("budget")))
         }
         val person = firstRow().getJSONArray("people").getJSONObject(0)
         assertEquals("guest@example.test", person.getString("title"))

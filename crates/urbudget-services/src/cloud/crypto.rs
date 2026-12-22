@@ -3,12 +3,13 @@
 //! their budget id, so the server can neither read nor swap them.
 use crate::t;
 use argon2::{Algorithm, Argon2, Params, Version};
-use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::aead::{Aead, AeadInOut, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use std::io::{Read, Write};
 
 const MAGIC: &[u8; 4] = b"UBS1";
 const NONCE: usize = 24;
+pub(super) const FRAME_BYTES: usize = MAGIC.len() + NONCE + 16;
 pub const SALT_LEN: usize = 16;
 pub const WRONG_KEY: &str = "WRONG_KEY";
 /// Decompressed budgets larger than this are refused rather than unpacked.
@@ -36,15 +37,21 @@ pub fn random<const N: usize>() -> Result<[u8; N], String> {
 pub fn seal(key: &Key, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let nonce: [u8; NONCE] = random()?;
     let cipher = XChaCha20Poly1305::new_from_slice(key).map_err(|e| e.to_string())?;
-    let sealed = cipher
-        .encrypt(&XNonce::from(nonce), Payload { msg: plaintext, aad })
+    let mut frame = Vec::with_capacity(plaintext.len() + FRAME_BYTES);
+    frame.extend_from_slice(MAGIC);
+    frame.extend_from_slice(&nonce);
+    let offset = frame.len();
+    frame.extend_from_slice(plaintext);
+    let tag = cipher
+        .encrypt_inout_detached(&XNonce::from(nonce), aad, (&mut frame[offset..]).into())
         .map_err(|_| t!("Encryption failed."))?;
-    Ok([MAGIC.as_slice(), &nonce, &sealed].concat())
+    frame.extend_from_slice(&tag);
+    Ok(frame)
 }
 
 /// Opens what `seal` made; a wrong key (or tampering) fails with `WRONG_KEY`.
 pub fn open(key: &Key, aad: &[u8], data: &[u8]) -> Result<Vec<u8>, String> {
-    if data.len() < MAGIC.len() + NONCE + 16 || &data[..4] != MAGIC {
+    if data.len() < FRAME_BYTES || &data[..4] != MAGIC {
         return Err(t!("This isn't an UrBudget sync file."));
     }
     let nonce: [u8; NONCE] = data[4..4 + NONCE].try_into().expect("length checked");

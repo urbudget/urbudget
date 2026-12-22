@@ -250,8 +250,12 @@ enum Candidate {
     Posting { field: PostingField, index: usize, changed: Box<Transaction>, inverse: Box<Patch> },
 }
 
+mod incoming;
+use incoming::{access_stamp, Incoming};
+
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
+    received: Incoming,
     totals: Option<EditTotals>,
     token: String,
     persisted: Budget,
@@ -894,22 +898,22 @@ fn check_binding(
     {
         return Err("Resolve the pending sync operation before receiving another version.".into());
     }
-    if let Some(previous) = crate::sync_storage::read_binding(tx)? {
-        if previous.identity != binding.identity {
+    if let Some((identity, version, acknowledged)) = crate::sync_storage::binding_header(tx)? {
+        if identity != binding.identity {
             if !adopting
-                || previous.identity.account_id != binding.identity.account_id
-                || previous.identity.budget_id != binding.identity.budget_id
+                || identity.account_id != binding.identity.account_id
+                || identity.budget_id != binding.identity.budget_id
             {
                 return Err("A different sync incarnation requires explicit safe adoption.".into());
             }
             let dirty: bool = tx
                 .query_row("SELECT dirty FROM sync_local_state WHERE id=1", [], |r| r.get(0))
                 .map_err(error)?;
-            if dirty || current.revision != previous.acknowledged_local_revision {
+            if dirty || current.revision != acknowledged {
                 return Err("Preserve local edits before adopting the restored cloud budget.".into());
             }
         } else if crate::sync_storage::decimal(&binding.remote_version)?
-            < crate::sync_storage::decimal(&previous.remote_version)?
+            < crate::sync_storage::decimal(&version)?
         {
             return Err("An older remote version cannot replace verified ancestry.".into());
         }
@@ -921,15 +925,14 @@ fn check_binding(
 
 /// The binding received content acknowledges and any frozen upload, at the revision just written.
 fn write_binding(
-    tx: &Connection,
+    tx: &rusqlite::Transaction<'_>,
     status: &Status,
     binding: &crate::sync_storage::Binding,
     intent: Option<&crate::sync_storage::UploadIntent>,
     dirty: bool,
 ) -> Result<()> {
-    let mut acknowledged = binding.clone();
-    acknowledged.acknowledged_local_revision = if dirty { -1 } else { status.revision };
-    crate::sync_storage::write_binding(tx, &acknowledged)?;
+    let revision = if dirty { -1 } else { status.revision };
+    crate::sync_storage::write_binding_at(tx, binding, revision)?;
     if let Some(intent) = intent {
         let mut captured = intent.clone();
         captured.local_revision = status.revision;
@@ -1273,19 +1276,48 @@ impl Store {
     /// connection changes data_version even if it preserved the revision.
     /// Never let a draft, editor projection or heavy export enter the stream.
     pub fn publication_view(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
-        let mut status = self.status()?;
-        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
-            let (full, observed) = self.read()?;
-            self.remember(full, observed.token.clone())?;
-            status = observed;
-        }
-        let light = &self.cache.as_ref().expect("revision loaded").persisted;
+        let (light, status) = self.saved_light()?;
         let schema = format::floor(light.schema_version, light.schema_version, format::required(light).schema);
         let mut budget = std::borrow::Cow::Borrowed(light);
         if schema != light.schema_version {
             budget.to_mut().schema_version = schema;
         }
         Ok((budget, status))
+    }
+
+    /// The exact saved revision without heavy extras, before applying publication floors.
+    pub fn saved_light(&mut self) -> Result<(&Budget, Status)> {
+        self.check_resource(false)?;
+        let mut status = self.status()?;
+        if !self.cache.as_ref().is_some_and(|cache| cache.token == status.token) {
+            let (full, observed) = self.read()?;
+            self.remember(full, observed.token.clone())?;
+            status = observed;
+        }
+        Ok((&self.cache.as_ref().expect("revision loaded").persisted, status))
+    }
+
+    /// Serialize an already-current light register by reference. The cached
+    /// register keeps import originals, so only a filtered copy may expose
+    /// those rows. saved_light checks access and the SQLite revision first.
+    pub fn saved_window(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
+        let (saved, status) = self.saved_light()?;
+        let view = if saved.transactions.iter().any(|t| has_hidden(t) || t.extra.contains_key("hasImportSource")) {
+            std::borrow::Cow::Owned(for_window(saved))
+        } else {
+            std::borrow::Cow::Borrowed(saved)
+        };
+        Ok((view, status))
+    }
+
+    pub fn received_window_patch(&self, from: &str) -> Result<Option<(Status, Patch)>> {
+        self.check_resource(false)?;
+        let Some(cache) = &self.cache else { return Ok(None) };
+        let status = self.status()?;
+        if status.token != cache.token || cache.received.access != access_stamp(&self.connection)? {
+            return Ok(None);
+        }
+        Ok(cache.received.since(from, &status.token).map(|patch| (status, patch)))
     }
 
     /// Settle the end of write access under the same lock as local edits. A removed
@@ -1336,6 +1368,7 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
+            received: Incoming::new(access_stamp(&self.connection)?),
             totals: None,
             token,
             schema: light.schema_version,
@@ -1668,6 +1701,7 @@ impl Store {
             },
             Record::Local(entry),
         )?;
+        cache.received.clear();
         if patch.is_empty() {
             cache.token = status.token.clone();
             return Ok(status);
@@ -2326,13 +2360,13 @@ impl Store {
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
     }
 
     pub fn save_merge_with_notices(&mut self, budget: &Budget, expected_token: &str,
         binding: &crate::sync_storage::Binding, intent: Option<&crate::sync_storage::UploadIntent>,
         notices: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
     }
 
     /// A clean old incarnation may follow an explicit remote restore automatically. Unknown
@@ -2343,7 +2377,7 @@ impl Store {
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
     }
 
     /// Install the writer fence, cursor, projection and queue in one transaction.
@@ -2361,22 +2395,22 @@ impl Store {
         } else {
             ReceiveMode::Merge
         };
-        self.save_sync_v2_inner(budget, token, binding, None, mode, notices, true, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, mode, notices, true, &[], None)
     }
 
     pub fn receive_verified(&mut self, budget: &Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, delivered: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
     }
 
-    pub fn receive_after_lookup(&mut self, budget: &Budget, token: &str,
+    pub fn receive_after_lookup(&mut self, budget: Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
+        self.save_sync_v2_inner(std::borrow::Cow::Owned(budget), token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
     }
 
     fn save_sync_v2_inner(
         &mut self,
-        budget: &Budget,
+        budget: std::borrow::Cow<'_, Budget>,
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
@@ -2406,9 +2440,9 @@ impl Store {
                 "Resolve this budget's recovery before adopting another incarnation.".into(),
             );
         }
-        validate(budget)?;
+        validate(&budget)?;
         crate::sync_storage::valid_identity(&binding.identity)?;
-        let (budget, _) = split(budget.clone());
+        let (budget, _) = split(budget.into_owned());
         if let Some(intent) = intent {
             if intent.identity != binding.identity
                 || intent.expected_version != binding.remote_version
@@ -2446,6 +2480,9 @@ impl Store {
         let Store { connection, path, id, cache, update_hold, .. } = self;
         let cache = cache.as_mut().expect("cache loaded");
         let patch = Patch::diff(&cache.persisted, &budget);
+        let access = access_stamp(connection)?;
+        let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
+            && cache.schema == schema;
         let status = write_locked(
             Target { connection, path, id, request:None, hold: update_hold },
             expected_token,
@@ -2462,6 +2499,14 @@ impl Store {
         )?;
         cache.schema = schema;
         cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
+        cache.totals = None;
+        if let Some(rows) = &patch.transactions {
+            for id in rows.delete.iter().chain(rows.upsert.iter().map(|t| &t.id)) {
+                cache.hidden.remove(id);
+            }
+            keep_hidden(&mut cache.hidden, &rows.upsert);
+        }
+        cache.received.record(access, expected_token, &status.token, eligible, patch);
         cache.persisted = budget;
         cache.token = status.token.clone();
         Ok(status)

@@ -2,6 +2,15 @@ package app.urbudget.nativeapp
 
 import org.json.JSONObject
 
+/** Explicit opens, legacy reports, access changes and library switches need a snapshot. */
+internal fun syncRefreshRevision(report: JSONObject, library: JSONObject, from: String?): String? {
+    val id = library.optString("activeId")
+    if (id.isBlank() || from?.startsWith("$id:") != true || (report.optJSONArray("accessChanges")?.length() ?: 0) != 0) return null
+    val changes = report.optJSONArray("changedBudgets") ?: return null
+    return (0 until changes.length()).map(changes::getJSONObject).firstOrNull { it.optString("id") == id }
+        ?.optString("revision")?.takeIf { it.startsWith("$id:") && it != from }
+}
+
 /** Resolve the current displayed path at completion; never reuse the identity from before sync. */
 internal fun syncInvalidatesActive(report: JSONObject, library: JSONObject, identity: String?, revision: String?): Boolean {
     val entries = library.getJSONArray("entries")

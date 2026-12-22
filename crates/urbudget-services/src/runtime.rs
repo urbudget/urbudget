@@ -31,6 +31,16 @@ mod tests {
     use crate::engine;
 
     #[test]
+    fn host_envelope_moves_the_register_without_rebuilding_it() {
+        let snapshot = json!({"budget":{"transactions":[{"id":"a"}]}});
+        let rows = snapshot["budget"]["transactions"].as_array().unwrap().as_ptr();
+        let result = envelope("load_budget", None, None, Ok(snapshot));
+        assert_eq!(result["ok"]["budget"]["transactions"].as_array().unwrap().as_ptr(), rows);
+        assert_eq!(result["ok"]["budget"]["transactions"][0]["id"], "a");
+        assert_eq!(result["budget"], Value::Null);
+    }
+
+    #[test]
     fn a_schedules_dates_need_no_budget() {
         let folder = tempfile::tempdir().unwrap();
         let runtime = Runtime::new(folder.path()).unwrap();
@@ -1810,7 +1820,14 @@ pub fn envelope(method: &str, before: Option<&Open>, after: Option<&Open>, resul
         _ => Value::Null,
     };
     match result {
-        Ok(reply) => json!({"ok": reply, "budget": budget}),
+        Ok(reply) => {
+            // Moving a decoded snapshot into the envelope avoids serializing
+            // every transaction to a second JSON tree at the host boundary.
+            let mut result = json!({});
+            result["ok"] = reply;
+            result["budget"] = budget;
+            result
+        }
         Err(error) => {
             let mut reply = failure(&error);
             reply["budget"] = budget;
@@ -2060,7 +2077,13 @@ impl Runtime {
                 if let (Some(keep), true) = (optional::<usize>(&p, "legacyBackupKeep")?, self.db.is_open()) {
                     self.db.store()?.initialize_backup_retention(keep)?;
                 }
-                if p["light"].as_bool().unwrap_or(false) { self.load_light() } else { self.load() }
+                if !p["light"].as_bool().unwrap_or(false) {
+                    self.load()
+                } else if let Some(from) = p["sinceToken"].as_str().filter(|s| !s.is_empty()) {
+                    self.history.refresh(&self.db, from)
+                } else {
+                    self.load_light()
+                }
             }
             "native_budget_status" => self.native_status(),
             "snapshot_budget" => value(self.db.store()?.full_draft(None)?),

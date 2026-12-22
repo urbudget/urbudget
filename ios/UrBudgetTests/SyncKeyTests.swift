@@ -66,6 +66,18 @@ final class SyncKeyTests: XCTestCase {
         let result = try call("load_budget", [:])["budget"]
         XCTAssertEqual(result.text("name"), "Edited on desktop")
         XCTAssertEqual(result["smsImportedMessageIds"], ["simulator-only"])
+        let repository = BudgetRepository(folder: TestLibrary.folder)
+        let before = try await repository.load()
+        let from = before.revision
+        try await peer("transaction")
+        let report = try call("sync_now", [:])
+        let to = try XCTUnwrap(syncRefreshRevision(report, library: call("library_snapshot", [:]), from: from))
+        let delta = try call("load_budget", ["light":true, "sinceToken":.string(from)])
+        XCTAssertNotNil(BudgetRepository.receive(delta, from: from, to: to))
+        let refreshed = try await repository.loadAfterSync(from: from, to: to)
+        XCTAssertEqual(refreshed.revision, to)
+        XCTAssertEqual(refreshed.budget?.row("transactions", id: "desktop-row")?.text("payee"), "Added on desktop")
+        XCTAssertEqual(refreshed.budget, try call("load_budget", ["light":true])["budget"])
         try perform(XCTUnwrap(row().rows("people").first), "remove")
         try sync()
         try await peer("removed")

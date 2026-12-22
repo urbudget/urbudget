@@ -32,12 +32,30 @@ enum BudgetPatch {
 
     private static func collection(_ base: [JSON], _ change: JSON) -> [JSON] {
         let gone = Set(change["delete"].array.map(\.string))
-        var rows = base.filter { $0.isObject && !gone.contains($0.text("id")) }
-        var index: [String: Int] = [:]
-        for (at, row) in rows.enumerated() { index[row.text("id")] = at }
-        for row in change.rows("upsert") {
+        let writes = change.rows("upsert")
+        // One row is the common register edit. Avoid a dictionary of every id.
+        if gone.isEmpty, writes.count == 1, change["order"].isNull {
+            let id = writes[0].text("id")
+            var rows = base.filter(\.isObject)
+            if let at = rows.lastIndex(where: { $0.text("id") == id }) {
+                rows[at] = writes[0]
+            } else {
+                rows.append(writes[0])
+            }
+            return rows
+        }
+        // Keep only the changed rows indexed. Repeated ids take their final
+        // value, but append in the order of their first occurrence.
+        var pending: [String: JSON] = [:]
+        for row in writes { pending[row.text("id")] = row }
+        var rows: [JSON] = []
+        rows.reserveCapacity(base.count + writes.count)
+        for row in base where row.isObject {
             let id = row.text("id")
-            if let at = index[id] { rows[at] = row } else { index[id] = rows.count; rows.append(row) }
+            if !gone.contains(id) { rows.append(pending.removeValue(forKey: id) ?? row) }
+        }
+        for row in writes {
+            if let added = pending.removeValue(forKey: row.text("id")) { rows.append(added) }
         }
         if case .array(let order) = change["order"] {
             var rank: [String: Int] = [:]

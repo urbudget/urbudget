@@ -405,13 +405,16 @@ fn aad(context: &Value, metadata: bool) -> Vec<u8> {
     .into_bytes()
 }
 const MAX_CIPHERTEXT: usize = 50 * 1024 * 1024;
+const TOO_LARGE: &str = "PAYLOAD_TOO_LARGE: This budget exceeds the 50 MiB sync limit. Your edits are saved on this device; reduce the budget before syncing it.";
 fn check_upload_size(length: usize) -> Result<()> {
     if length > MAX_CIPHERTEXT {
-        Err("PAYLOAD_TOO_LARGE: This budget exceeds the 50 MiB sync limit. Your edits are saved on this device; reduce the budget before syncing it.".into())
+        Err(TOO_LARGE.into())
     } else { Ok(()) }
 }
 mod publish;
 mod conversion;
+#[cfg(test)]
+mod qualification;
 
 #[cfg(test)]
 fn seal(
@@ -457,7 +460,7 @@ fn seal_page(key:&crypto::Key,context:&Value,budget:&Budget,plain:&[u8])->Result
     Ok((bytes, payload))
 }
 
-fn open_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Value> {
+fn unpack_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Vec<u8>> {
     let payload = head
         .payload
         .as_ref()
@@ -486,11 +489,35 @@ fn open_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Res
     } else {
         return Err("UPDATE_REQUIRED: This budget uses a newer encrypted format.".into());
     };
-    serde_json::from_slice(&crypto::decompress(&plain)?).map_err(|e| e.to_string())
+    crypto::decompress(&plain)
+}
+
+fn open_page(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<Value> {
+    serde_json::from_slice(&unpack_page(key, account, head, bytes)?).map_err(|e| e.to_string())
 }
 
 fn decrypt(key: &crypto::Key, account: &str, head: &Head, bytes: &[u8]) -> Result<(Budget, Value)> {
-    decode_checkpoint(head,open_page(key, account, head, bytes)?)
+    let raw = unpack_page(key, account, head, bytes)?;
+    // Avoid a second object graph for the register. Keep the compatibility
+    // reader for older envelopes and its update-required error precedence.
+    #[derive(serde::Deserialize)]
+    struct Current {
+        format: u64,
+        budget: Budget,
+        writers: Value,
+    }
+    if head.payload.as_ref().is_some_and(|p| p.context["writer"] == "effects-base-1") {
+        if let Ok(page) = serde_json::from_slice::<Current>(&raw) {
+            if page.format != 10 || !page.writers.is_object()
+                || page.budget.schema_version > crate::format::MAX_BUDGET_SCHEMA
+            {
+                return Err("UPDATE_REQUIRED: Update UrBudget to open this budget.".into());
+            }
+            drop(raw);
+            return checked_checkpoint(page.budget, page.writers, page.format);
+        }
+    }
+    decode_checkpoint(head, serde_json::from_slice(&raw).map_err(|e| e.to_string())?)
 }
 
 fn decode_checkpoint(head:&Head, mut envelope:Value) -> Result<(Budget,Value)> {
@@ -513,15 +540,13 @@ fn decode_checkpoint(head:&Head, mut envelope:Value) -> Result<(Budget,Value)> {
     }
     let budget: Budget =
         serde_json::from_value(envelope["budget"].take()).map_err(|e| e.to_string())?;
+    checked_checkpoint(budget, envelope.get_mut("writers").map(Value::take).unwrap_or_default(), envelope["format"].as_u64().unwrap_or_default())
+}
+
+fn checked_checkpoint(budget: Budget, writers: Value, format: u64) -> Result<(Budget, Value)> {
     crate::domain::validate(&budget)?;
-    crate::format::check_checkpoint(&budget, envelope["format"].as_u64().unwrap_or_default())?;
-    Ok((
-        budget,
-        envelope
-            .get_mut("writers")
-            .map(Value::take)
-            .unwrap_or_default(),
-    ))
+    crate::format::check_checkpoint(&budget, format)?;
+    Ok((budget, writers))
 }
 
 /// `decrypt` of a library budget's cloud copy. One only a newer UrBudget reads is remembered for
@@ -856,6 +881,7 @@ async fn deliver_inner(
         transport.finish(&mutation,&prepared).await?
     };
     mutation.verify(account,&receipt)?;
+    drop(slot.payload);
     if receipt["outcome"] == "accepted" {
         Store::verify_edit_receipts(&slot.manifest, &receipt)?;
     }
@@ -2521,6 +2547,9 @@ async fn send_saved(
             }
         }
     };
+    // SQLite now owns the frozen candidate. Delivery verifies the durable
+    // request, then reads its own slot before touching the network.
+    drop(intent.candidate);
     library.lock().prepare_delivery(
         account,
         &intent.operation_id,
@@ -2530,6 +2559,7 @@ async fn send_saved(
         &intent.metadata,
         &intent.digest,
     )?;
+    drop(intent.payload);
     let receipt = deliver(transport, db, library, account)
         .await?
         .ok_or("The upload was not queued.")?;
@@ -2730,18 +2760,17 @@ async fn process_budget(
         }
         // Before anything of the budget is in it: from here on the file says whose it is.
         if let Some(a) = &head.access { store.set_resource_access(account, &a.grant, a.write_revision, &a.role)?; }
-        let budget = received.budget;
         let binding = Binding {
             identity: desired,
             remote_version: head.version.clone(),
             writers: WriterState { confirmed: received.writers, gap:None },
             acknowledged_local_revision: status.revision,
-            base: budget.clone(),
+            base: received.budget,
         };
         if action_stream(&head) {
-            store.receive_actions(&budget, &status.token, &binding, &[], false)?;
+            store.receive_actions(&binding.base, &status.token, &binding, &[], false)?;
         } else {
-            store.save_sync_v2(&budget, &status.token, &binding, None)?;
+            store.save_sync_v2(&binding.base, &status.token, &binding, None)?;
         }
         if let Some(own) = &received.own { store.set_own_record(own)?; }
         drop(store);
@@ -2859,14 +2888,13 @@ async fn process_budget(
             outcome.state = "queued";
             return Ok(());
         }
-        let (mut local, status) = store.saved()?;
-        for field in crate::store::HEAVY_EXTRAS {
-            local.extra.remove(*field);
-        }
-        let latest = store
-            .sync_binding()?
-            .ok_or("The local sync ancestry changed during download.")?;
-        if latest != binding {
+        let (saved, status) = store.saved_light()?;
+        let local = if saved == &binding.base {
+            std::borrow::Cow::Borrowed(&binding.base)
+        } else {
+            std::borrow::Cow::Owned(saved.clone())
+        };
+        if !store.matches_sync_binding(&binding)? {
             return Err("The local sync ancestry changed during download; retry sync.".into());
         }
         let new_binding = Binding {
@@ -2874,13 +2902,13 @@ async fn process_budget(
             remote_version: head.version.clone(),
             writers: WriterState { confirmed: received.writers, gap:None },
             acknowledged_local_revision: status.revision,
-            base: remote.clone(),
+            base: remote,
         };
         if incarnation_changed {
             let saved = if action_stream(&head) {
-                store.receive_actions(&remote, &status.token, &new_binding, &[], true)?
+                store.receive_actions(&new_binding.base, &status.token, &new_binding, &[], true)?
             } else {
-                store.adopt_sync_v2(&remote, &status.token, &new_binding)?
+                store.adopt_sync_v2(&new_binding.base, &status.token, &new_binding)?
             };
             if let Some(own) = &received.own { store.set_own_record(own)?; }
             changed = saved.token != status.token;
@@ -2890,7 +2918,7 @@ async fn process_budget(
         let mut new_binding = new_binding;
         if !action_stream(&head) && dirty && new_binding.writers.confirmed.is_empty() {
             new_binding.writers.confirmed = store.checkpoint_guards(
-                &binding.base, &remote, &head.version, binding.writers.confirmed.clone(),
+                &binding.base, &new_binding.base, &head.version, binding.writers.confirmed.clone(),
             )?;
         }
         // An uncertain attempt must have resolved first. A verified absent
@@ -2905,14 +2933,16 @@ async fn process_budget(
                 }
             }
         }
-        let mut merged = store.project_pending(&status.token, Some(&binding.base), &local, &remote,
+        let mut merged = store.project_pending(&status.token, Some(&binding.base), &local, &new_binding.base,
             Some(new_binding.writers.confirmed.clone()), &delivered)?;
         // The merged budget keeps this file's floor, the cloud copy's schema and what its content
         // needs. A pending merge is sealed by send_saved just like every other edit.
-        crate::format::raise_to_floor(&mut merged.budget, local.schema_version.max(remote.schema_version));
-        upload = merged.budget != remote || (receipts && store.has_undelivered(&delivered)?);
-        let recovery = protect_projection(store, &local, &remote, &merged)?;
-        let saved=store.receive_after_lookup(&merged.budget,&status.token,&new_binding,&merged.notes,receipts,&delivered,withdrawn)?;
+        crate::format::raise_to_floor(&mut merged.budget, local.schema_version.max(new_binding.base.schema_version));
+        upload = merged.budget != new_binding.base || (receipts && store.has_undelivered(&delivered)?);
+        let recovery = protect_projection(store, &local, &new_binding.base, &merged)?;
+        drop(local);
+        drop(binding);
+        let saved=store.receive_after_lookup(merged.budget,&status.token,&new_binding,&merged.notes,receipts,&delivered,withdrawn)?;
         if let Some(own) = &received.own { store.set_own_record(own)?; }
         // Another writer may have chosen the same value. Every open host
         // still needs its new revision and updated Undo availability.
@@ -3350,6 +3380,7 @@ async fn run_inner(
             }
         }
     }
+    drop(pending);
     let repaired = match deliver(&transport, db, library, &account).await {
         Ok(receipt) => receipt,
         Err(error) if installation_replaced(&error) => return Err(error),
@@ -3435,7 +3466,9 @@ async fn run_inner(
                 continue;
             }
             let recovered = async {
+                drop(intent.candidate);
                 library.lock().prepare_delivery(&account, &intent.operation_id, Some(&entry.id), &intent.manifest, &intent.payload, &intent.metadata, &intent.digest)?;
+                drop(intent.payload);
                 deliver(&transport, db, library, &account).await
             }.await;
             if let Err(error) = recovered {

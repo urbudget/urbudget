@@ -632,7 +632,7 @@ export function useBudget(month: string, editorOpen = false) {
     const from = token.current;
     const active = reading.current;
     if (active?.from === from && active.to === to) return active.request;
-    const request = api.load().finally(() => {
+    const request = api.load({ from, to, base: saved.current }).finally(() => {
       if (reading.current?.request === request) reading.current = null;
     });
     reading.current = { from, to, request };

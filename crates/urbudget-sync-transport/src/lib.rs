@@ -241,16 +241,18 @@ impl<A: Authentication> Client<A> {
         if at.is_none() && head.payload.as_ref() != Some(&descriptor) {
             return Err("The encrypted content changed during download; retry sync.".into());
         }
-        if response
-            .content_length()
-            .is_some_and(|n| n > 50 * 1024 * 1024)
-        {
+        const LIMIT: u64 = 50 * 1024 * 1024;
+        if descriptor.length > LIMIT || response.content_length().is_some_and(|n| n > LIMIT) {
             return Err("The sync payload exceeds the download limit.".into());
         }
-        let bytes = response.bytes().await.map_err(|e| e.to_string())?.to_vec();
+        let mut response = response;
+        let mut bytes = Vec::with_capacity(descriptor.length as usize);
+        while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+            append_chunk(&mut bytes, descriptor.length as usize, &chunk)?;
+        }
         self.auth.check()?;
-        if bytes.len() > 50 * 1024 * 1024 {
-            return Err("The sync payload exceeds the download limit.".into());
+        if bytes.len() as u64 != descriptor.length {
+            return Err("Incomplete encrypted sync payload.".into());
         }
         Ok((descriptor, bytes))
     }
@@ -347,9 +349,28 @@ impl<A: Authentication> Client<A> {
     }
 }
 
+fn append_chunk(buffer: &mut Vec<u8>, length: usize, chunk: &[u8]) -> Result<()> {
+    if chunk.len() > length.saturating_sub(buffer.len()) {
+        return Err("The sync payload exceeds its advertised length.".into());
+    }
+    buffer.extend_from_slice(chunk);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chunked_download_cannot_grow_past_the_manifest() {
+        let mut body = Vec::new();
+        append_chunk(&mut body, 4, b"abc").unwrap();
+        assert!(append_chunk(&mut body, 4, b"de").is_err());
+        assert_eq!(body, b"abc");
+        append_chunk(&mut body, 4, b"d").unwrap();
+        assert!(append_chunk(&mut body, 4, b"e").is_err());
+        assert_eq!(body, b"abcd");
+    }
 
     #[test]
     fn receipt_is_bound_to_the_frozen_request() {

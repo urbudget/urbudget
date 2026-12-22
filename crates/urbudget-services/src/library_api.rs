@@ -1,5 +1,5 @@
 //! Host-neutral library and editor commands. UI adapters must not invent lifecycle semantics.
-use crate::{cloud::{self, Cloud}, edit_history::{opened, Histories}, store::{Snapshot, Store}, t, Database, Library};
+use crate::{cloud::{self, Cloud}, edit_history::{window_reply, Histories}, store::Store, t, Database, Library};
 use serde_json::{json, Value};
 
 /// One of the library's methods (`library_*`) or the open editors' recovery copies (`editor_*`),
@@ -301,11 +301,11 @@ pub fn open_local(db: &Database, library: &Library, id: &str) -> Result<Value, S
         return Err(crate::format::newer_cloud_copy());
     }
     let mut store = open_store(&mut library, &path, id)?;
-    let snapshot = store.load_light()?;
+    let reply = window_reply(&mut store, None)?;
     library.set_current(id)?;
     db.replace(Some(store));
     // What can be undone is the host's to say (`dispatch`).
-    Ok(opened(&snapshot, false, false))
+    Ok(reply)
 }
 
 /// Leaves out the budgets someone shared with an account that isn't signed in here. One that only
@@ -328,10 +328,7 @@ fn active_snapshot(db: &Database) -> Result<Value, String> {
     if !db.is_open() {
         return Ok(Value::Null);
     }
-    let mut store = db.store()?;
-    let budget = store.snapshot_draft(None)?;
-    let status = store.status()?;
-    Ok(opened(&Snapshot { budget, token: status.token, saved_at: status.saved_at, database_path: status.database_path }, false, false))
+    window_reply(&mut *db.store()?, None)
 }
 
 pub async fn lifecycle(
@@ -469,6 +466,26 @@ pub fn empty_trash(db: &Database, library: &Library) -> Result<Value, String> {
 #[cfg(test)]
 mod responsiveness_tests {
     use super::*;
+    #[test]
+    fn library_and_sync_views_keep_import_originals_only_in_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(folder.path()).unwrap();
+        let mut budget = urbudget_core::test_support::sample();
+        let mut row = urbudget_core::test_support::purchase();
+        row.extra.insert("source".into(), json!({"original":"receipt"}));
+        budget.transactions.push(row);
+        let id = runtime.call("create_budget", json!({"budget":budget})).unwrap();
+        let opened = runtime.call("library_open", json!({"id":id})).unwrap();
+        let light = runtime.call("load_budget", json!({"light":true,"sinceToken":"unknown"})).unwrap();
+        assert_eq!(opened["budget"], light["budget"]);
+        assert_eq!(active_snapshot(&runtime.db).unwrap()["budget"], light["budget"]);
+        let row = &opened["budget"]["transactions"][0];
+        assert!(row.get("source").is_none());
+        assert_eq!(row["hasImportSource"], true);
+        let full = runtime.call("load_budget", json!({})).unwrap();
+        assert_eq!(full["budget"]["transactions"][0]["source"]["original"], "receipt");
+    }
+
     #[test]
     fn cached_open_and_local_lifecycle_do_not_wait_for_a_network_operation() {
         let folder=tempfile::tempdir().unwrap();let runtime=crate::runtime::Runtime::new(folder.path()).unwrap();

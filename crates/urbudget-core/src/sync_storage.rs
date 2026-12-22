@@ -1,5 +1,6 @@
 //! Durable, account-bound sync state. Network delivery belongs to services; these methods
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
+pub(crate) mod frozen;
 pub use crate::ordered_edits::Publication;
 use crate::{domain::Budget, store::Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -65,6 +66,51 @@ mod tests {
         }));
         held
     }
+    #[test]
+    fn window_change_requires_a_contiguous_committed_suffix_and_current_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let held = signed_in(dir.path(), "guest");
+        let path = dir.path().join("budget.db");
+        let mut store = Store::open(&path).unwrap();
+        let mut binding = bound(&mut store);
+        store.set_resource_access("guest", "grant", 1, "viewer").unwrap();
+        let before = store.load_light().unwrap();
+        let mut row = crate::test_support::purchase();
+        row.extra.insert("source".into(), json!({"id":"private"}));
+        binding.base.transactions.push(row);
+        binding.remote_version = "2".into();
+        let first = store.receive_actions(&binding.base, &before.token, &binding, &[], false).unwrap();
+        let (status, patch) = store.received_window_patch(&before.token).unwrap().unwrap();
+        assert_eq!(status.token, first.token);
+        let mut replay = crate::store::for_window(&before.budget);
+        patch.clone().apply(&mut replay);
+        assert_eq!(replay, crate::store::for_window(&store.saved().unwrap().0));
+        assert_eq!(replay.transactions[0].extra.get("hasImportSource"), Some(&json!(true)));
+        assert!(!replay.transactions[0].extra.contains_key("source"));
+        assert!(store.received_window_patch(&first.token).unwrap().is_none());
+        held.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(store.received_window_patch(&before.token).is_err());
+        assert!(store.saved_light().is_err());
+        held.store(true, std::sync::atomic::Ordering::SeqCst);
+
+        binding.base.transactions.clear();
+        binding.remote_version = "3".into();
+        store.receive_actions(&binding.base, &first.token, &binding, &[], false).unwrap();
+        let (_, batch) = store.received_window_patch(&before.token).unwrap().unwrap();
+        let mut initial = crate::store::for_window(&before.budget);
+        batch.apply(&mut initial);
+        assert_eq!(initial, binding.base);
+        let (_, patch) = store.received_window_patch(&first.token).unwrap().unwrap();
+        patch.clone().apply(&mut replay);
+        assert_eq!(replay, binding.base);
+        let other = Store::open(&path).unwrap();
+        assert!(other.received_window_patch(&first.token).unwrap().is_none());
+        // Writes on a second connection invalidate the cache even without a revision bump.
+        other.set_sync_blocked(true).unwrap();
+        assert!(store.received_window_patch(&first.token).unwrap().is_none());
+        assert_eq!(store.saved_light().unwrap().1.token, store.status().unwrap().token);
+    }
+
     #[test]
     fn a_viewer_receives_and_an_open_window_hears_of_every_change_at_once() {
         let dir=tempfile::tempdir().unwrap();
@@ -405,6 +451,138 @@ mod tests {
         assert!(s.sync_dirty().unwrap());
         assert_eq!(s.saved().unwrap().0, intent.candidate);
     }
+    #[test]
+    fn compare_parent_checks_the_whole_record_and_understands_old_json() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&d.path().join("parent.db")).unwrap();
+        let mut parent = bound(&mut store);
+        assert!(store.matches_sync_binding(&parent).unwrap());
+        let raw: String = store.connection.query_row(
+            "SELECT data FROM sync_binding_v2", [], |r| r.get(0)).unwrap();
+        assert_eq!(raw, serde_json::to_string(&parent).unwrap());
+        store.connection.execute("UPDATE sync_binding_v2 SET data=?1",
+            [serde_json::to_string_pretty(&parent).unwrap()]).unwrap();
+        assert!(store.matches_sync_binding(&parent).unwrap());
+        let mut other = parent.clone();
+        other.base.name.push('!');
+        assert!(!store.matches_sync_binding(&other).unwrap());
+        parent.writers.confirmed.insert("row".into(), "other".into());
+        assert!(!store.matches_sync_binding(&parent).unwrap());
+        write_binding_at(&store.connection, &parent, 42).unwrap();
+        assert!(!store.matches_sync_binding(&parent).unwrap());
+        parent.acknowledged_local_revision = 42;
+        assert!(store.matches_sync_binding(&parent).unwrap());
+        assert_eq!(store.sync_binding().unwrap().unwrap(), parent);
+        store.connection.execute("UPDATE sync_binding_v2 SET data='{}'", []).unwrap();
+        assert!(store.matches_sync_binding(&parent).is_err());
+    }
+
+    #[test]
+    fn both_header_projections_survive_upgrade_and_rollback() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("upgrade.db");
+        let mut store = Store::open(&path).unwrap();
+        let parent = bound(&mut store);
+        store.connection.execute_batch("DROP INDEX sync_binding_header;
+            CREATE INDEX sync_binding_header ON sync_binding_v2(json_extract(data,'$.identity'),
+            json_extract(data,'$.remoteVersion'),json_extract(data,'$.acknowledgedLocalRevision'))").unwrap();
+        let expected = (parent.identity.clone(), parent.remote_version.clone(), parent.acknowledged_local_revision);
+        assert_eq!(binding_header(&store.connection).unwrap().unwrap(), expected);
+        let prior = Connection::open(&path).unwrap();
+        let mut query = prior.prepare(LEGACY_HEADER).unwrap();
+        let read = |s: &mut rusqlite::Statement<'_>| s.query_row([], |r| {
+            let id = serde_json::from_str::<RemoteIdentity>(&r.get::<_,String>(0)?).unwrap();
+            Ok((id, r.get::<_,String>(1)?, r.get::<_,i64>(2)?))
+        }).unwrap();
+        assert_eq!(read(&mut query), expected);
+        drop(store);
+        let upgraded = Store::open(&path).unwrap();
+        assert_eq!(upgraded.sync_binding().unwrap().as_ref(), Some(&parent));
+        assert_eq!(binding_header(&upgraded.connection).unwrap().unwrap(), expected);
+        assert_eq!(read(&mut query), expected);
+        assert_eq!(prior.query_row("SELECT count(*) FROM pragma_index_info('sync_binding_header')", [], |r|r.get::<_,u32>(0)).unwrap(),1);
+        write_binding_at(&upgraded.connection, &parent, -1).unwrap();
+        assert_eq!(read(&mut query).2, -1);
+    }
+
+    #[test]
+    fn large_records_keep_the_last_byte_and_reject_missing_fields() {
+        let d = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&d.path().join("ledger.db")).unwrap();
+        let mut binding = bound(&mut store);
+        binding.writers.confirmed.insert("long".into(), "𐐀".repeat(300_000));
+        write_binding(&store.connection, &binding).unwrap();
+        assert!(store.matches_sync_binding(&binding).unwrap());
+        let raw = serde_json::to_string_pretty(&binding).unwrap();
+        store.connection.execute("UPDATE sync_binding_v2 SET data=?1", [&raw]).unwrap();
+        assert!(store.matches_sync_binding(&binding).unwrap());
+        binding.writers.confirmed.get_mut("long").unwrap().push('x');
+        assert!(!store.matches_sync_binding(&binding).unwrap());
+        let invalid = format!("{{\"extra\":\"{}\"}}", "z".repeat(1_048_576));
+        store.connection.execute("UPDATE sync_binding_v2 SET data=?1", [invalid]).unwrap();
+        assert!(store.sync_binding().is_err());
+        assert!(store.matches_sync_binding(&binding).is_err());
+    }
+
+    #[test]
+    fn large_upload_reopens_as_exact_legacy_text_and_keeps_receipt_identity() {
+        let d = tempfile::tempdir().unwrap();
+        let mut library = Budgets::load(d.path()).unwrap();
+        let id = library.create().unwrap();
+        let path = library.database(&id).unwrap();
+        let mut store = Store::open_budget(&path, &id).unwrap();
+        let base = bound(&mut store);
+        let status = store.status().unwrap();
+        let mut intent = UploadIntent {
+            operation_id: "large".into(), identity: identity(), expected_version: "1".into(),
+            local_revision: status.revision, candidate: base.base,
+            manifest: json!({"kind":"update","unicode":"ميزانية\n💾"}),
+            payload: (0..=255).cycle().take(1024 * 1024).collect(),
+            metadata: "a\"b\u{0}c".into(), digest: "digest".into(),
+        };
+        // SQLite refuses incremental writes to indexed columns. Force a
+        // failure after reservation and verify that nothing can resume it.
+        store.connection.execute_batch("CREATE INDEX inject_failure ON sync_upload_v2(data)").unwrap();
+        assert!(store.prepare_upload(&intent, &status.token).is_err());
+        assert!(store.pending_upload().unwrap().is_none());
+        store.connection.execute_batch("DROP INDEX inject_failure").unwrap();
+        store.prepare_upload(&intent, &status.token).unwrap();
+        store.prepare_upload(&intent, &status.token).unwrap();
+        *intent.payload.last_mut().unwrap() ^= 1;
+        assert!(store.prepare_upload(&intent, &status.token).is_err());
+        *intent.payload.last_mut().unwrap() ^= 1;
+        drop(store);
+        let mut store = Store::open_budget(&path, &id).unwrap();
+        let raw: String = store.connection.query_row(
+            "SELECT data FROM sync_upload_v2 WHERE typeof(data)='text' AND json_valid(data)",
+            [], |r| r.get(0)).unwrap();
+        assert_eq!(raw, serde_json::to_string(&intent).unwrap());
+        assert_eq!(store.pending_upload().unwrap().as_ref(), Some(&intent));
+        let mut slot = library.prepare_delivery("account-a", "large", Some(&id),
+            &intent.manifest, &intent.payload, &intent.metadata, "digest").unwrap();
+        drop(library);
+        let mut library = Budgets::load(d.path()).unwrap();
+        assert_eq!(library.pending_delivery("account-a").unwrap().as_ref(), Some(&slot));
+        let receipt = json!({"outcome":"accepted","version":"2"});
+        let catalog = Connection::open(d.path().join("library.sqlite3")).unwrap();
+        catalog.execute_batch("CREATE INDEX inject_failure ON delivery_slot(data)").unwrap();
+        assert!(library.record_delivery_receipt("account-a", &slot.sequence, "digest", &receipt).is_err());
+        assert_eq!(library.pending_delivery("account-a").unwrap().as_ref(), Some(&slot));
+        catalog.execute_batch("DROP INDEX inject_failure").unwrap();
+        library.record_delivery_receipt("account-a", &slot.sequence, "digest", &receipt).unwrap();
+        assert!(library.record_delivery_receipt("account-a", &slot.sequence, "digest", &json!({})).is_err());
+        slot.receipt = Some(receipt.clone());
+        slot.state = "received".into();
+        assert_eq!(library.pending_delivery("account-a").unwrap().as_ref(), Some(&slot));
+        let raw: String = catalog.query_row(
+            "SELECT data FROM delivery_slot WHERE typeof(data)='text' AND json_valid(data)",
+            [], |r| r.get(0)).unwrap();
+        assert_eq!(raw, serde_json::to_string(&slot).unwrap());
+        store.acknowledge_upload("large", "digest", Some("2"), &receipt).unwrap();
+        library.complete_delivery("account-a", &slot.sequence, "digest").unwrap();
+        assert!(library.pending_delivery("account-a").unwrap().is_none());
+    }
+
     #[test]
     fn prepared_bytes_and_identity_are_immutable() {
         let d = tempfile::tempdir().unwrap();
@@ -798,6 +976,19 @@ pub struct Binding {
     pub base: Budget,
 }
 
+// A receive stamps the revision allocated by its transaction. Borrow the
+// ledger and writer history while serializing that revision.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BindingRecord<'a> {
+    identity: &'a RemoteIdentity,
+    remote_version: &'a str,
+    acknowledged_local_revision: i64,
+    #[serde(skip_serializing_if = "WriterState::empty")]
+    writers: &'a WriterState,
+    base: &'a Budget,
+}
+
 /// The last accepted edit per property. A receipt past a gap proves delivery,
 /// but its optimistic writers cannot be used to apply the missing pages.
 pub type Writers = std::collections::BTreeMap<String, String>;
@@ -914,14 +1105,21 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
         CREATE TABLE IF NOT EXISTS sync_notices_v2(id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, version TEXT NOT NULL, token TEXT NOT NULL, messages TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_binding_v2(id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL CHECK(json_valid(data)));
         CREATE INDEX IF NOT EXISTS sync_binding_header ON sync_binding_v2(
-            json_extract(data,'$.identity'), json_extract(data,'$.remoteVersion'),
-            json_extract(data,'$.acknowledgedLocalRevision'));
-        CREATE TABLE IF NOT EXISTS sync_upload_v2(operation_id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(data)), state TEXT NOT NULL CHECK(state IN ('prepared','terminal')), receipt TEXT CHECK(receipt IS NULL OR json_valid(receipt)));
+            json_extract(data,'$.identity','$.remoteVersion','$.acknowledgedLocalRevision'));
+        CREATE TABLE IF NOT EXISTS sync_upload_v2(operation_id TEXT PRIMARY KEY, data TEXT NOT NULL CHECK(json_valid(rtrim(data))), state TEXT NOT NULL CHECK(state IN ('prepared','terminal')), receipt TEXT CHECK(receipt IS NULL OR json_valid(receipt)));
         CREATE UNIQUE INDEX IF NOT EXISTS sync_one_prepared_upload ON sync_upload_v2(state) WHERE state='prepared';
         CREATE TABLE IF NOT EXISTS sync_local_state(id INTEGER PRIMARY KEY CHECK(id=1), dirty INTEGER NOT NULL DEFAULT 1, blocked INTEGER NOT NULL DEFAULT 0, retired INTEGER NOT NULL DEFAULT 0);
         INSERT OR IGNORE INTO sync_local_state(id) VALUES(1);
         CREATE TABLE IF NOT EXISTS editor_checkpoints(editor_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
     ").map_err(|e| e.to_string())?;
+    // Preserve the index name for older readers using INDEXED BY. Either
+    // projection also works with the other index via a singleton table read.
+    if !connection.is_autocommit() && legacy_header(connection)? {
+        connection.execute_batch("DROP INDEX sync_binding_header;
+            CREATE INDEX sync_binding_header ON sync_binding_v2(
+                json_extract(data,'$.identity','$.remoteVersion','$.acknowledgedLocalRevision'));")
+            .map_err(|e| e.to_string())?;
+    }
     if !connection.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('sync_edit_log') WHERE name='trace')", [], |row| row.get::<_,bool>(0)).map_err(|e|e.to_string())? {
         connection.execute_batch("ALTER TABLE sync_edit_log ADD COLUMN trace BLOB;").map_err(|e|e.to_string())?;
     }
@@ -1088,24 +1286,47 @@ pub(crate) fn checkpoint_writers(connection: &Connection) -> Result<Writers> {
         .transpose().map(Option::unwrap_or_default)
 }
 
+// SQLite already holds the text until the row callback returns. Frozen
+// uploads include a byte array in the legacy JSON representation, so an
+// additional String can be several times the size of the encrypted image.
+pub(crate) fn json_column<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>) -> Result<T> {
+    let text = r.get_ref(0).map_err(|e| e.to_string())?.as_str().map_err(|e| e.to_string())?;
+    serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
 pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
-    let raw: Option<String> = connection
-        .query_row("SELECT data FROM sync_binding_v2 WHERE id=1", [], |r| {
-            r.get(0)
-        })
-        .optional()
-        .map_err(|e| e.to_string())?;
-    raw.map(|s| serde_json::from_str(&s).map_err(|e| format!("Unreadable sync ancestry: {e}")))
-        .transpose()
+    connection
+        .query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [],
+            |r| Ok(frozen::read(connection, "sync_binding_v2", r)))
+        .optional().map_err(|e| e.to_string())?
+        .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))
 }
 pub(crate) fn write_binding(connection: &Connection, binding: &Binding) -> Result<()> {
+    write_binding_at(connection, binding, binding.acknowledged_local_revision)
+}
+
+pub(crate) fn write_binding_at(connection: &Connection, binding: &Binding, revision: i64) -> Result<()> {
     valid_identity(&binding.identity)?;
     decimal(&binding.remote_version)?;
     crate::domain::validate(&binding.base)?;
-    connection.execute("INSERT INTO sync_binding_v2 VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
-        [serde_json::to_string(binding).map_err(|e| e.to_string())?]).map_err(|e| e.to_string())?;
+    let record = BindingRecord {
+        identity: &binding.identity,
+        remote_version: &binding.remote_version,
+        acknowledged_local_revision: revision,
+        writers: &binding.writers,
+        base: &binding.base,
+    };
+    // Let SQLite keep the only serialized copy while updating the
+    // expression index and validating the new ledger.
+    let mut statement = connection.prepare(
+        "INSERT INTO sync_binding_v2 VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+    ).map_err(|e| e.to_string())?;
+    let json = frozen::binding_json(&record)?;
+    statement.raw_bind_parameter(1, json).map_err(|e| e.to_string())?;
+    statement.raw_execute().map_err(|e| e.to_string())?;
     Ok(())
 }
+
 // The durable inputs select exactly one transition. Unknown delivery stays
 // prepared. A terminal receipt may be retried across a library crash.
 #[derive(Debug, PartialEq)]
@@ -1140,36 +1361,27 @@ impl UploadIntent {
     }
 }
 
-pub(crate) fn write_intent(connection: &Connection, intent: &UploadIntent) -> Result<()> {
+pub(crate) fn write_intent(connection: &rusqlite::Transaction<'_>, intent: &UploadIntent) -> Result<()> {
     valid_identity(&intent.identity)?;
     decimal(&intent.expected_version)?;
     if intent.operation_id.is_empty() || intent.digest.is_empty() {
         return Err("Upload intent requires an operation ID and request digest.".into());
     }
     crate::domain::validate(&intent.candidate)?;
-    let raw = serde_json::to_string(intent).map_err(|e| e.to_string())?;
-    let existing: Option<(String, String)> = connection
+    let existing = connection
         .query_row(
-            "SELECT data,state FROM sync_upload_v2 WHERE operation_id=?1",
+            &format!("SELECT {},state FROM sync_upload_v2 WHERE operation_id=?1", frozen::SOURCE),
             [&intent.operation_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| if r.get::<_,String>(2)? == "prepared" {
+                Ok(frozen::matches(connection, "sync_upload_v2", r, intent))
+            } else { Ok(Ok(false)) },
         )
-        .optional()
-        .map_err(|e| e.to_string())?;
-    if let Some((saved, state)) = existing {
-        return if saved == raw && state == "prepared" {
-            Ok(())
-        } else {
-            Err("An immutable sync operation cannot be reused or changed.".into())
-        };
+        .optional().map_err(|e| e.to_string())?.transpose()?;
+    match existing {
+        Some(true) => Ok(()),
+        Some(false) => Err("An immutable sync operation cannot be reused or changed.".into()),
+        None => frozen::intent(connection, intent),
     }
-    connection
-        .execute(
-            "INSERT INTO sync_upload_v2(operation_id,data,state) VALUES(?1,?2,'prepared')",
-            params![intent.operation_id, raw],
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(())
 }
 
 // Local review messages never travel on the advisory channel. Keep a token for the
@@ -1205,7 +1417,7 @@ pub fn position(version: &str, stamp: u64) -> String {
     if stamp == 0 { version.into() } else { format!("{version}+{stamp}") }
 }
 /// A file nobody opened since the update hasn't got the tables a shared budget needs.
-fn has_table(db: &Connection, name: &str) -> Result<bool> {
+pub(crate) fn has_table(db: &Connection, name: &str) -> Result<bool> {
     db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1)", [name], |r| r.get(0)).map_err(|e| e.to_string())
 }
 pub(crate) fn access_row(db: &Connection) -> Result<Option<(String, String)>> {
@@ -1242,17 +1454,32 @@ pub struct OwnRecord {
 
 // SQLite maintains this index in the same transaction as the binding. Scanning
 // the singleton index avoids reading the ledger embedded in the table row.
-const HEADER: &str = "SELECT json_extract(data,'$.identity'), json_extract(data,'$.remoteVersion'),
+const LEGACY_HEADER: &str = "SELECT json_extract(data,'$.identity'), json_extract(data,'$.remoteVersion'),
     json_extract(data,'$.acknowledgedLocalRevision') FROM sync_binding_v2 INDEXED BY sync_binding_header";
 
-fn binding_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
-    let header: Option<(String, String, i64)> = db.query_row(HEADER, [], |r| {
-        Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-    }).optional().map_err(|e| e.to_string())?;
-    header.map(|(raw, version, ack)| {
-        let identity = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
-        Ok((identity, version, ack))
-    }).transpose()
+fn legacy_header(db: &Connection) -> Result<bool> {
+    db.query_row("SELECT count(*)=3 FROM pragma_index_info('sync_binding_header')", [], |r| r.get(0))
+        .map_err(|e| e.to_string())
+}
+
+const HEADER: &str = "SELECT json_extract(data,'$.identity','$.remoteVersion','$.acknowledgedLocalRevision')
+    FROM sync_binding_v2 INDEXED BY sync_binding_header";
+
+pub(crate) fn binding_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
+    // A read-only probe can precede the first writable open after upgrading.
+    // Use the installed expression so idle probes never parse an entire ledger.
+    if legacy_header(db)? {
+        let header: Option<(String, String, i64)> = db.query_row(LEGACY_HEADER, [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        }).optional().map_err(|e| e.to_string())?;
+        return header.map(|(raw, version, ack)| {
+            let identity = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            Ok((identity, version, ack))
+        }).transpose();
+    }
+    let header: Option<String> = db.query_row(HEADER, [], |r| r.get(0))
+        .optional().map_err(|e| e.to_string())?;
+    header.map(|raw| serde_json::from_str(&raw).map_err(|e| e.to_string())).transpose()
 }
 
 // Both the scheduler and the displayed status must see prepared sends
@@ -1321,6 +1548,18 @@ impl Store {
 
     pub fn sync_binding(&self) -> Result<Option<Binding>> {
         read_binding(&self.connection)
+    }
+
+    /// Compare the entire verified parent across a download, including writers
+    /// and base. Only older or differently formatted rows need a second decode.
+    pub fn matches_sync_binding(&self, expected: &Binding) -> Result<bool> {
+        let db = &self.connection;
+        db.query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [], |r| {
+            Ok(frozen::matches(db, "sync_binding_v2", r, expected).and_then(|same| {
+                if same { return Ok(true); }
+                frozen::read::<Binding>(db, "sync_binding_v2", r).map(|current| &current == expected)
+            }))
+        }).optional().map_err(|e| e.to_string())?.unwrap_or(Ok(false))
     }
 
     /// Establishes verified ancestry. Callers must never infer this from budget names.
@@ -1517,16 +1756,7 @@ impl Store {
         Self::prepared_from(&self.connection)
     }
     pub(crate) fn prepared_from(connection: &Connection) -> Result<Option<UploadIntent>> {
-        let raw: Option<String> = connection
-            .query_row(
-                "SELECT data FROM sync_upload_v2 WHERE state='prepared'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        raw.map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
-            .transpose()
+        frozen::prepared(connection, None)
     }
     pub fn prepare_upload(&mut self, intent: &UploadIntent, expected_token: &str) -> Result<()> {
         self.freeze_upload(intent, expected_token, None)
@@ -1619,17 +1849,19 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        let row: Option<(String, String, Option<String>)> = tx
+        let (intent, state, previous) = tx
             .query_row(
-                "SELECT data,state,receipt FROM sync_upload_v2 WHERE operation_id=?1",
+                &format!("SELECT {},state,receipt FROM sync_upload_v2 WHERE operation_id=?1", frozen::SOURCE),
                 [operation_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((frozen::read::<UploadIntent>(&tx, "sync_upload_v2", r), r.get::<_,String>(2)?, r.get::<_,Option<String>>(3)?)),
             )
             .optional()
-            .map_err(|e| e.to_string())?;
-        let (raw, state, previous) =
-            row.ok_or("The sync operation is missing; preserve this budget for recovery.")?;
-        let intent: UploadIntent = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .ok_or("The sync operation is missing; preserve this budget for recovery.")?;
+        let mut intent = intent?;
+        // The request and receipt were verified before entering this transaction.
+        // Keep the frozen candidate and proof, release the ciphertext.
+        intent.payload = Vec::new();
         if intent.digest != digest {
             return Err("The receipt does not match the immutable request.".into());
         }
@@ -1654,10 +1886,7 @@ impl Store {
                     &intent,
                     receipt,
                     version,
-                    prior
-                        .as_ref()
-                        .map(|b| b.writers.confirmed.clone())
-                        .unwrap_or_default(),
+                    prior.as_ref(),
                 )?;
                 crate::ordered_edits::retire(&tx, intent.local_revision)?;
                 if matches!(transition, Resolution::FetchThrough(_)) {

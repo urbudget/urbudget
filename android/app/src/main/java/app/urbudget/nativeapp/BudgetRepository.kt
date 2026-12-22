@@ -21,6 +21,20 @@ class BudgetEdit(val patch: JSONObject, val summary: JSONObject?, val review: JS
     fun applyTo(base: JSONObject): JSONObject = budget ?: applyBudgetPatch(base, patch)
 
     companion object {
+        /** An optional sync refresh may advance only the light copy it was computed from. */
+        fun receive(reply: JSONObject, from: String, to: String): BudgetEdit? {
+            if (from == to || from.substringBefore(':') != to.substringBefore(':') || reply.opt("token") != to ||
+                reply.optJSONObject("editResult")?.opt("kind") != "patch") return null
+            val edit = decode(reply, from) ?: return null
+            val rows = edit.patch.optJSONObject("transactions") ?: return null
+            val upsert = rows.optJSONArray("upsert") ?: return null
+            val delete = rows.optJSONArray("delete") ?: return null
+            if (edit.patch.length() != 1 || rows.has("order") ||
+                (0 until upsert.length()).any { upsert.optJSONObject(it)?.opt("id") !is String } ||
+                (0 until delete.length()).any { delete.opt(it) !is String }) return null
+            return edit
+        }
+
         /** Decode before adopting the token. Null requires a fresh read of the saved budget. */
         fun decode(reply: JSONObject, expected: String): BudgetEdit? {
             reply.optJSONObject("review")?.let { return BudgetEdit(JSONObject(), null, it) }
@@ -66,6 +80,7 @@ interface BudgetStorage {
     val canUndo: Boolean get() = false
     val canRedo: Boolean get() = false
     fun open(): StoredBudget
+    fun openAfterSync(base: JSONObject, from: String, to: String): StoredBudget = open()
     /** Forget the revision, so the next `open` reads the budget. */
     fun invalidate() {}
     /** The whole stored budget as compact text, on a worker: exports. Null when none is open. */
@@ -169,6 +184,12 @@ class BudgetRepository(
     fun exportBudget(): String? = root?.let { storage.complete() }
 
     suspend fun load(): BudgetSnapshot = mutex.withLock { reload() }
+
+    suspend fun loadAfterSync(base: JSONObject, from: String, to: String): BudgetSnapshot = mutex.withLock {
+        if (base !== root || storage.revision != from || cachedIdentity != storage.identity) return@withLock reload()
+        val stored = storage.openAfterSync(base, from, to)
+        try { opened(stored) } catch (moved: StaleBudget) { reload() }
+    }
 
     /** `reloadOnce`, until rows and totals come from one revision. */
     private fun reload(): BudgetSnapshot {

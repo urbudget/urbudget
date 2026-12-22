@@ -141,7 +141,11 @@ impl Transport<'_> {
         }
         own.view.learn(&budget);
         // Nobody else can put something in a field that is this person's alone.
-        let budget = urbudget_core::audience::join(own.view.shared(&budget).into_owned(), &own.known);
+        let shared = match own.view.shared(&budget) {
+            std::borrow::Cow::Borrowed(_) => budget,
+            std::borrow::Cow::Owned(filtered) => filtered,
+        };
+        let budget = urbudget_core::audience::join(shared, &own.known);
         let previous = base.map(|b| b.writers.confirmed.clone()).unwrap_or_default();
         let writers = own.view.join_writers(writers, &previous);
         Ok(Received { budget, writers, own: Some(own) })

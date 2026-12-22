@@ -3,6 +3,7 @@
 // SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
 // later pre-sharing build (58125b25) that can already read effects. These are different gates.
 import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
 import { readdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
 
@@ -87,6 +88,110 @@ export async function sharingChecks(kit) {
     d.budget = (await open(d, r.budgetId)).id;
     d.remote = r.budgetId;
     return grant;
+  }
+
+  // Opt in separately. Two devices, the two durable SQLite delivery records,
+  // the Worker and the proxy all need room for a nearly full checkpoint.
+  if (only === "near-limit checkpoint") {
+    const owner = account("checkpoint_owner", true);
+    check("near-limit checkpoint survives a lost blob response and restart", async () => {
+      const a = await join(owner, "checkpoint-writer", { program: process.env.SYNC_QA_CREATE });
+      const image = initial();
+      const expected = createHash("sha256");
+      for (let n = 0; n < 16850; n++) {
+        const memo = randomBytes(3072).toString("base64url");
+        expected.update(memo);
+        image.transactions.push({ ...transaction("row-" + n), memo });
+      }
+      const count = image.transactions.length;
+      const id = await a.call("create_budget", { budget: image });
+      image.transactions.length = 0;
+      a.fault.dropBlob = true;
+      const start = performance.now();
+      // Also exercise a writable upgrade on the original empty delivery
+      // queues, before this version freezes its first large upload.
+      if (process.env.SYNC_QA_CREATE) {
+        await a.halt();
+        a.start(binary);
+        await a.call("sync_unlock", { secret });
+      }
+      await wake(a);
+      const attempts = a.fault.requests.filter(r => r.path.endsWith("/blob"));
+      assert.equal(attempts.length, 1);
+      const blob = attempts[0];
+      assert.equal(blob.status, 200);
+      assert.ok(blob.requestBytes >= 49 * 1024 ** 2 && blob.requestBytes <= 50 * 1024 ** 2, String(blob.requestBytes));
+      assert.ok(!a.fault.requests.some(r => r.completed > start && r.path.endsWith("/commit")));
+      const uploaded = performance.now();
+      // Change engines on the very same directory while both records are
+      // pending. A second reader alone only exercises wire compatibility.
+      await a.halt();
+      a.start(process.env.SYNC_QA_RESUME || binary);
+      await a.call("sync_unlock", { secret });
+      await settled(a);
+      const saved = await only1(a);
+      assert.equal(saved.id, id);
+      assert.equal(saved.pending, false);
+      assert.equal(uploads(a).length, 1, "a ready blob must not be uploaded twice");
+      assert.equal(a.fault.requests.filter(r => r.completed > start && r.path.endsWith("/commit") && r.status === 200).length, 1);
+      const committed = performance.now();
+      // A second installation exercises both the wire reader and SQLite import.
+      const peer = await join(owner, "checkpoint-reader", { program: process.env.SYNC_QA_PREVIOUS });
+      await settled(peer);
+      await open(peer, saved.remoteId);
+      const rows = (await budget(peer)).transactions;
+      assert.equal(rows.length, count);
+      const actual = createHash("sha256");
+      for (const [i, t] of rows.entries()) {
+        assert.equal(t.id, "row-" + i);
+        actual.update(t.memo);
+      }
+      assert.equal(actual.digest("hex"), expected.digest("hex"));
+      console.log("checkpoint", JSON.stringify({ bytes: blob.requestBytes, blobMs: blob.elapsedMs,
+        firstPassMs: Math.round(uploaded - start), restartAndSettleMs: Math.round(committed - uploaded),
+        peerAndCompareMs: Math.round(performance.now() - committed) }));
+    });
+  }
+
+  {
+    const o = account("batch_owner", true), e = account("batch_editor");
+    check("an open window receives a burst of incoming edits as one patch", async () => {
+      const a = await join(o, "batch-owner"), b = await join(e, "batch-editor");
+      const uid = await share(a, 8);
+      await invite(a, uid, b, "editor");
+      await settled(a, b);
+      const before = await a.call("load_budget", { light: true });
+      const token = async () => (await a.call("database_status")).token;
+      const checkPatch = async (from, ids) => {
+        const reply = await a.call("load_budget", { light: true, sinceToken: from });
+        assert.deepEqual(reply.editResult, { version: 1, kind: "patch", baseToken: from });
+        assert.equal(reply.token, await token());
+        assert.equal(reply.budget, undefined);
+        assert.deepEqual(Object.keys(reply.patch), ["transactions"]);
+        const rows = reply.patch.transactions;
+        assert.deepEqual(rows.delete, []);
+        assert.deepEqual(rows.upsert.map(t => t.id), ids);
+        return rows.upsert;
+      };
+      const ids = ["existing-2", "existing-3", "existing-4"];
+      for (const id of ids) { await clear(b, id); await settled(b); }
+      // Three immutable publications, one authoritative receive.
+      await settled(a);
+      const mid = await token();
+      assert.notEqual(mid, before.token);
+      await checkPatch(before.token, ids);
+      for (const id of ["existing-5", "existing-6"]) {
+        await clear(b, id);
+        await settled(b, a);
+      }
+      // The window skipped two intermediate notifications. Any retained
+      // base must converge, including one from before the first download.
+      await checkPatch(mid, ["existing-5", "existing-6"]);
+      const writes = await checkPatch(before.token, [...ids, "existing-5", "existing-6"]);
+      const after = await a.call("load_budget", { light: true });
+      const byId = new Map(writes.map(t => [t.id, t]));
+      assert.deepEqual(before.budget.transactions.map(t => byId.get(t.id) ?? t), after.budget.transactions);
+    });
   }
 
   {
@@ -659,6 +764,49 @@ export async function sharingChecks(kit) {
       assert.deepEqual((await panel(a)).rows,[]);
     });
   }
+  // Use a preceding build that already supports sharing. Keep the same files,
+  // grant and account through both switches, including unacknowledged edits.
+  const previous = process.env.SYNC_QA_PREVIOUS;
+  if (previous) {
+    const o = account("upgrade_owner", true), e = account("upgrade_editor");
+    check("shared budget upgrades in place and reopens on the previous reader", async () => {
+      const a = await join(o, "upgrade-owner", { program: previous });
+      const b = await join(e, "upgrade-editor");
+      const uid = await share(a, 6);
+      await invite(a, uid, b, "editor");
+      const personal = [mine(await budget(a)), mine(await budget(b))];
+      const add = async (d, id) => {
+        const expectedToken = (await d.call("database_status")).token;
+        const saved = await d.call("edit_budget", { expectedToken, ...month,
+          steps: [{ method: "saveTransaction", params: { transaction: transaction(id) } }] });
+        assert.ok(!saved.review);
+      };
+      const reopen = async (program, ids) => {
+        await a.halt();
+        a.start(program);
+        await a.call("sync_unlock", { secret });
+        assert.equal((await only1(a)).id, a.budget);
+        await a.call("library_open", { id: a.budget });
+        await settled(a, b);
+        for (const [index, d] of [a, b].entries()) {
+          const view = await budget(d);
+          assert.deepEqual(mine(view), personal[index]);
+          assert.equal(view.transactions.length, 6 + ids.length);
+          for (const id of ids) assert.equal(view.transactions.filter(t => t.id === id).length, 1);
+        }
+      };
+      await add(a, "before-upgrade");
+      await add(b, "concurrent");
+      await settled(b);
+      const ids = ["before-upgrade", "concurrent"];
+      await reopen(binary, ids);
+      await add(a, "before-rollback");
+      ids.push("before-rollback");
+      await reopen(previous, ids);
+      await reopen(binary, ids);
+    });
+  }
+
   if (tagged) {
     const o = account("tag_owner", true);
     check("tagged client creates both files before upgrade", async () => {
