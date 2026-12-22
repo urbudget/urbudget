@@ -399,7 +399,7 @@ export function SettingsPage({
         ]}
       />
 
-      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} />}
+      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} openBudget={openBudget} />}
 
       {tab === "general" && (
         <>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FolderOpen, Trash2 } from "lucide-react";
+import { FolderOpen, Trash2, Users } from "lucide-react";
 import { Modal } from "./forms";
 import { api, type BudgetListing } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
@@ -142,8 +142,10 @@ export function NewBudgetDialog({
 }
 
 /** One account library, including downloads and recoverable trash. */
-export function ManageBudgetsDialog({ close, open, onNew, changed }: {
+export function ManageBudgetsDialog({ close, open, onNew, changed, onSharing }: {
   close: () => void; open: (id: string) => Promise<void>; onNew?: () => void; changed?: () => Promise<void>;
+  /** Where budgets are shared: a shared one says who it's shared with there. */
+  onSharing?: () => void;
 }) {
   const toast = useToast();
   // The library, and whether sync's settings add a choice to its rows, as last read (ui/page.tsx):
@@ -212,6 +214,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed }: {
             {readable && manageable && b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
             {((recovery && readable) || (readable && manageable && trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
             {readable && !recovery && !trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
+            {readable && b.access && !trashed && !recovery && onSharing && <button className="icon-button" title={t("Manage sharing")} aria-label={t("Manage sharing")} onClick={() => { close(); onSharing(); }}><Users size={15} /></button>}
             {readable && manageable && b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
             {!recovery && !trashed && manageable && <button className="icon-button" disabled={busy} title={t("Move to Trash")} aria-label={t("Delete {budget}", { budget: b.name })} onClick={() => setConfirm(b)}><Trash2 size={15} /></button>}
           </div>

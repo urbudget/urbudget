@@ -40,7 +40,7 @@ import { BudgetPage } from "./BudgetPage";
 import type { PlannerDrafts } from "./Planner";
 import { SettingsPage, type Tab as SettingsTab } from "./SettingsPage";
 import { useCloud } from "./cloud";
-import { SyncChip } from "./CloudBadges";
+import { SyncChip, ViewOnlyChip } from "./CloudBadges";
 import { SyncSettings } from "./CloudSettings";
 import { useEditorCheckpoint, flushAllEditorDrafts } from "./editorCheckpoint";
 import { useAutomaticUpdate, useUpdatedNotice, useUpdates } from "./updates";
@@ -794,7 +794,7 @@ export default function App() {
       </div>
     );
   }
-  const syncSettings = <SyncSettings cloud={cloud} budgetId="" isClean={() => true} manageBudgets={() => setDialog({ type: "manageBudgets" })} />;
+  const syncSettings = <SyncSettings cloud={cloud} budgetId="" isClean={() => true} manageBudgets={() => setDialog({ type: "manageBudgets" })} openBudget={switchBudget} />;
   // Search without a budget (Request 57): the library, setup and guidance only.
   const searchCapabilities = desktopCapabilities({
     cloud: desktop, billing: desktop && !!cloud.status?.email, updates: desktop, assistant: desktop, bankSync: desktop, ibkr: desktop,
@@ -1271,6 +1271,7 @@ export default function App() {
   const cloudChips = (
     <>
       <UpdateChip updates={updates} onOpen={() => openSettings("general")} />
+      <ViewOnlyChip cloud={cloud} onOpen={() => openSettings("sync")} />
       <SyncChip cloud={cloud} onOpen={() => openSettings("sync")} />
     </>
   );
@@ -1332,6 +1333,7 @@ export default function App() {
         onLoan={loanActions.plan}
         onSetArchived={setAccountArchived}
         onSwitchBudget={(id) => void switchBudget(id).catch(() => {})}
+        onSharing={() => openSettings("sync")}
         onNewBudget={() => setDialog({ type: "newBudget" })}
         onManageBudgets={() => setDialog({ type: "manageBudgets" })}
       />
@@ -1659,6 +1661,7 @@ export default function App() {
           open={switchBudget}
           changed={model.refreshDatabase}
           onNew={() => setTimeout(() => setDialog({ type: "newBudget" }))}
+          onSharing={() => openSettings("sync")}
         />
       )}
       {dialog?.type === "account" && (

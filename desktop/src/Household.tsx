@@ -1,130 +1,392 @@
-import { useEffect, useRef, useState } from "react";
-import { Users } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, Check, Link2, MoreHorizontal, Plus, UserPlus, Users } from "lucide-react";
 import { engineCall } from "./engineCall";
 import { errorText } from "./format";
 import { Modal } from "./forms";
 import { t } from "./i18n";
-import { SlowSpinner } from "./ui";
+import { QrImage, type Qr } from "./QrImage";
+import { BusySpinner, Menu, SlowSpinner, useToast, usePageData, type MenuItem } from "./ui";
 
-type Action = { label: string; detail?: string; request: { action: string } };
-type Row = { title: string; info: string; actions: Action[]; people?: Row[] };
-type Panel = { rows: Row[]; notice?: string; join?: string; setup: string };
-type Reply = { preview?: Row; needsSync?: boolean; invitation?: string; notice?: string };
-type Props = { email: string; unlocked: boolean; changed: (sync: boolean) => Promise<void> };
+/** What can be done, in the engine's words (sharing/panel.rs). Without a `confirm` it is done at
+ *  once; with one it is asked about first, `detail` saying what follows from it. */
+type Action = { label: string; detail?: string; confirm?: string; destructive?: boolean; request: { action: string; role?: string; grant?: string } };
+type Row = { title: string; role?: string; info: string; about?: string | null; tag?: string | null; note?: string | null; actions: Action[] };
+type Shared = Row & { uid?: string; id?: string | null; shared: boolean; summary?: string; people: Row[] };
+type Panel = { rows: Shared[]; notice?: string; join?: string | null; setup: string };
+/** An invitation to pass on. It holds a secret, so it is only ever in this component's state. */
+type Issued = { invitation: string; message: string; notice: string; person: string; qr: Qr };
+type Reply = Partial<Issued> & { preview?: Row; needsSync?: boolean };
+/** The one window open: a question, the invite form, an invitation to send, or joining. */
+type Step =
+  | { kind: "ask"; action: Action; then: () => void; back?: Step }
+  | { kind: "invite"; budget: Shared }
+  | { kind: "issued"; invitation: Issued }
+  | { kind: "join" }
+  | { kind: "answer"; preview: Row };
+type Props = {
+  email: string;
+  unlocked: boolean;
+  /** Each sync pass, so what others did (joined, left) shows without asking. */
+  passAt?: string;
+  /** The budget open now, and opening another: a budget someone shared starts here. */
+  budgetId?: string;
+  open?: (id: string) => Promise<void>;
+  /** Reads the account again, and syncs when `sync`. */
+  changed: (sync: boolean) => Promise<void>;
+};
 
-/** The caller keys this by signed-in email. Invitation text and addresses never enter page data. */
-export function Household({ email, unlocked, changed }: Props) {
-  const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+const find = (row: Row, action: string, role?: string) => row.actions.find((a) => a.request.action === action && (!role || a.request.role === role));
+const ROLES = ["viewer", "editor"] as const;
+
+/**
+ * Budgets shared with other people: who is in each, inviting them, and joining someone else's.
+ * The caller keys this by signed-in email.
+ */
+export function Household({ email, unlocked, passAt, budgetId, open, changed }: Props) {
+  const toast = useToast();
+  const read = usePageData<Panel>("household", `${email} ${unlocked}`, () => engineCall<Panel>("sync_household", { forEmail: email }), [passAt], { service: true });
+  const panel = read.data;
+  const [step, setStep] = useState<Step>();
+  /** What is being done: a request's action and whom it's about. */
+  const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
-  const [panel, setPanel] = useState<Panel>();
-  const [picked, pick] = useState<{ title: string; action: Action }>();
-  const [recipient, setRecipient] = useState("");
   const [code, setCode] = useState("");
-  const [preview, setPreview] = useState<Row>();
-  const [setup, setSetup] = useState(false);
-  const [issued, setIssued] = useState<Reply>();
-  const [copied, setCopied] = useState(false);
+  /** An invitation accepted before sync was set up here: joining finishes by itself after. */
+  const [held, setHeld] = useState("");
+  const [recipient, setRecipient] = useState("");
+  const [role, setRole] = useState<string>("viewer");
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
   const version = useRef(0);
-  const reset = () => { pick(undefined); setRecipient(""); setError(""); };
-  useEffect(() => {
-    reset();
-    setIssued(undefined);
-    setPanel(undefined);
-    if (!open || !unlocked) {
-      setCode("");
-      setPreview(undefined);
-      setSetup(false);
-    }
-    const current = ++version.current;
-    setBusy(open);
-    if (open) void engineCall<Panel>("sync_household", { forEmail: email })
-      .then(p => { if (version.current === current) setPanel(p); })
-      .catch(e => { if (version.current === current) setError(errorText(e)); })
-      .finally(() => { if (version.current === current) setBusy(false); });
-    return () => { ++version.current; };
-  }, [email, unlocked, open]);
 
-  async function run(request?: Action["request"]) {
-    if (busy) return;
+  const close = () => {
+    setStep(undefined);
+    setError("");
+    setRecipient("");
+    setRole("viewer");
+    setCode("");
+  };
+  // Locked, or gone: nothing asked before counts, and an invitation on show is put away.
+  useEffect(() => {
+    close();
+    setBusy("");
+    return () => void ++version.current;
+  }, [unlocked]);
+
+  /** Sends one request; undefined when it failed (said where it was asked) or no longer matters. */
+  const send = useCallback(async (request: Action["request"], more: Record<string, unknown> = {}): Promise<Reply | undefined> => {
     const current = version.current;
-    const action = request?.action;
-    setBusy(true);
+    setBusy(`${request.action} ${request.grant ?? ""}`);
     setError("");
     try {
-      const answer = request ? await engineCall<Reply>("sync_membership", {
-        ...request, forEmail: email,
-        ...(action === "invite" ? { email: recipient.trim() } : {}),
-        ...(["preview", "accept", "decline"].includes(request.action) ? { invitation: code.trim() } : {}),
-      }) : {};
-      if (version.current !== current) return;
-      reset();
-      if (answer.preview) { setPreview(answer.preview); return; }
-      setSetup(!!answer.needsSync);
-      if (!answer.needsSync) { setCode(""); setPreview(undefined); }
-      if (answer.invitation) { setCopied(false); setIssued(answer); }
-      setPanel(undefined);
-      await changed(unlocked && !answer.needsSync);
-      if (version.current !== current) return;
-      const fresh = await engineCall<Panel>("sync_household", { forEmail: email });
-      if (version.current === current) setPanel(fresh);
+      const reply = await engineCall<Reply>("sync_membership", { ...request, ...more, forEmail: email });
+      return version.current === current ? reply : undefined;
     } catch (e) {
-      if (version.current === current) { reset(); setError(errorText(e)); }
+      if (version.current === current) setError(errorText(e));
     } finally {
-      if (version.current === current) setBusy(false);
+      if (version.current === current) setBusy("");
     }
-  }
+  }, [email]);
+  /** After a change: sync carries it to everyone, then this reads who is in again. */
+  const settle = async (sync = unlocked) => {
+    const current = version.current;
+    await changed(sync);
+    if (version.current !== current) return;
+    const fresh = await engineCall<Panel>("sync_household", { forEmail: email });
+    if (version.current !== current) return;
+    read.set(fresh);
+    return fresh;
+  };
+  /** The same, holding what was pressed as busy until the list says how it is now. */
+  const settled = async (request: Action["request"], sync?: boolean) => {
+    const current = version.current;
+    setBusy(`${request.action} ${request.grant ?? ""}`);
+    try {
+      await settle(sync);
+    } catch (e) {
+      if (version.current === current) toast({ message: errorText(e), tone: "error" });
+    } finally {
+      if (version.current === current) setBusy("");
+    }
+  };
 
-  const row = (r: Row, parent?: string) => (
-    <div className={parent ? "setting-row household-person" : "setting-row"}>
-      <span><strong dir="auto">{r.title}</strong><small>{r.info}</small></span>
-      <span className="sync-actions">{r.actions.map((a) => (
-        <button key={a.label} className="secondary" disabled={busy} onClick={() => {
-          reset();
-          pick({ title: [parent, r.title].filter(Boolean).join(" · "), action: a });
-        }}>{a.label}</button>
-      ))}</span>
-    </div>
+  const act = async (action: Action) => {
+    if (busy) return;
+    const reply = await send(action.request);
+    if (!reply) return;
+    if (reply.invitation) return setStep({ kind: "issued", invitation: reply as Issued });
+    close();
+    await settled(action.request);
+  };
+  /** Does it, or asks first when it has a question. */
+  const start = (action: Action, then = () => void act(action), back?: Step) => {
+    setError("");
+    if (action.confirm) setStep({ kind: "ask", action, then, back });
+    else then();
+  };
+  /** Shares a budget, then opens the invite form: nobody shares one to stop there. */
+  const share = async (budget: Shared, action: Action) => {
+    if (busy) return;
+    if (!(await send(action.request))) return;
+    const current = version.current;
+    setBusy("promote");
+    try {
+      // The first pass makes it a shared budget; another may be needed before it takes people.
+      for (let pass = 0; pass < 3; pass++) {
+        const fresh = (await settle(true))?.rows.find((r) => r.uid === budget.uid);
+        if (version.current !== current) return;
+        if (fresh && find(fresh, "invite")) return setStep({ kind: "invite", budget: fresh });
+      }
+      close();
+    } catch (e) {
+      if (version.current === current) setError(errorText(e));
+    } finally {
+      if (version.current === current) setBusy("");
+    }
+  };
+  const invite = async (budget: Shared) => {
+    const action = find(budget, "invite", role);
+    if (!action || busy) return;
+    const reply = await send(action.request, { email: recipient.trim() });
+    if (!reply?.invitation) return;
+    close();
+    setStep({ kind: "issued", invitation: reply as Issued });
+    await settled(action.request);
+  };
+  const review = async () => {
+    const reply = await send({ action: "preview" }, { invitation: code.trim() });
+    if (reply?.preview) setStep({ kind: "answer", preview: reply.preview });
+  };
+  const answer = async (action: Action, invitation: string) => {
+    const reply = await send(action.request, { invitation });
+    if (!reply) return;
+    close();
+    setHeld(reply.needsSync ? invitation : "");
+    if (action.request.action === "accept" && !reply.needsSync) toast({ message: t("You've joined. The budget opens here once its owner's device has synced."), tone: "success" });
+    await settled(action.request, unlocked && !reply.needsSync);
+  };
+  // Sync was set up for an invitation already accepted: that finishes it.
+  const finish = () => void answer({ label: "", request: { action: "accept" } }, held);
+  useEffect(() => {
+    if (held && unlocked) finish();
+  }, [unlocked]);
+
+  const shared = panel?.rows.filter((r) => r.shared) ?? [];
+  const shareable = panel?.rows.filter((r) => !r.shared) ?? [];
+
+  const personRow = (person: Row) => {
+    const roleAction = find(person, "role");
+    const show = find(person, "code");
+    const rest = person.actions.filter((a) => a !== roleAction && a !== show);
+    return (
+      <PersonRow
+        key={person.title}
+        person={person}
+        busy={!!busy}
+        working={!!busy && busy.endsWith(` ${person.actions[0]?.request.grant}`)}
+        role={roleAction && { action: roleAction, change: () => start(roleAction) }}
+        show={show && { label: show.label, open: () => void act(show) }}
+        more={rest.map((a) => ({ label: a.label, danger: a.destructive, onSelect: () => start(a) }))}
+      />
+    );
+  };
+  const card = (budget: Shared) => {
+    const mine = budget.role === "owner";
+    const canInvite = !!find(budget, "invite");
+    return (
+      <article className="household-budget" key={budget.uid ?? budget.title} aria-label={budget.title}>
+        <div className="setting-row">
+          <span>
+            <strong dir="auto">{budget.title}</strong>
+            <small>{[budget.info, budget.summary].filter(Boolean).join(" · ")}</small>
+            {budget.about && <small>{budget.about}</small>}
+            {budget.note && <small className="warning-text">{budget.note}</small>}
+          </span>
+          <span className="sync-actions">
+            {!mine && open && budget.id && budget.id !== budgetId && (
+              <button className="secondary" disabled={!!busy} onClick={() => void open(budget.id!).catch((e) => toast({ message: errorText(e), tone: "error" }))}>{t("Open")}</button>
+            )}
+            {canInvite && (
+              <button className="secondary" disabled={!!busy} onClick={() => { setError(""); setStep({ kind: "invite", budget }); }}>
+                <UserPlus size={14} /> {t("Invite someone")}
+              </button>
+            )}
+            {budget.actions.filter((a) => a.request.action !== "invite").map((a) => (
+              <button key={a.label} className={a.request.action === "consent" ? "primary" : `secondary${a.destructive ? " danger-text" : ""}`} disabled={!!busy} onClick={() => start(a)}>
+                {a.label}
+              </button>
+            ))}
+          </span>
+        </div>
+        {mine && budget.people.length > 0 && (
+          <ul className="household-people" aria-label={t("People in {budget}", { budget: budget.title })}>
+            <li className="setting-row">
+              <Avatar name={email} />
+              <span className="household-who">
+                <strong dir="auto">{email}</strong>
+                <small>{t("You")}</small>
+              </span>
+              <span className="household-role">{budget.info}</span>
+            </li>
+            {budget.people.map(personRow)}
+          </ul>
+        )}
+      </article>
+    );
+  };
+
+  const failed = error && <p role="alert" className="notice error">{error}</p>;
+  return (
+    <section className="panel household" data-search-anchor="settings.sharing">
+      <div className="panel-title">
+        <h2><Users size={18} /> {t("Shared budgets")}</h2>
+        <span className="sync-actions">
+          <BusySpinner busy={!!busy && !step} />
+          {panel?.join && <button className="secondary" disabled={!!busy} onClick={() => { close(); setStep({ kind: "join" }); }}><Link2 size={14} /> {t("Join a budget")}</button>}
+          {shareable.length > 0 && <button ref={shareButton} className="secondary" aria-haspopup="menu" aria-expanded={sharing} disabled={!!busy} onClick={() => setSharing(!sharing)}><Plus size={14} /> {t("Share a budget")}</button>}
+        </span>
+      </div>
+      {shared.length === 0 && <p className="help">{t("Budget together with people you trust. Shared budgets stay end-to-end encrypted, and only the owner needs a Sync plan.")}</p>}
+      {held && !unlocked && <p className="notice" role="status">{panel?.setup}</p>}
+      {panel?.notice && !held && <p className="help" role="status">{panel.notice}</p>}
+      {read.error && <p role="alert" className="notice error"><span>{read.error}</span> <button className="secondary" onClick={read.reload}>{t("Try again")}</button></p>}
+      {!step && failed}
+      {held && unlocked && error && <button className="secondary" disabled={!!busy} onClick={finish}>{t("Finish joining")}</button>}
+      {!panel && !read.error && <SlowSpinner label={t("Shared budgets")} />}
+      {shared.map(card)}
+      <Menu open={sharing} onClose={() => setSharing(false)} anchor={shareButton} placement="bottom-end" label={t("Share a budget")} items={shareable.map((budget) => {
+        const promote = find(budget, "promote");
+        return { label: budget.title, detail: promote ? undefined : budget.note ?? undefined, disabled: !promote, onSelect: () => promote && start(promote, () => void share(budget, promote)) };
+      })} />
+
+      {step?.kind === "ask" && (
+        <Modal title={step.action.confirm!} close={() => { if (!busy) step.back ? setStep(step.back) : close(); }}>
+          <p>{step.action.detail}</p>
+          {failed}
+          <div className="modal-actions">
+            <button className="secondary" disabled={!!busy} onClick={() => step.back ? setStep(step.back) : close()}>{t("Cancel")}</button>
+            <button className={step.action.destructive ? "danger" : "primary"} disabled={!!busy} onClick={step.then}><BusySpinner busy={!!busy} /> {step.action.label}</button>
+          </div>
+        </Modal>
+      )}
+      {step?.kind === "invite" && (
+        <Modal title={t("Invite to “{budget}”", { budget: step.budget.title })} close={() => { if (!busy) close(); }}>
+          <form className="household-form" onSubmit={(e) => { e.preventDefault(); void invite(step.budget); }}>
+            <label>
+              {t("Their email")}
+              <input type="email" autoComplete="off" autoFocus value={recipient} onChange={(e) => setRecipient(e.target.value)} disabled={!!busy} />
+              <small className="help">{t("The one they sign in to UrBudget with. The invitation works only for them.")}</small>
+            </label>
+            <fieldset className="choice-list" disabled={!!busy}>
+              <legend>{t("What they can do")}</legend>
+              {ROLES.map((r) => find(step.budget, "invite", r)).map((a) => a && (
+                <label key={a.request.role} className={`choice${role === a.request.role ? " selected" : ""}`}>
+                  <input type="radio" name="household-role" checked={role === a.request.role} onChange={() => setRole(a.request.role!)} />
+                  <span><strong>{a.label}</strong><small>{a.detail}</small></span>
+                </label>
+              ))}
+            </fieldset>
+            {failed}
+            <div className="modal-actions">
+              <button type="button" className="secondary" disabled={!!busy} onClick={close}>{t("Cancel")}</button>
+              <button className="primary" disabled={!!busy || !/\S@\S/.test(recipient)}><BusySpinner busy={!!busy} /> {t("Create invitation")}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {step?.kind === "issued" && <Invitation {...step.invitation} close={close} />}
+      {step?.kind === "join" && (
+        <Modal title={t("Join a budget")} close={() => { if (!busy) close(); }}>
+          <form className="household-form" onSubmit={(e) => { e.preventDefault(); void review(); }}>
+            <label>
+              {t("Paste the invitation you were sent")}
+              <textarea rows={5} autoFocus spellCheck={false} autoComplete="off" maxLength={8192} value={code} onChange={(e) => setCode(e.target.value)} disabled={!!busy} />
+              <small className="help">{t("The whole message is fine. You'll see who it's from before you join.")}</small>
+            </label>
+            {failed}
+            <div className="modal-actions">
+              <button type="button" className="secondary" disabled={!!busy} onClick={close}>{t("Cancel")}</button>
+              <button className="primary" disabled={!!busy || !code.trim()}><BusySpinner busy={!!busy} /> {t("Continue")}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+      {step?.kind === "answer" && (
+        <Modal title={t("{person} invited you", { person: step.preview.title })} close={() => { if (!busy) close(); }}>
+          <p><strong>{step.preview.info}</strong><br />{step.preview.about}</p>
+          <p className="help">{step.preview.note}</p>
+          {failed}
+          <div className="modal-actions">
+            {[...step.preview.actions].reverse().map((a) => (
+              <button key={a.label} className={a.request.action === "accept" ? "primary" : "secondary"} disabled={!!busy} onClick={() => start(a, () => void answer(a, code.trim()), step)}>
+                <BusySpinner busy={busy.startsWith(a.request.action)} /> {a.label}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </section>
   );
-  const inviting = picked?.action.request.action === "invite";
-  return <section className="panel household">
-    <div className="setting-row">
-      <h2><Users size={16} /> {t("Shared budgets")}</h2>
-      <button className="link-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Hide") : t("Show")}</button>
-    </div>
-    {open && <>
-      <p className="help">{t("Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.")}</p>
-      {error && <p role="alert" className="danger-text">{error}</p>}
-      {busy && <SlowSpinner label={t("Shared budgets")} />}
-      {panel?.join && !preview && <div className="setting-row">
-        <label>{panel.join}<input type="password" autoComplete="off" spellCheck={false} maxLength={2048} value={code} onChange={e => setCode(e.target.value)} disabled={busy} /></label>
-        <button className="secondary" disabled={!code.trim() || busy} onClick={() => void run({action:"preview"})}>{t("Review")}</button>
-      </div>}
-      {preview && <div className="household-group">{row(preview)}
-        <button className="link-button" disabled={busy} onClick={() => { setCode(""); setPreview(undefined); setSetup(false); }}>{t("Cancel")}</button>
-      </div>}
-      <p className="help" role="status">{setup && !unlocked ? panel?.setup : panel?.notice}</p>
-      {panel?.rows.map((r, i) => <div key={i} className="household-group">{row(r)}
-        {r.people?.map(p => <div key={p.title}>{row(p, r.title)}</div>)}
-      </div>)}
-      <button className="link-button" disabled={busy} onClick={() => void run()}>{unlocked ? t("Sync now") : t("Try again")}</button>
-      {picked && <Modal title={picked.action.label} close={() => { if (!busy) reset(); }}>
-        <strong dir="auto">{picked.title}</strong>
-        <p>{picked.action.detail}</p>
-        {inviting && <label>{t("Email")}<input type="email" autoComplete="off" value={recipient} onChange={e => setRecipient(e.target.value)} disabled={busy} /></label>}
-        <div className="modal-actions">
-          <button className="secondary" disabled={busy} onClick={reset}>{t("Cancel")}</button>
-          <button className="primary" disabled={busy || (inviting && !recipient.includes("@"))} onClick={() => void run(picked.action.request)}>{picked.action.label}</button>
-        </div>
-      </Modal>}
-      {issued?.invitation && <Modal title={t("Shared budgets")} close={() => setIssued(undefined)}>
-        <p>{issued.notice}</p>
-        <textarea readOnly rows={4} aria-label={panel?.join || t("Shared budgets")} dir="ltr" value={issued.invitation} onFocus={e => e.target.select()} />
-        <div className="modal-actions">
-          <button className="secondary" onClick={() => void navigator.clipboard.writeText(issued.invitation!).then(() => setCopied(true), () => setError(t("Couldn't copy the code. Select it and copy it yourself.")))}>{copied ? t("Copied") : t("Copy")}</button>
-          <button className="primary" onClick={() => setIssued(undefined)}>{t("Done")}</button>
-        </div>
-      </Modal>}
-    </>}
-  </section>;
+}
+
+function Avatar({ name }: { name: string }) {
+  return <span className="household-avatar" aria-hidden="true">{[...name.trim()][0]?.toUpperCase()}</span>;
+}
+
+function PersonRow({ person, busy, working, role, show, more }: {
+  person: Row;
+  busy: boolean;
+  working: boolean;
+  role?: { action: Action; change: () => void };
+  show?: { label: string; open: () => void };
+  more: MenuItem[];
+}) {
+  const roleButton = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState<"role" | "more">();
+  const roles: MenuItem[] = ROLES.map((r) => r === person.role
+    ? { label: person.info, detail: person.about ?? undefined, icon: <Check size={14} />, onSelect: () => {} }
+    : { label: role?.action.label ?? "", detail: role?.action.detail, onSelect: () => role?.change() });
+  return (
+    <li className="setting-row">
+      <Avatar name={person.title} />
+      <span className="household-who">
+        <strong dir="auto">{person.title}{person.tag && <em className="household-tag">{person.tag}</em>}</strong>
+        {person.note && <small>{person.note}</small>}
+      </span>
+      <span className="sync-actions">
+        <BusySpinner busy={working} />
+        {role ? (
+          <button ref={roleButton} className="secondary" aria-haspopup="menu" aria-expanded={open === "role"} aria-label={t("{person}: {role}. Change role", { person: person.title, role: person.info })} disabled={busy} onClick={() => setOpen("role")}>
+            {person.info} <ChevronDown size={14} />
+          </button>
+        ) : <span className="household-role">{person.info}</span>}
+        {show && <button className="secondary" disabled={busy} onClick={show.open}>{show.label}</button>}
+        {more.length > 0 && <button ref={moreButton} className="icon-button" aria-haspopup="menu" aria-expanded={open === "more"} aria-label={t("More for {person}", { person: person.title })} title={t("More")} disabled={busy} onClick={() => setOpen("more")}><MoreHorizontal size={16} /></button>}
+      </span>
+      <Menu open={open === "role"} onClose={() => setOpen(undefined)} anchor={roleButton} placement="bottom-end" items={roles} label={t("What they can do")} />
+      <Menu open={open === "more"} onClose={() => setOpen(undefined)} anchor={moreButton} placement="bottom-end" items={more} label={t("More for {person}", { person: person.title })} />
+    </li>
+  );
+}
+
+/** An invitation to send, or to scan when the two are together. It can be shown again until it's used. */
+function Invitation({ person, message, notice, qr, close }: Issued & { close: () => void }) {
+  const [copied, setCopied] = useState<boolean>();
+  const text = useRef<HTMLTextAreaElement>(null);
+  return (
+    <Modal title={t("Invitation for {person}", { person })} close={close}>
+      <p>{notice}</p>
+      <textarea ref={text} className="household-message" readOnly rows={5} aria-label={t("Invitation")} dir="auto" value={message} />
+      <div className="pairing household-scan">
+        <QrImage qr={qr} label={t("QR code of the invitation")} />
+        <p className="help">{t("Together now? They can scan this in UrBudget on their phone, under Join a budget.")}</p>
+      </div>
+      {copied === false && <p role="alert" className="notice error">{t("Couldn't copy the code. Select it and copy it yourself.")}</p>}
+      <div className="modal-actions">
+        <button className="secondary" onClick={close}>{t("Done")}</button>
+        <button className="primary" autoFocus onClick={() => void navigator.clipboard.writeText(message).then(() => setCopied(true), () => { setCopied(false); text.current?.select(); })}>{copied ? t("Copied") : t("Copy invitation")}</button>
+      </div>
+    </Modal>
+  );
 }

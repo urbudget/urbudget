@@ -2,10 +2,12 @@
 //! over. The record of people changes first and the server second, so a device that stops halfway
 //! leaves the server behind, never ahead: someone it lists and the record doesn't is put out.
 use super::*;
+use crate::cloud::codes;
 use urbudget_core::audience::View;
 use urbudget_core::sync_storage::OwnRecord;
 
-/// What an invitation carries to the person it is given to, outside the server.
+/// What an invitation carries to the person it is given to, outside the server. It travels as a
+/// link ([`codes::invitation`]), inside a message people can send as it is.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Invitation {
@@ -13,6 +15,29 @@ struct Invitation {
     grant: String,
     owner: Contact,
     secret: String,
+}
+impl Invitation {
+    /// What the owner passes on: a message to send, and a code to scan when the two are together.
+    fn pass_on(&self, person: &str, expires: &str) -> Result<Value> {
+        let link = codes::invitation(&serde_json::to_vec(self).map_err(|e| e.to_string())?);
+        Ok(json!({
+            "invitation": link,
+            "qr": codes::drawn(&link)?,
+            "person": person,
+            "message": format!("{}\n\n{link}", t!("Join my budget in UrBudget (urbudget.app). Sign in there as {person}, open Account & sync, choose Join a budget and paste this whole message.", person = person)),
+            "notice": t!("Send this to {person} privately. It works once, until {date}.", person = person, date = panel::day(expires)),
+        }))
+    }
+    /// The one in what somebody pasted, scanned or opened.
+    fn read(text: &str) -> Result<Self> {
+        let invalid = || t!("This invitation isn't complete. Ask for it again.");
+        let raw = codes::invitation_in(text)?.ok_or_else(invalid)?;
+        let invitation: Self = serde_json::from_slice(&raw).map_err(|_| invalid())?;
+        if BASE64.decode(&invitation.secret).map_or(true, |s| s.len() != 32) {
+            return Err(invalid());
+        }
+        Ok(invitation)
+    }
 }
 
 /// The owner's record, written now if the budget was just handed to this account.
@@ -210,8 +235,8 @@ async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Resul
 }
 
 /// Something someone does to a shared budget, by the names the apps send. None of the apps ever
-/// has a key: `invite` answers with the text to pass on, and `accept` takes it.
-/// `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
+/// has a key: `invite` answers with what to pass on, `code` with the same again while it lasts,
+/// and `accept` takes it. `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
 pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
     let action = string(c, "action")?;
     panel::check_account(cloud, c)?;
@@ -262,9 +287,19 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
         if head.budget_uid.as_deref() != Some(&uid) || !owner.bound(&head.budget_id, &string(mine, "grantId")?) {
             return Err(BAD_KEY.into());
         }
+        let person = c["email"].as_str().unwrap_or_default().trim();
+        let pass_on = |record: &Record, grant: &str| -> Result<Value> {
+            // Accepted, withdrawn or run out meanwhile.
+            let offer = record.offers.get(grant).filter(|o| o.expires > chrono::Utc::now().to_rfc3339()).ok_or_else(panel::changed)?;
+            let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
+            Invitation { uid: uid.clone(), grant: grant.into(), owner, secret: offer.secret.clone() }.pass_on(person, &offer.expires)
+        };
+        if action == "code" {
+            return pass_on(&owner, &grant);
+        }
         let secret = BASE64.encode(crypto::random::<32>()?);
         if action == "invite" {
-            if c["email"].as_str().is_none_or(|s| s.trim().is_empty() || s.len() > 1024) {
+            if person.is_empty() || person.len() > 1024 {
                 return Err("invalid_email: Enter a valid email address.".into());
             }
             grant = budgets::new_id();
@@ -295,15 +330,10 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
             Ok((record, ()))
         }).await?;
         if action == "invite" {
-            let owner = record.owners.last().ok_or(BAD_KEY)?.contact.clone();
-            let invitation = Invitation { uid: uid.clone(), grant: grant.clone(), owner, secret };
-            answer["invitation"] = json!(BASE64.encode(serde_json::to_vec(&invitation).map_err(|e| e.to_string())?));
+            answer = pass_on(&record, &grant)?;
         }
     }
     let done = membership(&transport, &b, &json!({"uid":uid,"action":action,"grant":grant,"roster":mine["roster"],"role":c["role"],"email":c["email"]})).await?;
-    if action == "invite" {
-        answer["notice"] = t!("Send this code privately. It expires in 7 days.").into();
-    }
     answer["grant"] = done["grant"].clone();
     super::super::super::live::signal(cloud);
     Ok(answer)
@@ -312,14 +342,9 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
 /// Joins a budget with the invitation its owner passed on. An account that doesn't sync yet
 /// claims it first, which is what lets it set sync up, and answers `{needsSync: true}`.
 async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: &str) -> Result<Value> {
-    let invalid = || t!("This invitation isn't complete. Ask for it again.");
-    let code = c["invitation"].as_str().filter(|s| s.len() <= 2048).ok_or_else(invalid)?;
-    let invitation: Invitation = BASE64.decode(code.trim()).ok()
-        .and_then(|raw| serde_json::from_slice(&raw).ok()).ok_or_else(invalid)?;
+    let invitation = Invitation::read(c["invitation"].as_str().unwrap_or_default())?;
     let (uid, grant) = (&invitation.uid, &invitation.grant);
-    if BASE64.decode(&invitation.secret).map_or(true, |s| s.len() != 32) {
-        return Err(invalid());
-    }
+    let invalid = || t!("This invitation isn't complete. Ask for it again.");
     // Only the grant goes over the wire. The owner contact must match the private invitation.
     let transport = Transport::new(cloud, String::new())?;
     let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await?;

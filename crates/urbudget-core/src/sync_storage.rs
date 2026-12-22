@@ -1466,7 +1466,7 @@ impl Store {
     pub(crate) fn check_resource(&self, author: bool) -> Result<()> {
         check_access(&self.connection, self.folder())?;
         if author && matches!(self.resource_access()?, Some((_, role)) if !matches!(role.as_str(), "editor" | "owner")) {
-            return Err("ACCESS_CHANGED: This budget is no longer editable.".into());
+            return Err(format!("ACCESS_CHANGED: {}", crate::t!("You can view this budget, but not change it. Its owner can make you an editor.")));
         }
         Ok(())
     }
