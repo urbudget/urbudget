@@ -489,7 +489,7 @@ private val BarHeight = 64.dp
 
 /** Room under a list with no dock over its foot: the navigation bar, and a little more. */
 @Composable
-private fun footRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+internal fun footRoom(): Dp = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
 
 private fun LazyListScope.status(error: String?, waiting: Boolean, retry: () -> Unit) {
     error?.let { item(key = "holdings:error") { PageError(it, retry, Modifier.animateItem()) } }
@@ -658,15 +658,6 @@ private fun Metric(label: String, value: String, tone: Tone, chosen: Boolean, on
         note?.let { Text(it, Modifier.spokenAmounts(it), style = MaterialTheme.typography.bodySmall, color = noteColor, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         pill?.let { Rolling(it to tone) { (rate, ink) -> RatePill(rate, ink) } }
     }
-}
-
-/** What a figure says, rolling up into place when it changes (a new period), the old one rising away. */
-@Composable
-private fun <T> Rolling(target: T, content: @Composable (T) -> Unit) {
-    AnimatedContent(target, transitionSpec = {
-        (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
-            (fadeOut(tween(130)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 }) using SizeTransform(clip = false)
-    }, contentAlignment = Alignment.CenterStart, label = "rolling") { content(it) }
 }
 
 /** A return as a small tinted pill: green up, red down. */

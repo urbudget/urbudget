@@ -580,11 +580,12 @@ class GuideTest {
 
     @Test fun budgetShowsOneGuideCardAtATime() {
         // Practice: its bar alone, whatever else there'd be.
-        assertEquals(GuideCard.Practice, guideCard(practicing = true, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.Practice, guideCard(practicing = true, setup = true, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.Setup, guideCard(practicing = false, setup = true, tipDue = true, firstMonth = true))
         // A tip that's due comes before the first month's card, which waits for it to be closed or followed.
-        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = true))
-        assertEquals(GuideCard.FirstMonth, guideCard(practicing = false, tipDue = false, firstMonth = true))
-        assertEquals(GuideCard.Tip, guideCard(practicing = false, tipDue = true, firstMonth = false))
-        assertNull(guideCard(practicing = false, tipDue = false, firstMonth = false))
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, setup = false, tipDue = true, firstMonth = true))
+        assertEquals(GuideCard.FirstMonth, guideCard(practicing = false, setup = false, tipDue = false, firstMonth = true))
+        assertEquals(GuideCard.Tip, guideCard(practicing = false, setup = false, tipDue = true, firstMonth = false))
+        assertNull(guideCard(practicing = false, setup = false, tipDue = false, firstMonth = false))
     }
 }

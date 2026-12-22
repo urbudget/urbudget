@@ -88,7 +88,6 @@
     <string name="welcome_default_name">我的预算</string>
     <string name="welcome_sample_name">示例预算</string>
     <string name="welcome_title">为真正重要的事\n留出空间。</string>
-    <string name="welcome_message">为您的每一分钱做好规划。预算保存在此设备上，也兼容桌面版的备份文件。</string>
     <string name="budget_name">预算名称</string>
     <string name="budget_currency">币种</string>
     <string name="welcome_create">创建我的预算</string>
@@ -946,7 +945,7 @@
     <string name="reports_cash_age_month_end">每月底的资金留存天数</string>
     <string name="reports_cash_age_help">资金在花出前停留在现金账户中的时长：按先进先出计算最近 10 笔现金流出的平均留存天数（四舍五入至整天）。不足 10 笔时，缺少的笔数按 0 天计。若初始余额无确切日期，则为估算值。</string>
     <string name="reports_balance_ahead">未来余额</string>
-    <string name="common_change">变动</string>
+    <string name="common_change">更改</string>
     <string name="reports_coming_up">即将到来</string>
     <string name="reports_nothing_ahead">未来日期没有任何计划或已记入的交易。</string>
     <string name="reports_schedule_more">将收入与账单加入计划，可让此预测更加准确。</string>
@@ -1383,7 +1382,6 @@
     <string name="bank_change_file">更换文件</string>
     <string name="bank_all_in_note">所有数据行都解析为资金流入。如果这些是消费，代表文件将支出写为正数。</string>
     <string name="bank_reverse_signs_action">反转正负号</string>
-    <string name="bank_file_unreadable">无法读取此文件。</string>
     <string name="bank_change_no_longer_fits">该变更已不再适用于此文件。</string>
     <string name="bank_budget_changed_review">您的预算已更改。审核内容已更新，请核对后再导入。</string>
     <string name="bank_reading_file">正在读取文件…</string>
@@ -1827,7 +1825,7 @@
     <string name="sms_setup_opening_from">根据 %1$s 短信提供的余额推算：%2$s</string>
     <string name="sms_setup_opening_none">没有短信提供其余额。点击以输入。</string>
     <string name="sms_setup_owed_help">信用卡短信通常显示剩余额度，而非应还金额。点击以输入欠款金额。</string>
-    <string name="sms_setup_change">变动</string>
+    <string name="sms_setup_change">更改</string>
     <string name="sms_setup_joins">相关短信将归入 %1$s。</string>
     <string name="sms_setup_skips">不会添加其短信。</string>
     <string name="sms_setup_untracked">转入或转出此账户的资金将记录为支出或收入。</string>
@@ -3369,7 +3367,6 @@
     <string name="payoff_mode_deadline">按目标日期还清所需金额</string>
     <string name="payoff_each_month">每月（%1$s）</string>
     <string name="payoff_fund_in">每月在 %1$s 中预留资金</string>
-    <string name="payoff_fund_in_category">每月在其还款分类中预留资金</string>
     <string name="payoff_funding_becomes">%1$s 的目标将变为以下贷款的方案：%2$s。</string>
     <string name="payoff_funding_stops">%1$s 将不再为此贷款预留资金。</string>
     <string name="payoff_replaces_target">这将替换其每月 %1$s 的目标。</string>
@@ -3746,7 +3743,6 @@
     <string name="a_one_off_adds_to_a_target_that_asks_for_an">一次性额外金额会加到每月需要分配一定金额的目标上。</string>
     <string name="activity_in_later_months">以后各月动态</string>
     <string name="add_a_one_off">添加一次性金额</string>
-    <string name="amount_each_month">每月 %1$s</string>
     <string name="amount_more_a_month_from_from_covers_it">从%2$s起每月多分配%1$s即可补足。</string>
     <string name="amount_more_a_month_from_from_through_month_then">从 %2$s 至 %3$s 每月增加 %1$s，之后恢复原值。</string>
     <string name="amount_was_was">%1$s（原为 %2$s）</string>
@@ -3792,7 +3788,6 @@
     <string name="expected_income_less_everyday_spending">预期收入减去日常支出</string>
     <string name="extra_in_that_month">当月额外金额</string>
     <string name="follows_the_card">随卡片变动</string>
-    <string name="from_month">自 %1$s</string>
     <string name="from_month_on">从 %1$s 起</string>
     <string name="from_to_through">%1$s至%2$s</string>
     <string name="from_today_what_s_scheduled_bills_from_targets">查看从今天起的预定交易、按目标计算的账单、发薪日以及每天结束时的预算账户余额。</string>
@@ -3832,7 +3827,6 @@
         <item quantity="other">连续 %1$s 个月超出目标</item>
     </plurals>
     <string name="plan_everyday_spending">日常支出的计划方式</string>
-    <string name="plan_for_name">%1$s 的计划</string>
     <string name="plan_later_months_planned">之后的月份为计划：每个目标都已拨款，并按预测计入已安排的交易、目标中的账单和日常支出。</string>
     <string name="plan_several_months">多个月</string>
     <string name="plan_tap_a_square">轻点方格可查看该月并更改其目标。轻点顶部的月份可按天查看。</string>
@@ -3845,7 +3839,6 @@
     <string name="raise_it_from_from_on">从 %1$s 起提高目标</string>
     <string name="raise_its_target_before_then_to_cover_it">请在此之前提高目标金额以补足差额。</string>
     <string name="raise_the_target_to_amount">将目标提高到 %1$s</string>
-    <string name="ready_to_assign_2">可分配金额</string>
     <string name="recent_months">最近几个月</string>
     <string name="remove_this_month_s_change">移除此月份的更改</string>
     <string name="rest_of_month">%1$s剩余时间</string>
@@ -3882,4 +3875,112 @@
         <item quantity="other">您的预算账户余额将有 %1$s 天低于零。</item>
     </plurals>
     <string name="your_budget_starts_in_month_so_the_months_before">你的预算从%1$s开始，因此之前的月份是空的。</string>
+    <string name="plan_income_saved">已保存预期收入</string>
+    <string name="a_month">每月</string>
+    <string name="a_year">每年</string>
+    <string name="a_year_s_amount_for_name">“%1$s”的年度金额</string>
+    <string name="about_once_a_week_from_your_bank_s_website_start">大约每周从网银下载一次，从明天的交易开始记录即可。</string>
+    <string name="add_an_account_myself">手动添加账户</string>
+    <string name="add_another">再添加一个</string>
+    <string name="add_each_account_you_spend_from_with_today_s">添加您日常消费使用的每个账户及今日余额，别忘了信用卡。</string>
+    <string name="add_each_purchase_as_you_spend">消费时随手添加每笔支出。</string>
+    <string name="add_each_purchase_when_it_happens_or_catch_up">消费时随手记录，或每周统一补记一次。</string>
+    <string name="add_one_account_with_a_name_to_go_on">请至少添加一个已命名的账户才能继续。</string>
+    <string name="add_rule">添加规则</string>
+    <string name="add_your_own">添加自定义分类</string>
+    <string name="all_of_it_has_a_job">所有资金都已安排妥当。</string>
+    <string name="always_use_payee_for_bank_payees_with_match">是否始终将包含“%2$s”的银行收款人命名为 %1$s？</string>
+    <string name="amount_is_left_over_it_stays_in_unassigned_for">还剩 %1$s，将留在未分配中供下个月使用。</string>
+    <string name="amount_is_left_over_put_it_in_category_or_keep">还剩 %1$s。可以放入“%2$s”，或留到下个月使用。</string>
+    <plurals name="amount_is_set_aside_to_pay_your_cards">
+        <item quantity="other">已预留 %1$s 用于偿还信用卡。</item>
+    </plurals>
+    <plurals name="apply_to_count_earlier_transactions">
+        <item quantity="other">应用到此前 %1$s 笔交易</item>
+    </plurals>
+    <string name="assign_it">立即分配</string>
+    <string name="assigned_activity_and_available_for_each">每个类别与月份的已分配、动态与可用余额</string>
+    <string name="bank_files_name_the_same_place_in_different_ways">银行文件对同一商户可能有不同写法。只要银行收款人包含以下任一文本（忽略大小写和标点），就会自动命名为“%1$s”。</string>
+    <string name="bank_names">银行名称</string>
+    <string name="bank_payees_with_match_are_now_named_payee">包含“%1$s”的银行收款人现在将命名为“%2$s”。</string>
+    <string name="choose_which_bank_texts_to_read_when_you_re_ready">准备好后，选择要读取的银行短信。</string>
+    <string name="connect_a_bank">连接银行</string>
+    <string name="connect_my_bank">连接我的银行</string>
+    <string name="connect_your_bank_when_you_re_ready">准备好后即可连接您的银行。</string>
+    <string name="continue_setup">继续设置</string>
+    <plurals name="count_steps_left">
+        <item quantity="other">剩余 %1$s 步</item>
+    </plurals>
+    <string name="csv_exports">CSV 导出</string>
+    <string name="e_g_main_account">例如：主力账户</string>
+    <string name="each_category_gets_what_its_month_costs_from_the">从您现有的资金中，按各分类每月开支进行分配。</string>
+    <string name="every_transaction_in_ynab_s_register_columns">采用 YNAB 交易明细列的完整交易记录</string>
+    <string name="everything_this_month_is_covered">本月所有开支都已覆盖。</string>
+    <string name="exact_for_bills_a_guess_for_the_rest_leave_it">固定账单填准确金额，其余可先估算；不确定的可以先留空。</string>
+    <string name="finish">完成</string>
+    <string name="finish_setting_up">完成设置</string>
+    <string name="five_short_steps_to_a_budget_where_all_your">简单五步，让您的每一分钱都有明确用途。随时可以跳过。</string>
+    <string name="give_the_account_a_name_or_clear_its_balance">请为此账户命名，或清空其余额。</string>
+    <string name="give_your_money_its_jobs">为资金安排用途</string>
+    <string name="hide_setup">隐藏设置</string>
+    <string name="how_will_you_keep_it_up_to_date">您打算如何保持记账更新？</string>
+    <string name="i_already_have_a_budget">我已经有预算了</string>
+    <string name="import_a_bank_file">导入银行文件</string>
+    <string name="import_my_bank_s_file">导入银行文件</string>
+    <string name="import_your_bank_s_file_about_once_a_week">大约每周导入一次银行文件。</string>
+    <string name="income_you_expect_in_a_month">每月预期收入</string>
+    <string name="keep_it_for_next_month">留到下个月</string>
+    <string name="keep_or_add_at_least_one_category_to_go_on">请至少保留或添加一个分类才能继续。</string>
+    <string name="left_after_this">分配后剩余</string>
+    <string name="match_is_already_a_rule_change_it_on_the_import">“%1$s”已是现有规则。请在“导入规则”标签页修改。</string>
+    <string name="match_is_already_a_rule_for_payee_change_it_on">“%1$s”已是“%2$s”的规则。请在“导入规则”标签页修改。</string>
+    <string name="match_is_already_one_of_payee_s_bank_names">“%1$s”已是“%2$s”的银行名称之一。</string>
+    <string name="optional_it_lets_the_budget_say_whether_the">选填。可帮助预算判断本月开支是否匹配您的收入。</string>
+    <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">选择您最容易坚持的方式，之后随时可以更改。</string>
+    <string name="plan_exported">已导出计画</string>
+    <string name="put_it_in_category">放入“%1$s”</string>
+    <string name="read_my_bank_s_texts">读取银行短信</string>
+    <string name="register">交易明细</string>
+    <string name="register_exported">已导出交易明细</string>
+    <string name="remove_name">移除 %1$s</string>
+    <string name="remove_this_account">移除此账户</string>
+    <string name="removed_match_from_payee">已从“%2$s”移除“%1$s”。</string>
+    <string name="rule_added">规则已添加。</string>
+    <plurals name="rule_added_apply_it_to_count_earlier">
+        <item quantity="other">规则已添加。是否同时应用到此前 %1$s 笔交易？</item>
+    </plurals>
+    <string name="seen_in_a_bank_file">曾出现在银行文件中</string>
+    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%3$s 欠款 %2$s 中已预留 %1$s，其余 %4$s 等发薪后再补足。</string>
+    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">信用卡欠款 %2$s 中已预留 %1$s，其余 %3$s 等发薪后再补足。</string>
+    <string name="skip_setup">跳过设置</string>
+    <string name="spreadsheets_and_ynab_can_read_both_files">电子表格与 YNAB 皆可读取这两个文件。</string>
+    <string name="step_step_of_total">第 %1$s / %2$s 步</string>
+    <string name="tap_a_category_to_leave_it_out">轻点分类即可排除，之后随时可以修改。</string>
+    <string name="text_the_bank_uses_e_g_amzn_mktp">银行使用的文本，如 AMZN MKTP</string>
+    <string name="the_owed_you_owe_on_card_waits_for_payday">%2$s 的 %1$s 欠款等发薪后再处理。</string>
+    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">信用卡的 %1$s 欠款等发薪后再处理。</string>
+    <string name="there_s_nothing_to_assign_yet_add_your_accounts">目前没有可分配的项目。请先添加账户和每月开支，再回到这一步。</string>
+    <string name="these_are_your_categories_add_any_that_are">这些是您的分类，请补充缺少的项目。</string>
+    <string name="these_are_your_categories_tap_one">这些是您的分类。轻点可排除不需要的项目，也可以补充缺少的分类。</string>
+    <string name="today_s_balance">今日余额</string>
+    <string name="type_it_in_as_i_spend">花钱时手动记账</string>
+    <plurals name="updated_count_transactions">
+        <item quantity="other">已更新 %1$s 笔交易。</item>
+    </plurals>
+    <string name="us_and_canada_through_simplefin_a_service_you">适用于美国和加拿大银行，通过付费服务 SimpleFIN 连接。</string>
+    <string name="what_comes_in_each_month">每个月大约有多少收入？</string>
+    <string name="what_do_you_spend_on">您平时有哪些支出项？</string>
+    <string name="what_does_a_month_cost">一个月大概需要花多少钱？</string>
+    <string name="what_you_owe">总负债</string>
+    <string name="where_is_your_money">您的资金存放在哪里？</string>
+    <string name="you_have">现有资金</string>
+    <string name="you_have_amount_to_plan_with">您有 %1$s 可用于规划。</string>
+    <string name="you_have_amount_to_plan_with_and_owe_owed_on">您有 %1$s 可用于规划，同时有 %2$s 信用卡欠款。</string>
+    <string name="your_assistant_turns_your_bank_s_texts_into">助手会将银行发来的短信转换为待您核对的交易。需要先连接助手。</string>
+    <string name="your_budget_is_ready">您的预算已准备就绪。</string>
+    <string name="your_month_costs_amount_more_than_you_have_right">本月开支比您目前手头资金多出 %1$s。其余部分等发薪后再分配即可。</string>
+    <string name="your_month_costs_cost_plus_owed_owed_on_card_you">您每月的开支为 %1$s，加上 %3$s 欠款 %2$s。目前手头有 %4$s。</string>
+    <string name="your_month_costs_cost_plus_owed_owed_on_your">您每月的开支为 %1$s，加上信用卡欠款 %2$s。目前手头有 %3$s。</string>
+    <string name="your_month_costs_cost_you_have_have">您每月的开支为 %1$s，目前手头有 %2$s。</string>
+    <string name="change">更改</string>
 </resources>

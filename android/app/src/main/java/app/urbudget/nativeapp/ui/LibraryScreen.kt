@@ -90,6 +90,7 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
     }
     // Learn's practice budget: listed after the person's own, named as what it is, and never offered to sync.
     val practiceId = LocalPreferences.current.practiceBudget
+    val setup = LocalSetup.current
     @Composable fun BudgetRow(entry: JSONObject, divider: Boolean = true) {
         val current = entry.optBoolean("current")
         val practice = practiceId.isNotEmpty() && entry.text("id") == practiceId
@@ -234,7 +235,12 @@ internal fun LibraryScreen(budget: JSONObject?, vm: BudgetViewModel, importFile:
         TemplateChoice(template) { template = it }
     }
     if (dialog == "fresh") FormDialog(stringResource(R.string.library_fresh_start), { dialog = "" }, stringResource(R.string.library_fresh_create), enabled = !state.busy && name.isNotBlank(), onConfirm = {
-        vm.service("fresh_start", JSONObject().put("name", name).put("asOf", asOf)) { id -> dialog = ""; revision++; vm.service("library_open", JSONObject().put("id", id)) }
+        vm.service("fresh_start", JSONObject().put("name", name).put("asOf", asOf)) { id ->
+            dialog = ""; revision++
+            // Begun from a budget that was set up already, so it isn't asked to finish setting up.
+            setup?.setMark(GuideMemory.budgetKey("$id/budget"), SetupMark(card = false))
+            vm.service("library_open", JSONObject().put("id", id))
+        }
     }) { Field(name, { name = it }, stringResource(R.string.library_fresh_field)); DateField(asOf, { asOf = it }, stringResource(R.string.library_start_date)); Text(stringResource(R.string.library_fresh_help)) }
     if (dialog == "purge" || dialog == "empty") {
         val trash = entries.filter(::deviceTrash)

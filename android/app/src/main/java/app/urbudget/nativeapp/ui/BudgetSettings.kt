@@ -8,6 +8,7 @@ import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.R
+import app.urbudget.nativeapp.SetupFormat
 import app.urbudget.nativeapp.Words
 import org.json.JSONObject
 import java.util.Currency
@@ -24,8 +25,6 @@ private fun numberExample(currency: String, decimal: String, group: String) =
 internal fun dateFormatChoices() = listOf("iso" to "2026-10-15", "dmy" to "15/10/2026", "mdy" to "10/15/2026", "dmmmy" to "15 Oct 2026")
 
 private fun symbolOf(code: String) = runCatching { Currency.getInstance(code).getSymbol(Locale.ENGLISH) }.getOrDefault(code)
-/** Where a currency's symbol goes unless the budget says otherwise: before a sign ($1.00), after a code (1.00 SAR). */
-private fun defaultSymbol(code: String) = if (symbolOf(code) == code) "after" else "before"
 
 /** Every ISO currency the phone knows, "SAR · Saudi Riyal" (named in the interface's language), with `current` kept even if it isn't one of them. */
 internal fun currencyChoices(current: String): List<Pair<String, String>> {
@@ -43,45 +42,46 @@ internal fun BudgetSettingsDialog(budget: JSONObject, vm: BudgetViewModel, close
     val opened = remember { budget }
     val identity = remember { vm.state.value.budgetIdentity }
     val toast = LocalToast.current
-    val saved = budget.optJSONObject("numberFormat")
     var name by remember { mutableStateOf(budget.text("name")) }
-    var currency by remember { mutableStateOf(budget.text("currency", "SAR")) }
-    var decimal by remember { mutableStateOf(saved?.text("decimal", ".") ?: ".") }
-    var group by remember { mutableStateOf(saved?.text("group", ",") ?: ",") }
-    var symbol by remember { mutableStateOf(saved?.text("symbol")?.ifBlank { null } ?: defaultSymbol(budget.text("currency", "SAR"))) }
-    var dateFormat by remember { mutableStateOf(budget.text("dateFormat", "iso")) }
-    val currencies = remember(languageKey()) { currencyChoices(budget.text("currency")) }
-    val preset = numberPresets.indexOf(decimal to group).coerceAtLeast(0)
-    fun example(place: String): String {
-        val number = numberExample(currency, decimal, group)
-        val mark = symbolOf(currency)
-        return when (place) { "before" -> if (mark.length == 1) "$mark$number" else "$mark $number"; "after" -> "$number $mark"; else -> number }
-    }
-    retainEditorDraft(vm, "budgetSettings", opened, JSONObject().put("name", name).put("currency", currency).put("decimal", decimal).put("group", group).put("symbol", symbol).put("dateFormat", dateFormat))
+    var format by remember { mutableStateOf(SetupFormat.of(budget)) }
+    retainEditorDraft(vm, "budgetSettings", opened, JSONObject().put("name", name).put("currency", format.currency).put("decimal", format.decimal).put("group", format.group)
+        .put("symbol", format.symbol).put("dateFormat", format.date))
     FormDialog(stringResource(R.string.budget_settings), close, enabled = !state.busy && name.isNotBlank(), onConfirm = {
         if (identity != state.budgetIdentity) vm.notifyError(Words[R.string.budget_settings_changed])
         else withCurrentBudget(opened, vm) {
             // The engine's `setBudgetSettings` checks each and merges the number format, keeping what this app doesn't show.
-            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetSettings").put("name", name).put("currency", currency)
-                .put("numberFormat", JSONObject().put("decimal", decimal).put("group", group).put("symbol", symbol)).put("dateFormat", dateFormat)))
+            vm.runCommand("workflow", JSONObject().put("action", JSONObject().put("type", "setBudgetSettings").put("name", name).put("currency", format.currency)
+                .put("numberFormat", format.number()).put("dateFormat", format.date)))
             toast(Words[R.string.budget_settings_saved], true)
             close()
         }
     }) {
         Field(name, { name = it.take(200) }, stringResource(R.string.budget_name))
-        Choice(stringResource(R.string.budget_currency), currency, currencies, { next ->
-            // A symbol left where the old currency puts it moves to where the new one does.
-            if (symbol == defaultSymbol(currency)) symbol = defaultSymbol(next)
-            currency = next
-        })
-        Text(stringResource(R.string.budget_currency_help), style = MaterialTheme.typography.bodySmall, color = ur.muted)
-        Choice(stringResource(R.string.budget_number_format), preset.toString(), numberPresets.mapIndexed { i, (d, g) -> i.toString() to Money.ltr(numberExample(currency, d, g)) }, { i ->
-            numberPresets.getOrNull(i.toInt())?.let { (d, g) -> decimal = d; group = g }
-        })
-        Choice(stringResource(R.string.budget_symbol_placement), symbol, listOf("before" to stringResource(R.string.budget_symbol_before, Money.ltr(example("before"))),
-            "after" to stringResource(R.string.budget_symbol_after, Money.ltr(example("after"))), "none" to stringResource(R.string.budget_symbol_none, Money.ltr(example("none")))), { symbol = it })
-        Choice(stringResource(R.string.budget_date_format), dateFormat, remember(languageKey()) { dateFormatChoices().map { (id, example) -> id to Money.ltr(example) } }, { dateFormat = it })
+        FormatFields(format, { format = it }, stringResource(R.string.budget_currency_help))
     }
+}
+
+/** The currency, number and date formats a budget is written in, each as an example: a budget's settings, and a new one's on the first screen. */
+@Composable
+internal fun FormatFields(format: SetupFormat, onChange: (SetupFormat) -> Unit, currencyHelp: String? = null) {
+    val opened = remember { format.currency }
+    val currency = format.currency
+    fun example(place: String): String {
+        val number = numberExample(currency, format.decimal, format.group)
+        val mark = symbolOf(currency)
+        return when (place) { "before" -> if (mark.length == 1) "$mark$number" else "$mark $number"; "after" -> "$number $mark"; else -> number }
+    }
+    Choice(stringResource(R.string.budget_currency), currency, remember(languageKey()) { currencyChoices(opened) }, { onChange(format.withCurrency(it)) })
+    currencyHelp?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ur.muted) }
+    Choice(stringResource(R.string.budget_number_format), numberPresets.indexOf(format.decimal to format.group).coerceAtLeast(0).toString(),
+        numberPresets.mapIndexed { i, (d, g) -> i.toString() to Money.ltr(numberExample(currency, d, g)) }, { i ->
+            numberPresets.getOrNull(i.toInt())?.let { (d, g) -> onChange(format.copy(decimal = d, group = g)) }
+        })
+    Choice(stringResource(R.string.budget_symbol_placement), format.symbol, listOf("before" to stringResource(R.string.budget_symbol_before, Money.ltr(example("before"))),
+        "after" to stringResource(R.string.budget_symbol_after, Money.ltr(example("after"))), "none" to stringResource(R.string.budget_symbol_none, Money.ltr(example("none")))),
+        { onChange(format.copy(symbol = it)) })
+    Choice(stringResource(R.string.budget_date_format), format.date, remember(languageKey()) { dateFormatChoices().map { (id, example) -> id to Money.ltr(example) } },
+        { onChange(format.copy(date = it)) })
 }
 
 /** Names for the flag colours, such as Reimburse or Tax. */

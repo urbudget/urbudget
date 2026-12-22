@@ -20,6 +20,7 @@ import app.urbudget.nativeapp.PayeeInfo
 import app.urbudget.nativeapp.SubcategoryIndex
 import app.urbudget.nativeapp.payees
 import app.urbudget.nativeapp.payeesRead
+import app.urbudget.nativeapp.sameJson
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import androidx.compose.ui.res.stringResource
@@ -154,7 +155,9 @@ private data class RecentLine(val key: String, val title: String, val detail: St
 
 /** A payee's page, prepared away from composition. */
 private data class PayeeSheet(val info: PayeeInfo?, val count: Int, val total: Long, val totalText: String, val recent: List<RecentLine>,
-                              val names: Set<String>, val merge: List<Pair<String, String>>)
+                              val names: Set<String>, val merge: List<Pair<String, String>>,
+                              /** Bank text on its transactions that the rules would name otherwise (BankNames). */
+                              val seen: List<BankNames.Seen>)
 
 private suspend fun payeeSheet(vm: BudgetViewModel, budget: JSONObject, name: String?): PayeeSheet {
     val currency = budget.text("currency")
@@ -176,16 +179,24 @@ private suspend fun payeeSheet(vm: BudgetViewModel, budget: JSONObject, name: St
         RecentLine(t.id.ifBlank { "${t.date}:${t.amount}" }, Money.date(t.date), Money.joined(listOfNotNull(accounts[t.accountId], category)), money(t.amount, currency), t.amount > 0)
     }
     return PayeeSheet(index.firstOrNull { it.name == name }, detail?.count ?: 0, detail?.total ?: 0L, money(detail?.total ?: 0L, currency), recent,
-        index.map { it.name }.toSet(), listOf("" to Words[R.string.payee_choose_a]) + index.filter { it.name != name }.map { it.name to it.name })
+        index.map { it.name }.toSet(), listOf("" to Words[R.string.payee_choose_a]) + index.filter { it.name != name }.map { it.name to it.name },
+        if (name == null) emptyList() else BankNames.seen(vm.read("payeeRuleSuggestion", JSONObject().put("payee", name))))
 }
 
 /**
  * A payee: how often it's used, its latest transactions, its default category (or the one used
- * last), and renaming or merging it into another payee (PayeesPage.tsx).
+ * last), renaming or merging it into another payee, and the names banks give it (PayeesPage.tsx).
  */
 @Composable
 internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetViewModel, close: () -> Unit) {
-    val openedBudget = remember { budget }
+    // The budget the editor stands on: the one it opened on until a bank name is changed in it, which
+    // saves at once; from then on (its Undo included) each one that leaves this payee's record as it was.
+    var openedBudget by remember { mutableStateOf(budget) }
+    var following by remember { mutableStateOf(false) }
+    val savedRecord = remember { original?.text("id")?.let { id -> budget.row("payees", id) } }
+    LaunchedEffect(budget, following) {
+        if (following && sameJson(budget.row("payees", original?.text("id").orEmpty()), savedRecord)) openedBudget = budget
+    }
     val originalName = original?.text("name")?.ifBlank { null }
     var name by remember { mutableStateOf(originalName ?: "") }
     var category by remember { mutableStateOf(original?.text("categoryId") ?: "") }
@@ -211,7 +222,7 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
                     .put("subcategoryId", child.takeIf { category.isNotBlank() }?.ifBlank { null } ?: JSONObject.NULL))))
             close()
         }
-    }, enabled = name.isNotBlank()) {
+    }, enabled = name.isNotBlank(), messages = originalName != null) {
         if (originalName != null) Column {
             Text(originalName, style = MaterialTheme.typography.titleLarge, color = ur.text)
             val total = if (sheet == null) "…" else if (sheet.count == 0) stringResource(R.string.payee_no_transactions) else counted(R.plurals.payee_count_total, sheet.count, sheet.totalText)
@@ -226,6 +237,7 @@ internal fun PayeeDialog(original: JSONObject?, budget: JSONObject, vm: BudgetVi
             Choice(stringResource(R.string.payee_merge), "", sheet?.merge ?: listOf("" to stringResource(R.string.payee_choose_a))) { if (it.isNotBlank()) name = it }
             Text(if (merging) stringResource(R.string.payee_merge_exists, name.trim()) else stringResource(R.string.payee_rename_help),
                 style = MaterialTheme.typography.bodySmall, color = if (merging) ur.warning else ur.muted)
+            PayeeBankNames(originalName, sheet?.seen.orEmpty(), budget, vm) { following = true }
         }
         if (sheet != null && sheet.recent.isNotEmpty()) {
             Text(stringResource(R.string.payee_recent), style = MaterialTheme.typography.titleSmall, color = ur.text)

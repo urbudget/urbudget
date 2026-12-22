@@ -121,12 +121,11 @@ private fun minuteLesson(): LearnLesson? = guideLearn()?.lesson("minute")
 /**
  * How budgeting works, from the first screen or a budget's welcome tip: the minute lesson in the player,
  * its question last. Each card draws its example in [currency], written as the open budget writes
- * amounts; on the first screen, with no budget yet, as the one it makes will ([Money.starting]). The
+ * amounts; on the first screen, with no budget yet, as the one it makes will ([format]). The
  * last step's button is [end]'s, and [finish] does what it says once the page has closed.
  */
 @Composable
-internal fun LessonScreen(end: LessonEnd, currency: String, close: () -> Unit, finish: () -> Unit) {
-    val format = remember(end, currency) { if (end == LessonEnd.Create) Money.starting(currency) else null }
+internal fun LessonScreen(end: LessonEnd, currency: String, format: Money.Format? = null, close: () -> Unit, finish: () -> Unit) {
     // A lesson's figures are made up, not the budget's: shown even while amounts are hidden (AmountPrivacy).
     val amount: (Long) -> String = { if (format != null) Money.format(it, currency, format) else Money.exact(it, currency) }
     val prefs = LocalPreferences.current

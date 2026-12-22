@@ -177,6 +177,9 @@ object NativeServices {
         "simplefin_status", "simplefin_accounts", "simplefin_sync", "ynab_tokens", "ynab_plans", "ibkr_status", "ibkr_review_compact")
     /** Joined reads about the open budget as it is: a bank's review (`simplefin_sync`) and the store's own state. */
     val BUDGET_READS = setOf("simplefin_sync", "native_budget_status", "database_status", "list_backups", "backup_retention", "ibkr_review_compact")
+    /** Reads of the store with a request of their own (runtime.rs): the plan with changes in it, and any read made as if its `steps` were saved. */
+    val STORE_READS = setOf("budget_plan", "query_budget")
+
     /** A bank's review of the budget shown: it goes with that revision, and one read of another is said to be out of date. */
     val REVIEWS = setOf("simplefin_sync")
     fun joined(method: String) = method in JOINED_READS

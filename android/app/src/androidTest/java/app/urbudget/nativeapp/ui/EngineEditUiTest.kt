@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -141,8 +142,15 @@ class EngineEditUiTest {
     }
     private fun rowsToTap(n: Int) = budget().rows("transactions").filter(Edits::plain).sortedByDescending { it.text("date") + it.text("createdAt") }.take(n).map { it.text("id") }
 
+    /** The page's + on a phone, the side bar's on a large screen. */
+    private fun addTransaction() {
+        val add = hasTestTag("tx-add") or hasTestTag("rail-add")
+        waitFor(add)
+        compose.onNode(add).performClick()
+    }
+
     private fun newTransaction(amount: String, payee: String, category: String = "Bills 2") {
-        compose.onNodeWithTag("tx-add").performClick()
+        addTransaction()
         waitForTag("tx-save")
         keys(amount)
         press(words(R.string.common_done))
@@ -340,7 +348,7 @@ class EngineEditUiTest {
     @Test fun u08ATransfer() {
         tab(1)
         val before = budget().rows("transactions").map { it.text("id") }.toSet()
-        compose.onNodeWithTag("tx-add").performClick()
+        addTransaction()
         waitForTag("tx-save")
         keys("2500")
         press(words(R.string.common_done))
@@ -389,8 +397,7 @@ class EngineEditUiTest {
     }
 
     @Test fun u11MovingMoney() {
-        waitForTag("category:c-bills-1")
-        compose.onNodeWithTag("category:c-bills-1").performClick()
+        openCategory("c-bills-1")
         press(words(R.string.move_money))
         waitForText(words(R.string.category_choose_a))
         fun available(id: String) = vm.state.value.summary!!.rows("categories").first { it.text("id") == id }
@@ -409,7 +416,10 @@ class EngineEditUiTest {
     private fun quickAssign() {
         waitFor(hasClickAction() and hasText(words(R.string.category_unassigned)))
         compose.onAllNodes(hasClickAction() and hasText(words(R.string.category_unassigned))).onFirst().performClick()
+        // The options are under "More ways to assign", folded until opened (and kept open from then on).
+        waitForText(words(R.string.more_ways_to_assign))
         val option = hasText(words(R.string.quick_assigned_last_month), substring = true) and hasClickAction()
+        if (compose.onAllNodes(option).fetchSemanticsNodes().isEmpty()) press(words(R.string.more_ways_to_assign))
         waitFor(option)
         compose.onAllNodes(option).onFirst().performScrollTo().performClick()
     }
@@ -546,7 +556,8 @@ class EngineEditUiTest {
         waitForTag("budget-list")
         compose.onNodeWithTag("budget-list").performScrollToKey(id)
         waitForTag("category:$id")
-        compose.onNodeWithTag("category:$id").performClick()
+        // On its name: the middle of the row can be its Assigned amount, which opens the keypad.
+        compose.onNodeWithTag("category:$id").performTouchInput { click(Offset(width * .1f, height / 2f)) }
         compose.waitForIdle()
     }
     private fun categoryMenu(item: Int) {
@@ -602,6 +613,8 @@ class EngineEditUiTest {
         openCategory(id)
         press(words(R.string.target_edit))
         // The form is one scrolling column: press scrolls Remove target into view.
+        // Docked beside the budget, it's at the pane's foot, under the last change's Undo until that goes.
+        compose.waitUntil(20_000) { compose.onAllNodes(hasText(words(R.string.common_undo)) and hasClickAction()).fetchSemanticsNodes().isEmpty() }
         press(words(R.string.target_remove))
         settle()
         assertEquals(0L, category()!!.getLong("target"))

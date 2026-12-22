@@ -99,13 +99,14 @@ class SearchEngineUiTest {
         val answer = search().page!!.best!!.answer!!
         assertEquals("spentAcross", answer.summary)
         // 3 transactions, $64.20 (S07): the phone's own sentence, not the row's title.
-        compose.onNodeWithText("64.20", substring = true).assertIsDisplayed()
+        // In sight once the sheet has slid up.
+        compose.waitUntil(5_000) { runCatching { compose.onNodeWithText("64.20", substring = true).assertIsDisplayed() }.isSuccess }
         compose.onNodeWithText("3 transactions", substring = true).assertIsDisplayed()
         compose.runOnIdle { search().close() }
     }
 
     /**
-     * Typing on into a question: a half-typed word leaves only Learn, and the finished question puts its
+     * Typing on into a question: a half-typed word leaves no answer but Learn, and the finished question puts its
      * answer and the budget's groups above Learn. The list starts at the top again, so the answer is in
      * sight (it held on to Learn's row before, the answer scrolled out above it).
      */
@@ -115,7 +116,8 @@ class SearchEngineUiTest {
         compose.waitUntil(20_000) { search().page?.let { p -> p.source("budget") == SourceState.Complete && !search().loading && p.groups.isNotEmpty() } == true }
         compose.runOnIdle {
             val first = search().page!!
-            assertTrue("the half-typed question has no answer, only Learn: ${first.groups.map { it.kind }}", first.best == null && first.groups.all { it.kind == "learn" })
+            // "mo" may also be the start of a page's name (a category's Moves), so Learn needn't be alone.
+            assertTrue("the half-typed question has no answer, but Learn: ${first.groups.map { it.kind }}", first.best == null && first.groups.any { it.kind == "learn" })
         }
         compose.waitForIdle()
         compose.runOnIdle { search().type("How much did I spend on groceries this month") }

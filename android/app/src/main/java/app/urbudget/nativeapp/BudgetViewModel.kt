@@ -346,6 +346,11 @@ class BudgetViewModel internal constructor(application: Application, private val
     fun createBudget(name: String, currency: String, sample: Boolean = false, localOnly: Boolean = sample, template: String? = null, onSuccess: () -> Unit = {}) = enqueue {
         publish(repository.create(name, currency, sample, localOnly, template)); withContext(Dispatchers.Main) { onSuccess() }
     }
+    /** Keeps and opens the [budget] the setup walkthrough made from its answers ([BudgetRepository.createFrom]). */
+    fun createFrom(budget: JSONObject, onSuccess: () -> Unit = {}) {
+        val value = budget.toString()
+        enqueue { publish(repository.createFrom(JSONObject(value))); withContext(Dispatchers.Main) { onSuccess() } }
+    }
     /** Makes the practice budget and opens it, off sync (BudgetRepository.practice); [restart] starts the open one over. */
     fun practiceBudget(currency: String, restart: Boolean = false, onSuccess: () -> Unit = {}) {
         val shown = state.value.budget

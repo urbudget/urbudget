@@ -12,6 +12,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -31,6 +34,9 @@ import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.NativePreferences
 import app.urbudget.nativeapp.ScheduleSummary
 import app.urbudget.nativeapp.upcomingSchedules
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
@@ -200,9 +206,9 @@ private fun ScheduleRow(line: ScheduleItem, modifier: Modifier, divider: Boolean
  * the preferences that mean something here, then backups, imports and the rest.
  */
 private const val SETTINGS_PAGE = "Settings & data"
-/** Search's anchors on Settings (SearchRoutes), and the list item each section's title is: formats and flag names, appearance, language, preferences, backups, imports, More, privacy. */
-private val SettingsAnchors = listOf("formats", "flagNames", "appearance", "language", "preferences", "backups", "imports", "more", "privacy")
-private val SettingsAnchorItems = listOf(0, 0, 2, 4, 6, 9, 11, 13, 15)
+/** Search's anchors on Settings (SearchRoutes), and the list item each section's title is: formats and flag names, appearance, language, preferences, backups, imports, CSV exports, More, privacy. */
+private val SettingsAnchors = listOf("formats", "flagNames", "appearance", "language", "preferences", "backups", "imports", "exports", "more", "privacy")
+private val SettingsAnchorItems = listOf(0, 0, 2, 4, 6, 9, 11, 13, 15, 17)
 
 @Composable
 private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: BudgetViewModel, exportFile: () -> Unit, importFile: () -> Unit,
@@ -290,6 +296,8 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
                 ListRow(stringResource(R.string.import_ynab), subtitle = stringResource(R.string.import_ynab_detail), icon = Icons.Outlined.FileDownload, onClick = { edit("ynabImport", null) })
             }
         }
+        item { SectionTitle(stringResource(R.string.csv_exports), stringResource(R.string.spreadsheets_and_ynab_can_read_both_files)) }
+        item { CsvExports(vm) }
         item { SectionTitle(stringResource(R.string.tab_more)) }
         item {
             ListCard {
@@ -309,6 +317,48 @@ private fun SettingsPage(navigate: (String) -> Unit, budget: JSONObject, vm: Bud
     }
     if (dialog == "budget") BudgetSettingsDialog(budget, vm) { dialog = "" }
     if (dialog == "flags") FlagNamesDialog(budget, vm) { dialog = "" }
+}
+
+/** The register and the plan as CSV files, in the columns YNAB reads (ynab.rs): on the desktop and the iPhone too. */
+private enum class CsvExport(val method: String, val file: String, val title: Int, val detail: Int, val done: Int, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
+    Register("exportRegister", "urbudget-register.csv", R.string.register, R.string.every_transaction_in_ynab_s_register_columns, R.string.register_exported, Icons.Outlined.TableRows),
+    Plan("exportPlan", "urbudget-plan.csv", R.string.ynab_plan, R.string.assigned_activity_and_available_for_each, R.string.plan_exported, Icons.Outlined.GridOn),
+}
+
+@Composable
+private fun CsvExports(vm: BudgetViewModel) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
+    // Asks before the file leaves while amounts are hidden (AmountPrivacy).
+    val realValues = rememberRealValues()
+    realValues.Host()
+    // Which file the system's picker is open for: Android may put the app away meanwhile.
+    var picking by rememberSaveable { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        val export = CsvExport.entries.firstOrNull { it.name == picking }
+        picking = ""
+        if (uri == null || export == null) return@rememberLauncherForActivityResult
+        val resolver = context.applicationContext.contentResolver
+        val failed = context.getString(R.string.export_destination_failed)
+        scope.launch {
+            try {
+                val content = vm.await(export.method, JSONObject()).getOrThrow().text("items")
+                withContext(Dispatchers.IO) { replacing { mode -> resolver.openOutputStream(uri, mode) }?.bufferedWriter()?.use { it.write(content) } ?: error(failed) }
+                toast(Words[export.done], false)
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (failure: Throwable) {
+                vm.notifyError(failure.message ?: failed)
+            }
+        }
+    }
+    ListCard {
+        CsvExport.entries.forEachIndexed { index, export ->
+            ListRow(stringResource(export.title), subtitle = stringResource(export.detail), icon = export.icon, divider = index < CsvExport.entries.lastIndex,
+                onClick = { realValues.ask(RealValues.Export) { picking = export.name; picker.launch(export.file) } })
+        }
+    }
 }
 
 /** The getting-started guide as the phone apps open it: urbudget.app's copy without site navigation, checkout or account links. */

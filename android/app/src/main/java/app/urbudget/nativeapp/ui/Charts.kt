@@ -202,6 +202,8 @@ internal class ReportPalette(val colors: UrColors) {
         code == ReportColors.INK -> colors.text
         code == ReportColors.POSITIVE -> colors.positive
         code == ReportColors.NEGATIVE -> colors.negative
+        code == ReportColors.PLANNED_POSITIVE -> lerp(colors.surface, colors.positive, .45f)
+        code == ReportColors.PLANNED_NEGATIVE -> lerp(colors.surface, colors.negative, .45f)
         else -> other
     }
 }

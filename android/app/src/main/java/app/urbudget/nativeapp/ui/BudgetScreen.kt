@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.Money
+import app.urbudget.nativeapp.PlannerRules
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Subcategory
 import app.urbudget.nativeapp.SubcategoryChoice
@@ -85,6 +86,11 @@ import app.urbudget.nativeapp.parseTip
 import app.urbudget.nativeapp.libraryBudgets
 import app.urbudget.nativeapp.sampleExit
 import app.urbudget.nativeapp.tipsShown
+import app.urbudget.nativeapp.SetupCardKind
+import app.urbudget.nativeapp.SetupDraft
+import app.urbudget.nativeapp.SetupMark
+import app.urbudget.nativeapp.SetupStatus
+import app.urbudget.nativeapp.setupCardKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -167,6 +173,9 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     var moving by remember { mutableStateOf<MoveRequest?>(null) }
     var assigning by remember { mutableStateOf(false) }
     var planning by remember { mutableStateOf(false) }
+    // The Budget calendar or a category's plan, over this page (Requests 72 and 73): what's open there and
+    // the changes not applied yet are kept through a rotation, a fold and the app being closed behind another.
+    var planner by rememberSaveable(stateSaver = PlannerState.Saver) { mutableStateOf<PlannerState?>(null) }
     var adding by remember { mutableStateOf<String?>(null) }
     var addingGroup by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<String?>(null) }
@@ -292,7 +301,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     val widths = remember(model?.widestAssigned, model?.widestAvailable, density) {
         val style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
         fun widest(values: List<String>?) = values.orEmpty().maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
-        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 12.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 42.dp) }
+        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 12.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 48.dp) }
     }
     // A month with longer figures widens the columns gently, rather than at a jump.
     val assignedWidth by animateDpAsState(widths.first, tween(300), label = "assigned column")
@@ -374,6 +383,19 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     }
     LaunchedEffect(journeyNow) { journeyNow?.milestones?.filter { it.done }?.map { it.id }?.let(firstMonth::keep) }
     val journey = journeyNow?.takeIf { askJourney }?.keeping(firstMonth.milestones)
+    // What's left of setting the budget up (setup/open.rs `status`), in today's month, with this phone's mark for
+    // it. One with no mark is taken in while it isn't in use yet: made from a template or empty, come from
+    // another device, or left at the start. The other cards wait for it, so none shows for a moment ahead of it.
+    val setup = LocalSetup.current
+    val setupKey = remember(vm) { GuideMemory.budgetKey(vm.state.value.budgetIdentity) }
+    val setupMark = setup?.mark(setupKey)
+    val askSetup = setup != null && month == current && !practicing && summary != null
+    val unassigned = summary?.optLong("readyToAssign") ?: 0L
+    // Nothing to offer when it can't be read, so the cards waiting for it still come.
+    val setupStatus = rememberPrepared(budget, askSetup, unassigned, setupMark?.assigned, setupMark?.keep) {
+        if (!askSetup) null else vm.await("setupStatus", SetupStatus.params(unassigned, setupMark)).getOrNull()?.let(SetupStatus::parse) ?: SetupStatus(emptyList(), offered = false)
+    }
+    LaunchedEffect(setupStatus) { if (askSetup && setupStatus?.takeIn == true && setup?.mark(setupKey) == null) setup?.setMark(setupKey, SetupMark()) }
     // Practice (guide/practice.rs): which tasks the practice budget shows done, kept done once they are.
     val practiceWords = if (practicing) rememberLearn()?.firstOrNull()?.tasks.orEmpty() else emptyList()
     val taskStates = rememberPrepared(budget, practicing, current) {
@@ -464,7 +486,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             move = { direction -> moving = MoveRequest(id, direction) },
             transactions = { target -> openCategory = null; onTransactions(target) },
             payCard = { account -> openCategory = null; onPayCard(account) },
-            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") }, startPage = categoryStart, ask = categoryAsk)
+            arrange = { openCategory = null; arranging = ArrangeStart("categories", "category:$id") }, startPage = categoryStart, ask = categoryAsk,
+            openPlan = if (PlannerRules.canPlan(category)) ({ planner = PlannerState(id) }) else null)
     }
     Row(Modifier.fillMaxSize()) {
     Box(if (docked) Modifier.width(split!!.list).fillMaxHeight() else Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
@@ -480,7 +503,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                         // Expanding keeps Hidden folded; folding folds it too.
                         collapsed = if (keys.all { it in collapsed }) listOf(HiddenGroup) else (keys + HiddenGroup).distinct()
                     },
-                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true },
+                    addCategory = { adding = "" }, addGroup = { addingGroup = true }, arrange = { arranging = ArrangeStart() }, planMonth = { planning = true }, calendar = { planner = PlannerState() },
                     checkin = guide?.let { { it.checkin = true } }, help = if (helpInBar) null else guide?.let { { it.help = PageHelp.BUDGET } })
             }
             // Its help, balancing the two buttons at the bar's other end, either side of the month. A narrow
@@ -528,7 +551,10 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         // Today's month only, and not under a view of some of the categories.
         // One guide card at a time at the top of Budget (guideCard): closing or acting on a tip brings the first month back.
         val tipDue = tip != null && shownMonth == current && month == current && filter == "all" && prefs.guideTips
-        val card = guideCard(practicing, tipDue, journey != null && shownMonth == current && filter == "all")
+        val setupCard = if (shownMonth == current && filter == "all") setupCardKind(setupStatus, setupMark) else null
+        val setupRead = setup == null || setupStatus != null
+        val card = guideCard(practicing, setupCard != null, tipDue && setupRead, journey != null && shownMonth == current && filter == "all" && setupRead)
+        val shownSetup = setupCard?.takeIf { card == GuideCard.Setup }
         val shownTip = tip?.takeIf { card == GuideCard.Tip }
         val shownJourney = journey?.takeIf { card == GuideCard.FirstMonth }
         // A notice, or the way back to this month, coming or going while the list is at its top shows
@@ -538,7 +564,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         val futureNote = (shown.futureAssigned != 0L || shown.shortfalls.isNotEmpty()) && (shownTip?.id != "ahead" || shown.shortfalls.isNotEmpty())
         val leading = listOf(shownMonth != current, !noAccounts || shown.rta != 0L, futureNote,
             (shown.needsCategory?.total ?: 0) > 0, (counts["overspent"] ?: 0) > 0 && filter == "all", shown.monthNote != null && filter == "all", uncategorizedShown, shownTip != null,
-            shownJourney != null, practicing)
+            shownJourney != null, practicing, shownSetup != null)
         KeepAtTop(budgetList, leading)
         LazyColumn(Modifier.fillMaxSize().then(if (wide) Modifier.padding(horizontal = 10.dp) else Modifier).testTag("budget-list").tourTarget(TourStops.LIST), state = budgetList, contentPadding = PaddingValues(top = room, bottom = DockRoom)) {
             // The month's last good figures, with why they couldn't be updated.
@@ -555,6 +581,14 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     startOver = ::startPracticeOver,
                     modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
             }
+            // What's left of setting up, ahead of the tips and the first month.
+            shownSetup?.let { kind -> item(key = "setup", contentType = "notice") {
+                SetupCard(kind, noAccounts, proceed = { setup?.open(vm, it) }, addAccount = { guideAct(GuideAct("addAccount")) },
+                    // Closed or used, the finished line is said once.
+                    keepUp = { route -> setup?.update(setupKey) { it.copy(ready = false) }; guideAct(GuideAct(route.act)) },
+                    hide = { setup?.update(setupKey) { if (it.ready) it.copy(ready = false) else it.copy(card = false) } },
+                    modifier = pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp))
+            } }
             // One tip at a time, under the sample's banner and over everything else.
             shownTip?.let { shownOne -> item(key = "guide-tip", contentType = "notice") {
                 TipCard(shownOne, currency, month, pageItem().padding(horizontal = cardInset).padding(top = 4.dp, bottom = 12.dp),
@@ -629,7 +663,8 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
                     }
                 }
             }
-            if (filter == "all") budgetEmptyPrompts(noAccounts, visibleGroups.isEmpty(), addAccount) { adding = "" }
+            // The setup card asks for the account itself, and leads whatever else is missing.
+            if (filter == "all") budgetEmptyPrompts(noAccounts, visibleGroups.isEmpty(), addAccount, settingUp = shownSetup is SetupCardKind.Steps) { adding = "" }
             else if (visibleGroups.isEmpty()) item(key = "empty", contentType = "empty") {
                 EmptyState(stringResource(R.string.view_empty_title), stringResource(R.string.view_empty_detail), stringResource(R.string.view_show_all)) { filter = "all" }
             }
@@ -719,6 +754,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
         editIncome = { assigning = false; planning = true },
         // Its Targets card's Show: the budget's Overspent or Overfunded view (Request 68).
         showView = { view -> filter = view })
+    planner?.let { open -> PlannerScreen(budget, summary, vm, open) { planner = null } }
     if (planning) BudgetPlanningDialog(budget, month, vm) { planning = false }
     adding?.let { group -> NewCategoryDialog(budget, vm, group.ifBlank { null }) { adding = null } }
     addingChild?.let { id ->
@@ -742,14 +778,15 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
 /**
  * What an unfinished budget's list says: "Add your first account" while it has none, as the Accounts
  * tab's empty state has it, and "Start your plan" while it has no categories. With both, the account
- * leads and keeps the one filled button; the categories prompt follows, quieter.
+ * leads and keeps the one filled button; the categories prompt follows, quieter. Under the setup card
+ * ([settingUp]), which has the button and offers the account itself, only the quiet one shows.
  */
-internal fun LazyListScope.budgetEmptyPrompts(noAccounts: Boolean, noCategories: Boolean, addAccount: () -> Unit, addCategory: () -> Unit) {
-    if (noAccounts) item(key = "no-accounts", contentType = "empty") {
+internal fun LazyListScope.budgetEmptyPrompts(noAccounts: Boolean, noCategories: Boolean, addAccount: () -> Unit, settingUp: Boolean = false, addCategory: () -> Unit) {
+    if (noAccounts && !settingUp) item(key = "no-accounts", contentType = "empty") {
         EmptyState(stringResource(R.string.accounts_empty_title), stringResource(R.string.accounts_empty_detail), stringResource(R.string.account_add), addAccount)
     }
     if (noCategories) item(key = "empty", contentType = "empty") {
-        if (noAccounts) QuietPrompt(stringResource(R.string.budget_empty_title), stringResource(R.string.budget_empty_detail), stringResource(R.string.category_add), addCategory)
+        if (noAccounts || settingUp) QuietPrompt(stringResource(R.string.budget_empty_title), stringResource(R.string.budget_empty_detail), stringResource(R.string.category_add), addCategory)
         else EmptyState(stringResource(R.string.budget_empty_title), stringResource(R.string.budget_empty_detail), stringResource(R.string.category_add), addCategory)
     }
 }
@@ -885,7 +922,7 @@ private fun OverspentCard(count: Int, modifier: Modifier = Modifier, cover: (() 
 
 /**
  * Over a sample budget, as the desktop's banner: back to your own budget, deleting the sample on the
- * way if you like. With no budget of your own yet, both create one first.
+ * way if you like. With no budget of your own yet, both start one first, in the setup walkthrough.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -896,9 +933,7 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
     // The sample's library id while a budget of your own is made, and whether to delete it once that opens.
     var creating by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     val defaultName = stringResource(R.string.welcome_default_name)
-    var name by remember { mutableStateOf(defaultName) }
-    var currency by remember { mutableStateOf(budget.text("currency")) }
-    var template by rememberSaveable { mutableStateOf(DEFAULT_TEMPLATE) }
+    val setup = LocalSetup.current
     fun listBudgets() = libraryBudgets(NativeServices.call("library_snapshot") as JSONObject)
     LaunchedEffect(Unit) { runCatching { withContext(Dispatchers.IO) { listBudgets() } }.onSuccess { library = it } }
     // Opens the budget to go back to and deletes the sample once it's closed; with none, starts one.
@@ -938,16 +973,12 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
         }
     }
     creating?.let { (sample, delete) ->
-        val currencies = remember { currencyChoices(budget.text("currency")) }
-        FormDialog(stringResource(R.string.welcome_create), { creating = null }, stringResource(R.string.create_budget_action), enabled = name.isNotBlank() && currency.isNotBlank(), onConfirm = {
-            vm.createBudget(name, currency, template = template) { if (delete) vm.service("library_trash", JSONObject().put("id", sample)) }
+        // Its currency is the sample's until changed, or an earlier start's.
+        val draft = remember { setup?.draft ?: SetupDraft.new(defaultName).let { it.copy(format = it.format.withCurrency(budget.text("currency"))) } }
+        NewBudgetForm(draft, stringResource(R.string.welcome_create), stringResource(R.string.create_budget_action), { creating = null },
+            stringResource(if (delete) R.string.sample_exit_next_delete else R.string.sample_exit_next)) { next ->
             creating = null
-        }) {
-            Field(name, { name = it }, stringResource(R.string.budget_name))
-            Choice(stringResource(R.string.budget_currency), currency, currencies, { currency = it })
-            TemplateChoice(template) { template = it }
-            Text(stringResource(if (delete) R.string.sample_exit_next_delete else R.string.sample_exit_next),
-                color = ur.muted, style = MaterialTheme.typography.bodySmall)
+            setup?.run { keep(next); open(vm, leaving = LeavingSample(sample, delete)) }
         }
     }
 }
@@ -955,7 +986,7 @@ private fun SampleBanner(budget: JSONObject, vm: BudgetViewModel, modifier: Modi
 @Composable
 private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilter: (String) -> Unit, counts: Map<String, Int>, showHidden: Boolean,
                       setHidden: (Boolean) -> Unit, allCollapsed: Boolean, toggleAll: () -> Unit, addCategory: () -> Unit, addGroup: () -> Unit, arrange: () -> Unit,
-                      planMonth: () -> Unit, checkin: (() -> Unit)? = null, help: (() -> Unit)? = null) {
+                      planMonth: () -> Unit, calendar: () -> Unit, checkin: (() -> Unit)? = null, help: (() -> Unit)? = null) {
     UrMenu(open, close) {
         BudgetViews.forEach { (id, label) ->
             val count = counts[id] ?: 0
@@ -977,6 +1008,7 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
         UrMenuItem(text = { Text(stringResource(R.string.category_new)) }, leadingIcon = { Icon(Icons.Outlined.Add, null) }, onClick = { addCategory(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.group_new)) }, leadingIcon = { Icon(Icons.Outlined.CreateNewFolder, null) }, onClick = { addGroup(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.arrange_title)) }, leadingIcon = { Icon(Icons.Outlined.SwapVert, null) }, onClick = { arrange(); close() })
+        UrMenuItem(text = { Text(stringResource(R.string.budget_calendar)) }, leadingIcon = { Icon(Icons.Outlined.CalendarMonth, null) }, onClick = { calendar(); close() })
         UrMenuItem(text = { Text(stringResource(R.string.month_note_income)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Notes, null) }, onClick = { planMonth(); close() })
         // The weekly routine, a step away from the page it's mostly about.
         if (checkin != null) {

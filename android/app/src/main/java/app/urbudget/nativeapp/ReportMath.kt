@@ -32,6 +32,9 @@ object ReportColors {
     const val INK = -2
     const val POSITIVE = -3
     const val NEGATIVE = -4
+    /** The same two, lighter: what's planned beside what happened (a category's plan). */
+    const val PLANNED_POSITIVE = -5
+    const val PLANNED_NEGATIVE = -6
     const val DIVERGING_POSITIVE = 0
     const val DIVERGING_NEGATIVE = 7
     /** A line over columns (net worth, net flow, the surplus): a series colour of its own, never the grid's ink. */
@@ -2765,7 +2768,12 @@ data class ForecastAhead(
 @Immutable data class ForecastData(val balances: Map<String, Long>, val events: List<ForecastEvent>, val ahead: ForecastAhead = ForecastAhead(),
     val dueNow: List<ForecastDue> = emptyList(), val incomplete: Boolean = false,
     val accountCount: Int = 0, val opening: Long = 0, val knownIn: Long = 0, val knownOut: Long = 0, val known: List<Long> = emptyList(), val line: List<Long> = emptyList(),
-    val lowest: ForecastPoint? = null, val end: Long = 0, val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList())
+    val lowest: ForecastPoint? = null, val end: Long = 0, val monthEnds: List<ForecastPoint> = emptyList(), val comingUp: List<ForecastItem> = emptyList(),
+    /** What came in and went out on each day through today, when asked from an earlier day (forecast_past.rs). */
+    val pastDays: List<ForecastPastDay> = emptyList())
+
+/** A day's money in and out through today, between the budget's accounts and the world (forecast_past.rs `PastDay`). */
+@Immutable data class ForecastPastDay(val date: String, val moneyIn: Long, val moneyOut: Long)
 
 private fun JSONObject.longs(key: String): List<Long> = optJSONArray(key)?.let { a -> List(a.length()) { a.optLong(it) } }.orEmpty()
 private fun JSONObject.point(): ForecastPoint = ForecastPoint(str("date"), optLong("balance"))
@@ -2800,6 +2808,7 @@ fun parseForecast(json: JSONObject): ForecastData {
             ForecastItem(c.str("date"), c.optLong("amount"), c.long("event")?.let { events.getOrNull(it.toInt()) },
                 c.long("planned")?.let { ahead.planned.getOrNull(it.toInt()) }, c.optLong("balance"))
         },
+        json.list("pastDays").map { ForecastPastDay(it.str("date"), it.optLong("moneyIn"), it.optLong("moneyOut")) },
     )
 }
 

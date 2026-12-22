@@ -100,6 +100,8 @@ class ProposalCardUiTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("+5")
         compose.onNodeWithText("Cancel").performClick()
         compose.runOnIdle { assertEquals(1, revisions.size) }
+        // The first editor goes before another opens.
+        compose.waitUntil(5_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty() }
         // An amount that doesn't read says so.
         compose.onNodeWithContentDescription("Change Food").performClick()
         compose.onNode(hasSetTextAction()).performTextReplacement("lots")

@@ -225,13 +225,13 @@ private val tourPages = listOf(
 )
 
 /**
- * The weekly check-in's reminder in Learn's card: its switch, saying when it comes and, once it's on and
+ * The weekly check-in's reminder, in Learn's card and setup's last step: its switch, saying when it comes and, once it's on and
  * allowed, the next one; then the day (from a menu, in the order the region's week runs) and the time (on a
  * clock, in the phone's 12- or 24-hour style), as rows like a form's. Without leave to notify it says where
  * to give it.
  */
 @Composable
-private fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocked: Boolean, setOn: (Boolean) -> Unit, setAt: (ReminderTime) -> Unit) {
+internal fun ReminderRows(on: Boolean, at: ReminderTime, allowed: Boolean, blocked: Boolean, setOn: (Boolean) -> Unit, setAt: (ReminderTime) -> Unit) {
     val context = LocalContext.current
     val locale = Money.interfaceLocale
     val day = { d: DayOfWeek -> d.getDisplayName(TextStyle.FULL_STANDALONE, locale) }

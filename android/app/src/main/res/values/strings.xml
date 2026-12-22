@@ -116,7 +116,6 @@
     <string name="welcome_default_name">My budget</string>
     <string name="welcome_sample_name">Sample budget</string>
     <string name="welcome_title">Make room for\nwhat matters.</string>
-    <string name="welcome_message">A plan for every part of your money. Your budget lives on this device, and your desktop backups work here too.</string>
     <string name="budget_name">Budget name</string>
     <string name="budget_currency">Currency</string>
     <string name="welcome_create">Create my budget</string>
@@ -1813,7 +1812,6 @@
     <string name="bank_change_file">Change file</string>
     <string name="bank_all_in_note">Every row came out as money in. If these are purchases, the file writes them as positive numbers.</string>
     <string name="bank_reverse_signs_action">Reverse signs</string>
-    <string name="bank_file_unreadable">This file couldn\'t be read.</string>
     <string name="bank_change_no_longer_fits">That change no longer fits the file.</string>
     <string name="bank_budget_changed_review">Your budget changed. The review is up to date again: check it and import.</string>
     <string name="bank_reading_file">Reading the file…</string>
@@ -4041,7 +4039,6 @@
     <string name="payoff_each_month">Each month (%1$s)</string>
     <!-- %1$s is a category's name. -->
     <string name="payoff_fund_in">Set the money aside in %1$s each month</string>
-    <string name="payoff_fund_in_category">Set the money aside in its payment category each month</string>
     <!-- A category the plan changes: %1$s is its name, %2$s the loans it then funds, by name. -->
     <string name="payoff_funding_becomes">%1$s\'s target becomes the plan for: %2$s.</string>
     <string name="payoff_funding_stops">%1$s stops setting money aside for this loan.</string>
@@ -4437,7 +4434,6 @@
     <string name="a_one_off_adds_to_a_target_that_asks_for_an">A one-off adds to a target that asks for an amount each month.</string>
     <string name="activity_in_later_months">Activity in later months</string>
     <string name="add_a_one_off">Add a one-off</string>
-    <string name="amount_each_month">%1$s each month</string>
     <string name="amount_more_a_month_from_from_covers_it">%1$s more a month from %2$s covers it.</string>
     <string name="amount_more_a_month_from_from_through_month_then">%1$s more a month from %2$s through %3$s, then back.</string>
     <string name="amount_was_was">%1$s, was %2$s</string>
@@ -4486,7 +4482,6 @@
     <string name="expected_income_less_everyday_spending">Expected income less everyday spending</string>
     <string name="extra_in_that_month">Extra in that month</string>
     <string name="follows_the_card">Follows the card</string>
-    <string name="from_month">From %1$s</string>
     <string name="from_month_on">From %1$s on</string>
     <string name="from_to_through">%1$s to %2$s</string>
     <string name="from_today_what_s_scheduled_bills_from_targets">From today: what\'s scheduled, bills from targets, paydays and your budget accounts\' balance at the end of each day.</string>
@@ -4527,7 +4522,6 @@
         <item quantity="other">Over its target %1$s months running</item>
     </plurals>
     <string name="plan_everyday_spending">Plan everyday spending</string>
-    <string name="plan_for_name">Plan for %1$s</string>
     <string name="plan_later_months_planned">Later months are planned: each target funded, with what\'s scheduled, bills from targets and everyday spending as the Forecast expects them.</string>
     <string name="plan_several_months">Several months</string>
     <string name="plan_tap_a_square">Tap a square to see its month and change its target. Tap a month at the top to see it day by day.</string>
@@ -4540,7 +4534,6 @@
     <string name="raise_it_from_from_on">Raise it from %1$s on</string>
     <string name="raise_its_target_before_then_to_cover_it">Raise its target before then to cover it.</string>
     <string name="raise_the_target_to_amount">Raise the target to %1$s</string>
-    <string name="ready_to_assign_2">Ready to Assign</string>
     <string name="recent_months">Recent months</string>
     <string name="remove_this_month_s_change">Remove this month\'s change</string>
     <string name="rest_of_month">Rest of %1$s</string>
@@ -4578,4 +4571,117 @@
         <item quantity="other">Your budget accounts\' balance would be below zero on %1$s days.</item>
     </plurals>
     <string name="your_budget_starts_in_month_so_the_months_before">Your budget starts in %1$s, so the months before it are empty.</string>
+    <string name="plan_income_saved">Expected income saved</string>
+    <string name="a_month">a month</string>
+    <string name="a_year">a year</string>
+    <string name="a_year_s_amount_for_name">A year\'s amount, for %1$s</string>
+    <string name="about_once_a_week_from_your_bank_s_website_start">About once a week, from your bank\'s website. Start with tomorrow\'s transactions.</string>
+    <string name="add_an_account_myself">Add an account myself</string>
+    <string name="add_another">Add another</string>
+    <string name="add_each_account_you_spend_from_with_today_s">Add each account you spend from, with today\'s balance. Credit cards too.</string>
+    <string name="add_each_purchase_as_you_spend">Add each purchase as you spend.</string>
+    <string name="add_each_purchase_when_it_happens_or_catch_up">Add each purchase when it happens, or catch up once a week.</string>
+    <string name="add_one_account_with_a_name_to_go_on">Add one account with a name to go on.</string>
+    <string name="add_rule">Add rule</string>
+    <string name="add_your_own">Add your own</string>
+    <string name="all_of_it_has_a_job">All of it has a job.</string>
+    <string name="always_use_payee_for_bank_payees_with_match">Always use %1$s for bank payees with “%2$s”?</string>
+    <string name="amount_is_left_over_it_stays_in_unassigned_for">%1$s is left over. It stays in Unassigned for next month.</string>
+    <string name="amount_is_left_over_put_it_in_category_or_keep">%1$s is left over. Put it in %2$s, or keep it for next month.</string>
+    <plurals name="amount_is_set_aside_to_pay_your_cards">
+        <item quantity="one">%1$s is set aside to pay your card.</item>
+        <item quantity="other">%1$s is set aside to pay your cards.</item>
+    </plurals>
+    <plurals name="apply_to_count_earlier_transactions">
+        <item quantity="one">Apply to %1$s earlier transaction</item>
+        <item quantity="other">Apply to %1$s earlier transactions</item>
+    </plurals>
+    <string name="assign_it">Assign it</string>
+    <string name="assigned_activity_and_available_for_each">Assigned, activity and available for each category and month</string>
+    <string name="bank_files_name_the_same_place_in_different_ways">Bank files name the same place in different ways. A bank payee that contains one of these, ignoring case and punctuation, is named %1$s.</string>
+    <string name="bank_names">Bank names</string>
+    <string name="bank_payees_with_match_are_now_named_payee">Bank payees with “%1$s” are now named %2$s.</string>
+    <string name="choose_which_bank_texts_to_read_when_you_re_ready">Choose which bank texts to read when you\'re ready.</string>
+    <string name="connect_a_bank">Connect a bank</string>
+    <string name="connect_my_bank">Connect my bank</string>
+    <string name="connect_your_bank_when_you_re_ready">Connect your bank when you\'re ready.</string>
+    <string name="continue_setup">Continue setup</string>
+    <plurals name="count_steps_left">
+        <item quantity="one">%1$s step left</item>
+        <item quantity="other">%1$s steps left</item>
+    </plurals>
+    <string name="csv_exports">CSV exports</string>
+    <string name="e_g_main_account">e.g. Main account</string>
+    <string name="each_category_gets_what_its_month_costs_from_the">Each category gets what its month costs, from the money you have.</string>
+    <string name="every_transaction_in_ynab_s_register_columns">Every transaction, in YNAB\'s register columns</string>
+    <string name="everything_this_month_is_covered">Everything this month is covered.</string>
+    <string name="exact_for_bills_a_guess_for_the_rest_leave_it">Exact for bills, a guess for the rest. Leave it blank where you\'re not sure.</string>
+    <string name="finish">Finish</string>
+    <string name="finish_setting_up">Finish setting up</string>
+    <string name="five_short_steps_to_a_budget_where_all_your">Five short steps to a budget where all your money has a job. Skip any time.</string>
+    <string name="give_the_account_a_name_or_clear_its_balance">Give the account a name, or clear its balance.</string>
+    <string name="give_your_money_its_jobs">Give your money its jobs</string>
+    <string name="hide_setup">Hide setup</string>
+    <string name="how_will_you_keep_it_up_to_date">How will you keep it up to date?</string>
+    <string name="i_already_have_a_budget">I already have a budget</string>
+    <string name="import_a_bank_file">Import a bank file</string>
+    <string name="import_my_bank_s_file">Import my bank\'s file</string>
+    <string name="import_your_bank_s_file_about_once_a_week">Import your bank\'s file about once a week.</string>
+    <string name="income_you_expect_in_a_month">Income you expect in a month</string>
+    <string name="keep_it_for_next_month">Keep it for next month</string>
+    <string name="keep_or_add_at_least_one_category_to_go_on">Keep or add at least one category to go on.</string>
+    <string name="left_after_this">Left after this</string>
+    <string name="match_is_already_a_rule_change_it_on_the_import">“%1$s” is already a rule. Change it on the Import rules tab.</string>
+    <string name="match_is_already_a_rule_for_payee_change_it_on">“%1$s” is already a rule for %2$s. Change it on the Import rules tab.</string>
+    <string name="match_is_already_one_of_payee_s_bank_names">“%1$s” is already one of %2$s\'s bank names.</string>
+    <string name="optional_it_lets_the_budget_say_whether_the">Optional. It lets the budget say whether the month fits what you earn.</string>
+    <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">Pick the one you\'ll keep doing. You can change it any time.</string>
+    <string name="plan_exported">Plan exported</string>
+    <string name="put_it_in_category">Put it in %1$s</string>
+    <string name="read_my_bank_s_texts">Read my bank\'s texts</string>
+    <string name="register">Register</string>
+    <string name="register_exported">Register exported</string>
+    <string name="remove_name">Remove %1$s</string>
+    <string name="remove_this_account">Remove this account</string>
+    <string name="removed_match_from_payee">Removed “%1$s” from %2$s.</string>
+    <string name="rule_added">Rule added.</string>
+    <plurals name="rule_added_apply_it_to_count_earlier">
+        <item quantity="one">Rule added. Apply it to %1$s earlier transaction too?</item>
+        <item quantity="other">Rule added. Apply it to %1$s earlier transactions too?</item>
+    </plurals>
+    <string name="seen_in_a_bank_file">Seen in a bank file</string>
+    <string name="set_of_the_owed_you_owe_on_card_is_set_aside_the">%1$s of the %2$s you owe on %3$s is set aside; the other %4$s waits for payday.</string>
+    <string name="set_of_the_owed_you_owe_on_your_cards_is_set">%1$s of the %2$s you owe on your cards is set aside; the other %3$s waits for payday.</string>
+    <string name="skip_setup">Skip setup</string>
+    <string name="spreadsheets_and_ynab_can_read_both_files">Spreadsheets and YNAB can read both files.</string>
+    <string name="step_step_of_total">Step %1$s of %2$s</string>
+    <string name="tap_a_category_to_leave_it_out">Tap a category to leave it out. You can change all of this later.</string>
+    <string name="text_the_bank_uses_e_g_amzn_mktp">Text the bank uses, e.g. AMZN MKTP</string>
+    <string name="the_owed_you_owe_on_card_waits_for_payday">The %1$s you owe on %2$s waits for payday.</string>
+    <string name="the_owed_you_owe_on_your_cards_waits_for_payday">The %1$s you owe on your cards waits for payday.</string>
+    <string name="there_s_nothing_to_assign_yet_add_your_accounts">There\'s nothing to assign yet. Add your accounts and what a month costs, then come back to this step.</string>
+    <string name="these_are_your_categories_add_any_that_are">These are your categories. Add any that are missing.</string>
+    <string name="these_are_your_categories_tap_one">These are your categories. Tap one to leave it out, and add any that are missing.</string>
+    <string name="today_s_balance">Today\'s balance</string>
+    <string name="type_it_in_as_i_spend">Type it in as I spend</string>
+    <plurals name="updated_count_transactions">
+        <item quantity="one">Updated %1$s transaction.</item>
+        <item quantity="other">Updated %1$s transactions.</item>
+    </plurals>
+    <string name="us_and_canada_through_simplefin_a_service_you">US and Canada, through SimpleFIN, a service you pay for.</string>
+    <string name="what_comes_in_each_month">What comes in each month?</string>
+    <string name="what_do_you_spend_on">What do you spend on?</string>
+    <string name="what_does_a_month_cost">What does a month cost?</string>
+    <string name="what_you_owe">What you owe</string>
+    <string name="where_is_your_money">Where is your money?</string>
+    <string name="you_have">You have</string>
+    <string name="you_have_amount_to_plan_with">You have %1$s to plan with.</string>
+    <string name="you_have_amount_to_plan_with_and_owe_owed_on">You have %1$s to plan with, and owe %2$s on cards.</string>
+    <string name="your_assistant_turns_your_bank_s_texts_into">Your assistant turns the texts your bank sends into transactions to check. Needs an assistant connected.</string>
+    <string name="your_budget_is_ready">Your budget is ready.</string>
+    <string name="your_month_costs_amount_more_than_you_have_right">Your month costs %1$s more than you have right now. The rest waits for payday; assign it when it arrives.</string>
+    <string name="your_month_costs_cost_plus_owed_owed_on_card_you">Your month costs %1$s, plus %2$s owed on %3$s. You have %4$s.</string>
+    <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
+    <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
+    <string name="change">Change</string>
 </resources>

@@ -10,8 +10,7 @@ import org.json.JSONObject
  * from a result. The app applies a route with its own navigation (`openPage`, `openRegister`,
  * `guide.openLearn`, the editors) in UrBudgetApp.
  *
- * Not on Android, so not here: a bank by name, the Plan and YNAB exports, desktop updates and AI
- * connectors (the registry leaves Android out of them).
+ * Not on Android, so not here: desktop updates and AI connectors (the registry leaves Android out of them).
  */
 sealed interface SearchRoute {
     /** A tab of the app: 0 Budget, 1 Transactions, 2 Accounts, 3 Reports. */
@@ -86,11 +85,11 @@ object SearchRoutes {
         "transactions.outflow", "transactions.transfers", "transactions.savedView", "transactions.savedViewRepair",
         "payees.history", "schedules.list", "schedules.template", "schedules.occurrence",
         "loans.details", "loans.setup", "loans.editPlan", "loans.recordPayment", "loans.changePayment", "loans.scenario", "loans.compare",
-        "payees.rules", "settings.flagNames", "investments.holding", "investments.currencies", "investments.pending",
+        "payees.rules", "payees.bankNames", "settings.flagNames", "investments.holding", "investments.currencies", "investments.pending",
         "imports.bankFile", "imports.bankSync", "imports.simplefin", "imports.ibkr", "imports.ynab", "imports.bankMessages",
         "account.settings", "account.devices", "account.recovery", "account.moveSync", "account.sync", "account.billing", "account.delete",
         "library.open", "library.create", "library.practice", "library.freshStart", "library.trash",
-        "data.backups", "data.backupRetention", "export.register", "export.report", "export.budget",
+        "data.backups", "data.backupRetention", "export.register", "export.report", "export.ynabPlan", "export.ynab", "export.budget",
         "settings.theme", "settings.language", "settings.currency", "settings.numberFormat", "settings.dateFormat", "settings.hideAmounts",
         "settings.feedback", "settings.widgets", "settings.dueWithin",
         "assistant.open", "assistant.settings",
@@ -188,6 +187,8 @@ object SearchRoutes {
             "loans.compare" -> SearchRoute.Editor("loanCompare")
             "loans.repairs" -> SearchRoute.Tab(2)
 
+            // A payee's bank names are in its own page; with none named, the payees to choose from.
+            "payees.bankNames" -> d.text("payee")?.let { SearchRoute.Editor("payee", it) } ?: SearchRoute.Page(PAYEES)
             "payees.rules" -> SearchRoute.Page(PAYEES)
             "settings.flagNames" -> SearchRoute.Page(SETTINGS, "flagNames")
             "investments.holding" -> account?.let { SearchRoute.Holdings(it, d.text("symbol")) }
@@ -220,6 +221,7 @@ object SearchRoutes {
             "data.backups", "data.backupRetention", "export.budget" -> SearchRoute.Page(SETTINGS, "backups")
             "export.register" -> SearchRoute.Register(RegisterHandoff(account.orEmpty(), plain = true))
             "export.report" -> SearchRoute.Report(null)
+            "export.ynabPlan", "export.ynab" -> SearchRoute.Page(SETTINGS, "exports")
 
             "settings.theme" -> SearchRoute.Page(SETTINGS, "appearance")
             "settings.language" -> SearchRoute.Page(SETTINGS, "language")

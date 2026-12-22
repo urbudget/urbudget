@@ -92,15 +92,17 @@ internal fun tipSeen(seen: Set<String>, lessonsDone: Set<String>): List<String> 
     seen.toList() + listOfNotNull(GuideMemory.MINUTE_DONE.takeIf { GuideMemory.MINUTE_LESSON in lessonsDone && it !in seen })
 
 /** The guide's cards at the top of Budget, of which one shows at a time (guideCard). */
-internal enum class GuideCard { Practice, Tip, FirstMonth }
+internal enum class GuideCard { Practice, Setup, Tip, FirstMonth }
 
 /**
  * Which guide card Budget shows at its top, if any: practice's bar in the practice budget (it has no tips
- * or first month), otherwise a tip when one is due ([tipDue]), otherwise the first month's card while
- * there is one. A tip closed or acted on makes way for the first month again.
+ * or first month), otherwise what's left of setting up ([setup]), otherwise a tip when one is due
+ * ([tipDue]), otherwise the first month's card while there is one. A tip closed or acted on makes way for
+ * the first month again.
  */
-internal fun guideCard(practicing: Boolean, tipDue: Boolean, firstMonth: Boolean): GuideCard? = when {
+internal fun guideCard(practicing: Boolean, setup: Boolean, tipDue: Boolean, firstMonth: Boolean): GuideCard? = when {
     practicing -> GuideCard.Practice
+    setup -> GuideCard.Setup
     tipDue -> GuideCard.Tip
     firstMonth -> GuideCard.FirstMonth
     else -> null

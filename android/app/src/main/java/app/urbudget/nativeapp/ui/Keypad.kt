@@ -27,6 +27,8 @@ import androidx.compose.ui.input.pointer.isOutOfBounds
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AmountPrivacy
@@ -65,7 +67,9 @@ internal fun rememberPad(initialCents: Long?, vararg keys: Any?) = remember(*key
 
 /** The phone's keypad for amounts: digits, the four operators, =, ⌫ and Done. */
 @Composable
-internal fun AmountKeypad(pad: PadState, onDone: () -> Unit, modifier: Modifier = Modifier, doneLabel: String = stringResource(R.string.common_done)) {
+internal fun AmountKeypad(pad: PadState, onDone: () -> Unit, modifier: Modifier = Modifier, doneLabel: String = stringResource(R.string.common_done),
+                          /** How tall a key is: less in a window too short for what's typed to show over it. */
+                          keyHeight: Dp = 52.dp) {
     val haptics = LocalHapticFeedback.current
     val delete = stringResource(R.string.keypad_delete)
     val minus = stringResource(R.string.keypad_minus)
@@ -75,7 +79,7 @@ internal fun AmountKeypad(pad: PadState, onDone: () -> Unit, modifier: Modifier 
     fun RowScope.Key(key: String, weight: Float = 1f, label: String = key, kind: String = "digit", action: (() -> Unit)? = null) {
         val fill = when (kind) { "op" -> ur.zeroSoft; "done" -> ur.accent; else -> ur.surface }
         val ink = when (kind) { "done" -> if (ur.dark) ur.bg else Color.White; "op" -> ur.accent; else -> ur.text }
-        Box(Modifier.weight(weight).height(52.dp).clip(RoundedCornerShape(12.dp)).background(fill)
+        Box(Modifier.weight(weight).height(keyHeight).clip(RoundedCornerShape(12.dp)).background(fill)
             .then(if (kind == "digit") Modifier.border(0.5.dp, ur.border, RoundedCornerShape(12.dp)) else Modifier)
             .clickable(role = Role.Button, onClickLabel = when (key) { "⌫" -> delete; "−" -> minus; "×" -> times; "÷" -> divide; else -> label }) {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -102,7 +106,7 @@ internal fun AmountKeypad(pad: PadState, onDone: () -> Unit, modifier: Modifier 
 
 /** The amount, large, as the keypad has it: the sum while it's being typed, else the money. */
 @Composable
-internal fun PadAmount(pad: PadState, currency: String, modifier: Modifier = Modifier, color: Color = ur.text, sign: String = "") {
+internal fun PadAmount(pad: PadState, currency: String, modifier: Modifier = Modifier, color: Color = ur.text, sign: String = "", large: TextUnit = 40.sp) {
     // Hidden amounts (AmountPrivacy): the figure it opened with shows once it's tapped (to change it)
     // or typed over. What's typed always shows.
     val reveal = rememberAmountReveal()
@@ -129,5 +133,5 @@ internal fun PadAmount(pad: PadState, currency: String, modifier: Modifier = Mod
                 }
             }
         } else Modifier), color = color,
-        fontSize = if (pad.isSum) 30.sp else 40.sp, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
+        fontSize = if (pad.isSum) minOf(large.value, 30f).sp else large, fontWeight = FontWeight.ExtraBold, style = Tabular, maxLines = 1)
 }

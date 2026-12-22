@@ -3,7 +3,11 @@ package app.urbudget.nativeapp
 import android.content.Context
 
 class NativePreferences(context: Context) {
-    private companion object { const val SUBCATEGORIES_CLOSED = "budget.subcategoriesClosed" }
+    private companion object {
+        const val SUBCATEGORIES_CLOSED = "budget.subcategoriesClosed"
+        const val SETUP_DRAFT = "setup.draft"
+        const val SETUP_MARK = "setup.mark"
+    }
     private val preferences = context.getSharedPreferences("native-preferences", Context.MODE_PRIVATE)
     var automaticSync: Boolean
         get() = preferences.getBoolean("automaticSync", true)
@@ -101,6 +105,8 @@ class NativePreferences(context: Context) {
     var guideReminder: Boolean
         get() = GuideMemory.chosen(preferences.getString(GuideMemory.REMINDER, null))
         set(value) { preferences.edit().putString(GuideMemory.REMINDER, GuideMemory.tipsValue(value)).apply() }
+    /** Whether it was turned off here, rather than never chosen: setup's last step offers it on unless it was. */
+    val guideReminderDeclined: Boolean get() = preferences.getString(GuideMemory.REMINDER, null)?.trim() == "off"
     /** When it comes: Sunday at 18:00 until chosen; kept when it's turned off, for when it's on again. */
     internal var guideReminderTime: ReminderTime
         get() = ReminderTime.of(number(GuideMemory.REMINDER_WEEKDAY), number(GuideMemory.REMINDER_HOUR), number(GuideMemory.REMINDER_MINUTE))
@@ -129,6 +135,13 @@ class NativePreferences(context: Context) {
     fun setSubcategoriesClosed(budget: String, value: String) {
         preferences.edit().putString(GuideMemory.forBudget(SUBCATEGORIES_CLOSED, budget), value).apply()
     }
+
+    /** The setup walkthrough's answers before its budget is made ([SetupDraft]), and each budget's setup on this phone ([SetupMark]), by its key. */
+    var setupDraft: String?
+        get() = preferences.getString(SETUP_DRAFT, null)
+        set(value) { preferences.edit().putString(SETUP_DRAFT, value).apply() }
+    fun setupMark(budget: String): String? = preferences.getString(GuideMemory.forBudget(SETUP_MARK, budget), null)
+    fun setSetupMark(budget: String, value: String) { preferences.edit().putString(GuideMemory.forBudget(SETUP_MARK, budget), value).apply() }
 
     private fun ids(key: String) = GuideMemory.parseIds(preferences.getString(key, null))
     private fun number(key: String): Int? = if (preferences.contains(key)) runCatching { preferences.getInt(key, 0) }.getOrNull() else null

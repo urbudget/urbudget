@@ -6,6 +6,10 @@ import java.util.UUID
 private fun JSONObject.str(key: String) = if (isNull(key)) "" else optString(key)
 private fun JSONObject.strOrNull(key: String) = if (isNull(key) || !has(key)) null else optString(key)
 
+/** The record a payee with none saved starts from: its id follows from its name, so the same one is made each time. */
+internal fun newPayeeRecord(name: String): JSONObject =
+    JSONObject().put("id", UUID.nameUUIDFromBytes(("payee:$name").toByteArray(Charsets.UTF_8)).toString()).put("name", name)
+
 /**
  * A payee as the Payees page and the pickers list it, from the engine's `payees` (payee_list.rs):
  * how often and when it was last used, its saved default category, and the category its latest
@@ -43,7 +47,7 @@ internal fun payees(answer: JSONObject, budget: JSONObject): Payees {
         if (name.isBlank() || p.str("transfer_account_id").isNotBlank() || p.optBoolean("deleted") || name.startsWith("Transfer : ")) continue
         saved.putIfAbsent(name, p)
     }
-    fun record(name: String) = saved[name] ?: JSONObject().put("id", UUID.nameUUIDFromBytes(("payee:$name").toByteArray(Charsets.UTF_8)).toString()).put("name", name)
+    fun record(name: String) = saved[name] ?: newPayeeRecord(name)
     val list = answer.records("payees").map { row ->
         val name = row.str("name")
         PayeeInfo(name, record(name), row.optInt("count"), row.str("last"), row.strOrNull("lastUsed"), row.strOrNull("defaultCategory"))

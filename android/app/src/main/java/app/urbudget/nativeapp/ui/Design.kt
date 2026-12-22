@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.selection.selectable
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -39,6 +42,7 @@ import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -215,12 +219,13 @@ private fun FloatingSheet(onDismiss: () -> Unit, content: @Composable ColumnScop
  */
 @Composable
 private fun PaneSheet(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val paneLabel = stringResource(R.string.sheet_pane)
     androidx.activity.compose.BackHandler(onBack = onDismiss)
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.animation.AnimatedVisibility(shown, enter = panelEnter()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(RailInsets.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
             .padding(top = 8.dp, end = PanelMargin, bottom = PanelMargin)
-            .floatingPanel(ur.surface, ur.dark, ur.border).imePadding().padding(top = 14.dp, bottom = 8.dp)) {
+            .floatingPanel(ur.surface, ur.dark, ur.border).semantics { paneTitle = paneLabel }.imePadding().padding(top = 14.dp, bottom = 8.dp)) {
             CompositionLocalProvider(LocalSheet provides true, LocalSheetPane provides false, LocalSheetFills provides true, LocalSheetBack provides null,
                 LocalContentColor provides ur.text) { content() }
         }
@@ -283,8 +288,17 @@ internal fun Modifier.floatingPanel(fill: Color, dark: Boolean, edge: Color): Mo
     val shape = RoundedCornerShape(28.dp)
     return this.floating(shape, dark, edge).clip(shape).background(fill)
         .then(if (dark) Modifier.border(1.dp, edge, shape) else Modifier)
-        .clickable(null, null) {}
+        .holdsTaps()
 }
+
+/**
+ * Keeps taps on a panel or a cover from reaching what's behind it. Not an empty `clickable`: that makes
+ * one button of everything inside, so a screen reader reads a whole sheet's words as one lump and offers
+ * a tap that does nothing, and Tab stops on it. A cover in the page's own window is named a [pane], which
+ * is what hides the page under it from the reader, and says it has opened.
+ */
+internal fun Modifier.holdsTaps(pane: String? = null): Modifier =
+    semantics { isTraversalGroup = true; if (pane != null) paneTitle = pane }.pointerInput(Unit) { detectTapGestures { } }
 
 /**
  * The transaction form on a large screen when it isn't beside the register: a panel floating at the
@@ -309,9 +323,9 @@ private fun SidePanelBody(content: @Composable () -> Unit) {
     val width = panelWidth(max = 480.dp)
     val shown = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
     androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.EnterTransition.None, exit = androidx.compose.animation.ExitTransition.None) {
-        Box(Modifier.fillMaxSize()) {
+        Box(Modifier.fillMaxSize().holdsTaps(stringResource(R.string.sheet_pane))) {
             Box(Modifier.fillMaxSize().animateEnterExit(androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(180)), androidx.compose.animation.ExitTransition.None)
-                .background(ur.scrim).clickable(null, null) {})
+                .background(ur.scrim))
             // Inside the bars, so the form's own bar padding has nothing left to add; the keyboard's it still takes.
             Box(Modifier.align(Alignment.CenterEnd).animateEnterExit(panelEnter(), androidx.compose.animation.ExitTransition.None)
                 .windowInsetsPadding(RailInsets).padding(PanelMargin).width(width).fillMaxHeight().floatingPanel(ur.bg, ur.dark, ur.border)) {
@@ -325,22 +339,49 @@ private fun SidePanelBody(content: @Composable () -> Unit) {
 @Composable
 internal fun SheetHeader(title: String, onCancel: (() -> Unit)?, confirm: String?, onConfirm: (() -> Unit)?, enabled: Boolean = true,
                          onBack: (() -> Unit)? = null, cancelFirst: Boolean = false, help: FormTour? = null) {
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) {
+    // The title stays centred, 96 dp clear of the edges for the header's buttons (a header with none: 10,
+    // or a ?'s room with a tour). A title longer than that takes a second line. Buttons wider than that, as
+    // large text makes them, keep their own width clear, and a title with no room left between goes under them.
+    val buttons = onBack != null || onCancel != null || (confirm != null && onConfirm != null)
+    val clear = if (buttons) 96.dp else if (help != null) 52.dp else 10.dp
+    androidx.compose.ui.layout.Layout(contents = listOf<@Composable () -> Unit>({
         when {
-            onBack != null -> IconButton(onBack, Modifier.align(Alignment.CenterStart)) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), tint = ur.accent) }
-            onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel, Modifier.align(Alignment.CenterStart)) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
+            onBack != null -> IconButton(onBack) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, stringResource(R.string.common_back), tint = ur.accent) }
+            onCancel != null && (confirm != null || cancelFirst) -> TextButton(onCancel) { Text(stringResource(R.string.common_cancel), color = ur.accent, fontWeight = FontWeight.Normal) }
         }
-        // The title stays centred, clear of the header's buttons each side; a header with none keeps 16 dp
-        // from the sheet's edges (a ?'s room with a tour). A title longer than that takes a second line.
-        val buttons = onBack != null || onCancel != null || (confirm != null && onConfirm != null)
-        if (help != null) TitleWithHelp(if (buttons) 96.dp else 52.dp, Modifier.align(Alignment.Center).fillMaxWidth(), title = {
-            Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        }) { FormHelpButton(help) }
-        else Text(Money.own(title), Modifier.align(Alignment.Center).padding(horizontal = if (buttons) 96.dp else 10.dp).spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text,
-            maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        if (confirm != null && onConfirm != null) TextButton(onConfirm, Modifier.align(Alignment.CenterEnd), enabled = enabled) {
+    }, {
+        Text(Money.own(title), Modifier.spokenAmounts(title), style = MaterialTheme.typography.titleMedium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+    }, { if (help != null) FormHelpButton(help) }, {
+        if (confirm != null && onConfirm != null) TextButton(onConfirm, enabled = enabled) {
             Text(confirm, Modifier.spokenAmounts(confirm), color = if (enabled) ur.accent else ur.muted, fontWeight = FontWeight.Bold)
-        } else if (onCancel != null && !cancelFirst) TextButton(onCancel, Modifier.align(Alignment.CenterEnd)) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
+        } else if (onCancel != null && !cancelFirst) TextButton(onCancel) { Text(stringResource(R.string.common_done), color = ur.accent, fontWeight = FontWeight.Bold) }
+    }), modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 6.dp)) { (starts, titles, helps, ends), constraints ->
+        val width = constraints.maxWidth
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        val start = starts.firstOrNull()?.measure(loose)
+        val end = ends.firstOrNull()?.measure(loose)
+        val ask = helps.firstOrNull()?.measure(loose)
+        val widest = maxOf(start?.width ?: 0, end?.width ?: 0)
+        val between = (width - 2 * maxOf(clear.roundToPx(), widest)).coerceAtLeast(0)
+        val label = titles.first()
+        // Two lines hold a little less than twice the width: a word that doesn't fit the first goes whole to the second.
+        val under = widest > clear.roundToPx() && (label.minIntrinsicWidth(Int.MAX_VALUE) > between || label.maxIntrinsicWidth(Int.MAX_VALUE) > between * 1.7f)
+        val side = if (under) (if (help != null) 52.dp else 10.dp).roundToPx() else 0
+        val shown = label.measure(androidx.compose.ui.unit.Constraints(maxWidth = if (under) (width - 2 * side).coerceAtLeast(0) else between))
+        val row = maxOf(start?.height ?: 0, end?.height ?: 0)
+        val titled = maxOf(shown.height, ask?.height ?: 0)
+        val height = maxOf(if (under) row + titled + 8.dp.roundToPx() else maxOf(row, titled), constraints.minHeight)
+        layout(width, height) {
+            // Placed from the start edge, mirrored for right to left: the ? follows the title the way it reads.
+            val line = if (under) row else height
+            start?.placeRelative(0, (line - start.height) / 2)
+            end?.placeRelative(width - end.width, (line - end.height) / 2)
+            val top = if (under) row else 0
+            val across = if (under) titled else height
+            val left = (width - shown.width) / 2
+            shown.placeRelative(left, top + (across - shown.height) / 2)
+            ask?.placeRelative(left + shown.width, top + (across - ask.height) / 2)
+        }
     }
 }
 
@@ -717,6 +758,15 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     BoxWithConstraints(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (ur.dark) Color(0xFF0A0C15) else Color(0xFFE4E4EA)).padding(3.dp)) {
         val each = maxWidth / maxOf(options.size, 1)
+        // Long names (the reports' groups on a narrow phone) shrink to fit rather than be cut off, all to the size the longest needs.
+        val style = LocalTextStyle.current
+        val measurer = rememberTextMeasurer()
+        val room = with(LocalDensity.current) { (each - 8.dp).toPx() }
+        val size = remember(options, room, style, measurer) {
+            (30 downTo 22).firstOrNull { half -> options.all { (_, label) ->
+                measurer.measure(label, style.merge(TextStyle(fontSize = (half / 2f).sp, fontWeight = FontWeight.Bold)), softWrap = false, maxLines = 1).size.width <= room
+            } } ?: 22
+        } / 2f
         if (index >= 0) Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((each.toPx() * at).roundToInt(), 0) }.width(each).height(36.dp)
             .clip(RoundedCornerShape(9.dp)).background(if (ur.dark) Color(0xFF2A2F47) else Color.White))
         Row(Modifier.fillMaxWidth()) {
@@ -726,10 +776,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
                 Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(9.dp))
                     .selectable(chosen, role = Role.Tab) { if (!chosen) { haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.SegmentTick); onSelect(id) } },
                     contentAlignment = Alignment.Center) {
-                    // A long name among four options (the reports' groups on a narrow phone) shrinks to fit rather than be cut off.
-                    androidx.compose.foundation.text.BasicText(label, Modifier.padding(horizontal = 4.dp),
-                        style = androidx.compose.material3.LocalTextStyle.current.merge(androidx.compose.ui.text.TextStyle(color = ink, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium)),
-                        maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 15.sp, stepSize = .5.sp))
+                    Text(label, Modifier.padding(horizontal = 4.dp), color = ink, fontSize = size.sp, fontWeight = if (chosen) FontWeight.Bold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }
@@ -871,7 +918,7 @@ internal fun FullScreenDialog(onDismiss: () -> Unit, content: @Composable () -> 
     androidx.compose.animation.AnimatedVisibility(shown, enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(240)) { it / 6 } +
         androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200))) {
         // On a large screen the form keeps the pages' readable width, centred (Adaptive.kt).
-        Box(Modifier.fillMaxSize().background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {},
+        Box(Modifier.fillMaxSize().background(ur.bg).holdsTaps(stringResource(R.string.sheet_pane)),
             contentAlignment = Alignment.TopCenter) { Box(Modifier.widthIn(max = ReadableWidth).fillMaxSize()) { content() } }
     }
     } }
@@ -910,7 +957,7 @@ internal fun ScreenWindow(onDismiss: () -> Unit, wide: Boolean = false, content:
 @Composable
 internal fun FormPane(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     androidx.activity.compose.BackHandler(onBack = onDismiss)
-    Box(Modifier.fillMaxSize().background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) { content() }
+    Box(Modifier.fillMaxSize().background(ur.bg).holdsTaps(stringResource(R.string.sheet_pane))) { content() }
 }
 
 /** The shadow floating elements cast on the light theme; dark gets an edge instead. */

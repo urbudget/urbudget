@@ -66,6 +66,7 @@ class PageLoadingGuardTest {
         "LoanHeader.kt: delay(150)" to "A planned loan payment's preview waits for typing to pause before asking the engine where it goes.",
         "LoanPayoff.kt: delay(150)" to "The plan form, the comparison and the payment-lines and statement sheets wait for typing to pause before asking for a preview.",
         "LoanPlanner.kt: delay(200)" to "The planner's what-if waits for typing to pause before asking for the scenario's schedule.",
+        "PlannerScreen.kt: delay(150)" to "A target being typed in the planner waits for typing to pause before asking the engine for the plan with it.",
         "SearchViews.kt: delay(120)" to "Search UrBudget waits for typing to pause before asking the engine (Request 57).",
         "SearchViews.kt: delay(SearchBackground.LIMIT_MS + 1)" to "Search behind another app is kept a minute at most, then ends (Request 57).",
         "SearchViews.kt: delay(4000)" to "Search's \"no longer there\" notice folds away after a moment (Request 57).",

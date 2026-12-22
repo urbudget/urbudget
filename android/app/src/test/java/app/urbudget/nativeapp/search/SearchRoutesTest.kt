@@ -52,7 +52,7 @@ class SearchRoutesTest {
         assertEquals("handlers for keys the registry doesn't give Android", emptySet<String>(), SearchRoutes.HANDLERS.toSet() - keys)
         assertEquals(SearchRoutes.HANDLERS.size, SearchRoutes.HANDLERS.toSet().size)
         // The platform differences the contract names.
-        listOf("payees.bankNames", "export.ynabPlan", "export.ynab", "settings.shortcuts", "settings.updates").forEach { assertTrue(it !in SearchRoutes.HANDLERS) }
+        listOf("settings.shortcuts", "settings.updates").forEach { assertTrue(it !in SearchRoutes.HANDLERS) }
         assertTrue("imports.bankMessages" in SearchRoutes.HANDLERS)
     }
 

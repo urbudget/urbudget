@@ -104,7 +104,7 @@ internal fun targetWords(words: JSONObject?): String? = parsePhrase(words)?.let 
 
 /** Under the category sheet's Target row: the version in effect in [month], in the engine's words. */
 @Composable
-private fun rememberTargetWords(vm: BudgetViewModel, budget: JSONObject, id: String, month: String): String? {
+internal fun rememberTargetWords(vm: BudgetViewModel, budget: JSONObject, id: String, month: String): String? {
     val read = rememberPage(vm, "category:targetWords", listOf(id, month, languageKey()), budget) {
         vm.await("targetFields", JSONObject().put("categoryId", id).put("month", month).put("from", month).put("newChange", true)).getOrThrow()
     }.value
@@ -148,7 +148,9 @@ internal fun rememberShown(): () -> Boolean {
 @Composable
 internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSONObject?, summary: JSONObject?, month: String, vm: BudgetViewModel,
                            startAssigning: Boolean, close: () -> Unit, move: (String) -> Unit, transactions: (RegisterTarget) -> Unit, payCard: (String) -> Unit,
-                           arrange: (() -> Unit)? = null, startPage: String = "main", ask: Int = 0) {
+                           arrange: (() -> Unit)? = null, startPage: String = "main", ask: Int = 0,
+                           /** Opens its plan over the months ahead, for a category that has one (Request 72). */
+                           openPlan: (() -> Unit)? = null) {
     val currency = budget.text("currency")
     val id = category.text("id")
     val toast = LocalToast.current
@@ -328,6 +330,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                         Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
+                    if (openPlan != null) ListRow(stringResource(R.string.open_its_plan), icon = Icons.Outlined.CalendarMonth, onClick = openPlan, divider = true)
                     ListRow(if (category.text("note").isBlank()) stringResource(R.string.note_add) else stringResource(R.string.note_label), subtitle = category.text("note").ifBlank { null },
                         icon = Icons.AutoMirrored.Outlined.Notes, iconTint = ur.text2, iconFill = ur.zeroSoft,
                         titleColor = if (category.text("note").isBlank()) ur.accent else ur.text, onClick = { noting = true })
@@ -491,7 +494,7 @@ private val targetBehaviours = listOf(
 
 /** The category's editors a step in from its details: target, name and note, order, group, history, delete. */
 @Composable
-private fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
+internal fun CategoryEditor(section: String, category: JSONObject, budget: JSONObject, total: JSONObject?, month: String, vm: BudgetViewModel,
                            back: () -> Unit, close: () -> Unit) {
     if (section == "target" && EffectiveTargets.linked(category, total)) { LinkedTargetPage(category, budget, back, close); return }
     if (section == "target") { TargetEditor(category, budget, total, month, vm, back, close); return }
@@ -875,7 +878,7 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
  * (desktop TargetEditor.tsx).
  */
 @Composable
-private fun ForecastTreatmentField(read: JSONObject, treatment: String, currency: String, choose: (String) -> Unit) {
+internal fun ForecastTreatmentField(read: JSONObject, treatment: String, currency: String, choose: (String) -> Unit) {
     val saved = read.optString("saved")
     val stale = read.optBoolean("stale")
     if (read.optBoolean("offer")) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1259,9 +1262,7 @@ internal fun UnassignedSheet(budget: JSONObject, summary: JSONObject, month: Str
                 AddsUpCard(explanation?.copy(action = null), currency, month, act = {}, learnMore = { guide?.openLearn(it) })
             }
             if (changes.isNotEmpty()) {
-                // The large heading, as Targets and the folds above have: a call with one argument
-                // would pick HoldingDetails' smaller, indented SectionTitle.
-                SectionTitle(stringResource(R.string.unassigned_recent_changes), subtitle = null)
+                SectionTitle(stringResource(R.string.unassigned_recent_changes))
                 ListCard {
                     val shownChanges = if (allChanges) changes else changes.take(4)
                     shownChanges.forEachIndexed { index, m ->

@@ -44,10 +44,9 @@ object Money {
         dateFormat = budget.optString("dateFormat", "iso")
         val saved = budget.optJSONObject("numberFormat")
         val currency = budget.optString("currency", "SAR")
-        val symbol = currencySymbol(currency)
         settings = Format(saved?.optString("decimal")?.takeIf { it in setOf(".", ",") } ?: ".",
             saved?.optString("group")?.takeIf { it in setOf(",", ".", " ", "'", "") } ?: ",",
-            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: if (symbol == currency) "after" else "before", currency)
+            saved?.optString("symbol")?.takeIf { it in setOf("before", "after", "none") } ?: defaultSymbol(currency), currency)
     }
 
     /**
@@ -111,8 +110,11 @@ object Money {
         day.getDisplayName(if (short) java.time.format.TextStyle.SHORT else java.time.format.TextStyle.FULL, language)
 
     private fun currencySymbol(currency: String) = symbols.computeIfAbsent(currency) { runCatching { Currency.getInstance(it).getSymbol(Locale.ENGLISH) }.getOrDefault(it) }
-    fun parse(text: String, currency: String = "SAR"): Long {
-        val format = settings
+    /** Where a currency's symbol goes unless a budget says otherwise: before a sign ($1.00), after a code (1.00 SAR). */
+    fun defaultSymbol(currency: String): String = if (currencySymbol(currency) == currency) "after" else "before"
+
+    /** An amount as typed, in cents, read as the open budget writes amounts, or as [format] does. */
+    fun parse(text: String, currency: String = "SAR", format: Format = settings): Long {
         val normalized = text.replace(bidiMarks, "").trim().replace("٫", format.decimal).replace("٬", format.group)
             .map { char -> if (char.isDigit()) Character.digit(char, 10).digitToChar() else char }.joinToString("")
         require(format.input.matches(normalized)) { Words[R.string.money_invalid_amount, format.decimal] }
@@ -139,7 +141,7 @@ object Money {
      */
     fun starting(currency: String, locale: Locale = DeviceFormats.deviceLocale()): Format {
         val (decimal, group) = DeviceFormats.separators(locale)
-        return Format(decimal, group, if (currencySymbol(currency) == currency) "after" else "before", currency)
+        return Format(decimal, group, defaultSymbol(currency), currency)
     }
 
     /** An amount with its sign either way: "+12.00" for money in, "-12.00" for money out. */
@@ -178,8 +180,7 @@ object Money {
         }
     }
 
-    fun editable(amount: Long, isRate: Boolean = false): String {
-        val format = settings
+    fun editable(amount: Long, isRate: Boolean = false, format: Format = settings): String {
         return (if (amount < 0) "-" else "") + unsigned(amount, if (isRate) "" else format.currency, format.decimal, "")
     }
 

@@ -225,6 +225,9 @@ class BudgetRepository(
         persistNew(value, localOnly)
     }
 
+    /** A budget the setup walkthrough's answers made (setupBudget and setupDraft, setup.rs), kept and opened. It has its name and formats already. */
+    suspend fun createFrom(value: JSONObject): BudgetSnapshot = mutex.withLock { persistNew(value) }
+
     /**
      * The practice budget (guide/practice.rs): the sample under the name Practice, for today, in
      * [currency], marked so the app knows it. A new one is kept on this device only, as the sample is,
@@ -264,7 +267,7 @@ class BudgetRepository(
     // A question for the store, at `revision` when given. It holds no persistence mutex, so a
     // report request never delays a later edit.
     fun querySnapshot(method: String, params: JSONObject, revision: String? = null): Any? =
-        if (budgetless(method)) call(method, params) else storage.query(method, params, revision)
+        if (budgetless(method) && method !in NativeServices.STORE_READS) call(method, params) else storage.query(method, params, revision)
 
     /** Undo and Redo are the store's (50 steps). */
     suspend fun undo(): BudgetSnapshot = mutex.withLock { traced("repo.undo") { historyStep(redo = false) } }

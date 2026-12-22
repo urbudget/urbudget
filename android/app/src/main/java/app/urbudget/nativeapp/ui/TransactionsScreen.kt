@@ -1297,6 +1297,7 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
     // Payees most used first, each with its usual category, worked out once off the main thread.
     val payees by produceState(emptyList<PayeeInfo>(), budget) { value = runCatching { payees(vm.read("payees", payeesRead()), budget).list }.getOrDefault(emptyList()) }
     val toast = LocalToast.current
+    val toasts = LocalToasts.current
     // A widget's payee, category and account apply to a new transaction, each only while it's still in the budget.
     val filled = prefill?.takeIf { original == null }
     val filledAccount = filled?.text("accountId")?.takeIf { id -> accounts.any { it.text("id") == id } }
@@ -1457,7 +1458,12 @@ internal fun TransactionDialog(original: JSONObject?, budget: JSONObject, initia
                 else -> {
                     // A new entry's category cleared on purpose stays cleared: no payee rule fills it in (brief 03b).
                     if (needsCategory && !splitMode && PayeeChoices.clearedOnPurpose(final, fresh)) record.put(PayeeChoices.KEEP_CATEGORY, true)
-                    vm.saveTransaction(record, BudgetEditGuard.record(openedBudget, openedIdentity, "transactions", record.getString("id")), saved)
+                    // A bank payee renamed by hand: offer to name that bank text the same way from now on.
+                    val bankText = BankNames.renamed(original, record.text("payee"), transfer.isNotBlank())
+                    vm.saveTransaction(record, BudgetEditGuard.record(openedBudget, openedIdentity, "transactions", record.getString("id"))) {
+                        saved()
+                        if (bankText != null && toasts != null) BankNames.offerRule(vm, toasts, toast, record.text("payee"), bankText)
+                    }
                     if (schedule) toast(Words[R.string.transaction_scheduled_for, Money.date(date)], false)
                 }
             }

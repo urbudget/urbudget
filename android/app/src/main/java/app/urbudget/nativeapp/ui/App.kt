@@ -109,10 +109,13 @@ fun UrBudgetApp(vm: BudgetViewModel = viewModel()) {
             if (!now.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) { kotlinx.coroutines.delay(60_000); RegisterReadsHolder.close() }
         }
     }
+    // The setup walkthrough stands over the first screen and the budget alike: making the budget takes one away and brings the other.
+    val setup: SetupSession = viewModel()
     // Every form, picker and report belongs to one library entry, even when two budgets are identical.
-    CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search) {
+    CompositionLocalProvider(LocalPreferences provides preferences, LocalSearch provides search, LocalSetup provides setup) {
         ProvideFold {
-            key(state.budgetIdentity) { BudgetContent(vm, state) }
+            key(state.budgetIdentity) { BudgetContent(vm, state, setup) }
+            SetupHost(setup, vm)
             SearchHost(search, state.budgetIdentity, profile)
         }
     }
@@ -176,7 +179,7 @@ private data class NavPlace(val tab: Int, val morePage: String, val parentPage: 
                             val handoff: RegisterHandoff?)
 
 @Composable
-private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
+private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: SetupSession) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val preferences = LocalPreferences.current
@@ -254,7 +257,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
     var addExpanded by remember { mutableStateOf(true) }
     var fileError by remember { mutableStateOf<String?>(null) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
-    var pendingCreate by remember { mutableStateOf<NewBudget?>(null) }
+    // What makes a budget in place of data here that couldn't be opened, once that's agreed to.
+    var pendingCreate by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun create(create: () -> Unit) { if (vm.hasExport()) pendingCreate = create else create() }
     // Messages over the page, above the dock (Toasts.kt); their glass blurs the page under them.
     val toasts = remember { Toasts() }
     val toastBackdrop = rememberToastBackdrop()
@@ -574,6 +579,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             "add" -> openEditor("transaction", fromGuide = true)
             "import" -> openEditor("bankImport")
             "addAccount" -> openEditor("account", fromGuide = true)
+            // The setup walkthrough's ways of keeping up (SetupRoute.act).
+            "connect" -> openPage("Bank connections")
+            "texts" -> openPage("Bank messages")
             "guide" -> act.path?.let { vm.service("account_open", JSONObject().put("next", it)) }
         }
     }
@@ -656,6 +664,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                         when (route.kind) {
                             "schedule" -> budgetNow?.row("schedules", id)
                             "cardPayment" -> JSONObject().put("id", id)
+                            // A payee by its name, with its default's record when it has one.
+                            "payee" -> budgetNow?.rows("payees")?.firstOrNull { it.text("name") == id } ?: app.urbudget.nativeapp.newPayeeRecord(id)
                             else -> budgetNow?.row("accounts", id)
                         }
                     }
@@ -989,9 +999,9 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
                     // Search UrBudget: settings, Learn and the budgets, before there's a budget.
                     SearchLauncher()
                 }
-                WelcomeScreen(state.busy, { made ->
-                if (vm.hasExport()) pendingCreate = made else vm.createBudget(made.name, made.currency, made.sample, template = made.template)
-            }, importFile, if (vm.hasExport()) exportFile else null) { tab = 4; morePage = "Account & sync" }
+                WelcomeScreen(setup, state.busy, start = { draft -> create { setup.keep(draft); setup.open(vm) } },
+                    sample = { name, currency -> create { vm.createBudget(name, currency, sample = true) } }, importFile,
+                    if (vm.hasExport()) exportFile else null) { tab = 4; morePage = "Account & sync" }
             }
             // Each page's list scrolls under the bar, which turns to glass over it. Bank messages has screens of its own inside and keeps below the bar.
             tab == 4 && morePage.isNotEmpty() -> pageStates.SaveableStateProvider("page:$morePage") { GlassTop(Modifier.fillMaxSize(), padded = morePage == "Bank messages", top = {
@@ -1145,7 +1155,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             enter = slideInVertically(tween(260)) { it }, exit = slideOutVertically(tween(220)) { it }) {
             Column(Modifier.panelDrag(assistantDrag).fillMaxWidth().fillMaxHeight(.94f).clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(ur.surface)
                 .then(if (ur.dark) Modifier.border(1.dp, ur.border, RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) else Modifier)
-                .clickable(remember { MutableInteractionSource() }, null) {}) {
+                .holdsTaps()) {
                 Box(Modifier.fillMaxWidth().then(assistantDrag.dragArea).padding(top = 8.dp, bottom = 4.dp), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(36.dp, 5.dp).clip(CircleShape).background(ur.borderStrong))
                 }
@@ -1244,6 +1254,8 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
             toasts.show(context.getString(R.string.review_not_saved), ToastAction(context.getString(R.string.page_try_again)) { vm.tryAgain(number) })
         }
     }
+    // What the walkthrough left to say once it closed: its reminder is off, as notifications weren't allowed.
+    setup.said?.let { said -> LaunchedEffect(said) { toasts.show(said); setup.said = null } }
     val error = state.error ?: fileError ?: state.exportFailure
     if (error != null) AlertDialog(onDismissRequest = { vm.dismissError(); fileError = null }, title = { Text(stringResource(R.string.error_title)) },
         text = { Text(error) }, confirmButton = { TextButton({ vm.dismissError(); fileError = null }) { Text(stringResource(R.string.common_ok)) } }, containerColor = ur.surface)
@@ -1253,7 +1265,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState) {
         dismissButton = { TextButton({ pendingImport = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
     if (pendingCreate != null) AlertDialog(onDismissRequest = { pendingCreate = null }, title = { Text(stringResource(R.string.create_replace_title)) },
         text = { Text(stringResource(R.string.create_replace_message)) },
-        confirmButton = { TextButton({ pendingCreate?.let { vm.createBudget(it.name, it.currency, it.sample, template = it.template) }; pendingCreate = null }) { Text(stringResource(R.string.create_budget_action)) } },
+        confirmButton = { TextButton({ val create = pendingCreate; pendingCreate = null; create?.invoke() }) { Text(stringResource(R.string.create_budget_action)) } },
         dismissButton = { TextButton({ pendingCreate = null }) { Text(stringResource(R.string.common_cancel)) } }, containerColor = ur.surface)
     }
 }
@@ -1426,55 +1438,6 @@ private fun MoreDrawer(budget: JSONObject, close: () -> Unit, open: (String) -> 
             ListCard { ListRow(stringResource(R.string.page_settings), icon = Icons.Outlined.Settings, iconTint = ur.text2, iconFill = ur.zeroSoft, onClick = { open("Settings & data") }) }
         }
     }
-}
-
-/** A budget the welcome screen makes: the sample has no template. */
-private data class NewBudget(val name: String, val currency: String, val sample: Boolean, val template: String?)
-
-@Composable
-private fun WelcomeScreen(busy: Boolean, create: (NewBudget) -> Unit, importFile: () -> Unit, exportFile: (() -> Unit)?, signIn: () -> Unit) {
-    // A new budget's name starts in the language in use; after that it's the person's data.
-    val defaultName = stringResource(R.string.welcome_default_name)
-    val sampleName = stringResource(R.string.welcome_sample_name)
-    var name by rememberSaveable { mutableStateOf(defaultName) }
-    // The device's region suggests the currency, whatever language the app is in.
-    var currency by rememberSaveable { mutableStateOf(runCatching { Currency.getInstance(android.content.res.Resources.getSystem().configuration.locales[0]).currencyCode }.getOrDefault("SAR")) }
-    var template by rememberSaveable { mutableStateOf(DEFAULT_TEMPLATE) }
-    // How budgeting works, from the quiet link under Create my budget; its last card creates the budget.
-    var lesson by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxSize().background(ur.bg).verticalScroll(rememberScrollState()).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        // The app icon's two layers: the mark on the brand purple, as on the home screen. The
-        // budget library's link above leaves room enough at the top.
-        Box(Modifier.size(64.dp).clip(RoundedCornerShape(18.dp)).background(androidx.compose.ui.graphics.Color(0xFF6D4AE8)), contentAlignment = Alignment.Center) {
-            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(R.drawable.ic_launcher_foreground), contentDescription = null, modifier = Modifier.fillMaxSize())
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.welcome_title), style = MaterialTheme.typography.displaySmall, color = ur.text)
-        Text(stringResource(R.string.welcome_message),
-            style = MaterialTheme.typography.bodyLarge, color = ur.text2)
-        ListCard {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Field(name, { name = it }, stringResource(R.string.budget_name))
-                Choice(stringResource(R.string.budget_currency), currency, remember(languageKey()) { currencyChoices(currency) }, { currency = it })
-                TemplateChoice(template) { template = it }
-                PrimaryButton(stringResource(R.string.welcome_create), { create(NewBudget(name, currency, false, template)) }, Modifier.fillMaxWidth(), enabled = !busy && name.isNotBlank())
-                // A quiet link for anyone who wants the method before starting, its examples in the currency chosen above.
-                FirstLessonLink({ lesson = true }, Modifier.align(Alignment.CenterHorizontally))
-            }
-        }
-        ListCard {
-            ListRow(stringResource(R.string.welcome_sample), subtitle = stringResource(R.string.welcome_sample_detail), icon = Icons.Outlined.AutoAwesome, onClick = { if (!busy) create(NewBudget(sampleName, currency, true, null)) }, divider = true)
-            ListRow(stringResource(R.string.welcome_import), subtitle = stringResource(R.string.welcome_import_detail), icon = Icons.Outlined.FileOpen, onClick = { if (!busy) importFile() }, divider = true)
-            ListRow(stringResource(R.string.welcome_sign_in), subtitle = stringResource(R.string.welcome_sign_in_detail), icon = Icons.Outlined.CloudSync, onClick = { if (!busy) signIn() })
-        }
-        if (exportFile != null) ListCard { ListRow(stringResource(R.string.welcome_export_recovery), icon = Icons.Outlined.FileUpload, onClick = exportFile) }
-    }
-    if (lesson) LessonScreen(LessonEnd.Create, currency, close = { lesson = false }, finish = {
-        lesson = false
-        // Into the create flow as its button would: with the name, currency and template above.
-        if (!busy && name.isNotBlank()) create(NewBudget(name, currency, false, template))
-    })
 }
 
 /**

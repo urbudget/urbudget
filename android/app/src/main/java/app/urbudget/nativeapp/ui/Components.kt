@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -108,6 +113,15 @@ internal fun rememberPreviewJobs(vararg keys: Any?): PreviewJobs {
     return requests
 }
 
+/** What a figure says, rolling up into place when it changes (a new period, an amount being typed), the old one rising away. */
+@Composable
+internal fun <T> Rolling(target: T, modifier: Modifier = Modifier, align: Alignment = Alignment.CenterStart, content: @Composable (T) -> Unit) {
+    AnimatedContent(target, modifier, transitionSpec = {
+        (fadeIn(tween(220, delayMillis = 50)) + slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it / 2 }) togetherWith
+            (fadeOut(tween(130)) + slideOutVertically(tween(220, easing = FastOutSlowInEasing)) { -it / 2 }) using SizeTransform(clip = false)
+    }, contentAlignment = align, label = "rolling") { content(it) }
+}
+
 /** A heading over a group of cards: 20sp bold, with an optional total or button at the end. */
 @Composable
 internal fun SectionTitle(title: String, subtitle: String? = null, action: (@Composable () -> Unit)? = null) {
@@ -191,12 +205,16 @@ internal fun MonthPickerSheet(month: String, onPick: (String) -> Unit, limits: M
  */
 @Composable
 internal fun FormDialog(title: String, onDismiss: () -> Unit, confirm: String = stringResource(R.string.common_save), onConfirm: (() -> Unit)? = null,
-                        enabled: Boolean = true, tour: FormTour? = null, content: @Composable ColumnScope.() -> Unit) {
+                        enabled: Boolean = true, tour: FormTour? = null, /** Whether the app's messages also show over this form's foot: one that saves something, with Undo, while it stays open. */ messages: Boolean = false,
+                        content: @Composable ColumnScope.() -> Unit) {
     UrSheet(onDismiss, holdsTour = tour != null) {
         if (tour == null) {
             SheetHeader(title, onDismiss, if (onConfirm == null) null else confirm, onConfirm, enabled)
-            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+                if (messages) LocalToasts.current?.let { ToastHost(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 10.dp)) }
+            }
         } else {
             // A form with a tour (FormTourFrame): its ? beside the title, and the tour drawn over the whole sheet.
             val scroll = rememberScrollState()
@@ -226,9 +244,10 @@ internal fun LazyFormDialog(title: String, onDismiss: () -> Unit, confirm: Strin
 
 /** `ltr`: what is typed reads left to right whatever the interface's direction (a date or an amount the person writes out). */
 @Composable
-internal fun Field(value: String, onChange: (String) -> Unit, label: String, numeric: Boolean = false, lines: Int = 1, ltr: Boolean = false, modifier: Modifier = Modifier) {
+internal fun Field(value: String, onChange: (String) -> Unit, label: String, numeric: Boolean = false, lines: Int = 1, ltr: Boolean = false, modifier: Modifier = Modifier,
+                   /** An example of what to type, while the field is empty and typed in. */ placeholder: String? = null) {
     val style = if (numeric) LocalTextStyle.current.merge(Tabular) else LocalTextStyle.current
-    TextField(value, onChange, label = { Text(label) }, modifier = modifier.fillMaxWidth(), singleLine = lines == 1, maxLines = lines,
+    TextField(value, onChange, label = { Text(label) }, placeholder = placeholder?.let { { Text(it, color = ur.muted) } }, modifier = modifier.fillMaxWidth(), singleLine = lines == 1, maxLines = lines,
         minLines = if (lines > 1) 2 else 1, shape = RoundedCornerShape(12.dp), colors = fieldColors(),
         textStyle = if (ltr) style.copy(textDirection = androidx.compose.ui.text.style.TextDirection.Ltr) else style,
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text))

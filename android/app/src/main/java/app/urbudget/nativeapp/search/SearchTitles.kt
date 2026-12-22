@@ -91,6 +91,7 @@ object SearchTitles {
         "loans.compare" to listOf(R.string.payoff_compare_debts),
         // Payees and investments
         "payees.rules" to listOf(R.string.page_payees),
+        "payees.bankNames" to listOf(R.string.bank_names),
         "settings.flagNames" to listOf(R.string.settings_flag_names),
         "investments.holding" to listOf(R.string.ibkr_holding),
         "investments.currencies" to listOf(R.string.ibkr_kind_currencies),
@@ -120,6 +121,8 @@ object SearchTitles {
         "data.backupRetention" to listOf(R.string.library_keep_backups),
         "export.register" to listOf(R.string.tab_transactions, R.string.common_export),
         "export.report" to listOf(R.string.tab_reports, R.string.reports_export_csv),
+        "export.ynabPlan" to listOf(R.string.csv_exports, R.string.ynab_plan),
+        "export.ynab" to listOf(R.string.csv_exports),
         "export.budget" to listOf(R.string.settings_export_backup),
         // Settings
         "settings.theme" to listOf(R.string.settings_appearance),

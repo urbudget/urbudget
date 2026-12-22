@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -46,10 +48,11 @@ class CategoryPickerLargeTextUiTest {
             val density = LocalDensity.current
             // In the page's detail pane (LocalSheetPane) the sheet draws in place, so it takes this font scale.
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f), LocalSheetPane provides true) {
-                MaterialTheme {
+                // A phone's width, whatever the device: that's where the name needs a third line.
+                MaterialTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.requiredWidth(360.dp)) {
                     CategoryAndChildrenSheet(budget, null, "2026-12", "", "Category", includeUnassigned = false, includeUncategorized = false,
                         includePayment = false, top = null, onPick = {}, children = ChildOffer(null, true) { _, _ -> }, onDismiss = {})
-                }
+                } }
             }
         }
         compose.waitUntil(10_000) { compose.onAllNodes(androidx.compose.ui.test.hasTestTag("subcategories-toggle")).fetchSemanticsNodes().isNotEmpty() }

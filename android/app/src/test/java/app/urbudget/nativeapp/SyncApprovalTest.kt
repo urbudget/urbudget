@@ -257,7 +257,7 @@ class SyncApprovalTest {
         assertEquals("the engine's sentence, without its code", "The budget changed since it was read.", sentence("error", "CONFLICT: The budget changed since it was read."))
         // A kept copy is worded here: the engine's sentence for it says how sync works.
         assertEquals("A copy kept on this phone. Recover it from the Budget library if you need what’s in it.",
-            sentence("recovery", "The account's encryption key changed. Recover this preserved local budget as a new copy."))
+            sentence("recovery", "This budget was changed or reset in your account."))
         assertEquals("Update UrBudget to sync this budget.", sentence("update_app", "Version 9 needed."))
         assertEquals("Sync needs an active subscription", sentence("subscription_required"))
     }

@@ -722,9 +722,11 @@ private fun SearchWindow(search: SearchController) {
                 } else {
                     // A panel over the page, on the start side of a hinge, a readable width.
                     val width = (hinge?.start ?: windowWidth()) - 32.dp
-                    Box(Modifier.fillMaxSize().background(ur.scrim).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { search.close() }) {
+                    val closeLabel = stringResource(R.string.common_close)
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().background(ur.scrim).clickable(null, null, onClickLabel = closeLabel) { search.close() }.semantics { contentDescription = closeLabel })
                         Box(Modifier.statusBarsPadding().padding(top = 12.dp, start = 16.dp).widthIn(max = minOf(width, 640.dp)).fillMaxWidth().fillMaxHeight(.86f)
-                            .clip(RoundedCornerShape(22.dp)).background(ur.bg).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+                            .clip(RoundedCornerShape(22.dp)).background(ur.bg).holdsTaps()) {
                             SearchScreen(search, keyboard)
                         }
                     }

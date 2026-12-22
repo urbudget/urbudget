@@ -48,7 +48,9 @@ class SqliteBudgetStorage(private val context: Context) : BudgetStorage {
     override fun restoreRecovery(month: String, asOfMonth: String, approval: String?) = saved("restore_recovery", JSONObject(), month, asOfMonth, approval)
     override fun query(method: String, params: JSONObject, revision: String?): Any? = traced("storage.query") {
         try {
-            NativeServices.call("query_budget", JSONObject().put("method", method).put("params", params)
+            // Most reads are the engine's, asked through `query_budget`; one the service answers itself goes as it is.
+            if (method in NativeServices.STORE_READS) NativeServices.call(method, JSONObject(params, params.keys().asSequence().toList().toTypedArray()).put("expectedToken", revision ?: JSONObject.NULL))
+            else NativeServices.call("query_budget", JSONObject().put("method", method).put("params", params)
                 .put("expectedToken", revision ?: JSONObject.NULL))
         } catch (refused: ServiceError) {
             if (refused.code == EngineCodes.CONFLICT) throw StaleBudget(Words[R.string.model_changed_preview]) else throw refused
