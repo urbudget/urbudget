@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
-import { api } from "./bridge";
+import { useState } from "react";
 import { Modal } from "./forms";
-import { DateInput, usePageData } from "./ui";
+import { DateInput } from "./ui";
 import { Legend, LinesChart } from "./charts/Charts";
-import { accountType } from "./accounts";
+import { accountIn, useAccountView } from "./accountView";
 import { monthTick } from "./charts/scale";
-import { editableAmount, evaluateAmount, formatDate, money, monthName } from "./format";
-import { nextPayment, owedOn, percent, rateIn, useProjection } from "./Planning";
-import { today, type Account, type Budget, type LoanProjection, type LoanTerms } from "./types";
-import { t, tn } from "./i18n";
+import { editableAmount, evaluateAmount, formatDate, money, monthName, ordinal } from "./format";
+import { percent, useLoanActions } from "./Planning";
+import { arrearsText, owedIncludesText, planOf, reservationText, unavailableText, useLoanReservations, useLoanSchedule, type Scenario } from "./loanQuote";
+import { LoanPlanForm, type PlanSeed } from "./LoanPlanForm";
+import type { Account, Budget, LoanProjection, LoanTerms } from "./types";
+import { getLanguage, t, tc, tn } from "./i18n";
 import "./reports.css";
 import "./loans.css";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /** "2 years 3 months" */
 export function span(months: number) {
@@ -117,103 +119,141 @@ function Schedule({ projection, fees }: { projection: LoanProjection; fees: stri
 }
 
 /**
- * Trying out ways to pay a loan off sooner: more each month, a one-off payment now, or the
- * payment that clears it by a date. A sandbox: it never changes the budget or the loan's details.
+ * The payoff planner (Request 36): what the saved plan (or, without one, the loan's terms) pays
+ * off and when, beside a what-if of more each month, a one-off payment now or a date to be done
+ * by. Every figure is the engine's (loanSchedule): the what-if is never saved by itself; "Use as
+ * plan" opens the plan with it, to review and save there.
  */
 export function LoanPlanner({
   budget,
   account,
   terms,
-  balance,
   close,
+  initial,
 }: {
   budget: Budget;
   account: Account;
   terms: LoanTerms;
-  /** The account's working balance. */
-  balance: number;
   close: () => void;
+  /** "plan" opens at the payoff plan (Edit plan, Set up payoff plan). */
+  initial?: "plan";
 }) {
-  const owed = owedOn(balance);
-  const start = useMemo(() => nextPayment(budget, account.id), [budget.transactions, account.id]);
+  const actions = useLoanActions();
+  const saved = planOf(budget, account.id);
+  const [editing, setEditing] = useState<PlanSeed | null>(initial === "plan" ? {} : null);
   const [extraText, setExtraText] = useState("");
   const [oneOffText, setOneOffText] = useState("");
   const [by, setBy] = useState("");
   const extra = amountOf(extraText);
   const oneOff = amountOf(oneOffText);
-  // Recording a payment adds the month's interest and fees with the month's first payment. While
-  // this month's is still to come, a one-off now goes in with it, after them (Rust's
-  // project_with); once it's in, they're charged and the one-off comes off what's owed.
-  const firstThisMonth = start.slice(0, 7) === today().slice(0, 7);
-  const lump = firstThisMonth ? (oneOff ?? 0) : 0;
-  const left = firstThisMonth ? owed : Math.max(0, owed - (oneOff ?? 0));
-  const base = useProjection(account.id, owed, terms, start);
-  const changed = !!extra || !!oneOff;
-  // The plan being tried is its own: another one-off or extra never shows this one's figures.
-  const scenario = useProjection(`${account.id}:try:${oneOff ?? 0}`, changed ? left : 0, terms, start, extra ?? 0, lump);
-  // The payment that clears what's left by the chosen date; the difference becomes the extra.
-  const termsKey = JSON.stringify(terms);
-  const byDate = usePageData<number>(
-    "loanByDate",
-    [account.id, by, left, lump],
-    by && left > 0 ? () => api.loanPaymentByDate(left, terms, start, by, lump) : null,
-    [start, termsKey],
-  );
-  const needed = by && left > 0 && (byDate.current || byDate.error) ? { amount: byDate.data ?? 0, error: byDate.error ?? "" } : null;
-  useEffect(() => {
-    if (!byDate.current || byDate.data === undefined) return;
-    const more = byDate.data - terms.monthlyPayment;
-    setExtraText(more > 0 ? editableAmount(more) : "");
-    // Once for each date and amounts it's worked out for.
-  }, [byDate.current, byDate.data, by, left, lump, termsKey]);
-  const now = base.projection;
-  const then = changed && left > 0 ? scenario.projection : null;
-  // Paid off now: the one-off alone clears the loan, with any interest and fees it brings.
-  const paidNow = changed && (then ? then.months === 1 && (oneOff ?? 0) >= then.schedule[0].payment : left === 0);
-  // The changes' plan is worked out again at each keystroke (a few ms). Its savings keep their
-  // place meanwhile, saying nothing rather than the last figures, so the planner doesn't fold up
-  // and open again under the field being typed in.
-  const working = changed && left > 0 && !then && !scenario.error;
-  const saved = then || paidNow;
-  const fees = accountType(account, balance) === "mortgage" ? t("Escrow") : t("Fees");
-  // Each plan's figures; the total includes what's owed now (a one-off payment is part of it).
+  const base = useLoanSchedule(budget, account.id, true);
+  const reservations = useLoanReservations(budget, account.id, saved);
+  const now = base.read?.current ?? null;
+  const quote = base.read?.quote;
+  const regular = quote?.estimate?.regularMonthly ?? saved?.acceptedMonthly ?? terms.monthlyPayment;
+  const changed = !!extra || !!oneOff || !!by;
+  // A date asks the engine for the payment that clears it by then; otherwise more each month.
+  const scenario: Scenario = by ? { payoffBy: by, lump: oneOff ?? 0 } : { acceptedMonthly: regular + (extra ?? 0), lump: oneOff ?? 0 };
+  const tried = useLoanSchedule(budget, account.id, changed && extra !== null && oneOff !== null, { scenario }, `${extraText}\n${oneOffText}`);
+  const then = changed ? (tried.read?.projected ?? null) : null;
+  // What the changes save on the plan, the engine's (loanSchedule): with `then`, both are there.
+  const saving = then ? tried.read : undefined;
+  const triedQuote = changed ? tried.read?.quote : undefined;
+  // The quote's (the last one while it's read again); none until it's in.
+  const shownQuote = quote ?? base.stale?.quote;
+  const owed = shownQuote ? Math.max(0, shownQuote.owed) : undefined;
+  const working = changed && !tried.read && !tried.error;
+  // A mortgage's fees are its escrow.
+  const fees = accountIn(useAccountView(budget), account.id)?.accountType === "mortgage" ? t("Escrow") : t("Fees");
+  const solved = by ? triedQuote?.estimate?.solvedMonthly : undefined;
   const rows = [
     { label: t("Paid off"), value: (p: LoanProjection) => monthName(p.payoffDate.slice(0, 7)) },
     { label: t("Time left"), value: (p: LoanProjection) => span(p.months) },
     { label: t("Interest"), value: (p: LoanProjection) => money(p.totalInterest) },
     ...(terms.monthlyFees ? [{ label: fees, value: (p: LoanProjection) => money(p.totalFees) }] : []),
-    { label: t("Total cost"), value: (p: LoanProjection) => money(owed + p.totalInterest + p.totalFees) },
+    { label: t("Total cost"), value: (p: LoanProjection) => money(p.totalCost) },
   ];
+  const title = t("Payoff planner · {account}", { account: account.name });
+  if (editing)
+    return (
+      <Modal title={title} close={close} wide className="loan-planner">
+        <LoanPlanForm budget={budget} account={account} terms={terms} seed={editing} back={initial === "plan" ? close : () => setEditing(null)} closes={initial === "plan"} done={close} />
+      </Modal>
+    );
+  // What the what-if becomes as a plan: more each month, or paid off by a date.
+  const seed: PlanSeed = by
+    ? { mode: "deadline", payoffBy: by }
+    : extra
+      ? { mode: "monthly", acceptedMonthly: regular + extra }
+      : {};
   return (
-    <Modal title={t("Payoff planner · {account}", { account: account.name })} close={close} wide className="loan-planner">
+    <Modal title={title} close={close} wide className="loan-planner">
       <dl className="loan-facts">
         <div>
           <dt>{t("Owed")}</dt>
-          <dd>{money(owed)}</dd>
+          <dd>{owed === undefined ? "" : money(owed)}</dd>
         </div>
         <div>
           <dt>{t("Interest rate")}</dt>
-          <dd>{percent(rateIn(terms, today().slice(0, 7)))}</dd>
+          <dd>{shownQuote?.rate === undefined ? "" : percent(shownQuote.rate)}</dd>
         </div>
         <div>
           <dt>{t("Monthly payment")}</dt>
-          <dd>{money(terms.monthlyPayment)}</dd>
+          <dd>{money(regular)}</dd>
         </div>
+        {quote && quote.funded !== null && quote.fundingTotal !== null && (
+          <div>
+            {/* Money already set aside for the loan, not the target kind's verb ("Set aside" in the inspector). */}
+            <dt>{tc("amount", "Set aside")}</dt>
+            <dd>{t("{funded} of {needed}", { funded: money(quote.funded), needed: money(quote.fundingTotal) })}</dd>
+          </div>
+        )}
       </dl>
+      {/* A6-F8: "Owed" (and the total cost from it) includes what's estimated but not saved. */}
+      {owedIncludesText(quote) && <p className="help">{owedIncludesText(quote)}</p>}
+      <p className="help">
+        {saved
+          ? t("Your plan: {amount} a month, due on the {day} from {date}.", {
+              amount: money(saved.acceptedMonthly),
+              // "the 5th" in English, as the Forecast and targets say a day (A6-F42).
+              day: getLanguage() === "en" ? ordinal(saved.dueDay) : String(saved.dueDay),
+              date: formatDate(saved.firstDueDate),
+            })
+          : t("No payoff plan yet: these figures use the loan's details from next month.")}{" "}
+        {actions?.setup && (
+          <button className="link-button" onClick={() => setEditing({})}>
+            {saved ? t("Edit plan") : t("Set up payoff plan")}
+          </button>
+        )}
+      </p>
+      {(reservations.items.length > 0 || reservations.late) && (
+        <ul className="loan-applied" aria-label={t("Set aside for the next payments")}>
+          {/* The late installments first, as the header calls them late; a later line is in the
+              warning colour only when it says it's short (A6-F44). */}
+          {reservations.late && <li className="warning-text">{arrearsText(reservations.late)}</li>}
+          {reservations.items.map((r) => (
+            <li key={`${r.key.kind}:${r.dueDate}`} className={r.status === "short" ? "warning-text" : undefined}>
+              {reservationText(r)}
+            </li>
+          ))}
+        </ul>
+      )}
+      <h3 className="loan-try-title">{t("What if")}</h3>
       <div className="form-grid loan-try">
         <label>
           {t("Extra each month")}
-          <input
+          <PrivateAmountInput
             aria-label={t("Extra each month")}
             inputMode="decimal"
             placeholder={editableAmount(0)}
             value={extraText}
+            disabled={!!by}
             onChange={(e) => setExtraText(e.target.value)}
           />
         </label>
         <label>
           {t("One-off payment now")}
-          <input
+          <PrivateAmountInput
             aria-label={t("One-off payment")}
             inputMode="decimal"
             placeholder={editableAmount(0)}
@@ -231,42 +271,43 @@ export function LoanPlanner({
           {t("Enter amounts like 50 or 25.50.")}
         </p>
       )}
-      {needed && by && (
+      {by && triedQuote && (
         <p className="loan-needed" role="status">
-          {needed.error
-            ? needed.error
-            : needed.amount > terms.monthlyPayment
-              ? t("To pay it off by {month}, pay {amount} a month: {more} more than now, tried below as the extra.", {
+          {triedQuote.unavailable
+            ? unavailableText(triedQuote.unavailable)
+            : solved !== undefined && solved > regular
+              ? t("To pay it off by {month}, pay {amount} a month: {more} more than now.", {
                   month: monthName(by.slice(0, 7)),
-                  amount: money(needed.amount, { symbol: true }),
-                  more: money(needed.amount - terms.monthlyPayment),
+                  amount: money(solved, { symbol: true }),
+                  more: money(solved - regular),
                 })
               : t("Your current payment already pays it off by {month}.", { month: monthName(by.slice(0, 7)) })}
         </p>
       )}
-      {base.error && (
+      {(base.error || (quote?.unavailable && quote.unavailable !== "paidOff")) && (
         <p className="form-error" role="alert">
-          {base.error}
+          {quote?.unavailable ? unavailableText(quote.unavailable) : base.error}
         </p>
       )}
-      {changed && scenario.error && (
+      {changed && (tried.error || (!by && triedQuote?.unavailable)) && (
         <p className="form-error" role="alert">
-          {scenario.error}
+          {tried.error || unavailableText(triedQuote!.unavailable!)}
         </p>
       )}
-      {now && (saved || working) && (
-        <div className="loan-savings" aria-busy={!saved || undefined}>
+      {now && (then || working) && (
+        <div className="loan-savings" aria-busy={working || undefined}>
           <div>
             <span>{t("Interest saved")}</span>
-            <strong>{saved ? money(now.totalInterest - (then?.totalInterest ?? 0)) : "\u00a0"}</strong>
+            <strong>{saving?.interestSaved !== undefined ? money(saving.interestSaved) : "\u00a0"}</strong>
           </div>
           <div>
             <span>{t("Time saved")}</span>
-            <strong>{saved ? span(now.months - (then?.months ?? 0)) : "\u00a0"}</strong>
+            {/* Changes that take longer save no time. */}
+            <strong>{saving?.monthsSaved !== undefined ? span(Math.max(0, saving.monthsSaved)) : "\u00a0"}</strong>
           </div>
           <div>
             <span>{t("Paid off")}</span>
-            <strong>{!saved ? "\u00a0" : paidNow || !then ? t("Now") : monthName(then.payoffDate.slice(0, 7))}</strong>
+            <strong>{then ? monthName(then.payoffDate.slice(0, 7)) : "\u00a0"}</strong>
           </div>
         </div>
       )}
@@ -275,7 +316,7 @@ export function LoanPlanner({
           <thead>
             <tr>
               <th />
-              <th className="num">{t("Current plan")}</th>
+              <th className="num">{saved ? t("Your plan") : t("Current plan")}</th>
               {changed && <th className="num">{t("With changes")}</th>}
             </tr>
           </thead>
@@ -284,16 +325,28 @@ export function LoanPlanner({
               <tr key={r.label}>
                 <th scope="row">{r.label}</th>
                 <td className="num">{r.value(now)}</td>
-                {changed && <td className="num">{then ? r.value(then) : paidNow ? "—" : ""}</td>}
+                {changed && <td className="num">{then ? r.value(then) : ""}</td>}
               </tr>
             ))}
           </tbody>
         </table>
       )}
-      <PayoffChart owed={owed} start={left} base={now} scenario={then} trying={changed && left > 0} />
+      {owed !== undefined && <PayoffChart owed={owed} start={owed} base={now} scenario={then} trying={changed} />}
       {(then ?? now) && <Schedule projection={(then ?? now)!} fees={fees} />}
+      <div className="button-row">
+        {actions?.setup && then && (
+          <button className="primary" onClick={() => setEditing(seed)}>
+            {saved ? t("Use as my plan") : t("Set up a plan like this")}
+          </button>
+        )}
+        {actions?.compare && (
+          <button className="secondary" onClick={actions.compare}>
+            {t("Compare debts")}
+          </button>
+        )}
+      </div>
       <p className="help">
-        {t("Only a sandbox: nothing here changes your budget or the loan's details. Interest compounds monthly and each charge is rounded to the cent, so a lender's own figures may differ a little.")}
+        {t("A what-if: nothing here changes your budget until you save it as your plan. Interest compounds monthly and each charge is rounded to the cent, so a lender's own figures may differ a little.")}
       </p>
     </Modal>
   );

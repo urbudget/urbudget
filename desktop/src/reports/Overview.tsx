@@ -4,13 +4,12 @@ import { Spark } from "../charts/Charts";
 import { formatDate, monthName, shiftDate, shiftMonth } from "../format";
 import { t } from "../i18n";
 import { today, type Budget } from "../types";
-import { balanceSheet } from "./balanceSheet";
 import { PageProgress, SlowSpinner, type WarmOptions } from "../ui";
 import { chosen, type Hidden } from "./filters";
-import { forecastLine, projection, useForecast, warmForecast } from "./Forecast";
+import { forecastView, useForecast, warmForecast } from "./Forecast";
 import { holdingAccounts, usePortfolio, warmPortfolio } from "./portfolio";
-import { SERIES, fmt, signed, sum, type ReportData } from "./shared";
-import { openingNetWorth } from "./Wealth";
+import { SERIES, fmt, signed, type ReportData } from "./shared";
+import { reportGroupOf } from "../accounts";
 
 /** A report as its card names it. */
 export type Card<K extends string> = { id: K; label: string; question: string; icon: LucideIcon };
@@ -19,10 +18,11 @@ type Headline = { figure: string; tone?: "negative" | "positive"; note: string; 
 /** How far ahead the forecast's card looks, as the report does when it opens. */
 const AHEAD = 6;
 
-/** The accounts the overview's own cards are of: investments' with holdings, the forecast's budget accounts. */
+/** The accounts the overview's own cards are of: investments' with holdings, the forecast's budget
+ * accounts (its report's Budget group). */
 const cardAccounts = (budget: Budget, hidden: Set<string>) => ({
   invested: holdingAccounts(budget).map((a) => a.id),
-  spendable: chosen(hidden, budget.accounts.filter((a) => !a.archived && a.kind !== "tracking").map((a) => a.id)),
+  spendable: chosen(hidden, budget.accounts.filter((a) => reportGroupOf(a) === "budget").map((a) => a.id)),
 });
 
 /** Works out ahead what the overview's investments and forecast cards read (Reports' warmReports). */
@@ -48,7 +48,6 @@ export function Overview<K extends string>({
   current,
   from,
   to,
-  accounts,
   hidden,
   open,
 }: {
@@ -60,8 +59,6 @@ export function Overview<K extends string>({
   current: boolean;
   from: string;
   to: string;
-  /** The accounts `data` is of; empty means all. */
-  accounts: Set<string>;
   /** The accounts reports leave out, for the cards that read their own figures. */
   hidden: Set<string>;
   open: (id: K) => void;
@@ -84,17 +81,17 @@ export function Overview<K extends string>({
     const index = active ? months.findIndex(m => m.month === active) : -1;
     switch (id) {
       case "spending":
-        return last
+        return data && last
           ? {
               figure: fmt(last.spending),
-              note: `${t("This month")} · ${t("Monthly average")} ${fmt(Math.round(sum(months.map((m) => m.spending)) / months.length))}`,
+              note: `${t("This month")} · ${t("Monthly average")} ${fmt(data.spendingPerMonth)}`,
               points: months.map(m => ({ key: m.month, text: fmt(m.spending) })),
               chart: <Spark selected={index} kind="columns" series={[{ color: SERIES(0), values: months.map((m) => m.spending) }]} />,
             }
           : null;
       case "income": {
         if (!data || !last) return null;
-        const left = data.income - data.spending;
+        const left = data.netIncome;
         return {
           figure: signed(left),
           tone: left < 0 ? "negative" : left > 0 ? "positive" : undefined,
@@ -114,27 +111,28 @@ export function Overview<K extends string>({
       }
       case "networth": {
         if (!data || !last) return null;
-        const before = openingNetWorth(data, budget.accounts.filter((a) => !accounts.size || accounts.has(a.id)));
+        // The engine's change over the six months, from the net worth before them.
         return {
           figure: fmt(last.netWorth),
           tone: last.netWorth < 0 ? "negative" : undefined,
-          note: `${signed(last.netWorth - before)} · ${t("Last 6 months")}`,
+          note: `${signed(data.netWorthChange)} · ${t("Last 6 months")}`,
           points: months.map(m => ({ key: m.month, text: fmt(m.netWorth) })),
           chart: lines(months.map((m) => m.netWorth), index),
         };
       }
       case "balance": {
         if (!data || !last) return null;
-        const { assets, debts } = balanceSheet(data, budget.accounts, accounts, null).totals;
+        // The engine's month-end totals (reports.rs): what's owned, and what's owed, margin included.
+        const { assets, debt } = last;
         return {
-          figure: fmt(assets.end),
+          figure: fmt(assets),
           // The figure is what is owned, which the note says, with what is owed beside it.
-          note: `${t("Total assets")} · ${t("Total liabilities")} ${fmt(debts.end)}`,
+          note: `${t("Total assets")} · ${t("Total liabilities")} ${fmt(debt)}`,
           // One bar, split into what is owned and what is owed.
           chart: (
             <div className="split-bar" aria-hidden>
-              {assets.end > 0 && <i style={{ flexGrow: assets.end, background: SERIES(0) }} />}
-              {debts.end > 0 && <i style={{ flexGrow: debts.end, background: SERIES(1) }} />}
+              {assets > 0 && <i style={{ flexGrow: assets, background: SERIES(0) }} />}
+              {debt > 0 && <i style={{ flexGrow: debt, background: SERIES(1) }} />}
             </div>
           ),
         };
@@ -148,13 +146,13 @@ export function Overview<K extends string>({
       }
       case "forecast": {
         if (!forecast.data) return null;
-        const ahead = projection(forecast.data, spendable, start, through);
-        const line = forecastLine(ahead);
-        const low = line.reduce((m, v, i) => (v < line[m] ? i : m), 0);
+        // The engine's line and its lowest day (figures.rs ForecastFigures).
+        const ahead = forecastView(forecast.data, start);
+        const { line, lowest } = ahead;
         return {
-          figure: fmt(line[low]),
-          tone: line[low] < 0 ? "negative" : undefined,
-          note: `${t("Lowest balance ahead")} · ${low === 0 ? t("today") : formatDate(ahead.days[low])}`,
+          figure: fmt(lowest.balance),
+          tone: lowest.balance < 0 ? "negative" : undefined,
+          note: `${t("Lowest balance ahead")} · ${lowest.date === start ? t("today") : formatDate(lowest.date)}`,
           points: ahead.days.map((day, i) => ({ key: day, text: fmt(line[i]) })),
           chart: lines(line, active ? ahead.days.indexOf(active) : -1),
         };

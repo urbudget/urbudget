@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type RefObject } from "react";
 import {
+  Archive,
+  ArchiveRestore,
+  CalendarRange,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -8,6 +11,7 @@ import {
   FolderPlus,
   History,
   Info,
+  ListPlus,
   Pencil,
   Plus,
   Rows2,
@@ -17,38 +21,41 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { api } from "./bridge";
+import { workflow } from "./steps";
+import type { Edit, Transform } from "./useBudget";
 import { CommitInput, Modal } from "./forms";
-import { HIDDEN_GROUP, groupNames, orderedGroups } from "./categories";
+import { HIDDEN_GROUP, groupNames, orderedGroups, subcategoryIndex, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName, shiftMonth, tone } from "./format";
-import { uncategorizedCounts } from "./uncategorized";
-import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
+import { useNeedsCategory } from "./needsCategory";
+import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, noFigures, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
+import { Planner, type PlanFocus, type PlannerDrafts } from "./Planner";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
-import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction } from "./Guide";
+import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction, type BudgetPageState, type BudgetView } from "./Guide";
 import { JourneyCard } from "./GuideHabit";
 import { addToList, checkinReturn, openExplain, usePracticeId } from "./guideState";
 import type { KeepRoute } from "./setup";
-import { autoAssignAction } from "./QuickAssign";
+import { autoAssignAction, type UnderfundedChoice } from "./QuickAssign";
 import { MoveMoneyPopover } from "./MoneyPopovers";
-import { ActivityPopover } from "./ActivityPopover";
+import { ActivityPopover, monthDetail } from "./ActivityPopover";
+import { SubcategoryRows } from "./SubcategoryRows";
+import { archiveSubcategory, renameSubcategory, useAddSubcategory } from "./SubcategoryManager";
+import { ReviewDeclined } from "./EditReview";
 import { MovesPopover } from "./MovesPopover";
-import { monthMoveStats } from "./moves";
+import { DeleteCategory } from "./CategoryReplacement";
 import { usePref } from "./prefs";
 import {
-  addCategory,
   addGroup,
   assignAmount,
-  deleteCategory,
   deleteGroup,
-  moveCategory,
   moveGroup,
-  renameCategory,
+  organizeCategory,
   renameGroup,
-  setHidden,
+  saveCategory,
   stepCategory,
+  type WorkflowAction,
 } from "./budgetEdits";
 import {
-  CategoryPicker,
   Menu,
   READY_TO_ASSIGN,
   Reveal,
@@ -63,8 +70,10 @@ import {
   type Anchor,
   type MenuItem,
 } from "./ui";
-import type { Budget, Category, Summary } from "./types";
+import { id as newId, type Budget, type Category, type Subcategory, type Summary } from "./types";
+import { isLinked, overfunded } from "./effectiveTarget";
 import { textWidth } from "./ui/columns";
+import { useAmountsHidden } from "./ui/privacy";
 import { t, tn } from "./i18n";
 import "./budget.css";
 
@@ -96,17 +105,8 @@ function useAgeOfMoney(budget: Budget, month: string, enabled: boolean) {
   return age;
 }
 
-type Edit = (update: (draft: Budget) => void) => void;
-type View = "all" | "underfunded" | "overfunded" | "available" | "overspent" | "snoozed";
-const blank = (c: Category): CategorySummary => ({
-  id: c.id,
-  assigned: 0,
-  activity: 0,
-  available: 0,
-  carried: 0,
-  needed: c.target,
-  creditOverspending: 0,
-});
+type View = BudgetView;
+const blank = (c: Category) => noFigures(c.id);
 const store = {
   get(key: string): string[] | null {
     try {
@@ -133,18 +133,22 @@ function MonthNote({ budget, month, edit }: { budget: Budget; month: string; edi
       placeholder={t("Note for {month}…", { month: monthName(month, "short") })}
       value={saved}
       onCommit={(note) =>
-        edit((d) => {
-          d.ynabMonths ??= [];
-          const entry = d.ynabMonths.find((m) => m.month.startsWith(month));
-          if (entry) entry.note = note;
-          else d.ynabMonths.push({ month: `${month}-01`, note });
-        })
+        edit(
+          (d) => {
+            d.ynabMonths ??= [];
+            const entry = d.ynabMonths.find((m) => m.month.startsWith(month));
+            if (entry) entry.note = note;
+            else d.ynabMonths.push({ month: `${month}-01`, note });
+          },
+          [workflow({ type: "setBudgetPlanning", month, note })],
+        )
       }
     />
   );
 }
 
 export function BudgetPage({
+  planDrafts,
   budget,
   budgetId = "",
   summary,
@@ -159,23 +163,34 @@ export function BudgetPage({
   onOpenRegister,
   onAsk,
   onSelection,
+  onState,
   onPayCard,
+  onPlanner,
+  onMonth,
 }: {
+  planDrafts?: PlannerDrafts;
+  /** Told whether the Budget calendar or a category's plan is open in place of the table: the month header has nothing to do there. */
+  onPlanner?: (open: boolean) => void;
+  /** Shows another month (the planner's way to this month's target editor). */
+  onMonth?: (month: string) => void;
   /** Opens the assistant about these categories (by name). */
   onAsk?: (names: string[]) => void;
   /** Told the category selected when it is the only one (null otherwise, and when the page is left): what's in view. */
   onSelection?: (categoryId: string | null) => void;
+  /** Told the view (its tab, an attention group's members) and the selection whenever they change:
+   * what search's Back brings back (a "restore" action). */
+  onState?: (state: BudgetPageState) => void;
   /** Pays a credit card (by account id), from its payment category in the inspector. */
   onPayCard?: (accountId: string) => void;
   /** Opens a register (an account, or "all") filtered to a category and dates, or to spending
    * that needs a category. */
-  onOpenRegister?: (target: { accountId: string; category?: string; from?: string; to?: string; uncategorized?: boolean }) => void;
+  onOpenRegister?: (target: { accountId: string; category?: string; subcategory?: SubcategorySelector; from?: string; to?: string; uncategorized?: boolean; needsCategoryOn?: string }) => void;
   budget: Budget;
   budgetId?: string;
   summary: Summary;
   month: string;
   edit: Edit;
-  transform: (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
+  transform: Transform;
   undo?: () => void;
   onEditorChange: (open: boolean) => void;
   onEditCategory: (c: Category) => void;
@@ -186,7 +201,16 @@ export function BudgetPage({
 }) {
   const toast = useToast();
   const collapsedKey = `lb:budget:collapsed:${budgetId}`;
+  // Categories whose subcategory rows are closed (Request 35): open by default, remembered per
+  // category on this device, like the groups. A local preference, never part of the budget.
+  const closedSubcategoriesKey = `lb:budget:subcategories-closed:${budgetId}`;
+  const [closedSubcategories, setClosedSubcategories] = useState<Set<string>>(() => new Set(store.get(closedSubcategoriesKey) ?? []));
+  /** The category whose Add subcategory field is open, and the subcategory renamed in its row. */
+  const [addingSubcategory, setAddingSubcategory] = useState<string | null>(null);
+  const [renamingSubcategory, setRenamingSubcategory] = useState<string | null>(null);
   const [view, setView] = useState<View>("all");
+  /** Search's (Request 57): exactly an attention group's categories, in the view and month it opened. */
+  const [members, setMembers] = useState<{ view: View; month: string; ids: Set<string> } | null>(null);
   /** Choosing the view that's open looks again (useHeldView). */
   const [looks, setLooks] = useState(0);
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set(store.get(collapsedKey) ?? [HIDDEN_GROUP]));
@@ -218,30 +242,56 @@ export function BudgetPage({
   const [drop, setDrop] = useState<{ kind: "category" | "group"; id: string; where: Drop } | null>(null);
 
   useEffect(() => setCollapsed(new Set(store.get(collapsedKey) ?? [HIDDEN_GROUP])), [collapsedKey]);
-  const editing = !!(renaming || adding || addingGroup || mover || deleting || targetFor);
+  useEffect(() => setClosedSubcategories(new Set(store.get(closedSubcategoriesKey) ?? [])), [closedSubcategoriesKey]);
+  const editing = !!(renaming || adding || addingGroup || mover || deleting || targetFor || addingSubcategory || renamingSubcategory);
   useEffect(() => {
     onEditorChange(editing);
     return () => onEditorChange(false);
   }, [editing, onEditorChange]);
 
   const summaries = useMemo(() => new Map(summary.categories.map((c) => [c.id, c])), [summary.categories]);
-  const moveStats = useMemo(() => monthMoveStats(budget, month), [budget.moneyMoves, month]);
-  const moveStatsRef = useRef(moveStats);
-  moveStatsRef.current = moveStats;
+  // Subcategory rows (Request 35). The month's lines once per revision, and nothing for a budget
+  // without subcategories: the archived children spent in this month. Not assignments: typing an
+  // amount works nothing out again.
+  const detail = useMemo(
+    () => monthDetail(budget, month),
+    [budget.transactions, budget.accounts, budget.categories, budget.subcategories, budget.investments, month],
+  );
+  const subcategories = subcategoryIndex(budget);
+  /** The categories with subcategory rows to show, and how many: active children, and archived ones
+   * spent in this month. A hidden category shows none (it hides its rows). */
+  const withRows = useMemo(() => {
+    const counts = new Map<string, number>();
+    if (!detail) return counts;
+    for (const c of budget.categories) {
+      if (c.hidden) continue;
+      const spent = detail.archivedSpent.get(c.id);
+      const count = subcategories.children(c.id).filter((s) => !s.archived || spent?.has(s.id)).length;
+      if (count) counts.set(c.id, count);
+    }
+    return counts;
+  }, [detail, budget.categories, subcategories]);
   const available = useMemo(() => new Map(summary.categories.map((c) => [c.id, c.available])), [summary.categories]);
   const groups = useMemo(
     () => orderedGroups(budget, { empty: true }),
     [budget.categories, budget.categoryOrder, budget.groupOrder],
   );
+  // Each group's month totals as the engine adds them up (domain.rs `GroupSummary`): its categories
+  // that aren't hidden, whichever of them a view shows; the hidden entry totals Hidden categories.
+  const groupTotals = useMemo(
+    () => new Map(summary.groups.map((g) => [g.hidden ? HIDDEN_GROUP : g.name, g])),
+    [summary.groups],
+  );
+  const totalsOf = (name: string) => groupTotals.get(name) ?? { assigned: 0, activity: 0, available: 0 };
   const matches = useCallback(
     (c: Category, v: View) => {
       if (v === "all") return true;
       const s = summaries.get(c.id) ?? blank(c);
-      const st = categoryState(c, s, month);
+      const st = categoryState(s);
       return v === "underfunded"
         ? st.status === "underfunded"
         : v === "overfunded"
-          ? c.target > 0 && s.available > c.target
+          ? overfunded(c, s)
           : v === "available"
             ? s.available > 0
             : v === "overspent"
@@ -262,22 +312,25 @@ export function BudgetPage({
     };
   }, [budget.categories, matches]);
   // A view keeps the categories it showed while it's open: one funded in Underfunded stays put.
+  const groupOnly = members && members.view === view && members.month === month ? members.ids : null;
   const matching = useMemo(
-    () => (view === "all" ? null : new Set(budget.categories.filter((c) => matches(c, view)).map((c) => c.id))),
-    [budget.categories, matches, view],
+    () => (groupOnly ? groupOnly : view === "all" ? null : new Set(budget.categories.filter((c) => matches(c, view)).map((c) => c.id))),
+    [budget.categories, matches, view, groupOnly],
   );
-  const held = useHeldView(`${budgetId}\n${month}\n${view}\n${looks}`, matching);
+  const held = useHeldView(`${budgetId}\n${month}\n${view}\n${looks}${groupOnly ? "\nmembers" : ""}`, matching);
   const shown = useMemo(
     () => groups
       .map((g) => ({ ...g, categories: held ? g.categories.filter((c) => held.has(c.id)) : g.categories }))
       .filter((g) => !held || g.categories.length),
     [groups, held],
   );
-  // The engine keeps Uncategorized separate from category balances for RTA accounting.
-  // Display it alongside the categories in the whole month's Activity and Available totals.
-  const monthUncategorized = summary.uncategorized ?? 0;
-  const monthActivity = summary.activity + monthUncategorized;
-  const monthAvailable = summary.available + monthUncategorized;
+  // The engine keeps Uncategorized separate from category balances for RTA accounting, and adds
+  // it to the whole month's Activity and Available totals (`activityWithUncategorized`, …).
+  const monthUncategorized = summary.uncategorized;
+  const monthActivity = summary.activityWithUncategorized;
+  const monthAvailable = summary.availableWithUncategorized;
+  // Hide amounts: the columns fit the mask while it shows (no width that gives a figure's size away).
+  const hidden = useAmountsHidden();
   const amountColumns = useMemo(() => {
     const keys = ["assigned", "activity", "available"] as const;
     const low = { assigned: 0, activity: 0, available: 0 };
@@ -290,16 +343,12 @@ export function BudgetPage({
     };
     include({ assigned: summary.assigned, activity: monthActivity, available: monthAvailable });
     include({ assigned: 0, activity: monthUncategorized, available: monthUncategorized });
-    for (const group of groups) {
-      const totals = { assigned: 0, activity: 0, available: 0 };
+    for (const group of groups)
       for (const category of group.categories) {
         const values = summaries.get(category.id);
-        if (!values) continue;
-        include(values);
-        for (const key of keys) totals[key] += values[key];
+        if (values) include(values);
       }
-      include(totals);
-    }
+    for (const totals of summary.groups) include(totals);
     // Over every category, not just the view's, so choosing a view doesn't move the columns.
     // Only the extremes need measuring: tabular digits have equal width. Leave room for
     // cell padding, the Assigned history button, and the Available status icon.
@@ -308,7 +357,7 @@ export function BudgetPage({
       `--${key}-width`,
       `${Math.max(textWidth(money(low[key]), 13, 650, true), textWidth(money(high[key]), 13, 650, true)) + padding[key]}px`,
     ])) as CSSProperties;
-  }, [groups, summaries, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat]);
+  }, [groups, summaries, summary.groups, summary.assigned, monthActivity, monthAvailable, monthUncategorized, budget.currency, budget.numberFormat, hidden]);
   // The month's figures share the widest one's width, so a figure gaining a digit doesn't push
   // the others along.
   const statWidth = {
@@ -331,8 +380,47 @@ export function BudgetPage({
     if (!next.delete(group)) next.add(group);
     persistCollapsed(next);
   };
+  const closedSubcategoriesKeyRef = useRef(closedSubcategoriesKey);
+  closedSubcategoriesKeyRef.current = closedSubcategoriesKey;
+  /** Opens or closes a category's subcategory rows (`open` to say which), kept on this device. */
+  const toggleSubcategories = useCallback((categoryId: string, open?: boolean) => {
+    setClosedSubcategories((current) => {
+      const next = new Set(current);
+      if (open === undefined ? !next.delete(categoryId) : !open) next.add(categoryId);
+      else next.delete(categoryId);
+      if (next.size === current.size && [...next].every((id) => current.has(id))) return current;
+      store.set(closedSubcategoriesKeyRef.current, [...next]);
+      return next;
+    });
+  }, []);
   const undoToast = (message: string) =>
     toast({ message, action: undo ? { label: t("Undo"), onClick: undo } : undefined });
+  // A category's own changes are the engine's (budgetEdits.ts), each one Undo step through
+  // `transform`, queued so a quick second one (Alt+Arrow held) waits for the first rather than
+  // being refused. `plan` is read from the budget the change applies to: nothing to do, no change.
+  const queueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const act = useCallback(
+    (plan: (b: Budget) => WorkflowAction | WorkflowAction[] | null) => {
+      const list = (b: Budget) => [plan(b)].flat().filter((a): a is WorkflowAction => !!a);
+      if (!list(budgetRef.current).length) return Promise.resolve(false);
+      const run = queueRef.current.then(() => transformRef.current((b) => list(b).map(workflow)));
+      queueRef.current = run.catch(() => {});
+      return run.then(
+        () => true,
+        // Declined at its review: the window says it wasn't saved.
+        (e: unknown) => {
+          if (!(e instanceof ReviewDeclined)) toast({ message: errorText(e), tone: "error" });
+          return false;
+        },
+      );
+    },
+    [toast],
+  );
+  // The Budget calendar, or a category's Plan page, in place of the table (Requests 72 and 73).
+  const [planner, setPlanner] = useState<PlanFocus | null>(() => planDrafts?.steps.length ? {} : null);
+  const planning = !!planner;
+  useEffect(() => onPlanner?.(planning), [planning, onPlanner]);
+  useEffect(() => () => onPlanner?.(false), [onPlanner]);
 
   // Stable callbacks, so memoized rows only re-render when their own data changes.
   const monthRef = useRef(month);
@@ -356,7 +444,8 @@ export function BudgetPage({
       const month = monthRef.current;
       // More for an overspent category covers it, as the cover popover does (moveMoney).
       const before = summariesRef.current.get(categoryId);
-      edit((d) => assignAmount(d, month, categoryId, amount));
+      const assigned = assignAmount(month, categoryId, amount);
+      edit(assigned.update, assigned.steps);
       if (before && before.available < 0 && amount > before.assigned) addToList("ticks", "moved", budgetId);
     },
     [edit, budgetId],
@@ -364,19 +453,20 @@ export function BudgetPage({
   const rename = useCallback(
     (id: string, name: string | null) => {
       setRenaming(null);
-      if (name) edit((d) => renameCategory(d, id, name));
+      if (name?.trim()) void act(() => saveCategory(id, { name }));
     },
-    [edit],
+    [act],
   );
   const startRename = useCallback((id: string) => setRenaming({ kind: "category", id }), []);
   const step = useCallback(
     (id: string, delta: -1 | 1) => {
-      edit((d) => stepCategory(d, id, delta));
-      requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>(`[data-category="${id}"] [data-row-focus]`)?.focus(),
+      void act((b) => stepCategory(b, id, delta)).then(() =>
+        requestAnimationFrame(() =>
+          document.querySelector<HTMLElement>(`[data-category="${id}"] [data-row-focus]`)?.focus(),
+        ),
       );
     },
-    [edit],
+    [act],
   );
   const undoRef = useRef(undo);
   undoRef.current = undo;
@@ -384,30 +474,36 @@ export function BudgetPage({
     (c: Category, x: number, y: number) => {
       const withUndo = (message: string) =>
         toast({ message, action: undoRef.current ? { label: t("Undo"), onClick: undoRef.current } : undefined });
+      // The month's row: its target may be a change from an earlier month, or a linked loan goal's.
+      const s = summariesRef.current.get(c.id);
       const items: MenuItem[] = [
         ...(!c.paymentAccountId
           ? [{ label: t("Rename"), icon: <Pencil size={14} />, hint: "F2", onSelect: () => setRenaming({ kind: "category", id: c.id }) }]
           : []),
         {
-          label: c.target > 0 ? t("Edit target…") : t("Create target…"),
+          label: isLinked(c, s) ? t("Edit plan…") : s?.hasTarget ? t("Edit target…") : t("Create target…"),
           icon: <Target size={14} />,
           onSelect: () => {
             setSelected([c.id]);
             setTargetFor(c.id);
           },
         },
-        ...(moveStatsRef.current.get(c.id)?.count
+        // Request 35: how a category gets its first subcategory from the budget, and more after it.
+        ...(!c.hidden && subcategoryIndex(budgetRef.current).canHaveChildren(c.id)
+          ? [{ label: t("Add subcategory…"), icon: <ListPlus size={14} />, onSelect: () => startAddingSubcategory(c.id) }]
+          : []),
+        ...(s?.moveCount
           ? [{ label: t("Show moves"), icon: <History size={14} />, onSelect: () => setMoves({ category: c, anchor: { x, y } }) }]
           : []),
         c.hidden
-          ? { label: t("Show category"), icon: <Eye size={14} />, onSelect: () => edit((d) => setHidden(d, [c.id], false)) }
+          ? { label: t("Show category"), icon: <Eye size={14} />, onSelect: () => void act(() => saveCategory(c.id, { hidden: false })) }
           : {
               label: t("Hide category"),
               icon: <EyeOff size={14} />,
-              onSelect: () => {
-                edit((d) => setHidden(d, [c.id], true));
-                withUndo(t("{name} is hidden. Find it under Hidden categories.", { name: c.name }));
-              },
+              onSelect: () =>
+                void act(() => saveCategory(c.id, { hidden: true })).then(
+                  (done) => done && withUndo(t("{name} is hidden. Find it under Hidden categories.", { name: c.name })),
+                ),
             },
         ...(!c.paymentAccountId
           ? ([
@@ -418,7 +514,7 @@ export function BudgetPage({
       ];
       setMenu({ x, y, items, label: t("Actions for {name}", { name: c.name }) });
     },
-    [edit, toast],
+    [act, toast],
   );
   const openRegisterRef = useRef(onOpenRegister);
   openRegisterRef.current = onOpenRegister;
@@ -436,6 +532,59 @@ export function BudgetPage({
     [],
   );
   const showMoves = useCallback((c: Category, el: HTMLElement) => setMoves({ category: c, anchor: { current: el } }), []);
+  // Subcategory rows (Request 35): Add, Rename and Archive or Restore are the Subcategories
+  // section's own actions (SubcategoryManager), each one Undo step through `transform`.
+  const transformRef = useRef(transform);
+  transformRef.current = transform;
+  const savedToast = useCallback(
+    (message: string) => toast({ message, action: undoRef.current ? { label: t("Undo"), onClick: undoRef.current } : undefined }),
+    [toast],
+  );
+  const addSubcategory = useAddSubcategory(
+    useCallback<Transform>((work) => transformRef.current(work), []),
+    savedToast,
+  );
+  const changeSubcategory = useCallback(
+    (change: { action: Record<string, unknown>; message: string }) =>
+      void transformRef.current([workflow(change.action)]).then(
+        () => savedToast(change.message),
+        // Declined at its review: the window says it wasn't saved.
+        (e: unknown) => {
+          if (!(e instanceof ReviewDeclined)) toast({ message: errorText(e), tone: "error" });
+        },
+      ),
+    [savedToast, toast],
+  );
+  const startAddingSubcategory = useCallback(
+    (categoryId: string) => {
+      toggleSubcategories(categoryId, true);
+      setAddingSubcategory(categoryId);
+    },
+    [toggleSubcategories],
+  );
+  const renameSubcategoryTo = useCallback(
+    (s: Subcategory, name: string | null) => {
+      setRenamingSubcategory(null);
+      if (name) changeSubcategory(renameSubcategory(s, name));
+    },
+    [changeSubcategory],
+  );
+  const subcategoryMenu = useCallback(
+    (_c: Category, s: Subcategory, x: number, y: number) => {
+      const items: MenuItem[] = s.archived
+        ? [{ label: t("Restore"), icon: <ArchiveRestore size={14} />, onSelect: () => changeSubcategory(archiveSubcategory(s, false)) }]
+        : [
+            { label: t("Rename"), icon: <Pencil size={14} />, hint: "F2", onSelect: () => setRenamingSubcategory(s.id) },
+            { label: t("Archive"), icon: <Archive size={14} />, onSelect: () => changeSubcategory(archiveSubcategory(s, true)) },
+          ];
+      setMenu({ x, y, items, label: t("Actions for {name}", { name: s.name }) });
+    },
+    [changeSubcategory],
+  );
+  const openSubcategory = useCallback((c: Category, subcategory: SubcategorySelector) => {
+    const m = monthRef.current;
+    openRegisterRef.current?.({ accountId: "all", category: c.id, subcategory, from: `${m}-01`, to: monthEnd(m) });
+  }, []);
   // The guide's buttons that act on Budget (a tip, the first-month card, the check-in, "How it
   // adds up"): the popover opens beside the category, brought into view first.
   const guideAction = (action: BudgetAction) => {
@@ -443,6 +592,27 @@ export function BudgetPage({
     const row = c ? document.querySelector<HTMLElement>(`.budget-row[data-category="${CSS.escape(c.id)}"] .available`) : null;
     row?.scrollIntoView?.({ block: "nearest" });
     const el = row ?? rtaButton.current;
+    // Search's Back (Request 57): the view and selection as they were, of categories still there.
+    if (action.kind === "restore") {
+      const { view: was, members: held, selected: chosen } = action.state;
+      const there = new Set(budgetRef.current.categories.map((x) => x.id));
+      setMembers(held ? { view: held.view, month: held.month, ids: new Set(held.ids) } : null);
+      setView(was);
+      setSelected(chosen.filter((id) => there.has(id)));
+      return;
+    }
+    // Search's (Request 57): a view of the list, the category selected, or its Activity or moves.
+    if (action.kind === "view") {
+      setMembers(action.categoryIds ? { view: action.view, month: action.month ?? month, ids: new Set(action.categoryIds) } : null);
+      return setView(action.view);
+    }
+    if (action.kind === "select" || action.kind === "activity" || action.kind === "moves") {
+      if (!c) return;
+      setSelected([c.id]);
+      if (row && action.kind === "activity") showActivity(c, row);
+      else if (row && action.kind === "moves") showMoves(c, row);
+      return;
+    }
     if (action.kind === "assign" || !c) {
       if (rtaButton.current) setMover({ source: READY_TO_ASSIGN, name: t("Unassigned"), available: rtaRef.current, anchor: rtaButton });
     } else if (action.kind === "target") {
@@ -491,21 +661,25 @@ export function BudgetPage({
         e.preventDefault();
         const d = dragRef.current,
           target = dropRef.current;
-        if (d && target)
+        if (d?.kind === "group" && target)
           edit((draft) => {
-            if (d.kind === "group") {
-              const order = groupNames(draft, { empty: true }).filter((g) => g !== d.id);
-              const before = target.where === "before" ? target.id : (order[order.indexOf(target.id) + 1] ?? null);
-              moveGroup(draft, d.id, before);
-            } else if (target.kind === "group") moveCategory(draft, d.id, target.id, null);
-            else {
-              const over = draft.categories.find((c) => c.id === target.id)!;
-              const siblings = (orderedGroups(draft).find((g) => g.name === over.group)?.categories ?? []).filter(
-                (c) => c.id !== d.id,
-              );
-              const next = siblings[siblings.findIndex((c) => c.id === over.id) + 1];
-              moveCategory(draft, d.id, over.group, target.where === "before" ? over.id : (next?.id ?? null));
-            }
+            const order = groupNames(draft, { empty: true }).filter((g) => g !== d.id);
+            const before = target.where === "before" ? target.id : (order[order.indexOf(target.id) + 1] ?? null);
+            moveGroup(draft, d.id, before);
+          });
+        else if (d && target)
+          // A category goes before the one it's dropped on or after, or last in a group: the engine's move.
+          void act((b) => {
+            const over = target.kind === "group" ? null : b.categories.find((c) => c.id === target.id);
+            const group = over ? over.group : target.id;
+            const shown = orderedGroups(b).find((g) => g.name === group)?.categories ?? [];
+            const siblings = shown.filter((c) => c.id !== d.id);
+            const next = over && siblings[siblings.findIndex((c) => c.id === over.id) + 1];
+            const before = !over ? null : target.where === "before" ? over.id : (next?.id ?? null);
+            // Dropped where it already is: nothing changes.
+            const at = shown.findIndex((c) => c.id === d.id);
+            if (at >= 0 && (shown[at + 1]?.id ?? null) === before) return null;
+            return organizeCategory(d.id, group, before);
           });
         dragRef.current = null;
         setDrop(null);
@@ -517,7 +691,7 @@ export function BudgetPage({
         setDragging(null);
       },
     }),
-    [edit],
+    [edit, act],
   );
 
   const only = selected.length === 1 ? selected[0] : null;
@@ -525,6 +699,9 @@ export function BudgetPage({
     onSelection?.(only);
   }, [only]);
   useEffect(() => () => onSelection?.(null), []);
+  useEffect(() => {
+    onState?.({ view, members: members && { view: members.view, month: members.month, ids: [...members.ids] }, selected });
+  }, [view, members, selected]);
   useEffect(() => {
     if (!selected.length) return;
     const key = (e: KeyboardEvent) => {
@@ -537,7 +714,7 @@ export function BudgetPage({
 
   const moveMoney = async (from: string, to: string, amount: number) => {
     const covering = (available.get(to) ?? 0) < 0;
-    await transform((b) => api.action(b, { type: "moveMoney", month, from, to, amount }));
+    await transform([workflow({ type: "moveMoney", month, from, to, amount })]);
     // The plan bent: money moved between categories, or an overspent one was covered (the
     // first month's milestone, GuideHabit.tsx).
     // The same for covering by its Assigned (assign) or with Quick assign (autoAssign).
@@ -546,14 +723,17 @@ export function BudgetPage({
       id === READY_TO_ASSIGN ? t("Unassigned") : (budget.categories.find((c) => c.id === id)?.name ?? id);
     undoToast(t("Moved {amount} from {from} to {to}.", { amount: money(amount, { symbol: true }), from: name(from), to: name(to) }));
   };
-  const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string) => {
+  const autoAssign = async (mode: string, label: string, ids: string[], all: boolean, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => {
     try {
       const before = summariesRef.current;
-      let after: Budget | null = null;
-      await transform(async (b) => (after = await api.action(b, autoAssignAction(mode, month, ids, all, asOfMonth))));
+      // Every category's Quick assign is limited to Unassigned; a selection's Underfunded only when
+      // chosen. Underfunded applies only as its preview showed.
+      const limit = all || (mode === "underfunded" && !!underfunded?.limit);
+      const action = autoAssignAction(mode, month, ids, limit, asOfMonth, underfunded?.expectedChanges, underfunded?.asOfDate, underfunded?.expectedUnassignedAfter, underfunded?.expectedFunding);
+      const after = await transform([workflow(action)]);
       // Underfunded and the resets give overspent categories money: that's covering them too.
       const given = (next: Budget) => (id: string) => next.assignments.find((a) => a.categoryId === id && a.month === month)?.amount ?? 0;
-      if (after && [...before].some(([id, s]) => s.available < 0 && given(after!)(id) > s.assigned)) addToList("ticks", "moved", budgetId);
+      if (after && [...before].some(([id, s]) => s.available < 0 && given(after)(id) > s.assigned)) addToList("ticks", "moved", budgetId);
       const amount = money(Math.abs(change), { symbol: true });
       undoToast(change >= 0 ? t("{label}: assigned {amount}.", { label, amount }) : t("{label}: removed {amount}.", { label, amount }));
     } catch (e) {
@@ -574,11 +754,10 @@ export function BudgetPage({
   // The month's figures fade in when they change; the first ones the page opens on simply show.
   const figuresChanged = useChanged(`${month}|${rta}|${summary.assigned}|${monthActivity}|${monthAvailable}`);
   const fresh = figuresChanged ? "fresh" : undefined;
-  // Spending with no category yet: overspending until it has one, as in YNAB (uncategorized.ts).
-  const uncategorized = useMemo(
-    () => uncategorizedCounts(budget),
-    [budget.transactions, budget.accounts, budget.categories],
-  );
+  // Spending with no category yet: overspending until it has one, as in YNAB.
+  // How many, and how much: the one Needs-a-category set through today (needsCategory.ts).
+  const needs = useNeedsCategory(budget);
+  const uncategorized = { total: needs?.count ?? 0, amount: needs?.amount ?? 0 };
   // This month's share, as YNAB's Uncategorized row, in the views overspending shows in.
   const showUncategorized = monthUncategorized < 0 && (view === "all" || view === "overspent");
   const reviewUncategorized = onOpenRegister
@@ -608,7 +787,7 @@ export function BudgetPage({
           {
             label: t("Hide all categories"),
             icon: <EyeOff size={14} />,
-            onSelect: () => edit((d) => setHidden(d, categories.map((c) => c.id), true)),
+            onSelect: () => void act(() => categories.map((c) => saveCategory(c.id, { hidden: true }))),
           },
         ]
       : []),
@@ -622,24 +801,21 @@ export function BudgetPage({
   ];
   const renameGroupTo = (name: string, to: string | null) => {
     setRenaming(null);
-    if (!to) return;
+    if (!to?.trim() || to.trim() === name) return;
     const merging = realGroups.includes(to);
-    edit((d) => renameGroup(d, name, to));
-    if (merging) undoToast(t("Merged {name} into {to}.", { name, to }));
+    void act(() => renameGroup(name, to)).then((done) => done && merging && undoToast(t("Merged {name} into {to}.", { name, to })));
   };
   const addCategoryTo = (group: string, name: string | null) => {
     setAdding(null);
-    if (name) edit((d) => void addCategory(d, group, name));
+    // A new one goes last in its group (the engine's saveCategory).
+    const created = newId();
+    if (name?.trim()) void act(() => saveCategory(created, { name, group }));
   };
   const addGroupNamed = (name: string | null) => {
     setAddingGroup(false);
     if (!name) return;
-    if (realGroups.includes(name)) {
-      toast({ message: t("There is already a group called {name}.", { name }), tone: "error" });
-      return;
-    }
-    edit((d) => void addGroup(d, name));
-    setAdding(name);
+    // The engine refuses a taken or reserved name; a refusal is shown as act's error.
+    void act(() => addGroup(name)).then((done) => done && setAdding(name));
   };
 
   const tabs: { id: View; label: string; count?: number }[] = [
@@ -660,6 +836,29 @@ export function BudgetPage({
   const foldable = groups.filter((g) => g.name !== HIDDEN_GROUP);
   const folded = foldable.length > 0 && foldable.every((g) => collapsed.has(g.name));
   const foldAll = () => persistCollapsed(new Set(folded ? [HIDDEN_GROUP] : groups.map((g) => g.name)));
+  if (planner)
+    return (
+      <div className="budget-layout">
+        <Planner
+          summaries={summaries}
+          retained={planDrafts}
+          budget={budget}
+          transform={transform}
+          onSaved={undoToast}
+          focus={planner}
+          onFocus={setPlanner}
+          onClose={() => setPlanner(null)}
+          // This month's target, or a first one, in the inspector's target editor: the plan's changes
+          // start next month. What's not applied yet stays for when the planner opens again.
+          onEditTarget={(categoryId, at) => {
+            setPlanner(null);
+            if (at !== month) onMonth?.(at);
+            setSelected([categoryId]);
+            setTargetFor(categoryId);
+          }}
+        />
+      </div>
+    );
   return (
     <div className="budget-layout">
       {/* The column scrolls as one, so its scrollbar runs from the top; the summary and toolbar
@@ -744,16 +943,16 @@ export function BudgetPage({
           {/* The engine lists each short future month, from the calculation month on. Before it,
               money that came in later funds the later months, so a past month lists none. */}
           {/* The Assigned ahead tip says the same while it shows; a month that's short still says so. */}
-          <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls?.length}>
-            <div className={`notice${summary.futureShortfalls?.length ? " error" : ""}`}>
+          <Reveal open={(!!summary.futureAssigned && tipShown !== "ahead") || !!summary.futureShortfalls.length}>
+            <div className={`notice${summary.futureShortfalls.length ? " error" : ""}`}>
               {!!summary.futureAssigned && (
                 <>
-                  {!summary.futureShortfalls?.length && (summary.futureAssigned ?? 0) > 0 && (summary.futureReadyToAssign ?? 0) + (summary.futureAssigned ?? 0) >= 0
+                  {!summary.futureShortfalls.length && summary.futureAssigned > 0 && summary.futureReadyToAssign + summary.futureAssigned >= 0
                     ? t("Assigned to future months: {amount}. It's set aside for then, so it isn't in this month's Unassigned.", { amount: money(summary.futureAssigned, { symbol: true }) })
                     : t("Assigned to future months: {amount}.", { amount: money(summary.futureAssigned, { symbol: true }) })}{" "}
                 </>
               )}
-              {!!summary.futureShortfalls?.length && (
+              {!!summary.futureShortfalls.length && (
                 <>{summary.futureShortfalls.map((s) => t("{month} is short by {amount}.", { month: monthName(s.month), amount: money(s.amount) })).join(" ")} {t("Move money back from a future month.")}</>
               )}
             </div>
@@ -776,7 +975,7 @@ export function BudgetPage({
                 </span>
               </p>
               {onOpenRegister && (
-                <button className="needs-banner-review" onClick={() => onOpenRegister({ accountId: "all", uncategorized: true })}>
+                <button className="needs-banner-review" onClick={() => onOpenRegister({ accountId: "all", needsCategoryOn: needs?.asOfDate })}>
                   {t("Review")}
                   <ChevronRight size={15} aria-hidden />
                 </button>
@@ -789,6 +988,7 @@ export function BudgetPage({
               value={view}
               onChange={(next) => {
                 if (next === view) setLooks((n) => n + 1);
+                setMembers(null);
                 setView(next);
               }}
               tabs={listedTabs}
@@ -812,14 +1012,24 @@ export function BudgetPage({
                 {folded ? <ChevronsUpDown size={15} /> : <ChevronsDownUp size={15} />}
                 {folded ? t("Expand all") : t("Collapse all")}
               </button>
-              <button className="secondary" onClick={() => setAddingGroup(true)}>
+              <button className="secondary" title={t("Every category's targets and money, month by month")} onClick={() => setPlanner({})}>
+                <CalendarRange size={15} /> {t("Calendar")}
+              </button>
+              <button className="secondary" data-search-anchor="newGroup" onClick={() => setAddingGroup(true)}>
                 <FolderPlus size={15} /> {t("Group")}
               </button>
               <PageHelpButton page="budget" />
             </span>
           </div>
         </div>
-        <div className="budget-table" style={amountColumns} role="grid" aria-label={t("Monthly plan")} aria-multiselectable>
+        {/* With subcategory rows anywhere, every category keeps a chevron's room before its name. */}
+        <div
+          className={`budget-table${withRows.size || addingSubcategory ? " has-subcategories" : ""}`}
+          style={amountColumns}
+          role="grid"
+          aria-label={t("Monthly plan")}
+          aria-multiselectable
+        >
           <div className="budget-head" role="row">
             <span role="columnheader" className="row-gutter">
               {/* Selects every category on screen; a dash when only some are selected. */}
@@ -863,22 +1073,14 @@ export function BudgetPage({
           )}
           {/* It comes and goes as spending gets its categories: the rows below ease to their place. */}
           <Reveal key={view} open={showUncategorized}>
-            <UncategorizedRow activity={monthUncategorized} credit={summary.uncategorizedCredit ?? 0} onReview={reviewUncategorized} />
+            <UncategorizedRow activity={monthUncategorized} credit={summary.uncategorizedCredit} onReview={reviewUncategorized} />
           </Reveal>
           {shown.map(({ name, categories }) => {
-            const totals = categories.reduce(
-              (t, c) => {
-                const s = summaries.get(c.id);
-                return s
-                  ? { assigned: t.assigned + s.assigned, activity: t.activity + s.activity, available: t.available + s.available }
-                  : t;
-              },
-              { assigned: 0, activity: 0, available: 0 },
-            );
+            const totals = totalsOf(name);
             const real = name !== HIDDEN_GROUP;
             const closed = collapsed.has(name);
             return (
-              <div key={name} className="budget-group" role="rowgroup">
+              <div key={name} className="budget-group" role="rowgroup" data-group={name}>
                 <GroupRow
                   name={name}
                   count={categories.length}
@@ -906,33 +1108,55 @@ export function BudgetPage({
                   onMenu={(x, y) => setMenu({ x, y, label: t("Actions for group {name}", { name }), items: groupMenu(name, categories) })}
                 />
                 {!closed &&
-                  categories.map((c) => (
-                    <div key={c.id} data-category={c.id}>
-                      <CategoryRow
-                        category={c}
-                        showTargetBars={showTargetBars}
-                        showNeeded={showNeeded}
-                        summary={summaries.get(c.id) ?? blank(c)}
-                        month={month}
-                        selected={selected.includes(c.id)}
-                        renaming={renaming?.kind === "category" && renaming.id === c.id}
-                        drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
-                        dragging={dragging === c.id}
-                        dnd={view === "all" && real ? dnd : null}
-                        onSelect={select}
-                        onAssign={assign}
-                        onRename={rename}
-                        onStartRename={startRename}
-                        onMenu={categoryMenu}
-                        onMoveMoney={openMover}
-                        onActivity={showActivity}
-                        moveCount={moveStats.get(c.id)?.count ?? 0}
-                        movedMoney={moveStats.get(c.id)?.moved ?? false}
-                        onMoves={showMoves}
-                        onStep={step}
-                      />
-                    </div>
-                  ))}
+                  categories.map((c) => {
+                    const count = withRows.get(c.id) ?? 0;
+                    const open = count > 0 && !closedSubcategories.has(c.id);
+                    const addingHere = addingSubcategory === c.id;
+                    return (
+                      <div key={c.id} data-category={c.id}>
+                        <CategoryRow
+                          category={c}
+                          showTargetBars={showTargetBars}
+                          showNeeded={showNeeded}
+                          summary={summaries.get(c.id) ?? blank(c)}
+                          selected={selected.includes(c.id)}
+                          renaming={renaming?.kind === "category" && renaming.id === c.id}
+                          drop={drop?.kind === "category" && drop.id === c.id ? drop.where : null}
+                          dragging={dragging === c.id}
+                          dnd={view === "all" && real ? dnd : null}
+                          onSelect={select}
+                          onAssign={assign}
+                          onRename={rename}
+                          onStartRename={startRename}
+                          onMenu={categoryMenu}
+                          onMoveMoney={openMover}
+                          onActivity={showActivity}
+                          onMoves={showMoves}
+                          onStep={step}
+                          subcategories={count ? (open ? "open" : "closed") : undefined}
+                          subcategoryCount={count}
+                          onToggleSubcategories={toggleSubcategories}
+                        />
+                        {(open || addingHere) && (
+                          <SubcategoryRows
+                            budget={budget}
+                            category={c}
+                            month={month}
+                            open={open}
+                            canAdd={subcategories.canHaveChildren(c.id)}
+                            adding={addingHere}
+                            onAdding={setAddingSubcategory}
+                            add={addSubcategory}
+                            renaming={renamingSubcategory}
+                            onStartRename={(s) => setRenamingSubcategory(s.id)}
+                            onRename={renameSubcategoryTo}
+                            onOpen={openSubcategory}
+                            onMenu={subcategoryMenu}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                 {adding === name && (
                   <div className="budget-row adding" role="row">
                     <span className="row-gutter" />
@@ -996,7 +1220,9 @@ export function BudgetPage({
           month={month}
           selected={selectedCategories}
           visibleIds={visibleIds}
-          onAutoAssign={(mode, label, ids, all, change, asOfMonth) => void autoAssign(mode, label, ids, all, change, asOfMonth)}
+          onAutoAssign={(mode, label, ids, all, change, asOfMonth, underfunded) => void autoAssign(mode, label, ids, all, change, asOfMonth, underfunded)}
+          budgetId={budgetId}
+          transform={transform}
           onEditCategory={onEditCategory}
           onAsk={onAsk}
           onPayCard={onPayCard}
@@ -1005,6 +1231,11 @@ export function BudgetPage({
           targetOpen={!!targetFor && selected.length === 1 && selected[0] === targetFor}
           onTargetOpen={(open) => setTargetFor(open && selected.length === 1 ? selected[0] : null)}
           onSaved={undoToast}
+          onPlan={(id) => setPlanner({ categoryId: id, month })}
+          onShowView={(next) => {
+            setMembers(null);
+            setView(next);
+          }}
         />
       </aside>
       {activity && (
@@ -1015,9 +1246,9 @@ export function BudgetPage({
           month={month}
           anchor={activity.anchor}
           onClose={() => setActivity(null)}
-          onOpenRegister={() => {
+          onOpenRegister={(subcategory) => {
             setActivity(null);
-            onOpenRegister?.({ accountId: "all", category: activity.category.id, from: `${month}-01`, to: monthEnd(month) });
+            onOpenRegister?.({ accountId: "all", category: activity.category.id, ...(subcategory ? { subcategory } : {}), from: `${month}-01`, to: monthEnd(month) });
           }}
         />
       )}
@@ -1070,13 +1301,13 @@ export function BudgetPage({
           budget={budget}
           category={deleting.category}
           available={available}
+          transform={transform}
           close={() => setDeleting(null)}
-          confirm={(replacement) => {
+          done={(message) => {
             const c = deleting.category;
-            edit((d) => deleteCategory(d, c.id, replacement));
             setSelected((s) => s.filter((id) => id !== c.id));
             setDeleting(null);
-            undoToast(t("Deleted {name}.", { name: c.name }));
+            undoToast(message);
           }}
         />
       )}
@@ -1088,68 +1319,14 @@ export function BudgetPage({
           close={() => setDeleting(null)}
           confirm={(moveTo) => {
             const name = deleting.name;
-            edit((d) => deleteGroup(d, name, moveTo));
             setDeleting(null);
-            undoToast(moveTo ? t("Deleted {name}; its categories moved to {group}.", { name, group: moveTo }) : t("Deleted {name}.", { name }));
+            void act(() => deleteGroup(name, moveTo)).then(
+              (done) => done && undoToast(moveTo ? t("Deleted {name}; its categories moved to {group}.", { name, group: moveTo }) : t("Deleted {name}.", { name })),
+            );
           }}
         />
       )}
     </div>
-  );
-}
-
-function DeleteCategory({
-  budget,
-  category,
-  available,
-  close,
-  confirm,
-}: {
-  budget: Budget;
-  category: Category;
-  available: Map<string, number>;
-  close: () => void;
-  confirm: (replacement: string | null) => void;
-}) {
-  const [target, setTarget] = useState<string | null>(READY_TO_ASSIGN);
-  const used =
-    budget.transactions.some((t) => t.splits.some((s) => s.categoryId === category.id)) ||
-    budget.assignments.some((a) => a.categoryId === category.id);
-  return (
-    <Modal title={t("Delete {name}?", { name: category.name })} close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          confirm(target === READY_TO_ASSIGN ? null : target);
-        }}
-      >
-        {used ? (
-          <label>
-            {t("Move its transactions, scheduled transactions and assigned money to")}
-            <CategoryPicker
-              budget={budget}
-              value={target}
-              onChange={setTarget}
-              available={available}
-              exclude={category.id}
-              readyToAssign={t("Unassigned (release its money)")}
-              includeHidden
-              label={t("Move history to")}
-            />
-          </label>
-        ) : (
-          <p>{t("It has no transactions or assigned money.")}</p>
-        )}
-        <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
-            {t("Cancel")}
-          </button>
-          <button className="danger" disabled={!target}>
-            {t("Delete category")}
-          </button>
-        </div>
-      </form>
-    </Modal>
   );
 }
 

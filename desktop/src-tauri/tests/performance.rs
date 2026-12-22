@@ -141,6 +141,37 @@ fn check_balances(b: &Budget, to: &str, filter: &reports::Filter) {
     }).sum();
     let selected = engine::calculate_at(b, to, to).unwrap();
     let history = engine::calculate_history(b, to).unwrap();
+    // In this fixture the first card has only outflows and incoming payments.
+    // When even all outflows together fit in its opening credit, no payment
+    // can settle debt, regardless of the order of entries within the month.
+    // Account summaries show today's balance even when viewing an earlier month.
+    // Reconstruct each opening balance from both direct and split transfers.
+    let mut flows = BTreeMap::new();
+    for t in &b.transactions {
+        let (out, incoming) = flows.entry(&t.date[..7]).or_insert((0i64, 0i64));
+        if t.account_id == "card" { *out -= t.amount; }
+        if t.transfer_account_id.as_deref() == Some("card") { *incoming -= t.amount; }
+        for s in &t.splits {
+            if s.extra.get("transferAccountId").and_then(|v| v.as_str()) == Some("card") {
+                *incoming -= s.amount;
+            }
+        }
+    }
+    let mut opening = b.accounts.iter().find(|a| a.id == "card").unwrap().opening_balance;
+    let mut reserve = 0i64;
+    for (month, summary) in &history {
+        let row = summary.categories.iter().find(|c| c.id == "pay-card").unwrap();
+        assert_eq!(row.carried, reserve.max(0), "reserve carry in {month}");
+        assert_eq!(row.available, row.carried + row.assigned + row.activity, "{month}");
+        let (out, incoming) = flows.get(month.as_str()).copied().unwrap_or_default();
+        if opening >= out {
+            assert_eq!(row.paid, 0, "no debt to pay in {month}");
+            assert_eq!(row.activity, 0, "positive card cash must leave the reserve intact in {month}");
+        }
+        opening += incoming - out;
+        reserve = row.available;
+    }
+    assert_eq!(opening, expected["card"]);
     for summary in [&selected, &history[to]] {
         assert_eq!(summary.accounts.len(), expected.len());
         let rows = summary.categories.iter().zip(&b.categories)
@@ -200,23 +231,24 @@ fn synthetic_engine_and_report_performance() {
         hashes.insert(format!("{name}/filtered-reports"), measure(name, "filtered-reports", || reports::calculate(black_box(&b), &filter).unwrap()));
     }
     println!("output hashes: {}", serde_json::to_string(&hashes).unwrap());
-    // Summaries include the statement-day balance, safe reductions and month funding totals.
+    // The summary includes funding, category status, account totals and group totals.
+    // Report fingerprints include the expanded cash flow and spending figures.
     // Only the part of a card payment that pays off debt consumes its reserve.
     // Reports include margin, and category filters retain unassigned income.
-    // The independent balance and cash-flow assertions above guard the amounts.
+    // The independent balance, reserve and cash-flow assertions above guard the amounts.
     let expected: BTreeMap<String, String> = serde_json::from_value(json!({
-        "long-history/filtered-reports":"8616466aa771ee3593c1309d2da518d4f82d3c0ab27974bdd1ff9c03d5095478",
-        "long-history/history":"1da4b0b8fbf30f69da27af4f754178ea6adb58d121e690312efb315aa5b6478f",
-        "long-history/reports":"19639745e91275ad56f939c85479694f4ab0c8f525f1178251f60c527d199db1",
-        "long-history/selected":"4f0c8bb54b5476ae8b03c54c825ae408956f3174ea303ea69d7dc2cfab1a62b0",
-        "representative/filtered-reports":"91c56bfc01450058f625fbcca6077f2dc707e20fb2fe0f82d75de06d42c2e4f4",
-        "representative/history":"4b26073e55cc1b6b26fc1b814b03fee4a11de63a47d3ae3f1b079821e508d3bc",
-        "representative/reports":"2b484f73edd1d99204d41ed1cd321bfbcce21d741c81ba5d02e03b5c0372f399",
-        "representative/selected":"b5b6051b600ed74706084dfc7b9f0bec8bd2555742d256e4445dd57db7a1b377",
-        "schedule-heavy/filtered-reports":"482449da0b2bbe16b2871183d5e723dd87ba28d201e5c3f531966b6a1fcf9743",
-        "schedule-heavy/history":"d4ea6304d10e0ee9ceb4d34b4f38a9d1aec70b087cfc8c6c548e9970b9bbfa93",
-        "schedule-heavy/reports":"e32d578606a404af0d1762218397c51e2d70f04e4ad232e473c51455d24f53de",
-        "schedule-heavy/selected":"eff8ecd620a871bcf765a8be89941afc29017027e54cb7c2eb0997f911339ba4"
+        "long-history/filtered-reports":"b6001e68e7a1d6bc5ca7bc92c30629e6fc7c696da41f3b82f66568ffc33514b3",
+        "long-history/history":"6727df69ec97e0c5196f474fa4f3a60c01bd43cb7c24c2e170ad0de0e0c82275",
+        "long-history/reports":"c73e6bca67bce3e4414aac5ff2855e18419745c56e2e1f8342dc74a9135f9923",
+        "long-history/selected":"aeec126e558534bbe4eddab8e59e13694d6a6ce1244a6fde5bbd74eaf71f00e4",
+        "representative/filtered-reports":"381357690fed25becc2a77bdb3048adfc8e2729a5e15f8b432a440212484b6ca",
+        "representative/history":"f99e60fe59d62dfe98972e0e59dc6ee5a0d5ad625966b6dfa6c7ba5e5e61201c",
+        "representative/reports":"3e635c663706d01c4a0ecebcde93ec3934097e129691138e93191c5742877f56",
+        "representative/selected":"9bb26b2d11329d092125efd6ef5aad94cded53f2bc1cf053b048dae9f8d01aa6",
+        "schedule-heavy/filtered-reports":"5f0a3a52805070d35f66e5d82cdd74cb5c5e8a9287d14f945c01a753a9718731",
+        "schedule-heavy/history":"21a73df21bf0eef96d5af33facc291a45f553fb738feacabe01cdcc24df4db6a",
+        "schedule-heavy/reports":"5d41b979f5189c8e192394401c0efb9799cd4f7afe4fd07984d60d6670564d5c",
+        "schedule-heavy/selected":"0d92e7addce705a09083f9c679ca413df0250cd1f1235b8521d739a6676367ff"
     })).unwrap();
     assert_eq!(hashes, expected, "synthetic accounting outputs changed");
 }

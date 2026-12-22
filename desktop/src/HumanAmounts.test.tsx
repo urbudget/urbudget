@@ -2,8 +2,9 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AccountForm, CategoryForm, ReconcileForm, TransactionForm } from "./forms";
 import { configureFormat, money } from "./format";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { parseMoney } from "./types";
+import { standInTransform } from "./engineSteps.fixture";
 
 beforeEach(() => {
   configureFormat({ currency: "EUR", numberFormat: { decimal: ",", group: "." } });
@@ -62,20 +63,38 @@ it("works out a sum typed in the budget's decimal format", async () => {
 it("reads localized opening balances, category targets and reconciliation balances", async () => {
   const b = demoBudget();
   const saveAccount = vi.fn();
-  const accountView = render(<AccountForm initial={b.accounts[0]} close={() => {}} save={saveAccount} />);
+  const accountView = render(<AccountForm budget={b} initial={b.accounts[0]} close={() => {}} save={saveAccount} />);
   fireEvent.change(screen.getByLabelText("Opening balance"), { target: { value: "12,34" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(saveAccount).toHaveBeenCalledWith(expect.objectContaining({ openingBalance: 1234 }));
   accountView.unmount();
-  const saveCategory = vi.fn();
-  const categoryView = render(<CategoryForm initial={b.categories[0]} groups={[]} close={() => {}} save={saveCategory} />);
+  // The engine saves the category's target from the form it's sent (target_changes/form.rs).
+  const transform = standInTransform(() => b);
+  const categoryView = render(<CategoryForm initial={b.categories[0]} budget={b} groups={[]} close={() => {}} transform={transform} />);
   fireEvent.change(screen.getByLabelText("Target amount"), { target: { value: "12,34" } });
-  fireEvent.submit(screen.getByLabelText("Target amount").closest("form")!);
-  expect(saveCategory).toHaveBeenCalledWith(expect.objectContaining({ target: 1234 }));
+  await act(async () => fireEvent.submit(screen.getByLabelText("Target amount").closest("form")!));
+  expect(transform.actions()).toContainEqual(expect.objectContaining({ type: "setTarget", form: expect.objectContaining({ amount: 1234 }) }));
   categoryView.unmount();
   const reconcile = vi.fn(async () => {});
   render(<ReconcileForm account={b.accounts[0]} cleared={1234} money={money} close={() => {}} save={reconcile} />);
   expect(screen.getByLabelText("Bank balance")).toHaveProperty("value", "12,34");
   await act(async () => fireEvent.submit(screen.getByLabelText("Bank balance").closest("form")!));
   expect(reconcile).toHaveBeenCalledWith(1234);
+});
+
+it("keeps the balance typed when reconciling is refused, to reconcile again", async () => {
+  // Refused, an edit saves nothing (edit_history.rs): there's no adjustment to keep, and the form stays.
+  const save = vi.fn().mockRejectedValueOnce(new Error("Still unavailable")).mockResolvedValue(undefined);
+  const close = vi.fn();
+  render(<ReconcileForm account={demoBudget().accounts[0]} cleared={10000} money={money} close={close} save={save} />);
+  const balance = screen.getByLabelText("Bank balance") as HTMLInputElement;
+  fireEvent.change(balance, { target: { value: "70,00" } });
+  await act(async () => void fireEvent.submit(balance.closest("form")!));
+  expect(await screen.findByText("Still unavailable")).toBeTruthy();
+  expect(balance.disabled).toBe(false);
+  expect(balance.value).toBe("70,00");
+  expect(close).not.toHaveBeenCalled();
+  await act(async () => void fireEvent.submit(balance.closest("form")!));
+  expect(save).toHaveBeenCalledTimes(2);
+  expect(save).toHaveBeenLastCalledWith(7000);
 });

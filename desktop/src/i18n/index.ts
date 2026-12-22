@@ -1,26 +1,28 @@
-// The window's language: English (the source, written in the code) or a translated catalog
-// (ar, es, de, fr, pt-BR, ja).
+// The window's language: English (the source, written in the code) or a translated catalog.
 //
 // Strings are their own keys: `t("Save")`, `t("Version {version} is ready", { version })`, and
 // `tn(count, "{count} transaction", "{count} transactions")` for a count. English is the key
-// itself, so a string missing from a catalog shows in English. docs/LOCALIZATION.md says what is
-// translated and how.
+// itself, so a string missing from a catalog shows in English. A language's catalog comes from
+// shared/strings/, the one catalog of every app, by each string's desktop key.
+// docs/LOCALIZATION.md says what is translated and how.
 import { createElement, Fragment, useSyncExternalStore, type ReactNode } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { engineCall } from "../engineCall";
 import { getPref, PREFS_EVENT } from "../prefs";
-import { ar } from "./ar";
-import { es } from "./es";
-import { de } from "./de";
-import { fr } from "./fr";
-import { ptBR } from "./pt-BR";
-import { ja } from "./ja";
-import { ko } from "./ko";
-import { it } from "./it";
-import { tr } from "./tr";
-import { pl } from "./pl";
-import { ru } from "./ru";
-import { zhHans } from "./zh-Hans";
-import { zhHant } from "./zh-Hant";
+import sharedKeys from "../../../shared/strings/en.json";
+import sharedAr from "../../../shared/strings/ar.json";
+import sharedEs from "../../../shared/strings/es.json";
+import sharedDe from "../../../shared/strings/de.json";
+import sharedFr from "../../../shared/strings/fr.json";
+import sharedPtBR from "../../../shared/strings/pt-BR.json";
+import sharedJa from "../../../shared/strings/ja.json";
+import sharedKo from "../../../shared/strings/ko.json";
+import sharedIt from "../../../shared/strings/it.json";
+import sharedTr from "../../../shared/strings/tr.json";
+import sharedPl from "../../../shared/strings/pl.json";
+import sharedRu from "../../../shared/strings/ru.json";
+import sharedZhHans from "../../../shared/strings/zh-Hans.json";
+import sharedZhHant from "../../../shared/strings/zh-Hant.json";
 
 export const LANGUAGES = ["en", "ar", "es", "de", "fr", "pt-BR", "ja", "ko", "it", "tr", "pl", "ru", "zh-Hans", "zh-Hant"] as const;
 export type Language = (typeof LANGUAGES)[number];
@@ -34,7 +36,31 @@ export type Values = Record<string, string | number>;
 /** Values that include React elements, such as a bold name or a link. */
 export type RichValues = Record<string, ReactNode>;
 
-const catalogs: Record<Language, Catalog | null> = { en: null, ar, es, de, fr, "pt-BR": ptBR, ja, ko, it, tr, pl, ru, "zh-Hans": zhHans, "zh-Hant": zhHant };
+type Translated = Exclude<Language, "en">;
+/**
+ * Each string's text by its id (shared/strings/<language>.json): text or plural forms for the
+ * desktop's, which never have iOS's plural substitutions (scripts/strings.mjs check).
+ */
+const shared: Record<Translated, Record<string, unknown>> = {
+  ar: sharedAr, es: sharedEs, de: sharedDe, fr: sharedFr, "pt-BR": sharedPtBR, ja: sharedJa, ko: sharedKo, it: sharedIt,
+  tr: sharedTr, pl: sharedPl, ru: sharedRu, "zh-Hans": sharedZhHans, "zh-Hant": sharedZhHant,
+};
+/** The strings the desktop shows: each one's id and the key the code passes to t() (shared/strings/en.json). */
+const desktopKeys = Object.entries(sharedKeys as Record<string, { desktop?: string }>).flatMap(([id, meta]) =>
+  meta.desktop === undefined ? [] : [[id, meta.desktop] as const]);
+const catalogs = new Map<Translated, Catalog>();
+/** A language's catalog, by desktop key, made the first time it's needed. Null for English. */
+export function catalog(language: Language): Catalog | null {
+  if (language === "en") return null;
+  let found = catalogs.get(language);
+  if (!found) {
+    found = {};
+    const words = shared[language];
+    for (const [id, key] of desktopKeys) if (words[id] !== undefined) found[key] = words[id] as Catalog[string];
+    catalogs.set(language, found);
+  }
+  return found;
+}
 
 /** The languages the operating system prefers, most preferred first. */
 export function systemLanguages(): readonly string[] {
@@ -88,11 +114,12 @@ export function applyLanguage() {
     document.documentElement.lang = current;
     document.documentElement.dir = getDirection();
   }
-  // The engine writes some messages itself (errors, sync and import status).
+  // The engine writes some messages itself (errors, sync and import status): the runtime's
+  // set_language, as the phones call it.
   try {
-    if (isTauri()) engineLanguage = invoke("set_language", { language: current }).then(() => {}, () => {});
+    if (isTauri()) engineLanguage = engineCall("set_language", { language: current }).then(() => {}, () => {});
   } catch {
-    // An older native side without the command: its messages stay in English.
+    // An older native side without the method: its messages stay in English.
   }
 }
 
@@ -163,7 +190,7 @@ const catalogKey = (raw: string) => {
 };
 const lookup = (raw: string) => {
   const { text, key } = catalogKey(raw);
-  const entry = catalogs[current]?.[key];
+  const entry = catalog(current)?.[key];
   return typeof entry === "string" && entry ? entry : text;
 };
 
@@ -192,7 +219,7 @@ export function tn(count: number, one: string, other: string, values?: Values): 
 export function tn(count: number, one: string, other: string, values: RichValues): ReactNode;
 export function tn(count: number, one: string, other: string, values?: RichValues): ReactNode {
   const { text: english, key } = catalogKey(other);
-  const entry = catalogs[current]?.[key];
+  const entry = catalog(current)?.[key];
   const category = pluralRules(current).select(count) as keyof PluralForms;
   const text =
     entry && typeof entry === "object" ? entry[category] || entry.other : category === "one" ? catalogKey(one).text : english;

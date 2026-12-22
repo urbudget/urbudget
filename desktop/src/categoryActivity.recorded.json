@@ -1,0 +1,96 @@
+{
+  "month": "2026-12",
+  "answers": {
+    "demo": [
+      {
+        "lines": [
+          {
+            "accountId": "credit",
+            "amount": -19225,
+            "date": "2026-12-13",
+            "memo": "",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t7"
+          },
+          {
+            "accountId": "credit",
+            "amount": -28750,
+            "date": "2026-12-04",
+            "memo": "The weekly shop",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t2"
+          }
+        ]
+      }
+    ],
+    "wording": [
+      {
+        "lines": [
+          {
+            "accountId": "checking",
+            "amount": -6000,
+            "date": "2026-12-20",
+            "memo": "Food",
+            "payee": "Market",
+            "splitIndex": 0,
+            "transactionId": "split"
+          },
+          {
+            "accountId": "checking",
+            "amount": 5000,
+            "date": "2026-12-20",
+            "memo": "",
+            "payee": "",
+            "splitIndex": 0,
+            "transactionId": "from-asset",
+            "transferAccountId": "asset"
+          },
+          {
+            "accountId": "credit",
+            "amount": -19225,
+            "date": "2026-12-13",
+            "memo": "",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t7"
+          },
+          {
+            "accountId": "credit",
+            "amount": -28750,
+            "date": "2026-12-04",
+            "memo": "The weekly shop",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t2"
+          }
+        ]
+      }
+    ],
+    "market": [
+      {
+        "lines": [
+          {
+            "accountId": "credit",
+            "amount": -19225,
+            "date": "2026-12-13",
+            "memo": "",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t7"
+          },
+          {
+            "accountId": "credit",
+            "amount": -28750,
+            "date": "2026-12-04",
+            "memo": "The weekly shop",
+            "payee": "The neighborhood market",
+            "splitIndex": 0,
+            "transactionId": "t2"
+          }
+        ]
+      }
+    ]
+  }
+}

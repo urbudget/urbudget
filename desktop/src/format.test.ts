@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { activeFormat, configureFormat, editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
+import { EngineError } from "./engineCall";
 import { orderedGroups } from "./categories";
 import { rangeFor } from "./ui/DatePickers";
 import { today, type Category } from "./types";
@@ -138,8 +139,8 @@ describe("display formats", () => {
     configureFormat({ currency: "SAR", dateFormat: "dmmmy" });
     expect(formatDate("2026-10-05")).toBe("5 Oct 2026");
   });
-  it("strips internal prefixes from errors", () => {
-    expect(errorText(new Error("CONFLICT: The database changed."))).toBe("The database changed.");
+  it("shows an engine's refusal without its code, and drops Error:", () => {
+    expect(errorText(new EngineError("CONFLICT", "The database changed."))).toBe("The database changed.");
     expect(errorText("Error: Nope")).toBe("Nope");
   });
 });
@@ -184,5 +185,45 @@ it("reads typed dates in the budget's format", () => {
   expect(parseDate("31/2", base, "dmy")).toBeNull();
   expect(parseDate("hello", base)).toBeNull();
   expect(shiftDate("2026-01-31", 0, 1)).toBe("2026-02-28");
+  // A year has four digits, or two: one, three or five are still being typed, or a mistake.
+  for (const typed of ["15/10/2", "15/10/202", "15/10/20271", "0202-10-15", "15 Oct 202"]) expect(parseDate(typed, base, "dmy")).toBeNull();
+  expect(parseDate("15/10/27", base, "dmy")).toBe("2027-10-15");
+  // Day and month the other way round count when only that reading is a date.
+  expect(parseDate("15/10", base, "mdy")).toBe("2026-10-15");
+  expect(parseDate("10/15/2027", base, "dmy")).toBe("2027-10-15");
+  expect(parseDate("10/15", base, "iso")).toBe("2026-10-15");
+  expect(parseDate("13/13", base, "dmy")).toBeNull();
+  // A day run into a month's name, and a month's name first.
+  expect(parseDate("15oct", base, "dmy")).toBe("2026-10-15");
+  expect(parseDate("october 15", base, "dmy")).toBe("2026-10-15");
+  expect(parseDate("Septembe 3 2027", base, "dmy")).toBe("2027-09-03");
+  expect(parseDate("marching 3", base, "dmy")).toBeNull();
   expect(shiftDate("2026-12-31", 1)).toBe("2027-01-01");
+});
+
+it("reads the dates each language's hint suggests: its word for today and its month names", async () => {
+  const { setPref } = await import("./prefs");
+  const base = "2026-10-01";
+  const cases = [
+    ["de", ["15.10.", "15. Okt", "15. Oktober 2026"], "heute"],
+    ["es", ["15/10", "15 oct", "15 de octubre de 2026"], "hoy"],
+    ["fr", ["15/10", "15 oct.", "15 octobre 2026"], "aujourd'hui"],
+    ["it", ["15/10", "15 ott", "15 ottobre"], "oggi"],
+    ["pl", ["15/10", "15 paź", "15 października"], "dzisiaj"],
+    ["pt-BR", ["15/10", "15 out", "15 de outubro de 2026"], "hoje"],
+    ["ru", ["15/10", "15 окт", "15 октября 2026"], "сегодня"],
+    ["tr", ["15/10", "15 Eki", "15 Ekim 2026"], "bugün"],
+    ["ja", ["10/15", "2026年10月15日", "10月15日"], "今日"],
+    ["ko", ["10/15", "2026년 10월 15일", "10월 15일"], "오늘"],
+    ["zh-Hans", ["10/15", "2026年10月15日"], "今天"],
+  ] as const;
+  try {
+    for (const [language, dates, word] of cases) {
+      setPref("language", language);
+      for (const typed of dates) expect([language, typed, parseDate(typed, base, "dmy")]).toEqual([language, typed, "2026-10-15"]);
+      expect([language, parseDate(word, base, "dmy")]).toEqual([language, today()]);
+    }
+  } finally {
+    setPref("language", "en");
+  }
 });

@@ -19,6 +19,14 @@
   max-width: none;
   margin: 10px;
 }
+/* "Search all of UrBudget" under the field: its own width, lined up with the field's edge. */
+.payee-list .search-everywhere {
+  flex: none;
+  align-self: flex-start;
+  height: auto;
+  margin: -4px 10px 8px;
+  padding: 0;
+}
 .payee-list ul {
   flex: 1;
   min-height: 0;
@@ -67,6 +75,10 @@
 }
 .payee-detail .field {
   max-width: 460px;
+}
+/* The default subcategory ends where the default category's field does, before its Clear (A6-F83). */
+.payee-detail .child-select > label {
+  padding-inline-end: 32px;
 }
 .payee-detail .help {
   margin: 0;
@@ -136,6 +148,17 @@
   letter-spacing: 0.05em;
   text-transform: uppercase;
 }
+/* The rows line up with the heading and the fields above, edge to edge. */
+.payee-recent .data-table td:first-child {
+  padding-inline-start: 0;
+}
+.payee-recent .data-table td:last-child {
+  padding-inline-end: 0;
+}
+/* As Settings: the tabs keep their own width instead of stretching across the page. */
+.payees-page > .tabs {
+  align-self: flex-start;
+}
 @media (max-width: 860px) {
   .payee-manager {
     grid-template-columns: minmax(0, 1fr);
@@ -157,6 +180,10 @@
   align-items: end;
   gap: 10px;
 }
+/* With a subcategory, four fields share the row and the buttons stay at its end (A6-F22). */
+.rule-editor:has(> .child-select) {
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+}
 .rule-editor .form-error {
   grid-column: 1 / -1;
   margin: 0;
@@ -165,22 +192,82 @@
   display: flex;
   gap: 8px;
 }
-.rule-apply {
-  display: flex;
+/* The app's notice (A6-F58), its button at the end. */
+.notice.rule-apply {
   flex-wrap: wrap;
-  align-items: center;
   justify-content: space-between;
   gap: 8px 12px;
-  padding: 10px 14px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  margin: 0;
 }
 .rules-table td:first-child {
   width: 32px;
 }
+/* Edit and Delete stay in view when the table scrolls sideways (larger text, a narrow window: A6-F64). */
+.rules-table thead th:last-child,
+.rules-table td.row-actions {
+  position: sticky;
+  inset-inline-end: 0;
+  background: var(--surface);
+}
+.rules-table tbody tr:hover td.row-actions {
+  background: linear-gradient(var(--hover), var(--hover)), var(--surface);
+}
+.rules-table thead th:last-child {
+  z-index: 1;
+  background: var(--surface-2);
+}
 @media (max-width: 900px) {
-  .rule-editor {
+  .rule-editor,
+  .rule-editor:has(> .child-select) {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+/* A rule edited in the table: the table's cells keep to one line, but its labels wrap rather than
+   run into the next field ("When the bank payee containsRename to"). */
+.rules-table td.rule-editing {
+  white-space: normal;
+}
+/* The rules' width decides how a rule edited in the table is laid out. */
+.rule-list {
+  container: rules / inline-size;
+}
+/* Too narrow for four fields and the buttons in one row (a smaller window, the Larger Text
+   window, the assistant open), a rule edited in the table puts each field under its column, as
+   the saved rule reads: the bank's text under Bank payee contains, the new name under Rename to,
+   the category and then its subcategory under Category. Its buttons end the row below. The
+   columns are the table's own widths (RuleList's --rule-*), so a resized column takes its field
+   with it, short of a width too small to type in; each field keeps a cell's room on either side,
+   so its label starts where the column's heading does. Wider, the row stays as it is. */
+@container rules (max-width: 960px) {
+  .rules-table td.rule-editing {
+    padding-inline: 0;
+  }
+  .rules-table .rule-editor,
+  .rules-table .rule-editor:has(> .child-select) {
+    grid-template-columns:
+      var(--rule-number, 48px) max(var(--rule-match, 240px), 120px) max(var(--rule-payee, 240px), 120px)
+      minmax(0, 1fr);
+    column-gap: 0;
+  }
+  .rules-table .rule-editor > * {
+    padding-inline: 12px;
+  }
+  .rules-table .rule-editor > :first-child {
+    grid-column: 2;
+  }
+  .rules-table .rule-editor > .child-select {
+    grid-column: 4;
+  }
+  /* The subcategory ends where the category's field does, before its Clear (as the payee's pair,
+     A6-F83). */
+  .rules-table .rule-editor > .child-select > label {
+    padding-inline-end: 32px;
+  }
+  .rules-table .rule-editor > :is(.rule-editor-actions, .form-error) {
+    grid-column: 2 / -1;
+  }
+  .rules-table .rule-editor-actions {
+    justify-content: flex-end;
   }
 }
 

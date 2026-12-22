@@ -1,0 +1,30 @@
+{
+  "month": "2026-12",
+  "answers": {
+    "demo": [
+      {
+        "deposits": [],
+        "expenses": {}
+      }
+    ],
+    "searchRegister": [
+      {
+        "deposits": [
+          "payback"
+        ],
+        "expenses": {
+          "dinner": {
+            "reimbursed": 9000,
+            "spent": 9000,
+            "state": "full"
+          },
+          "hotel": {
+            "reimbursed": 4000,
+            "spent": 12000,
+            "state": "partial"
+          }
+        }
+      }
+    ]
+  }
+}

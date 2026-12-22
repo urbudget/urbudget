@@ -8,7 +8,14 @@ import type { Cloud, CloudStatus, Overview, SyncKeyInfo } from "./cloud";
 import { ToastProvider } from "./ui";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({ version: "1", activeId: null, entries: [] }) } }));
 
 let status: CloudStatus;
@@ -24,7 +31,7 @@ const CODE = "0123-4567-89AB-CDEF-GHJK-MNPR";
 const commands = (command: string) => native.invoke.mock.calls.filter(([name]) => name === command);
 const view = (model: Cloud) => (
   <ToastProvider>
-    <SyncSettings cloud={model} budgetId="test" isClean={() => true} openBudget={vi.fn()} />
+    <SyncSettings cloud={model} budgetId="test" isClean={() => true} />
   </ToastProvider>
 );
 const state = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });
@@ -174,14 +181,6 @@ it("says a replacement code takes the place of the one before it", async () => {
   fireEvent.click(screen.getByText("Cancel"));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(commands("sync_recovery_create")).toEqual([]);
-});
-
-it("offers no recovery code to an account still on the older sync, which can't keep one", async () => {
-  status = unlocked({ protocol: 1, secret: "passphrase" });
-  render(view(state()));
-  expect(await screen.findByText("Reset sync…")).toBeTruthy();
-  expect(screen.getByText("Lock on this computer")).toBeTruthy();
-  expect(screen.queryByText("New recovery code…")).toBeNull();
 });
 
 it("resets sync with nothing to type and shows the new recovery code", async () => {

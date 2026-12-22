@@ -2,9 +2,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { produce } from "immer";
 import { templatesFixture } from "./budgetTemplates.fixture";
-import { ar } from "./i18n/ar";
+import { catalog } from "./i18n";
 import {
-  addAccounts,
+  accountSteps,
   addCategories,
   answersOf,
   clearDraft,
@@ -60,9 +60,9 @@ it("reads the answers in the draft's own number format, and only as far as the s
     dateFormat: "dmy",
     // The row without a name isn't an account; a balance that doesn't read counts as none.
     accounts: [
-      { name: "Giro", type: "checking", balance: 123450 },
-      { name: "Karte", type: "creditCard", balance: 9990 },
-      { name: "Bar", type: "cash", balance: 0 },
+      { name: "Giro", type: "checking", balance: 123450, balanceMode: "signed" },
+      { name: "Karte", type: "creditCard", balance: 9990, balanceMode: "owed" },
+      { name: "Bar", type: "cash", balance: 0, balanceMode: "signed" },
     ],
   });
   expect(answersOf(typed, 2)).toEqual(early);
@@ -128,7 +128,12 @@ it("marks a budget's setup on this device, and keeps the old checklist hidden wh
 it("counts the steps a budget doesn't answer yet", () => {
   const empty = blank();
   expect(stepsLeft(empty, 0, { card: true })).toEqual([1, 2, 3, 5]);
-  const withAccount = produce(empty, (d) => addAccounts(d, [{ name: "Visa", type: "creditCard", balance: "10" }], "."));
+  // A card as the engine adds it (accountCreate): owing what was typed, with its payment category.
+  const withAccount = {
+    ...empty,
+    accounts: [{ id: "v", name: "Visa", kind: "credit" as const, accountType: "creditCard", openingBalance: -1000, archived: false }],
+    categories: [{ id: "p", name: "Visa", group: "Credit Card Payments", target: 0, paymentAccountId: "v" }],
+  };
   // A card's payment category isn't one of the person's own.
   expect(stepsLeft(withAccount, 5000, { card: true })).toEqual([2, 3, 4, 5]);
   const withTarget = { ...withAccount, categories: [...withAccount.categories, { id: "c", name: "Rent", group: "Bills", target: 100 }] };
@@ -157,25 +162,28 @@ it("offers setup to a budget that isn't in use yet, whatever made it", () => {
   expect(needsSetup({ ...blank(), importedFrom: "YNAB" } as Budget, 0)).toBe(false);
 });
 
-it("adds accounts and categories to a budget as the engine would have made them", () => {
+it("sends typed accounts to the engine to add, and adds categories as it would have made them", () => {
+  const sent = accountSteps([{ name: " Giro ", type: "savings", balance: "1.000,00" }, { name: "", type: "cash", balance: "" }, { name: "Karte", type: "creditCard", balance: "250" }], ",");
+  // Each is the engine's accountCreate (accounts.rs), which signs the balance and gives a card its payment category.
+  expect(sent.map((s) => "method" in s && [s.method, s.params.name, s.params.accountType, s.params.balance, s.params.balanceMode])).toEqual([
+    ["accountCreate", "Giro", "savings", 100000, "signed"],
+    ["accountCreate", "Karte", "creditCard", 25000, "owed"],
+  ]);
   const budget = produce(blank(), (d) => {
-    addAccounts(d, [{ name: " Giro ", type: "savings", balance: "1.000,00" }, { name: "", type: "cash", balance: "" }, { name: "Karte", type: "creditCard", balance: "250" }], ",");
+    d.accounts.push({ id: "k", name: "Karte", kind: "credit", accountType: "creditCard", openingBalance: -25000, archived: false });
+    d.categories.push({ id: "p", name: "Karte", group: "Credit Card Payments", target: 0, paymentAccountId: "k" });
     addCategories(d, [
       { key: "0.0", name: "Miete", group: "Fixkosten" },
       { key: "+0", name: "Hund", group: "Other" },
     ]);
   });
-  expect(budget.accounts.map((a) => [a.name, a.kind, a.accountType, a.openingBalance])).toEqual([
-    ["Giro", "cash", "savings", 100000],
-    ["Karte", "credit", "creditCard", -25000],
-  ]);
   // The person's own categories come before the card's payment category, and only their groups are ordered.
   expect(budget.categories.map((c) => [c.name, c.group])).toEqual([
     ["Miete", "Fixkosten"],
     ["Hund", "Other"],
     ["Karte", "Credit Card Payments"],
   ]);
-  expect(budget.categories[2].paymentAccountId).toBe(budget.accounts[1].id);
+  expect(budget.categories[2].paymentAccountId).toBe(budget.accounts[0].id);
   expect(budget.groupOrder).toEqual(["Fixkosten", "Other"]);
   const more = produce(budget, (d) => addCategories(d, [{ key: "+0", name: "Sport", group: "Other" }]));
   expect(more.categories.map((c) => c.name)).toEqual(["Miete", "Hund", "Sport", "Karte"]);
@@ -183,6 +191,7 @@ it("adds accounts and categories to a budget as the engine would have made them"
 });
 
 it("finds Emergency fund by the name the engine gives it in either language", () => {
+  const ar = catalog("ar")!;
   const arabic = ar["Emergency fund"] as string;
   expect(leftoverCategory([{ name: "Rent" }, { name: "Emergency fund" }])?.name).toBe("Emergency fund");
   expect(leftoverCategory([{ name: arabic }])?.name).toBe(arabic);
@@ -206,12 +215,12 @@ it("reads what's owed on a card, a month's cost and income by their size, typed 
   const answers = answersOf(typed, 3);
   // A checking account can be overdrawn: its sign stays.
   expect(answers.accounts).toEqual([
-    { name: "Giro", type: "checking", balance: -5000 },
-    { name: "Karte", type: "creditCard", balance: 30000 },
+    { name: "Giro", type: "checking", balance: -5000, balanceMode: "signed" },
+    { name: "Karte", type: "creditCard", balance: 30000, balanceMode: "owed" },
   ]);
   expect(answers.amounts).toEqual([{ category: "0.0", amount: 80000, period: "month" }]);
   expect(answers.expectedIncome).toBe(250000);
-  const empty: Budget = { schemaVersion: 2, name: "B", currency: "EUR", accounts: [], categories: [], transactions: [], assignments: [] };
-  const added = produce(empty, (d) => addAccounts(d, [{ name: "Visa", type: "creditCard", balance: "-300" }, { name: "Amex", type: "creditCard", balance: "300" }], "."));
-  expect(added.accounts.map((a) => a.openingBalance)).toEqual([-30000, -30000]);
+  // Added to a budget that's open, a card owes what was typed either way: the engine signs it by its mode.
+  const sent = accountSteps([{ name: "Visa", type: "creditCard", balance: "-300" }, { name: "Amex", type: "creditCard", balance: "300" }], ".");
+  expect(sent.map((s) => "method" in s && [s.params.balance, s.params.balanceMode])).toEqual([[-30000, "owed"], [30000, "owed"]]);
 });

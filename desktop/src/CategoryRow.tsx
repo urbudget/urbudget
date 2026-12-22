@@ -1,14 +1,23 @@
-import { memo, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CreditCard, GripVertical, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
-import { deadline, editableAmount, evaluateAmount, money, ordinal } from "./format";
-import type { Category, Summary } from "./types";
+import { createElement, Fragment, memo, useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { CalendarDays, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CreditCard, History, MoonStar, MoreHorizontal, Plus } from "lucide-react";
+import { deadline, editableAmount, evaluateAmount, money } from "./format";
+import type { Category, Summary, TargetLine } from "./types";
 import { NEEDS_CATEGORY } from "./uncategorized";
 import { HIDDEN_GROUP } from "./categories";
-import { getLanguage, msg, t, tn, useLanguage } from "./i18n";
+import { formatCount, t, tn, useLanguage } from "./i18n";
 import { startEdge } from "./ui/Popover";
 import { useChanged } from "./ui/page";
+import { forMonth } from "./effectiveTarget";
+import { PrivateAmountInput, useAmountsHidden } from "./ui/privacy";
 
 export type CategorySummary = Summary["categories"][number];
+/** A category the month's figures don't have yet (one added since they were worked out): no
+ * money and no target figures until the engine's are in. */
+export const noFigures = (id: string): CategorySummary => ({
+  id, assigned: 0, activity: 0, available: 0, carried: 0, creditOverspending: 0, needed: 0, upcoming: 0, removableSurplus: 0,
+  targetFundingRequired: 0, targetFundingFunded: 0, availableIndicator: "none", monthTarget: 0,
+  status: "zero", eventually: 0, stillNeeded: 0, scheduledGap: 0, hasTarget: false, moveCount: 0, moved: false,
+});
 export type Drop = "before" | "after" | "into" | null;
 /** Drag-and-drop handlers shared by every row (one stable object, so rows stay memoized). */
 export type Dnd = {
@@ -18,35 +27,26 @@ export type Dnd = {
   end: () => void;
 };
 
-/** Colour follows this month's commitments. The sector follows the entire target. */
-export function categoryState(c: Category, s: CategorySummary, month: string) {
-  const snoozed = c.target > 0 && String(c.goal?.goal_snoozed_at ?? "").startsWith(month);
-  const balanceTarget = c.goal?.goal_type === "TB";
-  const commitments = Math.max(0, -s.available, (s.upcoming ?? 0) - s.available);
-  // Snoozing suppresses the target, not scheduled payments or money already overspent. An
-  // undated balance asks for nothing this month either, as YNAB says: what it still lacks is
-  // `eventually` ("2,000.00 more needed eventually"), and Underfunded leaves it out.
-  const needed = snoozed || balanceTarget ? commitments : Math.max(commitments, s.needed ?? (c.target > 0 ? c.target - s.assigned : 0));
-  const credit = s.available < 0 && (s.creditOverspending ?? 0) >= -s.available;
-  // Older snapshots have only the month's funding amounts. A new summary with no
-  // progress means the target is inactive, not 100% funded.
-  const required = s.targetFundingRequired ?? (balanceTarget ? c.target : Math.max(0, s.assigned) + needed);
-  const funded = s.targetFundingFunded ?? (balanceTarget ? s.available : Math.max(0, s.assigned));
-  const progress = c.target <= 0 || snoozed ? null : s.targetProgress ??
-    (s.availableIndicator || required <= 0 ? null : Math.floor(Math.min(100, Math.max(0, funded * 100 / required))));
-  const eventually = balanceTarget && progress !== null ? Math.max(0, required - Math.max(0, funded)) : 0;
-  const status = credit
-    ? "credit"
-    : s.available < 0
-      ? "negative"
-      : needed > 0
-        ? "underfunded"
-        : s.available > 0
-          ? "positive"
-          : "zero";
-  const indicator: NonNullable<CategorySummary["availableIndicator"]> = s.availableIndicator ?? (credit ? "credit" : s.available < 0 ? "cash"
-    : commitments > 0 ? "scheduled" : snoozed ? "snoozed" : progress === null ? "none" : progress >= 100 ? "met" : "progress");
-  return { needed, eventually, snoozed, credit, progress, status, indicator };
+/**
+ * A row's state from the engine's figures (engine.rs): colour follows this month's commitments
+ * (`status`), the sector the entire target. Nothing here is worked out again.
+ */
+export function categoryState(s: CategorySummary) {
+  const snoozed = !!s.snoozed;
+  // No progress from the engine: the target is inactive or snoozed, not 100% funded.
+  const progress = !s.hasTarget || snoozed ? null : (s.targetProgress ?? null);
+  return {
+    // What the month still needs, overspending included, as the month's total counts it.
+    needed: s.stillNeeded,
+    // An undated balance's "more needed eventually".
+    eventually: s.eventually,
+    snoozed,
+    progress,
+    status: s.status,
+    indicator: s.availableIndicator,
+    required: s.targetFundingRequired,
+    funded: s.targetFundingFunded,
+  };
 }
 
 type RowState = ReturnType<typeof categoryState>;
@@ -88,60 +88,25 @@ export function progressAmounts(period: NonNullable<CategorySummary["targetPerio
   return t("{done} of {total}", { done: money(period.funded), total: money(period.total) });
 }
 
-export function progressLabel(c: Category, s: CategorySummary, progress: number) {
+export function progressLabel(category: Category, s: CategorySummary, progress: number) {
+  const c = forMonth(category, s);
   if (c.goal?.goal_type === "TB" || (c.goal?.goal_type === "TBD" && s.targetProgress !== undefined))
     return progress >= 100 ? t("Target balance reached") : t("{percent}% of target balance", { percent: progress });
   if (s.targetProgress !== undefined) return t("Target {percent}% funded", { percent: progress });
   return progress >= 100 ? t("This month's target funding is complete") : t("{percent}% of this month's target funding", { percent: progress });
 }
 
-/** A target's sentence: an English key with `{amount}` (unless `amount` is null) and its other values. */
-export type TargetText = { amount: number | null; text: string; values: Record<string, string> };
-
-/**
- * A category's target as YNAB words it: what's needed and by when ("120.00 needed by the 31st",
- * "20.00 more needed by 1 October", "45.00 more needed this month", "2,000.00 more needed
- * eventually" for a balance with no date), or "Funded" and "Fully spent" once the month's target
- * is met. The deadline comes from Rust's target_due (targets.rs). Overspending has its own
- * words, so it gets none here.
- */
-export function targetText(
-  c: Category,
-  s: CategorySummary,
-  state: ReturnType<typeof categoryState>,
-): TargetText | null {
-  if (state.status === "underfunded") {
-    // A snoozed target asks for nothing, so what's needed is scheduled spending this month.
-    const due = state.indicator === "scheduled" ? undefined : s.targetDue;
-    const more = s.available > 0 || (s.targetFundingFunded ?? s.assigned) > 0;
-    const amount = state.needed;
-    if (!due) return { amount, text: more ? msg("{amount} more needed this month") : msg("{amount} needed this month"), values: {} };
-    if (due.monthly) {
-      // English says "the 31st"; Arabic just the day's number.
-      const day = Number(due.date.slice(8, 10));
-      const values = { day: getLanguage() === "en" ? ordinal(day) : String(day) };
-      return { amount, text: more ? msg("{amount} more needed by the {day}") : msg("{amount} needed by the {day}"), values };
-    }
-    return { amount, text: more ? msg("{amount} more needed by {date}") : msg("{amount} needed by {date}"), values: { date: deadline(due.date) } };
-  }
-  if (state.status === "negative" || state.status === "credit") return null;
-  if (state.eventually > 0)
-    return {
-      amount: state.eventually,
-      text: s.available > 0 ? msg("{amount} more needed eventually") : msg("{amount} needed eventually"),
-      values: {},
-    };
-  if (c.target <= 0 || state.snoozed || state.progress === null) return null;
-  if (state.progress < 100) return { amount: null, text: msg("On track"), values: {} };
-  if (s.available > 0) return { amount: null, text: msg("Funded"), values: {} };
-  return s.activity < 0 ? { amount: null, text: msg("Fully spent"), values: {} } : null;
-}
-/** targetText as one line, for a tooltip or a screen reader: "120.00 needed by the 31st". */
-export const targetSentence = (target: TargetText) =>
-  target.amount === null ? t(target.text) : t(target.text, { ...target.values, amount: money(target.amount) });
-/** targetText with its amount shown as `amount` (bold in a row, strong in the inspector). */
-export const targetLine = (target: TargetText, amount: ReactNode) =>
-  target.amount === null ? t(target.text) : t(target.text, { ...target.values, amount });
+/** A target line's text in pieces: `{amount}` as `amount`, `{date}` as a deadline. The engine wrote
+ * the rest in the language in use, isolating the two in Arabic itself. */
+const lineParts = (line: TargetLine, amount: ReactNode): ReactNode[] =>
+  line.text
+    .split(/(\{amount\}|\{date\})/)
+    .filter(Boolean)
+    .map((part) => (part === "{amount}" ? amount : part === "{date}" ? (line.date ? deadline(line.date) : "") : part));
+/** A row's target line as one string, for a tooltip or a screen reader: "120.00 needed by the 31st". */
+export const targetSentence = (line: TargetLine) => lineParts(line, line.amount === undefined ? "" : money(line.amount)).join("");
+/** A row's target line with its amount shown as `amount` (bold in a row, strong in the inspector). */
+export const targetLine = (line: TargetLine, amount: ReactNode) => createElement(Fragment, null, ...lineParts(line, amount));
 
 /**
  * Selects a just-focused amount's text a frame later, once it shows the raw number, if it still has
@@ -189,7 +154,9 @@ export function AmountInput({
     }
   };
   return (
-    <input
+    // Hide amounts (F16): masked until chosen, and hidden again once left.
+    <PrivateAmountInput
+      remaskOnBlur
       ref={field}
       className={`amount-input${invalid ? " invalid" : ""}`}
       aria-label={label}
@@ -289,7 +256,6 @@ export const CategoryRow = memo(function CategoryRow({
   showTargetBars = true,
   showNeeded = true,
   summary: s,
-  month,
   selected,
   renaming,
   drop,
@@ -302,16 +268,16 @@ export const CategoryRow = memo(function CategoryRow({
   onMenu,
   onMoveMoney,
   onActivity,
-  moveCount,
-  movedMoney,
   onMoves,
   onStep,
+  subcategories,
+  subcategoryCount = 0,
+  onToggleSubcategories,
 }: {
   category: Category;
   showTargetBars?: boolean;
   showNeeded?: boolean;
   summary: CategorySummary;
-  month: string;
   selected: boolean;
   renaming: boolean;
   drop: Drop;
@@ -325,25 +291,29 @@ export const CategoryRow = memo(function CategoryRow({
   onMoveMoney: (c: Category, anchor: HTMLElement) => void;
   /** Shows the transactions behind the Activity amount. */
   onActivity: (c: Category, anchor: HTMLElement) => void;
-  /** Itemised moves this month; the row offers them beside Assigned. */
-  moveCount: number;
-  /** Money moved between this and another category this month, which the row marks. */
-  movedMoney: boolean;
+  /** The month's itemised moves (`moveCount`), offered beside Assigned. */
   onMoves: (c: Category, anchor: HTMLElement) => void;
   onStep: (id: string, delta: -1 | 1) => void;
+  /** Its subcategory rows under it (Request 35): "open" or "closed" when it has any to show, none
+   * otherwise. Closed, the name says how many (`subcategoryCount`). */
+  subcategories?: "open" | "closed";
+  subcategoryCount?: number;
+  onToggleSubcategories?: (id: string) => void;
 }) {
-  // Memoized: follow a change of language too.
+  // Memoized: follow a change of language too, and of Hide amounts.
   useLanguage();
-  const state = categoryState(category, s, month);
-  const target = targetText(category, s, state);
+  useAmountsHidden();
+  const state = categoryState(s);
+  const target = s.targetLine;
+  // What it holds beyond its target shows even where what targets need doesn't.
+  const extra = target?.kind === "moreThanNeeded";
   const progressText = state.progress === null ? "" : [
     progressLabel(category, s, state.progress),
     s.targetPeriod && state.progress < 100 && progressAmounts(s.targetPeriod),
   ].filter(Boolean).join(" · ");
-  const scheduledGap = (s.upcoming ?? 0) - s.available;
   const reason = state.indicator === "scheduled" ? [
     t("Scheduled transaction"),
-    scheduledGap > 0 && scheduledGap < state.needed && t("{amount} more needed this month", { amount: money(scheduledGap) }),
+    s.scheduledGap > 0 && s.scheduledGap < state.needed && t("{amount} more needed this month", { amount: money(s.scheduledGap) }),
   ].filter(Boolean).join(" · ")
     : state.indicator === "payment" ? t("set aside for the card")
     : state.indicator === "snoozed" ? t("Target snoozed this month")
@@ -370,7 +340,7 @@ export const CategoryRow = memo(function CategoryRow({
     <span className="row-status">
       {t("{amount} overspent on a card", { amount: <b>{money(-s.available)}</b> })}
     </span>
-  ) : showNeeded && target?.amount != null ? (
+  ) : (showNeeded || extra) && target?.amount !== undefined ? (
     // Only this month's need is a warning; a balance with no date is needed "eventually".
     <span className={`row-status${state.status === "underfunded" ? "" : " later"}`} title={targetSentence(target)}>
       {targetLine(target, <b>{money(target.amount)}</b>)}
@@ -398,7 +368,7 @@ export const CategoryRow = memo(function CategoryRow({
       onDrop={dnd?.drop}
       onPointerDown={(e) => (pressedBox.current = (e.target as HTMLElement).classList.contains("row-select"))}
     >
-      {/* The gutter holds the grip and the selection box. It drags the row, as the name does. */}
+      {/* The gutter holds the selection box. It drags the row, as the name does. */}
       <div
         role="gridcell"
         className="row-gutter"
@@ -406,9 +376,6 @@ export const CategoryRow = memo(function CategoryRow({
         onDragStart={canDrag ? dragStart : undefined}
         onDragEnd={dnd?.end}
       >
-        <span className={`drag-handle${dnd ? " can-drag" : ""}`} aria-hidden title={dnd ? t("Drag to reorder") : undefined}>
-          {dnd && <GripVertical size={14} />}
-        </span>
         {/* Out of the tab order (Space on the name toggles instead), so rows keep one stop each. */}
         <input
           type="checkbox"
@@ -431,6 +398,25 @@ export const CategoryRow = memo(function CategoryRow({
         onDragStart={canDrag ? dragStart : undefined}
         onDragEnd={dnd?.end}
       >
+        {/* Before the name, drawn like a group's: shows or hides the subcategory rows. */}
+        {subcategories && (
+          <button
+            type="button"
+            className="subcategory-toggle"
+            aria-expanded={subcategories === "open"}
+            aria-label={
+              subcategories === "open"
+                ? t("Hide subcategories of {name}", { name: category.name })
+                : t("Show subcategories of {name}", { name: category.name })
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSubcategories?.(category.id);
+            }}
+          >
+            {subcategories === "open" ? <ChevronDown size={16} aria-hidden /> : <ChevronRight size={16} aria-hidden />}
+          </button>
+        )}
         {renaming ? (
           <NameInput value={category.name} label={t("Rename {name}", { name: category.name })} onDone={(name) => onRename(category.id, name)} />
         ) : (
@@ -458,7 +444,11 @@ export const CategoryRow = memo(function CategoryRow({
             }}
             title={category.note ? `${category.name}\n${category.note}` : category.name}
           >
-            <span className="name">{category.name}</span>
+            <span className="name">
+              {category.name}
+              {/* "Dining Out · 2": a closed category's subcategory rows, counted. */}
+              {subcategories === "closed" && <span className="subcategory-count"> · {formatCount(subcategoryCount)}</span>}
+            </span>
             {/* Meters line up across targets; without a meter the name can use its space. */}
             {showTargetBars && state.progress !== null ? (
               <span
@@ -476,14 +466,14 @@ export const CategoryRow = memo(function CategoryRow({
       </div>
       <div
         role="gridcell"
-        className={`assigned-cell${moveCount ? " has-moves" : ""}${movedMoney ? " moved" : ""}${s.assigned ? "" : " zero"}`}
+        className={`assigned-cell${s.moveCount ? " has-moves" : ""}${s.moved ? " moved" : ""}${s.assigned ? "" : " zero"}`}
         onClick={(e) => e.stopPropagation()}
       >
-        {moveCount > 0 && (
+        {s.moveCount > 0 && (
           <button
             className="moves-button"
-            aria-label={tn(moveCount, "{count} move in {name} this month", "{count} moves in {name} this month", { name: category.name })}
-            title={movedMoney ? t("Money moved this month. Show moves") : t("Show this month's moves")}
+            aria-label={tn(s.moveCount, "{count} move in {name} this month", "{count} moves in {name} this month", { name: category.name })}
+            title={s.moved ? t("Money moved this month. Show moves") : t("Show this month's moves")}
             onClick={(e) => onMoves(category, e.currentTarget)}
           >
             <History size={13} />
@@ -646,7 +636,8 @@ export function GroupRow({
         onMenu(e.clientX, e.clientY);
       }}
     >
-      {/* The gutter holds the grip and the chevron, so group and category names share one edge. */}
+      {/* The gutter holds the chevron, so group and category names share one edge. It drags the
+          group, as the name does. */}
       <div
         role="gridcell"
         className="row-gutter"
@@ -654,9 +645,6 @@ export function GroupRow({
         onDragStart={canDrag ? (e) => dnd.start("group", name, e) : undefined}
         onDragEnd={dnd?.end}
       >
-        <span className={`drag-handle${canDrag ? " can-drag" : ""}`} aria-hidden title={canDrag ? t("Drag to reorder") : undefined}>
-          {canDrag && <GripVertical size={14} />}
-        </span>
         {/* The name button carries the state for keyboards and screen readers; this is a bigger
             target for the mouse. */}
         <span className="group-chevron" aria-hidden onClick={onToggle}>

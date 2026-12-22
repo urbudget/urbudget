@@ -1,9 +1,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-const api = vi.hoisted(() => ({ sourceLoanTerms: vi.fn() }));
+import { useState } from "react";
+// An import without loan terms, unless a test gives some.
+const api = vi.hoisted(() => ({ sourceLoanTerms: vi.fn(async (..._: unknown[]): Promise<unknown> => ({ monthlyPayment: 0 })) }));
 vi.mock("./bridge", () => ({ api }));
-import { accountType, creditLeft, inNetWorth, isLiability, isLoanType, kindForType, sectionOf } from "./accounts";
+import { inNetWorth } from "./accounts";
 import { AccountForm } from "./forms";
+import { RateChanges } from "./LoanDetails";
 import { diff } from "./patch";
 import { TransactionsPage } from "./Register";
 import { ToastProvider } from "./ui";
@@ -19,29 +22,20 @@ const account = (over: Partial<Account>): Account => ({
   ...over,
 });
 
-it("works out an account's type from what's set, YNAB's import, or its kind", () => {
-  expect(accountType(account({ accountType: "receivable" }))).toBe("receivable");
-  expect(accountType(account({ source: { type: "mortgage" } }))).toBe("mortgage");
-  expect(accountType(account({ source: { type: "otherLiability" } }))).toBe("otherDebt");
-  expect(accountType(account({ kind: "credit" }))).toBe("creditCard");
-  expect(accountType(account({ kind: "cash" }))).toBe("checking");
-  expect(accountType(account({}), -5000)).toBe("otherDebt");
-  expect(accountType(account({}), 5000)).toBe("otherAsset");
-  expect(kindForType("savings")).toBe("cash");
-  expect(kindForType("lineOfCredit")).toBe("credit");
-  expect(kindForType("vehicle")).toBe("tracking");
-  expect(isLiability("autoLoan")).toBe(true);
-  expect(isLoanType("mortgage")).toBe(true);
-  expect(isLoanType("lineOfCredit")).toBe(false);
-  expect(isLoanType("receivable")).toBe(false);
-  expect(sectionOf("studentLoan")).toBe("Loans");
+it("counts an account in net worth unless it's left out", () => {
   expect(inNetWorth(account({ netWorth: false }))).toBe(false);
   expect(inNetWorth(account({}))).toBe(true);
 });
 
+/** The account form in a budget holding the account it edits, as the app opens it: the engine reads its type there. */
+function Form(props: Omit<Parameters<typeof AccountForm>[0], "budget">) {
+  const [budget] = useState(() => loanBudget({ accounts: props.initial ? [props.initial] : [] }));
+  return <AccountForm {...props} budget={budget} />;
+}
+
 it("sets a tracking account's type and can leave it out of net worth", () => {
   const save = vi.fn();
-  render(<AccountForm close={() => {}} save={save} />);
+  render(<Form close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Loan to Sam" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "receivable" } });
   fireEvent.click(screen.getByLabelText("Count this account in net worth"));
@@ -61,7 +55,7 @@ it("sets a tracking account's type and can leave it out of net worth", () => {
 
 it("budget accounts always count in net worth", () => {
   const save = vi.fn();
-  render(<AccountForm close={() => {}} save={save} />);
+  render(<Form close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Savings" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "savings" } });
   expect(screen.queryByLabelText("Count this account in net worth")).toBeNull();
@@ -78,7 +72,7 @@ it.each([
   ["tracking", "otherDebt", "creditCard", "Credit card"],
 ] as const)("blocks an existing %s account's subtype %s from changing to %s", (kind, accountType, nextType, label) => {
   const save = vi.fn();
-  render(<AccountForm initial={account({ kind, accountType })} close={() => {}} save={save} />);
+  render(<Form initial={account({ kind, accountType })} close={() => {}} save={save} />);
   expect((screen.getByRole("option", { name: label }) as HTMLOptionElement).disabled).toBe(true);
   // A synthetic change can bypass a disabled option; submission still must not emit an invalid draft.
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: nextType } });
@@ -93,7 +87,7 @@ it.each([
   ["tracking", "autoLoan", "mortgage"],
 ] as const)("allows an existing %s account to change subtype from %s to %s", (kind, accountType, nextType) => {
   const save = vi.fn();
-  render(<AccountForm initial={account({ kind, accountType })} close={() => {}} save={save} />);
+  render(<Form initial={account({ kind, accountType })} close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: nextType } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ kind, accountType: nextType }));
@@ -102,7 +96,7 @@ it.each([
 it("keeps an imported tracking account's accounting kind when its source describes a credit card", () => {
   const save = vi.fn();
   const initial = account({ source: { type: "creditCard" }, openingBalance: -5000 });
-  render(<AccountForm initial={initial} close={() => {}} save={save} />);
+  render(<Form initial={initial} close={() => {}} save={save} />);
   expect((screen.getByLabelText("Account type") as HTMLSelectElement).value).toBe("otherDebt");
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Tracked card" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
@@ -114,7 +108,7 @@ it.each([
   ["credit", "creditCard", "lineOfCredit"],
 ] as const)("preserves an existing %s account's explicit off-budget setting when renamed or changing subtype", (kind, accountType, nextType) => {
   const save = vi.fn();
-  render(<AccountForm initial={account({ kind, accountType, onBudget: false })} close={() => {}} save={save} />);
+  render(<Form initial={account({ kind, accountType, onBudget: false })} close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Renamed account" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ name: "Renamed account", kind, accountType, onBudget: false }));
@@ -164,6 +158,21 @@ it("adds a debt's loan details with the account, and only a debt's", () => {
   });
 });
 
+it("goes from a rate change's month on to its rate with Enter, and leaves the month picker's Enter to pick a month", () => {
+  render(<RateChanges value={[]} onChange={() => {}} />);
+  const month = screen.getByLabelText("Rate change month");
+  month.focus();
+  // The field's own Enter: on to the rate, the form around it not submitted.
+  expect(fireEvent.keyDown(month, { key: "Enter" })).toBe(false);
+  expect(document.activeElement).toBe(screen.getByLabelText("New annual rate"));
+  // The picker's, from its popover outside the label: left to the month it's on.
+  fireEvent.keyDown(month, { key: "ArrowDown", altKey: true });
+  const pick = document.querySelectorAll<HTMLButtonElement>(".month-grid-body button")[2];
+  pick.focus();
+  expect(fireEvent.keyDown(pick, { key: "Enter" })).toBe(true);
+  expect(document.activeElement).toBe(pick);
+});
+
 it("edits saved loan details, leaves them alone when untouched, and removes them when cleared", () => {
   const terms = { accountId: "loan", categoryId: "car", annualRateBasisPoints: 650, monthlyPayment: 100000, monthlyFees: 0 };
   const b = loanBudget({ loans: [terms] });
@@ -207,8 +216,11 @@ it("starts an imported loan from its YNAB terms", async () => {
 });
 
 it("reads an untyped tracking account as a debt by its balance now, as the register does", () => {
-  const b = loanBudget({ accounts: [account({ id: "loan", name: "Loan", openingBalance: 0 })] });
-  render(<AccountForm budget={b} initial={b.accounts[0]} balance={-500000} close={() => {}} save={vi.fn()} />);
+  const b = loanBudget({
+    accounts: [account({ id: "loan", name: "Loan", openingBalance: 0 })],
+    transactions: [{ id: "t", date: "2026-01-05", accountId: "loan", payee: "Bank", memo: "", amount: -500000, status: "cleared", splits: [], transferAccountId: null, transferStatus: null }],
+  });
+  render(<AccountForm budget={b} initial={b.accounts[0]} close={() => {}} save={vi.fn()} />);
   expect(screen.getByLabelText("Interest rate")).toBeTruthy();
 });
 
@@ -229,18 +241,6 @@ it("never saves imported terms unasked, so cleared ones stay cleared", async () 
 const card = (over: Partial<Account> = {}) =>
   account({ id: "visa", name: "Visa", kind: "credit", accountType: "creditCard", ...over });
 
-it("works out a card's credit left from its limit", () => {
-  // A card's balance is negative while money is owed.
-  expect(creditLeft(card({ creditLimit: 1000000 }), -154500)).toBe(845500);
-  expect(creditLeft(card({ creditLimit: 1000000 }), 2500)).toBe(1002500);
-  // Past the limit, it's negative.
-  expect(creditLeft(card({ creditLimit: 1000000 }), -1020000)).toBe(-20000);
-  expect(creditLeft(card(), -154500)).toBeUndefined();
-  expect(creditLeft(card({ creditLimit: 0 }), -154500)).toBeUndefined();
-  // Only credit accounts have one.
-  expect(creditLeft(account({ kind: "cash", accountType: "checking", creditLimit: 1000000 }), 0)).toBeUndefined();
-});
-
 it.each([
   ["creditCard", true],
   ["lineOfCredit", true],
@@ -249,17 +249,20 @@ it.each([
   ["otherDebt", false],
   ["mortgage", false],
 ] as const)("shows the credit limit field for type %s: %s", (type, shown) => {
-  render(<AccountForm close={() => {}} save={vi.fn()} />);
+  render(<Form close={() => {}} save={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: type } });
   expect(screen.queryByLabelText("Credit limit") !== null).toBe(shown);
 });
 
 it("saves a card's credit limit in cents, and leaves the key out when there's none", () => {
   const save = vi.fn();
-  render(<AccountForm close={() => {}} save={save} />);
+  render(<Form close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Visa" } });
   fireEvent.change(screen.getByLabelText("Account type"), { target: { value: "creditCard" } });
   expect((screen.getByLabelText("Credit limit") as HTMLInputElement).value).toBe("");
+  // Money owed or a positive balance sits with the opening balance, before the credit limit (A6-F79).
+  const mode = screen.getByRole("radiogroup", { name: "Balance" });
+  expect(mode.compareDocumentPosition(screen.getByLabelText("Credit limit")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Add account" }));
   expect(save.mock.calls[0][0]).not.toHaveProperty("creditLimit");
   fireEvent.change(screen.getByLabelText("Credit limit"), { target: { value: "10,000" } });
@@ -273,7 +276,7 @@ it("saves a card's credit limit in cents, and leaves the key out when there's no
 
 it("edits a card's credit limit, and clearing it removes the key", () => {
   const save = vi.fn();
-  render(<AccountForm initial={card({ creditLimit: 1000000 })} close={() => {}} save={save} />);
+  render(<Form initial={card({ creditLimit: 1000000 })} close={() => {}} save={save} />);
   expect((screen.getByLabelText("Credit limit") as HTMLInputElement).value).toBe("10000.00");
   fireEvent.change(screen.getByLabelText("Credit limit"), { target: { value: "12500.50" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
@@ -288,7 +291,7 @@ it("edits a card's credit limit, and clearing it removes the key", () => {
 
 it("won't save a negative credit limit", () => {
   const save = vi.fn();
-  render(<AccountForm initial={card({ accountType: "lineOfCredit" })} close={() => {}} save={save} />);
+  render(<Form initial={card({ accountType: "lineOfCredit" })} close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Credit limit"), { target: { value: "-5000" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(save).not.toHaveBeenCalled();
@@ -299,7 +302,7 @@ it("keeps a limit set on another device, and fields it doesn't know, when an acc
   const save = vi.fn();
   // Fields another app (or a later version) added to the record.
   const initial = { ...card({ creditLimit: 1000000 }), statementDay: 25, bank: { last4: "1234" } } as Account;
-  render(<AccountForm initial={initial} close={() => {}} save={save} />);
+  render(<Form initial={initial} close={() => {}} save={save} />);
   fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Visa Gold" } });
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   const saved = save.mock.calls[0][0];
@@ -311,19 +314,20 @@ it("keeps a limit set on another device, and fields it doesn't know, when an acc
   cleanup();
 
   const plain = vi.fn();
-  render(<AccountForm initial={{ ...account({ kind: "cash", accountType: "checking" }), statementDay: 1 } as Account} close={() => {}} save={plain} />);
+  render(<Form initial={{ ...account({ kind: "cash", accountType: "checking" }), statementDay: 1 } as Account} close={() => {}} save={plain} />);
   fireEvent.click(screen.getByRole("button", { name: "Update account" }));
   expect(plain.mock.calls[0][0]).toMatchObject({ statementDay: 1 });
 });
 
-function register(a: Account, balance: number) {
+/** The register for `a`, with its balance and credit left as the engine sends them (AccountSummary). */
+function register(a: Account, balance: number, creditLeft: number | null = null) {
   render(
     <ToastProvider>
       <TransactionsPage
         budget={loanBudget({ accounts: [a] })}
         accountId={a.id}
         account={a}
-        summary={{ id: a.id, balance, cleared: balance, uncleared: 0 }}
+        summary={{ id: a.id, balance, cleared: balance, uncleared: 0, creditLeft }}
         netWorth={0}
         edit={vi.fn()}
         transform={vi.fn()}
@@ -339,14 +343,14 @@ function register(a: Account, balance: number) {
 }
 
 it("shows a card's credit left beside its balance", () => {
-  register(card({ creditLimit: 1000000 }), -154500);
+  register(card({ creditLimit: 1000000 }), -154500, 845500);
   const left = screen.getByText("Credit left").nextElementSibling!;
   expect(left.textContent).toBe("8,455.00 SAR");
   expect(left.classList.contains("negative")).toBe(false);
   cleanup();
 
   // Past the limit: shown as it is, as a negative amount.
-  register(card({ creditLimit: 1000000 }), -1020000);
+  register(card({ creditLimit: 1000000 }), -1020000, -20000);
   const over = screen.getByText("Credit left").nextElementSibling!;
   expect(over.textContent).toBe("-200.00 SAR");
   expect(over.classList.contains("negative")).toBe(true);
@@ -355,4 +359,14 @@ it("shows a card's credit left beside its balance", () => {
   // Not without a limit.
   register(card(), -154500);
   expect(screen.queryByText("Credit left")).toBeNull();
+});
+
+it("starts in the notes when search opens an account's note (Request 57, window follow-up 5)", () => {
+  const a = account({ kind: "cash", accountType: "checking", note: "Joint account" });
+  render(<Form initial={a} focusNote close={() => {}} save={vi.fn()} />);
+  expect(document.activeElement).toBe(screen.getByLabelText("Account notes"));
+  cleanup();
+  // Otherwise the form starts at the account's name, as before.
+  render(<Form initial={a} close={() => {}} save={vi.fn()} />);
+  expect(document.activeElement).toBe(screen.getByLabelText("Account name"));
 });

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it } from "vitest";
-import { assignAmount, deleteCategory } from "./budgetEdits";
-import { categoryMoves, monthMoveStats } from "./moves";
+import { assignAmount } from "./budgetEdits";
+import { moveLines, type CategoryMovesRead } from "./moves";
 import type { Budget } from "./types";
 
 const budget = (): Budget =>
@@ -19,61 +19,55 @@ const budget = (): Budget =>
   }) as unknown as Budget;
 const at = (minutes: number) => new Date(Date.UTC(2026, 9, 16, 9, minutes));
 
-it("logs a typed assignment as one move, however many times it is corrected", () => {
+it("shows a typed assignment at once and saves it as the engine's assignAmount, which logs the move", () => {
   const b = budget();
-  assignAmount(b, "2026-10", "food", 50_000, at(0));
-  assignAmount(b, "2026-10", "food", 45_000, at(1));
-  expect(b.moneyMoves).toHaveLength(1);
-  expect(b.moneyMoves![0]).toMatchObject({ kind: "assign", changes: [{ categoryId: "food", amount: 45_000 }] });
-  // Later, it is a new move; typing it back to where it was removes the move.
-  assignAmount(b, "2026-10", "food", 60_000, at(30));
-  assignAmount(b, "2026-10", "food", 45_000, at(31));
-  expect(b.moneyMoves).toHaveLength(1);
+  const typed = assignAmount("2026-10", "food", 50_000);
+  typed.update(b);
+  expect(b.assignments).toEqual([{ month: "2026-10", categoryId: "food", amount: 50_000 }]);
+  // The move is the engine's to log (workflows.rs), not the window's.
+  expect(b.moneyMoves).toEqual([]);
+  expect(typed.steps).toEqual([{ method: "workflow", params: { action: { type: "assignAmount", month: "2026-10", categoryId: "food", amount: 50_000 } } }]);
+  assignAmount("2026-10", "food", 45_000).update(b);
   expect(b.assignments).toEqual([{ month: "2026-10", categoryId: "food", amount: 45_000 }]);
 });
 
-it("names each move from the category's side and adds up to its Assigned", () => {
-  const b = budget();
-  b.assignments.push({ month: "2026-10", categoryId: "food", amount: 52_000 });
-  b.moneyMoves = [
-    // From before moves were itemised.
-    { at: at(0).toISOString(), month: "2026-10", description: "Assigned 0.00 → 300.00 to Groceries" },
-    { at: at(1).toISOString(), month: "2026-10", description: "", kind: "assign", changes: [{ categoryId: "food", amount: 50_000 }] },
-    {
-      at: at(2).toISOString(),
-      month: "2026-10",
-      description: "",
-      kind: "move",
-      changes: [
-        { categoryId: "food", amount: -5_000 },
-        { categoryId: "fun", amount: 5_000 },
-      ],
-    },
-    { at: at(3).toISOString(), month: "2026-10", description: "", kind: "move", changes: [{ categoryId: "food", amount: 2_000 }] },
-    { at: at(4).toISOString(), month: "2026-10", description: "", kind: "quickAssign", detail: "underfunded", changes: [{ categoryId: "food", amount: 4_000 }] },
-    { at: at(5).toISOString(), month: "2026-09", description: "", kind: "assign", changes: [{ categoryId: "food", amount: 9_000 }] },
-  ];
-  const lines = categoryMoves(b, "food", "2026-10", 52_000);
-  expect(lines.map((l) => [l.what, l.amount])).toEqual([
-    ["Earlier changes", 1_000],
-    ["Assigned", 50_000],
-    ["Moved to Dining out", -5_000],
-    ["Assigned", 2_000],
-    ["Quick assign: underfunded", 4_000],
+// Which moves a category had in a month, and what they leave unexplained, are the engine's
+// (search/moves.rs `categoryMoves`); the desktop names them.
+const at0 = (minutes: number) => at(minutes).toISOString();
+const names = new Map([["food", "Groceries"], ["fun", "Dining out"]]);
+
+it("names each move from the category's side, after the changes that weren't itemised", () => {
+  const read: CategoryMovesRead = {
+    assigned: 52_000,
+    earlier: 1_000,
+    moves: [
+      { index: 1, at: at0(1), kind: "assign", amount: 50_000 },
+      { index: 2, at: at0(2), kind: "move", amount: -5_000, otherCategoryId: "fun" },
+      { index: 3, at: at0(3), kind: "move", amount: 2_000 },
+      { index: 4, at: at0(4), kind: "quickAssign", detail: "underfunded", amount: 4_000 },
+      { index: 5, at: at0(5), kind: "move", amount: -1_000, otherCategoryId: "old" },
+      { index: 6, at: at0(6), kind: "unitemized", description: "Assigned 0.00 → 300.00 to Groceries", amount: 3_000 },
+    ],
+  };
+  expect(moveLines(read, names).map((l) => [l.key, l.what, l.amount, !!l.raw])).toEqual([
+    ["earlier", "Earlier changes", 1_000, false],
+    ["1", "Assigned", 50_000, false],
+    ["2", "Moved to Dining out", -5_000, false],
+    ["3", "Assigned", 2_000, false],
+    ["4", "Quick assign: underfunded", 4_000, false],
+    ["5", "Moved to a deleted category", -1_000, false],
+    ["6", "Assigned 0.00 → 300.00 to Groceries", 3_000, true],
   ]);
-  expect(categoryMoves(b, "fun", "2026-10", 5_000).map((l) => l.what)).toEqual(["Moved from Groceries"]);
-  expect(monthMoveStats(b, "2026-10").get("food")).toEqual({ count: 4, moved: true });
-  expect(monthMoveStats(b, "2026-10").get("fun")).toEqual({ count: 1, moved: true });
+  const fun: CategoryMovesRead = { assigned: 5_000, earlier: null, moves: [{ index: 2, at: at0(2), kind: "move", amount: 5_000, otherCategoryId: "food" }] };
+  expect(moveLines(fun, names).map((l) => l.what)).toEqual(["Moved from Groceries"]);
+  expect(moveLines({ assigned: 0, earlier: null, moves: [] }, names)).toEqual([]);
 });
 
-it("a deleted category's assignments arrive in its replacement as a merge move", () => {
-  const b = budget();
-  b.assignments.push({ month: "2026-10", categoryId: "old", amount: 7_500 });
-  b.assignments.push({ month: "2026-10", categoryId: "fun", amount: 10_000 });
-  deleteCategory(b, "old", "fun");
-  const lines = categoryMoves(b, "fun", "2026-10", 17_500);
-  expect(lines.map((l) => [l.what, l.amount])).toEqual([
+it("names a deleted category's assignments arriving in its replacement as a merge", () => {
+  const read: CategoryMovesRead = { assigned: 17_500, earlier: 10_000, moves: [{ index: 0, at: at0(0), kind: "merge", detail: "Coffee", amount: 7_500 }] };
+  expect(moveLines(read, names).map((l) => [l.what, l.amount])).toEqual([
     ["Earlier changes", 10_000],
     ["Merged from Coffee", 7_500],
   ]);
+  expect(moveLines({ ...read, moves: [{ index: 0, at: at0(0), kind: "merge", amount: 7_500 }] }, names).at(-1)?.what).toBe("Merged from a deleted category");
 });

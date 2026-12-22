@@ -8,7 +8,7 @@ import { chosenTemplate, DEFAULT_TEMPLATE, TemplateSelect, useBudgetTemplates } 
 import { errorText, numberFormatFor } from "./format";
 import { BusyLabel, SlowSpinner, useOpenWhenReady, usePageData, useToast } from "./ui";
 import { localDate, t } from "./i18n";
-import type { Budget, Summary } from "./types";
+import type { Budget } from "./types";
 import { cloud } from "./cloud";
 import { editorDrafts, discardEditorDraft, type EditorDraft } from "./editorCheckpoint";
 import { localeDefaults } from "./locale";
@@ -24,7 +24,8 @@ export function NewBudgetDialog({
   close,
   open,
 }: {
-  current?: { budget: Budget; summary: Summary; token: string };
+  /** The open budget, and Fresh Start from it (the engine's, once the window's edits are saved). */
+  current?: { budget: Budget; freshStart: (name: string, localOnly: boolean) => Promise<string> };
   close: () => void;
   /** Switches to the new budget (saving the open one first). */
   open: (id: string) => Promise<void>;
@@ -69,11 +70,9 @@ export function NewBudgetDialog({
           setError("");
           try {
             const template = start === "template" ? await chosenTemplate(templateId) : undefined;
-            const id = created ?? await api.createBudget(
-              newBudget({ name, start, template, ...format }, current),
-              start === "copy" && current ? { budget: current.budget, token: current.token } : undefined,
-              localOnly,
-            );
+            const id = created ?? (start === "copy" && current
+              ? await current.freshStart(name.trim(), localOnly)
+              : await api.createBudget(newBudget({ name, start, template, ...format }), localOnly));
             setCreated(id);
             // A fresh start is already set up: it's never offered the walkthrough.
             if (start === "copy") writeMark(id, { card: false });
@@ -100,7 +99,8 @@ export function NewBudgetDialog({
           />
         </label>
         <label className="checkbox-label"><input type="checkbox" checked={localOnly} onChange={e => setLocalOnly(e.target.checked)} />{t("Keep this budget only on this device")}</label>
-        <BudgetFormatFields value={format} onChange={setFormat} />
+        {/* A fresh start keeps the open budget's currency and formats (the engine copies them). */}
+        {start !== "copy" && <BudgetFormatFields value={format} onChange={setFormat} />}
         <fieldset className="choice-list">
           <legend>{t("Start with")}</legend>
           {options.filter(([value]) => value !== "copy" || current).map(([value, title, help]) => (
@@ -142,8 +142,8 @@ export function NewBudgetDialog({
 }
 
 /** One account library, including downloads and recoverable trash. */
-export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
-  close: () => void; open: (id: string) => Promise<void>; onNew?: () => void; changed?: () => Promise<void>; review?: (id: string) => Promise<void>;
+export function ManageBudgetsDialog({ close, open, onNew, changed }: {
+  close: () => void; open: (id: string) => Promise<void>; onNew?: () => void; changed?: () => Promise<void>;
 }) {
   const toast = useToast();
   // The library, and whether sync's settings add a choice to its rows, as last read (ui/page.tsx):
@@ -168,20 +168,14 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
   // A read that fails says so, once for each failure.
   useEffect(() => { if (library.error) fail(library.error); }, [library.error]);
   useEffect(() => { if (syncing.error) fail(syncing.error); }, [syncing.error]);
-  const action = async (kind: "trash" | "restore" | "evict" | "recover" | "review_deletion", entry: BudgetListing) => {
+  const action = async (kind: "trash" | "restore" | "evict" | "recover", entry: BudgetListing) => {
     if (busy) return;
     setBusy(true);
     try {
-      if (kind === "review_deletion" && review) {
-        await review(entry.id);
-        setBudgets(await api.listBudgets());
-      } else {
-        const result = await api.libraryAction(kind, entry.id);
-        setBudgets(result.library.entries);
-      }
+      const result = await api.libraryAction(kind, entry.id);
+      setBudgets(result.library.entries);
       setConfirm(null);
       await changed?.();
-      if (kind === "review_deletion") close();
     } catch (e) { fail(e); } finally { setBusy(false); }
   };
   // It opens once the list and sync's settings are read (a few ms), so it doesn't open empty and
@@ -200,18 +194,19 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
       <ul className="budget-list">{(budgets ?? []).map((b) => {
         const trashed = b.lifecycle === "trashed" || b.lifecycle === "purged";
         const online = b.availability === "remote" || b.availability === "evicted";
-        const deletionConflict = b.status === "deletion_conflict";
+        const resuming = trashed && b.status === "waiting";
         return <li key={b.id} className={b.current ? "current" : ""}>
           <div>
             <strong>{b.name}</strong>
-            <small>{deletionConflict ? t("Newer changes need review before deletion") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            <small>{b.updateRequired ? t("Needs a newer UrBudget") : resuming ? t("Waiting to sync") : trashed ? t("In Trash") : b.lifecycle === "recovery" ? t("Recovered local changes") : b.pending ? t("Waiting to sync") : online ? t("Available online") : b.missing ? t("File not found") : b.scope === "local" ? t("Saved on this device") : b.current ? t("Open now") : b.lastOpened ? t("Opened {date}", { date: localDate(new Date(b.lastOpened)) }) : b.currency}</small>
+            {/* Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens. */}
+            {b.updateRequired && !trashed && <small className="muted">{t("Update UrBudget on this device to open this budget. Your other budgets stay available.")}</small>}
             {automaticLibrary && b.scope === "local" && !trashed && <label><input type="checkbox" checked={selected.includes(b.id)} onChange={(e) => setSelected((ids) => e.target.checked ? [...ids, b.id] : ids.filter((id) => id !== b.id))} />{t("Add to account sync")}</label>}
           </div>
           <div className="row-actions">
             {!online && !b.missing && <button disabled={busy} onClick={() => void editorDrafts(b.id).then(setDrafts).catch(fail)}>{t("Recover unfinished edits")}</button>}
-            {!trashed && b.lifecycle !== "recovery" && !b.current && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
-            {deletionConflict && <button disabled={busy} onClick={() => void action("review_deletion", b)}>{t("Review newer version")}</button>}
-            {b.lifecycle === "trashed" && !deletionConflict && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
+            {!trashed && b.lifecycle !== "recovery" && !b.current && !b.updateRequired && (!b.missing || online) && <button className="secondary" disabled={busy} onClick={async () => { setBusy(true); try { await open(b.id); close(); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Open")}</button>}
+            {b.lifecycle === "trashed" && !resuming && <button disabled={busy} onClick={() => void action("restore", b)}>{t("Restore")}</button>}
             {(b.lifecycle === "recovery" || (trashed && !b.missing)) && <button disabled={busy} onClick={() => void action("recover", b)}>{t("Recover as a copy")}</button>}
             {!trashed && b.scope === "account" && !online && <button className="secondary" disabled={busy || b.pending} onClick={() => void action("evict", b)}>{t("Remove download")}</button>}
             {b.path && !b.missing && !online && <button className="icon-button" title={t("Show in folder")} onClick={() => void api.reveal(b.path).catch(fail)}><FolderOpen size={15} /></button>}
@@ -219,7 +214,7 @@ export function ManageBudgetsDialog({ close, open, onNew, changed, review }: {
           </div>
         </li>;
       })}{!budgets && !library.error && <li><SlowSpinner wait={0} label={t("Budgets")} /></li>}{budgets?.length === 0 && <li>{t("Your library is empty.")}</li>}</ul>
-      {selected.length > 0 && <button disabled={busy} onClick={async () => { setBusy(true); try { await api.associateBudgets(selected); setSelected([]); setBudgets(await api.listBudgets()); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Add selected budgets to sync")}</button>}
+      {selected.length > 0 && <button disabled={busy} onClick={async () => { setBusy(true); try { await cloud.syncAdd(selected); setSelected([]); setBudgets(await api.listBudgets()); } catch (e) { fail(e); } finally { setBusy(false); } }}>{t("Add selected budgets to sync")}</button>}
       {drafts && <section><h3>{t("Unfinished edits")}</h3><p>{t("These fields were saved before the editor closed. Review them and re-enter the changes you want to keep.")}</p>{drafts.length === 0 && <p>{t("No unfinished edits.")}</p>}{drafts.map(draft => <div key={draft.editorId}><pre style={{whiteSpace:"pre-wrap"}}>{JSON.stringify(draft.draft, null, 2)}</pre><button onClick={async () => { try { await discardEditorDraft(draft); setDrafts(rows => rows?.filter(row => row.editorId !== draft.editorId) ?? null); } catch(e) { fail(e); } }}>{t("Discard these edits")}</button></div>)}</section>}
       <div className="modal-actions"><button className="secondary" disabled={busy} onClick={close}>{t("Close")}</button>{onNew && <button className="primary" disabled={busy} onClick={onNew}>{t("New budget…")}</button>}</div>
     </>}

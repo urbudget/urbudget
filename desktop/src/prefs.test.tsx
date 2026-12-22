@@ -2,17 +2,15 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Budget, Transaction } from "./types";
 
-vi.mock("./bridge", () => ({
-  api: {
-    upsertTransaction: vi.fn(async (b: Budget, t: Transaction) => ({ ...b, transactions: [...b.transactions, t] })),
-    action: vi.fn(async (b: Budget) => b),
-    previewSchedules: vi.fn(async (b: Budget) => b),
-  },
-}));
-import { api } from "./bridge";
-import { demoBudget } from "./demo";
+vi.mock("./bridge", async () => ({ api: (await import("./testEngine")).withEngine({}) }));
+import { demoBudget } from "./demo.fixture";
 import { Register } from "./Register";
 import { DEFAULT_PREFS, getPref, resetLayout, setPref } from "./prefs";
+import { byMethod, standInTransform } from "./engineSteps.fixture";
+
+// The engine's saveTransaction, stood in.
+const engine = { saveTransaction: vi.fn(async (b: Budget, t: Transaction) => ({ ...b, transactions: [...b.transactions, t] })) };
+const standIn = byMethod({ saveTransaction: (b, p) => engine.saveTransaction(b, p.transaction as Transaction) });
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -25,7 +23,7 @@ const register = () =>
       budget={demoBudget()}
       accountId="checking"
       edit={vi.fn()}
-      transform={async (fn) => void (await fn(demoBudget()))}
+      transform={standInTransform(() => demoBudget(), undefined, standIn)}
       onEdit={vi.fn()}
     />,
   );
@@ -59,13 +57,13 @@ it("starts new transactions cleared when asked", async () => {
   expect(within(row).getByRole("button", { name: "Cleared" }).getAttribute("aria-pressed")).toBe("true");
   fireEvent.change(within(row).getByLabelText("Inflow"), { target: { value: "10" } });
   fireEvent.keyDown(within(row).getByLabelText("Inflow"), { key: "Enter" });
-  await waitFor(() => expect(api.upsertTransaction).toHaveBeenCalled());
-  expect(api.upsertTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: "cleared" }));
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: "cleared" }));
 });
 
 it("starts one dated ahead uncleared all the same, so it's scheduled", async () => {
   setPref("newCleared", true);
-  const transform = vi.fn(async (fn: (b: Budget) => Promise<Budget>) => void (await fn(demoBudget())));
+  const transform = standInTransform(() => demoBudget(), undefined, standIn);
   render(
     <Register budget={demoBudget()} accountId="checking" edit={vi.fn()} transform={transform} onEdit={vi.fn()} />,
   );
@@ -77,6 +75,7 @@ it("starts one dated ahead uncleared all the same, so it's scheduled", async () 
   expect(within(row).getByRole("button", { name: "Cleared" }).getAttribute("aria-pressed")).toBe("false");
   fireEvent.change(within(row).getByLabelText("Inflow"), { target: { value: "10" } });
   fireEvent.click(within(row).getByRole("button", { name: "Schedule" }));
-  await waitFor(() => expect(transform).toHaveBeenCalled());
-  expect(api.upsertTransaction).not.toHaveBeenCalled();
+  // Sent uncleared, so the engine makes it a scheduled transaction (schedules.rs schedule_future).
+  await waitFor(() => expect(engine.saveTransaction).toHaveBeenCalled());
+  expect(engine.saveTransaction).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ date: "2999-01-01", status: "uncleared" }));
 });

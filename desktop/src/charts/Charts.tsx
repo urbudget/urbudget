@@ -4,6 +4,7 @@ import { activeFormat, monthName } from "../format";
 import { list, ltr, monthNames, rtlRun, t, weekdayNames } from "../i18n";
 import { textWidth } from "../ui/columns";
 import { useChanged } from "../ui/page";
+import { ConcealedChart, useMasked } from "../ui/privacy";
 
 // Hand-written SVG charts. Marks follow the data-viz method: bars at most 24px wide
 // with a 4px rounded data end, 2px surface gaps between stacked segments and slices, 2px lines,
@@ -188,7 +189,15 @@ function Axes({
  * down) or `grouped` series side by side, with an optional overlay line (same units, same axis)
  * and an optional average rule.
  */
-export function ColumnChart({
+/**
+ * While amounts are hidden (privacy.ts) a chart of them is kept off the page whole, its room kept:
+ * columns and lines against an axis would still give the figures away, labels masked or not.
+ */
+export function ColumnChart(props: Parameters<typeof ColumnChartView>[0]) {
+  return useMasked() ? <ConcealedChart height={props.height ?? 240} /> : <ColumnChartView {...props} />;
+}
+
+function ColumnChartView({
   months,
   series,
   line,
@@ -376,6 +385,11 @@ export function Spark({
   height?: number;
 }) {
   const [ref, width] = useWidth(240);
+  // As ColumnChart and LinesChart: while amounts are hidden the card's chart is concealed (its
+  // figures are masked, and columns or a line would still give them away), its room kept, and it
+  // says so as the phones' cards do.
+  const masked = useMasked();
+  if (masked) return <ConcealedChart height={height} />;
   const count = Math.max(0, ...series.map((s) => s.values.length));
   const all = series.flatMap((s) => s.values);
   // Columns stand on zero; a line is fitted to its values, so a small change still shows.
@@ -435,7 +449,14 @@ export type LineSeries = {
  * listing every series, and end labels when there are few enough lines to label directly.
  * Focus the chart and use ←/→ to step through the points.
  */
-export function LinesChart({
+/** As ColumnChart: concealed while amounts are hidden, unless `amounts` is false (a rate, days). */
+export function LinesChart(props: Parameters<typeof LinesChartView>[0] & { amounts?: boolean }) {
+  const { amounts = !props.axisFormat || props.axisFormat === compactMoney, ...rest } = props;
+  const masked = useMasked();
+  return masked && amounts ? <ConcealedChart height={props.height ?? 240} /> : <LinesChartView {...rest} />;
+}
+
+function LinesChartView({
   keys,
   series,
   label,
@@ -894,7 +915,8 @@ const addDays = (iso: string, n: number) => {
 
 /**
  * Days as a grid of weeks (columns) by weekday (rows), shaded in five steps of one hue by how
- * much was spent; days with nothing spent stay empty. Hover a day for its date and amount.
+ * much was spent; days with nothing spent stay empty. Hover a day for its date and amount. Every
+ * day from `from` to `to` is drawn: the engine's calendar keeps them to about ten years.
  */
 export function HeatCalendar({
   from,
@@ -920,7 +942,7 @@ export function HeatCalendar({
   const [hover, setHover] = useState<{ day: string; x: number; y: number } | null>(null);
   const lead = (new Date(`${from}T12:00:00`).getDay() - weekStart + 7) % 7;
   const days: string[] = [];
-  for (let d = from; d <= to && days.length < 3700; d = addDays(d, 1)) days.push(d);
+  for (let d = from; d <= to; d = addDays(d, 1)) days.push(d);
   const weeks = Math.ceil((days.length + lead) / 7);
   // Arabic weekday names are full words, so their column is wider.
   const left = weekdayNames() ? 50 : 30,
@@ -1083,6 +1105,8 @@ export function DivergingList({
   colors: { more: string; less: string };
 }) {
   const max = Math.max(1, ...rows.map((r) => Math.abs(r.value)));
+  // Hidden, a figure's sign goes with it, and so do the bars that would draw it on one side.
+  const masked = useMasked();
   return (
     <ul className="diverging-list" aria-label={label}>
       {rows.map((r) => (
@@ -1092,13 +1116,13 @@ export function DivergingList({
           </span>
           <span className="diverging-track" aria-hidden>
             <span className="half less">
-              {r.value < 0 && <i style={{ width: `${(-r.value / max) * 100}%`, background: colors.less }} />}
+              {!masked && r.value < 0 && <i style={{ width: `${(-r.value / max) * 100}%`, background: colors.less }} />}
             </span>
             <span className="half more">
-              {r.value > 0 && <i style={{ width: `${(r.value / max) * 100}%`, background: colors.more }} />}
+              {!masked && r.value > 0 && <i style={{ width: `${(r.value / max) * 100}%`, background: colors.more }} />}
             </span>
           </span>
-          <strong className="num">{ltr(`${r.value > 0 ? "+" : ""}${format(r.value)}`)}</strong>
+          <strong className="num">{masked ? format(r.value) : ltr(`${r.value > 0 ? "+" : ""}${format(r.value)}`)}</strong>
           <span className="num muted">{r.detail}</span>
         </li>
       ))}

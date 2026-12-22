@@ -91,8 +91,13 @@ nav > .nav-reveal {
 .nav-item.active svg {
   color: var(--accent);
 }
+/* One line in the item's height: a long label ("Importing into …" an account) ends in "…" (A6-F63). */
 .nav-item span {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* A count sits in the balances' column, at their size. */
 .nav-item small {
@@ -478,8 +483,10 @@ nav > .nav-reveal {
 .loading-screen h1 {
   color: var(--text);
 }
-.loading-screen > svg {
-  margin: 0 auto;
+/* The spinner, under the words (a grid item stretches across the screen otherwise). */
+.loading-screen > svg,
+.loading-screen > .slow-spinner {
+  justify-self: center;
 }
 .loading-screen:has(.calculation-recovery) {
   padding: 20px;

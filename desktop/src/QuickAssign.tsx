@@ -1,16 +1,18 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AlertTriangle, ChevronRight } from "lucide-react";
 import { api } from "./bridge";
-import { useCalculationMonth } from "./useCalculationMonth";
+import { useCalculationDay } from "./useCalculationMonth";
 import { Modal } from "./forms";
 import { money, monthOnly, shiftMonth } from "./format";
-import type { CategorySummary } from "./CategoryRow";
-import type { Budget, Summary } from "./types";
+import type { Budget } from "./types";
 import { getLanguage, msg, t, tn } from "./i18n";
 import { PageProgress, Reveal, SlowSpinner, useOpenWhenReady, usePageData } from "./ui";
+import { useSelectionLimit, type AutoAssignEffect, type AutoAssignPreview, type UnderfundedPreview } from "./quickAssignLimit";
+import { MASK } from "./privacy";
+import { RevealButton, useMasked, useReveal } from "./ui/privacy";
 
-type Group = "fund" | "history" | "cleanup";
+export type Group = "fund" | "history" | "cleanup";
 export const AUTO_ASSIGN: { mode: string; label: string; group: Group; hint: string }[] = [
   // Labels and hints are English (history entries name options this way); show them with t().
   { mode: "underfunded", label: msg("Underfunded"), group: "fund", hint: msg("Assign what targets still need and cover overspending.") },
@@ -30,138 +32,225 @@ const GROUPS: { id: Group; title: string }[] = [
 /** Options that take money back from every category they touch. */
 const RESETS = new Set(["resetAvailable", "resetAssigned"]);
 
-export const autoAssignAction = (mode: string, month: string, categories: string[], all: boolean, asOfMonth?: string) => ({
+/**
+ * The action for an option. Assigning to every category never assigns more than Ready to Assign
+ * holds (`limitToAvailable`); a selection does only when asked to. `expectedChanges`, the changes
+ * the preview showed, makes the engine refuse when it would now do something else.
+ */
+export const autoAssignAction = (
+  mode: string,
+  month: string,
+  categories: string[],
+  limitToAvailable: boolean,
+  asOfMonth?: string,
+  expectedChanges?: Change[],
+  expectedAsOfDate?: string,
+  expectedUnassignedAfter?: number,
+  expectedFunding?: FundingConfirmation,
+) => ({
   type: "autoAssign",
   month,
   mode,
   categories,
-  // Assigning to every category never assigns more than Ready to Assign holds.
-  limitToAvailable: all,
+  limitToAvailable,
+  ...(expectedFunding ? { expectedFunding } : {}),
+  ...(expectedUnassignedAfter !== undefined ? { expectedUnassignedAfter } : {}),
   ...(asOfMonth ? { expectedAsOfMonth: asOfMonth } : {}),
+  // Each with what the preview showed it had (`before`) and would have (`after`): the engine refuses
+  // the action when a category's Assigned is no longer `before`, as another edit since leaves it.
+  ...(expectedChanges ? { expectedChanges: expectedChanges.map(({ id, before, after }) => ({ id, before, after })) } : {}),
+  // The day the preview was worked out on: a loan minimum due overnight asks for a fresh one.
+  ...(expectedAsOfDate ? { expectedAsOfDate } : {}),
 });
 
-type Change = { id: string; before: number; after: number };
-/** One option's effect: the net change to what's assigned, and each category it changes. */
-type Outcome = { total: number; changes: Change[] };
+export type Change = { id: string; before: number; after: number };
+/** What a confirmation checks, as the option's preview has it: a capacity only for Underfunded. */
+export function fundingConfirmation(after: Pick<AutoAssignPreview, "futureReadyToAssign" | "futureShortfalls">, capacity?: number): FundingConfirmation {
+  return { futureReadyToAssign: after.futureReadyToAssign, futureShortfalls: after.futureShortfalls, capacity };
+}
 
-type Preview = Record<string, Outcome | null>;
+type FundingConfirmation = { capacity?: number; futureReadyToAssign: number; futureShortfalls: AutoAssignPreview["futureShortfalls"] };
+/** How selected Underfunded was applied: limited or not, and the changes its preview showed. */
+export type UnderfundedChoice = { expectedFunding?: FundingConfirmation; limit: boolean; expectedChanges: Change[]; expectedUnassignedAfter: number; asOfDate?: string };
+
+type Preview = Record<string, AutoAssignEffect | null>;
 
 /**
- * What each quick-assign option would change, worked out in one call (ui/page.tsx keeps it, per
- * month and selection): `preview` is null while it works. `shown` is what to show meanwhile:
- * after an edit, the same categories' last figures, rather than every option blanking at each
- * change; never another selection's or month's.
+ * What each quick-assign option would do, the engine's figures in one call (`autoAssignOptions`;
+ * ui/page.tsx keeps it, per month and selection): `preview` is null while it works. `shown` is what
+ * to show meanwhile: after an edit, the same categories' last figures, rather than every option
+ * blanking at each change; never another selection's or month's.
  */
-function useAutoAssignPreview(budget: Budget, month: string, ids: string[], all: boolean, asOfMonth: string) {
+function useAutoAssignPreview(budget: Budget, month: string, ids: string[], limit: boolean, asOfDate: string) {
+  const asOfMonth = asOfDate.slice(0, 7);
   const page = usePageData<Preview>(
     "quickAssign",
-    [month, asOfMonth, all, ids],
-    async (signal) => {
-      const result = await api.autoAssignPreview(budget, month, ids, all, { asOfMonth, signal });
-      return Object.fromEntries(
-        AUTO_ASSIGN.map(({ mode }) => {
-          const changes = result[mode];
-          return [mode, changes ? { total: changes.reduce((n, c) => n + c.after - c.before, 0), changes } : null];
-        }),
-      );
-    },
+    [month, asOfDate, limit, ids],
+    (signal) => api.autoAssignOptions(budget, month, ids, limit, { asOfMonth, asOfDate, signal }),
     [budget],
   );
   return { preview: page.current ? page.data! : null, shown: page.data ?? null, slow: page.slow, error: !!page.error, retry: page.reload };
 }
 
-/** "+1,234.56" or "−1,234.56", with a real minus sign. */
-const signed = (n: number) => `${n < 0 ? "−" : "+"}${money(Math.abs(n))}`;
+/** "+1,234.56" or "−1,234.56", with a real minus sign; while amounts are hidden, the mask alone (the sign is hidden too). */
+const signed = (n: number, show: (cents: number) => string = money) => {
+  const amount = show(Math.abs(n));
+  return amount === MASK ? amount : `${n < 0 ? "−" : "+"}${amount}`;
+};
 
-export function QuickAssign({
-  budget,
-  month,
-  ids,
-  all,
-  summaries,
-  readyToAssign,
-  onApply,
-}: {
+export type QuickAssignProps = {
   budget: Budget;
+  /** Where a selection's remembered "Only use available money" is kept (quickAssignLimit.ts). */
+  budgetId?: string;
   month: string;
   ids: string[];
   /** Every visible category, rather than a selection. */
   all: boolean;
-  summaries: Map<string, CategorySummary>;
   readyToAssign: number;
-  onApply: (mode: string, label: string, change: number, asOfMonth: string) => void;
-}) {
-  const asOfMonth = useCalculationMonth();
-  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, all, asOfMonth);
-  const [open, setOpen] = useState<string | null>(null);
-  const option = AUTO_ASSIGN.find((o) => o.mode === open);
+  /** Underfunded also says how it was applied, so the action does what its preview showed. */
+  onApply: (mode: string, label: string, change: number, asOfMonth: string, underfunded?: UnderfundedChoice) => void;
+};
+
+/**
+ * Quick assign's figures and the dialog an option opens, for a panel that lays its options out
+ * itself (This month, Request 68). `open(mode)` shows an option's dialog; `dialog` is to render.
+ */
+export function useQuickAssign({ budget, budgetId = "", month, ids, all, readyToAssign, onApply }: QuickAssignProps) {
+  // The day too: Tauri refers this month's previews to today, and the apply checks it.
+  const asOfDate = useCalculationDay();
+  const asOfMonth = asOfDate.slice(0, 7);
+  // A selection's Underfunded can be limited to the money there is; every category's always is.
+  const selection = useSelectionLimit(budgetId, `${month}\n${ids.join(",")}`);
+  const limit = all || selection.limit;
+  const { preview, shown, slow, error, retry } = useAutoAssignPreview(budget, month, ids, limit, asOfDate);
+  // The option open, and the title of the button that opened it when that isn't the option's own
+  // name (This month's Fund targets and Return to Unassigned).
+  const [opened, setOpened] = useState<{ mode: string; title?: string } | null>(null);
+  const option = AUTO_ASSIGN.find((o) => o.mode === opened?.mode);
   // Figures held from before an edit can't be opened until they're worked out again: the window's
   // line, and dimming them, only once that's slow. With none yet, the spinner beside the title.
   const held = !!shown && !preview && !error;
+  const dialog =
+    option &&
+    createPortal(
+      <QuickAssignDialog
+        key={option.mode}
+        option={option}
+        title={opened?.title}
+        outcome={error ? null : preview ? preview[option.mode] : undefined}
+        budget={budget}
+        month={month}
+        asOfMonth={asOfMonth}
+        asOfDate={asOfDate}
+        ids={ids}
+        count={ids.length}
+        all={all}
+        limit={option.mode === "underfunded" && limit}
+        limitControl={option.mode === "underfunded" && !all ? selection : undefined}
+        readyToAssign={readyToAssign}
+        close={() => setOpened(null)}
+        confirm={(change, remember, expectedUnassignedAfter, expectedFunding, expectedChanges) => {
+          setOpened(null);
+          // The toast names what was pressed: "Fund targets: assigned …".
+          const label = opened?.title ?? t(option.label);
+          if (option.mode !== "underfunded") return onApply(option.mode, label, change, asOfMonth);
+          // Only an explicit Remember keeps the choice; otherwise it was for this time. Unticked,
+          // a remembered one is forgotten.
+          if (!all) {
+            if (remember) selection.remember(limit);
+            else if (selection.remembered !== null) selection.remember(null);
+            else selection.done();
+          }
+          onApply(option.mode, label, change, asOfMonth, {
+            limit, expectedUnassignedAfter, expectedFunding, asOfDate,
+            expectedChanges: expectedChanges.map(({ id, before, after }) => ({ id, before, after })),
+          });
+        }}
+      />,
+      document.body,
+    );
+  const open = (mode: string | null, title?: string) => setOpened(mode ? { mode, title } : null);
+  return { preview, shown, slow, error, retry, held, open, dialog };
+}
+export type QuickAssignState = ReturnType<typeof useQuickAssign>;
+
+/** What an option would change: the amount, and where it goes ("to categories", or back "to Unassigned"), or "No change". */
+export function quickEffect(qa: QuickAssignState, mode: string) {
+  const outcome = qa.shown?.[mode];
+  const change = outcome?.net ?? 0;
+  if (qa.shown === null) return { amount: "", where: "" as ReactNode, change, none: false };
+  if (outcome === null) return { amount: "—", where: "—" as ReactNode, change, none: true };
+  if (!outcome?.count) return { amount: t("No change"), where: t("No change") as ReactNode, change, none: true };
+  const amount = money(Math.abs(change));
+  return {
+    amount,
+    where: change >= 0 ? t("{amount} to categories", { amount: <b>{amount}</b> }) : t("{amount} back to Unassigned", { amount: <b>{amount}</b> }),
+    change,
+    none: false,
+  };
+}
+
+/**
+ * An option: its name over what it does, and what it would change in words, so the list reads
+ * without opening each one (Request 68). Its dialog shows every change before anything is applied.
+ */
+export function QuickOption({ qa, mode }: { qa: QuickAssignState; mode: string }) {
+  const option = AUTO_ASSIGN.find((o) => o.mode === mode)!;
+  const effect = quickEffect(qa, mode);
   return (
-    <section className={`quick-assign${slow && shown ? " stale" : ""}`} aria-label={t("Quick assign")} aria-busy={!preview && !error}>
-      <PageProgress active={slow && held} />
+    <button className="quick-row" disabled={qa.error || effect.none} onClick={() => qa.open(mode)}>
+      <span className="quick-label">{t(option.label)}</span>
+      <ChevronRight size={14} className="quick-chevron" aria-hidden />
+      <span className={`quick-amount${effect.none ? "" : effect.change > 0 ? " up" : effect.change < 0 ? " down" : ""}`}>{effect.where}</span>
+      <span className="quick-what">{t(option.hint)}</span>
+    </button>
+  );
+}
+
+/** Says when the options couldn't be worked out, with a way to try again. */
+export function QuickAssignError({ qa }: { qa: QuickAssignState }) {
+  if (!qa.error) return null;
+  return (
+    <p className="form-error" role="alert">
+      {t("Could not calculate these options.")} <button className="link-button" onClick={qa.retry}>{t("Retry preview")}</button>
+    </p>
+  );
+}
+
+/** Every option for a selection of categories, in its groups. */
+export function QuickAssign(props: QuickAssignProps) {
+  const qa = useQuickAssign(props);
+  return (
+    <section className={`quick-assign${qa.slow && qa.shown ? " stale" : ""}`} aria-label={t("Quick assign")} aria-busy={!qa.preview && !qa.error}>
+      <PageProgress active={qa.slow && qa.held} />
       <h3>
-        {t("Quick assign")} {!shown && !error && <SlowSpinner size={12} label={t("Calculating")} />}
+        {t("Quick assign")} {!qa.shown && !qa.error && <SlowSpinner size={12} label={t("Calculating")} />}
       </h3>
       <p className="quick-hint">{t("Each option shows its changes first.")}</p>
-      {error && (
-        <p className="form-error" role="alert">
-          {t("Could not calculate these options.")} <button className="link-button" onClick={retry}>{t("Retry preview")}</button>
-        </p>
-      )}
-      {GROUPS.map((g) => (
-        <div key={g.id} className="quick-group" role="group" aria-label={t(g.title)} inert={held || undefined}>
-          <h4>{t(g.title)}</h4>
-          {AUTO_ASSIGN.filter((o) => o.group === g.id).map(({ mode, label, hint }) => {
-            const outcome = shown?.[mode];
-            const change = outcome?.total ?? 0;
-            const ready = shown !== null;
-            return (
-              <button
-                key={mode}
-                className="quick-row"
-                title={t(hint)}
-                disabled={error || (ready && (!outcome || !outcome.changes.length))}
-                onClick={() => setOpen(mode)}
-              >
-                <span className="quick-label">{t(label)}</span>
-                <span className={`quick-amount${change > 0 ? " up" : change < 0 ? " down" : ""}`}>
-                  {!ready ? "" : outcome === null ? "—" : outcome?.changes.length ? signed(change) : t("No change")}
-                </span>
-                <ChevronRight size={14} className="quick-chevron" aria-hidden />
-              </button>
-            );
-          })}
-        </div>
-      ))}
-      {option &&
-        createPortal(
-          <QuickAssignDialog
-            key={option.mode}
-            option={option}
-            outcome={error ? null : preview ? preview[option.mode] : undefined}
-            budget={budget}
-            month={month}
-            asOfMonth={asOfMonth}
-            ids={ids}
-            count={ids.length}
-            all={all}
-            summaries={summaries}
-            readyToAssign={readyToAssign}
-            close={() => setOpen(null)}
-            confirm={(change) => {
-              setOpen(null);
-              onApply(option.mode, t(option.label), change, asOfMonth);
-            }}
-          />,
-          document.body,
-        )}
+      <QuickAssignError qa={qa} />
+      <QuickGroups qa={qa} groups={["fund", "history", "cleanup"]} />
+      {qa.dialog}
     </section>
   );
 }
 
-/** What an option does, in words, for this month. */
+/** Options in their groups, each group under its title. */
+export function QuickGroups({ qa, groups, skip = [] }: { qa: QuickAssignState; groups: Group[]; skip?: string[] }) {
+  return (
+    <>
+      {GROUPS.filter((g) => groups.includes(g.id)).map((g) => (
+        <div key={g.id} className="quick-group" role="group" aria-label={t(g.title)} inert={qa.held || undefined}>
+          <h4>{t(g.title)}</h4>
+          {AUTO_ASSIGN.filter((o) => o.group === g.id && !skip.includes(o.mode)).map(({ mode }) => (
+            <QuickOption key={mode} qa={qa} mode={mode} />
+          ))}
+        </div>
+      ))}
+    </>
+  );
+}
+
+/** What an option does, in words, for this month. `all`: limited to Unassigned, as every category is. */
 function explain(mode: string, month: string, all: boolean) {
   const now = monthOnly(month);
   const last = monthOnly(shiftMonth(month, -1));
@@ -193,7 +282,7 @@ function explain(mode: string, month: string, all: boolean) {
 type Row = Change & { name: string; card: boolean; availableBefore: number; availableAfter: number };
 
 /** The biggest change, told as a sentence with its real amounts. */
-function example(mode: string, month: string, r: Row) {
+function example(mode: string, month: string, r: Row, money: (cents: number) => string) {
   const last = monthOnly(shiftMonth(month, -1));
   const now = monthOnly(month);
   // Each sentence whole, as the order of its parts differs between languages.
@@ -228,83 +317,134 @@ function example(mode: string, month: string, r: Row) {
 /** Explains an option with the budget's own numbers, and applies it only on confirmation. */
 function QuickAssignDialog({
   option,
+  title,
   outcome,
   budget,
   month,
   asOfMonth,
+  asOfDate,
   ids,
   count,
   all,
-  summaries,
+  limit,
+  limitControl,
   readyToAssign,
   close,
   confirm,
 }: {
   option: (typeof AUTO_ASSIGN)[number];
-  /** Undefined while the preview is still being worked out; null when it failed. */
-  outcome: Outcome | null | undefined;
+  /** The title of the button that opened it, when that isn't the option's name. */
+  title?: string;
+  /** Undefined while the options are still being worked out; null when this one can't run. */
+  outcome: AutoAssignEffect | null | undefined;
   budget: Budget;
   month: string;
   asOfMonth: string;
+  /** Its figures are refreshed on a new day, as the preview's are. */
+  asOfDate: string;
   ids: string[];
   count: number;
   all: boolean;
-  summaries: Map<string, CategorySummary>;
+  /** Assigns no more than can be assigned safely: always for every category, by choice for a selection. */
+  limit: boolean;
+  /** "Only use available money" for a selection's Underfunded. */
+  limitControl?: ReturnType<typeof useSelectionLimit>;
   readyToAssign: number;
   close: () => void;
-  confirm: (change: number) => void;
+  /** `remember`: keep the selection's limit for this budget; `changes`, what its preview showed. */
+  confirm: (change: number, remember: boolean, unassignedAfter: number, funding: FundingConfirmation, changes: Change[]) => void;
 }) {
   // A change from elsewhere while it's open (a sync, say) works it out again: the last figures
   // stay meanwhile, rather than the dialog emptying, and only fresh ones can be applied.
   const heldOutcome = useRef(outcome);
   if (outcome !== undefined) heldOutcome.current = outcome;
   const shownOutcome = outcome !== undefined ? outcome : heldOutcome.current;
-  const result = usePageData<Summary>(
+  const underfunded = option.mode === "underfunded";
+  // Hide amounts (F16): the preview is a review of money; its eye shows this dialog's figures
+  // until it closes or the window is left.
+  const masked = useMasked();
+  const reveal = useReveal();
+  const shown = (cents: number) => money(cents, { exact: !masked || reveal.revealed });
+  const [remember, setRemember] = useState(() => limitControl?.remembered != null);
+  // The option in the engine's figures (`autoAssignPreview`): every change, Unassigned after, and
+  // what a confirmation checks.
+  const result = usePageData<AutoAssignPreview>(
     "quickAssignResult",
-    [month, asOfMonth, option.mode, ids, all],
-    shownOutcome === null ? null : (signal) => api.autoAssignResult(budget, month, option.mode, ids, all, { asOfMonth, signal }),
+    [month, asOfDate, option.mode, ids, all || limit],
+    shownOutcome === null ? null : (signal) => api.autoAssignPreview(budget, month, option.mode, ids, all || limit, { asOfMonth, asOfDate, signal }),
+    [budget],
+  );
+  // Underfunded's own figures: what it leaves needed, and what later months hold back.
+  const funding = usePageData<UnderfundedPreview>(
+    "quickAssignUnderfunded",
+    [month, asOfDate, ids, limit],
+    underfunded && shownOutcome !== null ? (signal) => api.underfundedPreview(budget, month, ids, limit, { asOfMonth, signal }) : null,
     [budget],
   );
   const after = result.data;
-  // Every category the preview changes is in the budget it leaves, or the figures don't add up.
-  const missing = !!after && !!shownOutcome && shownOutcome.changes.some((c) => !after.categories.some((x) => x.id === c.id));
-  const resultError = result.error ?? (missing ? "missing" : undefined);
-  const resultFresh = result.current && !resultError;
+  const figures = underfunded ? funding.data : undefined;
+  const resultError = result.error ?? (underfunded ? funding.error : undefined);
+  const resultFresh = result.current && (!underfunded || funding.current) && !resultError;
   // It opens once its figures are in, when that's soon, so it doesn't open small and grow.
   // When they take longer it opens saying it's working them out, and grows to them.
-  const pending = !resultError && shownOutcome !== null && !after;
+  const pending = !resultError && shownOutcome !== null && (!after || (underfunded && !figures));
   const visible = useOpenWhenReady(!pending);
   const reset = RESETS.has(option.mode);
   const name = (id: string) => budget.categories.find((c) => c.id === id)?.name ?? id;
-  const availableAfter = new Map(after?.categories.map((c) => [c.id, c.available]) ?? []);
-  const rows: Row[] = (after ? shownOutcome?.changes ?? [] : [])
-    .map((c) => {
-      const availableBefore = summaries.get(c.id)?.available ?? 0;
-      const card = !!budget.categories.find((x) => x.id === c.id)?.paymentAccountId;
-      return { ...c, name: name(c.id), card, availableBefore, availableAfter: availableAfter.get(c.id)! };
-    })
+  const rows: Row[] = (after?.changes ?? [])
+    .map((c) => ({ ...c, name: name(c.id), card: !!budget.categories.find((x) => x.id === c.id)?.paymentAccountId }))
     .sort((a, b) => Math.abs(b.after - b.before) - Math.abs(a.after - a.before) || a.name.localeCompare(b.name));
   // The example names a category that gets money where it can: "spent 0.00 on average" explains little.
   const sample = RESETS.has(option.mode) ? rows[0] : (rows.find((r) => r.after > 0) ?? rows[0]);
-  const total = shownOutcome?.total ?? 0;
-  // What Apply names: the categories the preview counted, known before the rest is worked out.
-  const changing = resultError || !shownOutcome ? 0 : shownOutcome.changes.length;
-  const unassignedAfter = after?.readyToAssign ?? 0;
+  const total = after?.net ?? 0;
+  // What Apply names: the categories the options counted, known before the rest is worked out.
+  const changing = resultError || !shownOutcome ? 0 : shownOutcome.count;
+  const unassignedAfter = after?.unassignedAfter ?? 0;
   const shortfalls = after?.futureShortfalls ?? [];
-  const overspent = rows.filter((r) => r.availableAfter < 0 && r.availableAfter < r.availableBefore).length;
+  const overspent = after?.overspentAfter ?? 0;
   const scope = all
     ? tn(count, "All {count} visible category in {month}", "All {count} visible categories in {month}", { month: monthOnly(month) })
     : tn(count, "{count} selected category in {month}", "{count} selected categories in {month}", { month: monthOnly(month) });
   if (!visible) return null;
   return (
-    <Modal title={t("Quick assign: {option}", { option: t(option.label) })} close={close}>
+    <Modal title={title ?? t("Quick assign: {option}", { option: t(option.label) })} close={close}>
       <div className="qa-dialog">
-        <p className="qa-lead">{explain(option.mode, month, all)}</p>
+        <p className="qa-lead">{explain(option.mode, month, all || limit)}</p>
         <p className="qa-scope">{scope}</p>
+        {limitControl && (
+          <div className="qa-limit">
+            <label className="checkbox-label">
+              <input type="checkbox" checked={limit} onChange={(e) => limitControl.choose(e.target.checked)} />
+              {t("Only use available money")}
+            </label>
+            <label className="checkbox-label">
+              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+              {t("Remember for this budget")}
+            </label>
+            {limitControl.remembered !== null && (
+              <button
+                type="button"
+                className="link-button"
+                onClick={() => {
+                  limitControl.remember(null);
+                  setRemember(false);
+                }}
+              >
+                {t("Reset")}
+              </button>
+            )}
+          </div>
+        )}
         {resultError ? (
           <p className="notice error" role="alert">
             {t("Could not calculate the resulting budget.")}{" "}
-            <button className="link-button" onClick={result.reload}>
+            <button
+              className="link-button"
+              onClick={() => {
+                result.reload();
+                if (underfunded) funding.reload();
+              }}
+            >
               {t("Retry result")}
             </button>
           </p>
@@ -319,27 +459,48 @@ function QuickAssignDialog({
         </Reveal>
         <Reveal open={!resultError && !!shownOutcome && !!after}>
           <div className="qa-result">
+            {masked && (
+              <div className="masked-block-bar">
+                <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
+              </div>
+            )}
             <div className="qa-stats">
               <div>
                 <span>{total >= 0 ? t("Assigns") : t("Returns")}</span>
-                <strong className={total > 0 ? "positive" : ""}>{money(Math.abs(total))}</strong>
+                <strong className={total > 0 ? "positive" : ""}>{shown(Math.abs(total))}</strong>
                 <small>{total >= 0 ? t("to categories") : t("from assignments")}</small>
               </div>
               <div>
                 <span>{t("Unassigned")}</span>
-                <strong className={unassignedAfter < 0 ? "negative" : ""}>{money(unassignedAfter)}</strong>
-                <small>{t("now {amount}", { amount: money(readyToAssign) })}</small>
+                <strong className={unassignedAfter < 0 ? "negative" : ""}>{shown(unassignedAfter)}</strong>
+                <small>{t("now {amount}", { amount: shown(readyToAssign) })}</small>
               </div>
-              <div>
-                <span>{t("Categories")}</span>
-                <strong>{rows.length}</strong>
-                <small>{t("of {count} change", { count })}</small>
-              </div>
+              {figures ? (
+                <div>
+                  <span>{t("Still needed")}</span>
+                  <strong>{shown(figures.remainingNeed)}</strong>
+                  <small>{t("now {amount}", { amount: shown(figures.neededBefore) })}</small>
+                </div>
+              ) : (
+                <div>
+                  <span>{t("Categories")}</span>
+                  <strong>{rows.length}</strong>
+                  <small>{t("of {count} change", { count })}</small>
+                </div>
+              )}
             </div>
+            {figures && figures.protected > 0 && (
+              <p className="qa-same">
+                {t("{protected} of Unassigned is held for what later months already have assigned, so {capacity} can be assigned safely now.", {
+                  protected: shown(figures.protected),
+                  capacity: shown(figures.capacity),
+                })}
+              </p>
+            )}
             {sample && (
               <p className="qa-example">
                 <span>{t("For example")}</span>
-                {example(option.mode, month, sample)}
+                {example(option.mode, month, sample, shown)}
               </p>
             )}
             {shortfalls.length > 0 && (
@@ -348,7 +509,7 @@ function QuickAssignDialog({
                 <span>
                   {t("Future funding still needs attention: {shortfalls}. Returned money covers these shortfalls before becoming Unassigned.", {
                     shortfalls: shortfalls
-                      .map((s) => t("{month} is short by {amount}", { month: monthOnly(s.month), amount: money(s.amount) }))
+                      .map((s) => t("{month} is short by {amount}", { month: monthOnly(s.month), amount: shown(s.amount) }))
                       .join(getLanguage() === "ar" ? "؛ " : getLanguage() === "ja" || getLanguage() === "zh-Hans" || getLanguage() === "zh-Hant" ? "、" : "; "),
                   })}
                 </span>
@@ -367,14 +528,15 @@ function QuickAssignDialog({
                     <span role="cell" className="qa-name">
                       {r.name}
                     </span>
-                    <span role="cell" className="num">
-                      <span className="muted">{money(r.before)} →</span> {money(r.after)}
+                    <span role="cell" className="num qa-change">
+                      {/* Each amount stays whole with its currency; a narrow column breaks after the arrow (A6-F15). */}
+                      <span className="muted"><span>{shown(r.before)}</span> →</span> <span>{shown(r.after)}</span>
                     </span>
                     <span role="cell" className={`num ${r.after > r.before ? "positive" : "muted"}`}>
-                      {signed(r.after - r.before)}
+                      {signed(r.after - r.before, shown)}
                     </span>
                     <span role="cell" className={`num${r.availableAfter < 0 ? " negative" : ""}`}>
-                      {money(r.availableAfter)}
+                      {shown(r.availableAfter)}
                     </span>
                   </div>
                 ))}
@@ -389,7 +551,7 @@ function QuickAssignDialog({
               <p className="qa-warning" role="alert">
                 <AlertTriangle size={15} />
                 <span>
-                  {unassignedAfter < 0 && `${t("This assigns more than you have: Unassigned would be {amount}.", { amount: money(unassignedAfter) })} `}
+                  {unassignedAfter < 0 && `${t("This assigns more than you have: Unassigned would be {amount}.", { amount: shown(unassignedAfter) })} `}
                   {overspent > 0 &&
                     tn(overspent, "{count} category ends up overspent, with Available below 0.00.", "{count} categories end up overspent, with Available below 0.00.")}
                 </span>
@@ -404,9 +566,9 @@ function QuickAssignDialog({
           </button>
           <button
             className={reset ? "danger" : "primary"}
-            disabled={!resultFresh || !after || !outcome?.changes.length}
+            disabled={!resultFresh || !after?.count}
             data-autofocus={!reset || undefined}
-            onClick={() => confirm(total)}
+            onClick={() => after && confirm(after.net, remember, after.unassignedAfter, fundingConfirmation(after, underfunded ? after.capacity : undefined), after.changes)}
           >
             {changing ? tn(changing, "Apply to {count} category", "Apply to {count} categories") : t("Apply")}
           </button>

@@ -10,17 +10,23 @@ vi.mock("../bridge", () => ({
     bankStatement: vi.fn(),
     bankStatementPreview: vi.fn(),
     bankApplyFixes: vi.fn(),
-    importBank: vi.fn(async (b: Budget) => b),
-    decodeStatement: vi.fn(async (latin1: string) => ({ text: latin1, encoding: "ISO-8859-1" })),
+    // The engine's decode_statement, stood in: the bytes read as UTF-8.
+    decodeStatement: vi.fn(async (base64: string) => ({ text: new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))), encoding: "UTF-8" })),
     writeExport: vi.fn(async (): Promise<string | null> => "C:/Users/pat/Downloads/bank-import-template.csv"),
     reveal: vi.fn(async () => {}),
+    needsCategory: vi.fn(async () => ({ asOfDate: "", count: 0, amount: 0, byAccount: {}, transactions: [] })),
   },
 }));
 import { api } from "../bridge";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
 import { ToastProvider } from "../ui";
 import { ImportPage, type ImportState } from "./ImportPage";
 import { applyToLatest, fixesNote, roles, withRole } from "./model";
+import { byMethod, standInTransform } from "../engineSteps.fixture";
+
+// The engine's bankApply, stood in: what it's sent, and the budget as it was.
+const bankApply = vi.fn(async (b: Budget, _account: string, _choices: { action: string }[], _remember: unknown) => b);
+const standIn = byMethod({ bankApply: (b, p) => bankApply(b, p.accountId as string, p.choices as { action: string }[], p.remember) });
 
 afterEach(cleanup);
 beforeEach(() => vi.clearAllMocks());
@@ -126,7 +132,7 @@ function Page({
         budgetId="b"
         state={state}
         onState={(next) => setState((was) => (typeof next === "function" ? next(was) : next))}
-        transform={async (work) => void (await work(budget))}
+        transform={standInTransform(() => budget, undefined, standIn)}
         onImported={onImported}
         onCancel={vi.fn()}
         onAskAssistant={onAskAssistant}
@@ -336,7 +342,7 @@ it("goes straight to the review when every line reads, says what's left out, and
   const check = await screen.findByRole("button", { name: /1 left out · Check the file/ });
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   await waitFor(() => expect(onImported).toHaveBeenCalledWith(1, { ids: [], accounts: [] }));
-  expect(api.importBank).toHaveBeenCalledWith(b, "checking", [expect.objectContaining({ action: "new" })], {
+  expect(bankApply).toHaveBeenCalledWith(b, "checking", [expect.objectContaining({ action: "new" })], {
     dateFormat: "dmy",
     dateConfirmed: true,
     flipSigns: false,
@@ -362,7 +368,7 @@ it("reads a file the assistant prepared the standard way, and leaves what the ac
   fireEvent.click(await screen.findByRole("button", { name: "Import 1 transaction" }));
   await waitFor(() => expect(onImported).toHaveBeenCalled());
   expect(api.bankSession).toHaveBeenCalledWith(expect.anything(), "checking", expect.any(String), expect.any(String), "b", null, true);
-  expect(api.importBank).toHaveBeenCalledWith(b, "checking", [expect.objectContaining({ action: "new" })], null);
+  expect(bankApply).toHaveBeenCalledWith(b, "checking", [expect.objectContaining({ action: "new" })], null);
 });
 
 it("never shows a review made before a change to the file", async () => {
@@ -406,7 +412,7 @@ it("keeps what's chosen in the review while the file is looked at, or another pa
   expect(await action()).toBe("Skip");
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   await waitFor(() => expect(onImported).toHaveBeenCalledWith(1, { ids: [], accounts: [] }));
-  expect(vi.mocked(api.importBank).mock.lastCall![2].map((c) => c.action)).toEqual(["skip", "new"]);
+  expect(bankApply.mock.lastCall![2].map((c) => c.action)).toEqual(["skip", "new"]);
   // Another file starts with nothing chosen.
   fireEvent.click(screen.getByRole("button", { name: "Choose another file" }));
   vi.mocked(api.bankSession).mockResolvedValue(session("s2"));
@@ -691,8 +697,8 @@ it("reads another account of the file, a card's purchases as positive, and anoth
       dateOrder: { order: "ymd", example: "x", unconfirmed: true },
     }),
   );
-  vi.mocked(api.decodeStatement).mockImplementation(async (latin1, sheet) => ({
-    text: latin1,
+  vi.mocked(api.decodeStatement).mockImplementation(async (base64, sheet) => ({
+    text: atob(base64),
     encoding: "spreadsheet",
     sheet: sheet ?? "Movimientos",
     sheets: ["Resumen", "Movimientos"],

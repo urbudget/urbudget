@@ -392,6 +392,11 @@
 .report-tiles dd.positive {
   color: var(--positive);
 }
+/* A figure that jumps to its day lines up with its label, as the plain figures do. */
+.report-tiles dd .link-button {
+  padding: 0;
+  font: inherit;
+}
 .report-tiles dd.tile-note {
   margin-top: 2px;
   color: var(--muted);
@@ -1121,6 +1126,11 @@ rect.heat-cell.active {
   color: var(--accent);
   text-decoration: underline;
 }
+/* A loan's name on the balance sheet keeps " · closed" beside it, on the line as other rows'. */
+.sheet-child .link-button.cell-link {
+  display: inline-block;
+  vertical-align: bottom;
+}
 .forecast-assumption {
   display: grid;
   gap: 6px;
@@ -1210,6 +1220,70 @@ td.positive {
 }
 .txn-dialog .modal-actions {
   margin-top: 0;
+}
+/* A category's spending by subcategory, above its lines: rows chosen like tabs. */
+.subcategory-rows {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  min-height: 40px;
+}
+.subcategory-row {
+  display: grid;
+  /* The count's column as wide as the longest count (SubcategoryRows), so every row's line up. */
+  grid-template-columns: minmax(0, 1fr) auto var(--count-width, 3ch);
+  gap: 12px;
+  align-items: baseline;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+.subcategory-row:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.subcategory-row.selected {
+  background: var(--surface-2);
+  font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+/* The bar marks the row's start: on the right in Arabic. */
+[dir="rtl"] .subcategory-row.selected {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+.subcategory-row:disabled {
+  opacity: 0.6;
+}
+/* The ring inside the row: the box's `overflow: hidden` would cut one drawn outside it. */
+.subcategory-row:focus-visible {
+  outline-offset: -2px;
+}
+/* Scoped to the report's rows: CSS is global, and the inspector's subcategory list wraps its names
+   in full (subcategories.css, A6-F35). */
+.subcategory-row .subcategory-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.subcategory-amount,
+.subcategory-count {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+.subcategory-amount.negative {
+  color: var(--negative);
+}
+.subcategory-rows > p {
+  margin: 8px 12px;
+}
+.subcategory-export {
+  align-self: flex-end;
+  margin: 8px 12px;
 }
 rect.heat-cell.selectable {
   cursor: pointer;
@@ -1692,4 +1766,25 @@ rect.heat-cell.selectable {
     opacity: 0;
     transform: translateY(-3px);
   }
+}
+
+/* Forecast: what is due now and not entered (B02). */
+.due-now-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.due-now-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.due-now-list li:last-child {
+  border-bottom: 0;
+}
+.due-now-list li > .muted:last-child {
+  grid-column: 1 / -1;
+  font-size: 12px;
 }

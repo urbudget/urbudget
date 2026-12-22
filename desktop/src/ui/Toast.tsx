@@ -12,6 +12,8 @@ export type ToastInput = {
   offer?: { label: string; onClick: () => void };
   /** Milliseconds; errors and offers stay longer by default. */
   duration?: number;
+  /** Takes the toast away early once aborted, e.g. when what it says is no longer so. */
+  signal?: AbortSignal;
 };
 type Item = ToastInput & { id: number; leaving?: boolean };
 const Context = createContext<(toast: ToastInput) => void>(() => {});
@@ -31,6 +33,14 @@ function ToastItem({ item, dismiss }: { item: Item; dismiss: (id: number) => voi
       remaining.current -= Date.now() - started;
     };
   }, [paused, item.id, dismiss]);
+  useEffect(() => {
+    const signal = item.signal;
+    if (!signal) return;
+    const leave = () => dismiss(item.id);
+    if (signal.aborted) return leave();
+    signal.addEventListener("abort", leave);
+    return () => signal.removeEventListener("abort", leave);
+  }, [item.signal, item.id, dismiss]);
   return (
     <div
       className={`toast ${item.tone ?? "info"}${item.leaving ? " leaving" : ""}`}
@@ -79,6 +89,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setTimeout(() => setItems((list) => list.filter((t) => t.id !== id)), 160);
   }, []);
   const push = useCallback((toast: ToastInput) => {
+    // Nothing to say (errorText of a declined review): no toast.
+    if (!toast.message && !toast.action) return;
     const id = ++next.current;
     // Newest last; keep at most three on screen (any on their way out make room at once).
     setItems((list) => [...list.filter((t) => !t.leaving).slice(-2), { ...toast, id }]);

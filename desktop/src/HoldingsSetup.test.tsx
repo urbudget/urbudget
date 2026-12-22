@@ -14,11 +14,10 @@ vi.mock("./bridge", async (original) => {
 vi.mock("./ibkr", () => ({
   ibkr: { status: vi.fn(), connect: vi.fn(), fetch: vi.fn(), file: vi.fn(), disconnect: vi.fn(), openGuide: vi.fn(async () => {}), review: vi.fn(), apply: vi.fn(), import: vi.fn() },
 }));
-vi.mock("./holdings", async (original) => ({
-  ...(await original<typeof import("./holdings")>()),
-  holdings: { file: vi.fn(), record: vi.fn() },
-  pickPositionsFile: vi.fn(),
-}));
+vi.mock("./holdings", async (original) => {
+  const actual = await original<typeof import("./holdings")>();
+  return { ...actual, holdings: { file: vi.fn(), record: vi.fn(actual.holdings.record) }, pickPositionsFile: vi.fn() };
+});
 // A file's text comes through the app's own decoder; here it is read as it is.
 vi.mock("./BankImport", async (original) => ({
   ...(await original<typeof import("./BankImport")>()),
@@ -35,9 +34,10 @@ import { ibkr } from "./ibkr";
 import { holdings, pickPositionsFile } from "./holdings";
 import { PositionsFileDialog, TypedValueDialog } from "./HoldingsSetup";
 import { HoldingsHeader, InvestmentActionsContext, InvestmentsSettings, typedValues } from "./Investments";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { configureFormat } from "./format";
 import { ToastProvider } from "./ui";
+import { standInSaved, standInTransform } from "./engineSteps.fixture";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -88,8 +88,7 @@ it("shows what a positions file holds, and keeps it for the day it says", async 
   const b = budget();
   const saved = vi.fn();
   vi.mocked(holdings.file).mockResolvedValue(found());
-  vi.mocked(holdings.record).mockImplementation(async (budget) => budget);
-  render(<PositionsFileDialog budget={b} account={b.accounts.find((a) => a.id === "pension")!} file={file} transform={async (work) => void (await work(b))} close={vi.fn()} onDone={saved} />);
+  render(<PositionsFileDialog budget={b} account={b.accounts.find((a) => a.id === "pension")!} file={file} transform={standInTransform(() => b)} close={vi.fn()} onDone={saved} />);
   expect(await screen.findByText("2 holdings worth $22,845.00 in all. $820.00 of it is cash.")).toBeTruthy();
   expect(holdings.file).toHaveBeenCalledWith("Symbol,Value\nVWRA,17100\n");
   const rows = screen.getAllByRole("row").map((r) => r.textContent);
@@ -101,7 +100,7 @@ it("shows what a positions file holds, and keeps it for the day it says", async 
   expect(screen.queryByRole("button", { name: "Ask the assistant to read it" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save holdings" }));
   await waitFor(() => expect(saved).toHaveBeenCalled());
-  expect(holdings.record).toHaveBeenCalledWith(b, "pension", {
+  expect(holdings.record).toHaveBeenCalledWith("pension", {
     source: "file",
     sourceAccount: "positions.csv",
     asOf: "2026-11-13",
@@ -118,8 +117,7 @@ it("asks for a rate in another currency, and hands a file it can't read whole to
   const close = vi.fn();
   const pension = b.accounts.find((a) => a.id === "pension")!;
   vi.mocked(holdings.file).mockResolvedValue(found({ currency: "EUR", skipped: 2 }));
-  vi.mocked(holdings.record).mockImplementation(async (budget) => budget);
-  render(<PositionsFileDialog budget={b} account={pension} file={file} transform={async (work) => void (await work(b))} close={close} onDone={vi.fn()} ask={ask} />);
+  render(<PositionsFileDialog budget={b} account={pension} file={file} transform={standInTransform(() => b)} close={close} onDone={vi.fn()} ask={ask} />);
   expect(await screen.findByText("2 rows had no value UrBudget could read and are left out.")).toBeTruthy();
   // Euros in a dollar budget: what one is worth must be said before it can be kept.
   const save = screen.getByRole("button", { name: "Save holdings" }) as HTMLButtonElement;
@@ -128,7 +126,7 @@ it("asks for a rate in another currency, and hands a file it can't read whole to
   expect(save.disabled).toBe(false);
   fireEvent.click(save);
   await waitFor(() => expect(holdings.record).toHaveBeenCalled());
-  expect(vi.mocked(holdings.record).mock.calls[0][2]).toMatchObject({ currency: "EUR", rate: "1.1" });
+  expect(vi.mocked(holdings.record).mock.calls[0][1]).toMatchObject({ currency: "EUR", rate: "1.1" });
   // Rows were left out, so the assistant is offered the file.
   fireEvent.click(screen.getByRole("button", { name: "Ask the assistant to read it" }));
   expect(ask).toHaveBeenCalledWith(file);
@@ -145,24 +143,24 @@ it("asks for a rate in another currency, and hands a file it can't read whole to
 it("keeps a value typed in for the day it's given", async () => {
   const b = budget([typedIn]);
   const saved = vi.fn();
-  vi.mocked(holdings.record).mockImplementation(async (budget) => budget);
-  render(<TypedValueDialog budget={b} account={b.accounts.find((a) => a.id === "pension")!} transform={async (work) => void (await work(b))} close={vi.fn()} onDone={saved} />);
+  render(<TypedValueDialog budget={b} account={b.accounts.find((a) => a.id === "pension")!} transform={standInTransform(() => b)} close={vi.fn()} onDone={saved} />);
   expect(screen.getByText(/Last value: \$10,000\.00 on/)).toBeTruthy();
   const save = screen.getByRole("button", { name: "Save value" }) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("Value"), { target: { value: "10,500.50" } });
   fireEvent.click(save);
   await waitFor(() => expect(saved).toHaveBeenCalled());
-  expect(holdings.record).toHaveBeenCalledWith(b, "pension", { source: "manual", asOf: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), total: "10500.50" });
+  expect(holdings.record).toHaveBeenCalledWith("pension", { source: "manual", asOf: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), total: "10500.50" });
 });
 
 function Panel({ start, ask }: { start: Budget; ask?: (request: { text: string; files?: File[] }) => void }) {
   const [b, setB] = useState(start);
-  const transform = async (work: (b: Budget) => Promise<Budget>) => setB(await work(b));
+  const transform = standInTransform(() => b, setB);
+  const saved = standInSaved(() => b, setB);
   return (
     <ToastProvider>
-      <InvestmentActionsContext.Provider value={{ transform, settings: vi.fn(), ask }}>
-        <InvestmentsSettings budget={b} transform={transform} />
+      <InvestmentActionsContext.Provider value={{ transform, saved, settings: vi.fn(), ask }}>
+        <InvestmentsSettings budget={b} transform={transform} saved={saved} />
       </InvestmentActionsContext.Provider>
     </ToastProvider>
   );
@@ -205,7 +203,7 @@ it("gives an account kept by hand its own page, with nothing of Interactive Brok
   const b = budget([typedIn]);
   render(
     <ToastProvider>
-      <InvestmentActionsContext.Provider value={{ transform: vi.fn(), settings: vi.fn() }}>
+      <InvestmentActionsContext.Provider value={{ transform: vi.fn(), saved: standInSaved(() => b), settings: vi.fn() }}>
         <HoldingsHeader budget={b} account={b.accounts.find((a) => a.id === "pension")!} balance={1000000} />
       </InvestmentActionsContext.Provider>
     </ToastProvider>,

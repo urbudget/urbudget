@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
 import { SLOW_MS } from "../ui";
 import { money } from "../format";
 import type { CardRow, Proposal, Revision } from "./api";

@@ -1,9 +1,11 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { EngineError } from "./engineCall";
 import { afterEach, expect, it, vi } from "vitest";
 import { ReimburseForm } from "./Reimburse";
-import { paysBack, reimbursable, reimbursedOf, reimbursedTotals, spentOf } from "./reimbursements";
-import type { ReimbursementDetails } from "./reimbursements";
-import { demoBudget } from "./demo";
+import { paysBack, reimbursable, reimbursedOf, spentOf } from "./reimbursements";
+import type { ReimbursementDetails, ReimbursementPreview } from "./reimbursements";
+import { demoBudget } from "./demo.fixture";
+import { settled } from "./testEngine";
 import { today, type Budget, type Transaction } from "./types";
 
 afterEach(cleanup);
@@ -23,41 +25,30 @@ const back = (id: string, expense: string, amount: number, category = "dining"):
   transferStatus: null,
 });
 
-it("knows what can be paid back and how much has been", () => {
+it("knows what can be paid back, and reads what has been from the engine's marks", () => {
   const b = demoBudget();
   const expense = dinner(b);
   expect(reimbursable(b, expense)).toBe(true);
   expect(spentOf(expense)).toBe(18500);
-  expect(reimbursedOf(b, expense)).toBeNull();
   // Income, a transfer and money the app wrote can't be.
   expect(reimbursable(b, { ...expense, amount: 100, splits: [{ categoryId: null, amount: 100 }] })).toBe(false);
   expect(reimbursable(b, { ...expense, transferAccountId: "savings", transferStatus: "uncleared", splits: [] })).toBe(false);
   expect(reimbursable(b, { ...expense, investment: "change" })).toBe(false);
 
-  b.transactions = [...b.transactions, back("r1", expense.id, 6000)];
-  expect(reimbursedOf(b, expense)).toEqual({ spent: 18500, reimbursed: 6000, full: false });
-  b.transactions = [...b.transactions, back("r2", expense.id, 12500)];
-  expect(reimbursedOf(b, expense)).toEqual({ spent: 18500, reimbursed: 18500, full: true });
-  expect(paysBack(b, b.transactions.at(-1)!)).toEqual([expense.id]);
-  // A link to an expense that's gone is inert.
-  expect(paysBack({ ...b, transactions: b.transactions.filter((t) => t !== expense) }, b.transactions.at(-1)!)).toEqual([]);
-  // The totals are worked out once per list of transactions.
-  expect(reimbursedTotals(b)).toBe(reimbursedTotals(b));
-});
-
-it("ignores stale links on spending and transfers while keeping positive mixed splits", () => {
-  const b = demoBudget();
-  const expense = dinner(b);
-  const outflow = back("out", expense.id, -5000);
-  const transfer = { ...back("move", expense.id, 5000), transferAccountId: "savings" };
-  const mixed = back("mixed", expense.id, 1000);
-  mixed.splits.push({ categoryId: "dining", amount: -2000 });
-  mixed.amount = -1000;
-  b.transactions = [...b.transactions, outflow, transfer, mixed];
-  expect(reimbursedOf(b, expense)?.reimbursed).toBe(1000);
-  expect(paysBack(b, transfer)).toEqual([]);
-  expect(paysBack(b, outflow)).toEqual([]);
-  expect(paysBack(b, mixed)).toEqual([expense.id]);
+  // The engine's `reimbursements`: dinner had 60.00 of 185.00 back, from r1.
+  const marks = { expenses: { [expense.id]: { spent: 18500, reimbursed: 6000, state: "partial" as const } }, deposits: ["r1"] };
+  expect(reimbursedOf(marks, expense)).toEqual({ spent: 18500, reimbursed: 6000, full: false });
+  expect(reimbursedOf({ ...marks, expenses: { [expense.id]: { spent: 18500, reimbursed: 18500, state: "full" } } }, expense)?.full).toBe(true);
+  expect(reimbursedOf(marks, b.transactions[0])).toBeNull();
+  expect(reimbursedOf(undefined, expense)).toBeNull();
+  expect(paysBack(marks, back("r1", expense.id, 6000))).toEqual([expense.id]);
+  // Not a deposit the engine counts, or a link to an expense it doesn't: nothing paid back.
+  expect(paysBack(marks, back("r2", expense.id, 6000))).toEqual([]);
+  expect(paysBack({ ...marks, expenses: {} }, back("r1", expense.id, 6000))).toEqual([]);
+  // A spending line that still names it isn't a link.
+  const mixed = back("r1", "other", 1000);
+  mixed.splits.push({ categoryId: "dining", amount: -2000, reimburses: expense.id });
+  expect(paysBack({ ...marks, expenses: { ...marks.expenses, other: { spent: 1, reimbursed: 1, state: "full" } } }, mixed)).toEqual(["other"]);
 });
 
 function details(over: Partial<ReimbursementDetails> = {}): ReimbursementDetails {
@@ -78,7 +69,7 @@ function setup(read: ReimbursementDetails = details()) {
   const record = vi.fn(async () => {});
   const reverse = vi.fn(async () => {});
   const close = vi.fn();
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} reverse={reverse} close={close} />);
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => read} record={record} preview={vi.fn()} reverse={reverse} close={close} />);
   return { expense, record, reverse, close };
 }
 
@@ -107,7 +98,7 @@ it("keeps the chosen account when reimbursement details refresh", async () => {
   const expense = dinner(budget);
   const view = (remaining: number) => (
     <ReimburseForm budget={{ ...budget, transactions: [...budget.transactions] }} expense={expense}
-      load={async () => details({ remaining })} record={vi.fn()} reverse={vi.fn()} close={vi.fn()} />
+      load={async () => details({ remaining })} record={vi.fn()} preview={vi.fn()} reverse={vi.fn()} close={vi.fn()} />
   );
   const { rerender } = render(view(18500));
   const account = await screen.findByRole("combobox", { name: "Into account" });
@@ -123,8 +114,9 @@ it("picks who paid it back from the payees, as the transaction form does", async
   const expense = dinner(budget);
   budget.transactions = [...budget.transactions, { ...back("old", "", 2000), id: "sam", payee: "Samira Haddad", splits: [{ categoryId: null, amount: 2000 }] }];
   const record = vi.fn(async () => {});
-  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} reverse={vi.fn()} close={vi.fn()} />);
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} preview={vi.fn()} reverse={vi.fn()} close={vi.fn()} />);
   const button = await screen.findByRole("button", { name: "Record 185.00 SAR" });
+  await settled();
   const from = screen.getByRole("combobox", { name: "From" }) as HTMLInputElement;
   fireEvent.change(from, { target: { value: "sami" } });
   expect(screen.getByRole("option", { name: "Samira Haddad" })).toBeTruthy();
@@ -213,9 +205,45 @@ it("says why it can't read the expense", async () => {
       expense={dinner(budget)}
       load={() => Promise.reject(new Error("That transaction no longer exists."))}
       record={vi.fn()}
-      reverse={vi.fn()}
+      preview={vi.fn()} reverse={vi.fn()}
       close={vi.fn()}
     />,
   );
   expect((await screen.findByRole("alert")).textContent).toBe("That transaction no longer exists.");
+});
+
+it("asks before recording with less detail, and asks again when what it showed changed", async () => {
+  const budget = demoBudget();
+  const expense = dinner(budget);
+  const shown = (key: string): ReimbursementPreview => ({
+    allocations: [{ categoryId: "dining", amount: 18500 }],
+    lineCount: 100,
+    fullLineCount: 101,
+    reducedDetail: true,
+    previewKey: key,
+  });
+  const record = vi
+    .fn()
+    .mockRejectedValueOnce(new EngineError("CONFIRM_REDUCED_DETAIL", "This deposit can only take 100 lines."))
+    .mockRejectedValueOnce(new EngineError("STALE_PREVIEW", "The expense, the deposit or what came back has changed."))
+    .mockResolvedValueOnce(undefined);
+  const preview = vi.fn().mockResolvedValueOnce(shown("first")).mockResolvedValueOnce(shown("second"));
+  render(<ReimburseForm budget={budget} expense={expense} load={async () => details()} record={record} preview={preview} reverse={vi.fn()} close={vi.fn()} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Record 185.00 SAR" }));
+  // Nothing written: the engine's preview is read and the person is asked.
+  const asked = await screen.findByRole("region", { name: "Less detail" });
+  expect(asked.textContent).toContain("can only take 100 lines");
+  expect(within(asked).getByText("Dining out")).toBeTruthy();
+  expect(record).toHaveBeenCalledTimes(1);
+  expect(record.mock.calls[0][0]).not.toHaveProperty("confirmedPreviewKey");
+  fireEvent.click(screen.getByRole("button", { name: "Confirm and record 185.00 SAR" }));
+  // The confirmation no longer holds: read afresh, ask again, no code on screen, no retry.
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", expect.stringContaining("changed since you checked"));
+  expect(screen.queryByText(/STALE_PREVIEW|CONFIRM_REDUCED_DETAIL/)).toBeNull();
+  expect(record).toHaveBeenCalledTimes(2);
+  expect(record.mock.calls[1][0]).toMatchObject({ confirmedPreviewKey: "first" });
+  expect(preview).toHaveBeenCalledTimes(2);
+  fireEvent.click(await screen.findByRole("button", { name: "Confirm and record 185.00 SAR" }));
+  await waitFor(() => expect(record).toHaveBeenCalledTimes(3));
+  expect(record.mock.calls[2][0]).toMatchObject({ confirmedPreviewKey: "second" });
 });

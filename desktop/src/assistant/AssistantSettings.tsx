@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { Copy, LoaderCircle, X } from "lucide-react";
 import { errorText } from "../format";
-import { apply as applyPatch } from "../patch";
 import type { Budget } from "../types";
+import type { Saved } from "../useBudget";
 import { BusySpinner, SlowSpinner, keepPage, keptPage, usePageData, useToast } from "../ui";
 import { assistant, type Model, type Provider, type Status } from "./api";
 import "./assistant.css";
@@ -21,10 +21,10 @@ const NOTE = 200;
 
 /**
  * The budget's notes for the assistant: each with a way to remove it, and a field to add one.
- * The whole list is saved each time, as the change the core makes of it: one undo step, like
- * any other edit.
+ * The whole list is saved each time (`assistant_notes_commit`): one undo step, like any other
+ * edit, and nothing when the list is as it was (a note that's already there).
  */
-function Notes({ budget, transform }: { budget: Budget; transform: (work: (budget: Budget) => Promise<Budget>) => Promise<void> }) {
+function Notes({ budget, saved }: { budget: Budget; saved: Saved }) {
   const toast = useToast();
   const notes = budget.assistantNotes ?? [];
   const [note, setNote] = useState("");
@@ -33,10 +33,7 @@ function Notes({ budget, transform }: { budget: Budget; transform: (work: (budge
   const save = async (wanted: string[]) => {
     setBusy(true);
     try {
-      const patch = await assistant.notes(budget, wanted);
-      const kept = applyPatch(budget, patch).assistantNotes ?? [];
-      // Nothing to save when the list is as it was (a note that's already there).
-      if (kept.length !== notes.length || kept.some((text, i) => text !== notes[i])) await transform(async (b) => applyPatch(b, patch));
+      await saved.commit("assistant_notes_commit", { notes: wanted });
       return true;
     } catch (e) {
       toast({ message: errorText(e), tone: "error" });
@@ -96,10 +93,10 @@ function Notes({ budget, transform }: { budget: Budget; transform: (work: (budge
  */
 export function AssistantSettings({
   budget,
-  transform,
+  saved,
 }: {
   budget?: Budget;
-  transform?: (work: (budget: Budget) => Promise<Budget>) => Promise<void>;
+  saved?: Saved;
 } = {}) {
   const toast = useToast();
   // The assistant's settings as the panel last read them (ui/page.tsx): the page opens on them,
@@ -402,9 +399,9 @@ export function AssistantSettings({
         </div>
       </section>
 
-      {budget && transform && <Notes budget={budget} transform={transform} />}
+      {budget && saved && <Notes budget={budget} saved={saved} />}
 
-      <section className="panel assistant-settings">
+      <section className="panel assistant-settings" data-search-anchor="settings.aiConnectors">
         <h2>{t("Use your budget in other AI apps")}</h2>
         <p className="help">
           {t("Claude Desktop and other apps that support MCP can read the open budget: months, transactions, reports and forecasts. They can't change anything. Add this to the app's MCP settings (in Claude Desktop: Settings › Developer › Edit Config).")}

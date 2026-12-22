@@ -45,7 +45,8 @@ export function BudgetFormatFields({
   );
   const sample = usesWholeUnits(value.currency) ? 123400 : 123456;
   const example = (symbol: NumberFormat["symbol"], format: Partial<NumberFormat> = number) =>
-    money(sample, { currency: value.currency, numberFormat: { ...format, symbol } });
+    // A sample figure, not the budget's: shown as it is even while amounts are hidden.
+    money(sample, { currency: value.currency, numberFormat: { ...format, symbol }, exact: true });
   return (
     <div className="form-grid">
       <label>

@@ -1,3 +1,5 @@
+import { api } from "./bridge";
+import { usePageData } from "./ui/page";
 import type { Budget, Split, Transaction } from "./types";
 
 /**
@@ -7,26 +9,37 @@ import type { Budget, Split, Transaction } from "./types";
  * an expense that's gone (or can't be paid back any more) is inert, and lives again with it.
  */
 
-/** The expense a line pays back, when it's a reimbursement. */
+/** The expense a line names as the one it pays back (reimburse.rs `link`): money in, not a transfer. */
 export const paidBackBy = (s: Split) => (s.amount > 0 && !s.transferAccountId && typeof s.reimburses === "string" && s.reimburses) || null;
 
-const canReturn = (b: Pick<Budget, "accounts">, t: Transaction) =>
-  !t.transferAccountId && !t.investment && !t.startingBalance &&
-  b.accounts.some((a) => a.id === t.accountId && a.kind !== "tracking" && a.onBudget !== false);
-
-const byId = new WeakMap<Transaction[], Map<string, Transaction>>();
-const transactionsById = (b: Pick<Budget, "transactions">) => {
-  let found = byId.get(b.transactions);
-  if (!found) byId.set(b.transactions, (found = new Map(b.transactions.map((t) => [t.id, t]))));
-  return found;
+/** The engine's `reimbursements` read (reimburse::Overview): each expense with money back, and the
+ * deposits that pay something back, counting only links that count. */
+export type ReimbursementMarks = {
+  expenses: Record<string, { spent: number; reimbursed: number; state: "none" | "partial" | "full" }>;
+  deposits: string[];
 };
-/** The expenses a transaction pays back, in its lines' order (none for most): only ones there
- * now that can be paid back. */
-export const paysBack = (b: Pick<Budget, "accounts" | "transactions">, t: Transaction) =>
-  !canReturn(b, t) ? [] : [...new Set(t.splits.map(paidBackBy))].filter((id): id is string => {
-    const expense = id ? transactionsById(b).get(id) : undefined;
-    return id !== t.id && !!expense && reimbursable(b, expense);
-  });
+
+/** Every register's money-back marks, the engine's (`reimbursements`): undefined until they're in. */
+export function useReimbursementMarks(budget: Budget): ReimbursementMarks | undefined {
+  return usePageData("reimbursements", null, (signal) => api.engineRead<ReimbursementMarks>(budget, "reimbursements", {}, signal), [budget]).data;
+}
+
+/** An expense's money back so far, or null when nothing has come back for it. */
+export function reimbursedOf(marks: ReimbursementMarks | undefined, t: Transaction) {
+  const back = marks?.expenses[t.id];
+  return back && back.state !== "none" ? { spent: back.spent, reimbursed: back.reimbursed, full: back.state === "full" } : null;
+}
+
+/** The expenses a deposit pays back, in its lines' order (none for most): only ones the engine
+ * counts, so a link to an expense that's gone or can't be paid back any more is left out. */
+const depositSets = new WeakMap<string[], Set<string>>();
+export function paysBack(marks: ReimbursementMarks | undefined, t: Transaction): string[] {
+  if (!marks) return [];
+  let deposits = depositSets.get(marks.deposits);
+  if (!deposits) depositSets.set(marks.deposits, (deposits = new Set(marks.deposits)));
+  if (!deposits.has(t.id)) return [];
+  return [...new Set(t.splits.map(paidBackBy))].filter((id): id is string => !!id && id !== t.id && id in marks.expenses);
+}
 
 /** What an expense spent that can come back: its money-out lines that aren't transfers. */
 export const spentOf = (t: Transaction) =>
@@ -44,30 +57,6 @@ export function reimbursable(b: Pick<Budget, "accounts">, t: Transaction) {
   return spentOf(t) > 0;
 }
 
-const totals = new WeakMap<Transaction[], { accounts: Budget["accounts"]; values: Map<string, number> }>();
-/** What has come back for each expense, by its id: worked out once per list of transactions. */
-export function reimbursedTotals(b: Pick<Budget, "accounts" | "transactions">) {
-  const cached = totals.get(b.transactions);
-  if (cached?.accounts === b.accounts) return cached.values;
-  const found = new Map<string, number>();
-  for (const t of b.transactions)
-    for (const s of t.splits) {
-      const id = paidBackBy(s);
-      if (id && id !== t.id && canReturn(b, t)) found.set(id, (found.get(id) ?? 0) + s.amount);
-    }
-  totals.set(b.transactions, { accounts: b.accounts, values: found });
-  return found;
-}
-
-export type Reimbursed = { spent: number; reimbursed: number; full: boolean };
-/** An expense's reimbursement so far, or null when nothing has come back for it (or can't). */
-export function reimbursedOf(b: Pick<Budget, "accounts" | "transactions">, t: Transaction): Reimbursed | null {
-  if (!reimbursable(b, t)) return null;
-  const reimbursed = reimbursedTotals(b).get(t.id) ?? 0;
-  if (reimbursed <= 0) return null;
-  const spent = spentOf(t);
-  return { spent, reimbursed, full: reimbursed >= spent };
-}
 
 /** What the engine's `reimbursement` read answers (reimburse::Details). */
 export type ReimbursementDetails = {
@@ -89,9 +78,23 @@ export type ReimbursementDetails = {
   accountId: string | null;
 };
 /** Money back for an expense: a new deposit, or out of one recorded already (reimburse::Request). */
-export type ReimburseRequest = { expenseId: string; amount: number } & (
+export type ReimburseRequest = {
+  expenseId: string;
+  amount: number;
+  /** The reimbursementPreview key the person confirmed (reduced detail, brief 03b). */
+  confirmedPreviewKey?: string;
+} & (
   | {
       deposit: { id: string; accountId: string; date: string; payee: string; memo: string; status: "cleared" | "uncleared" };
     }
   | { existingId: string }
 );
+/** What a reimbursement would write (reimburse::Preview): its shares by category and
+ * subcategory, the lines the deposit ends with and whether the detail had to be reduced. */
+export type ReimbursementPreview = {
+  allocations: { categoryId: string | null; subcategoryId?: string; amount: number }[];
+  lineCount: number;
+  fullLineCount: number;
+  reducedDetail: boolean;
+  previewKey: string;
+};

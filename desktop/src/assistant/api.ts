@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { read, type BankFixes, type BankSession } from "../bridge";
-import type { Patch } from "../patch";
+import { assistantCall, assistantRead, read, type BankFixes, type BankSession } from "../bridge";
 import type { Budget } from "../types";
+import type { Saved } from "../useBudget";
 import { t } from "../i18n";
 
 /** `local` is a model the user runs on their own server (Ollama, LM Studio and the like). */
@@ -199,18 +199,18 @@ const noted = async (answer: Promise<Status>) => {
 const marked = new Set<(threadId: string, proposal: Proposal) => void>();
 
 export const assistant = {
-  status: () => noted(invoke<Status>("assistant_status")),
+  status: () => noted(assistantCall<Status>("assistant_status")),
   /** Opens the browser and waits for ChatGPT to send the user back. */
-  signIn: () => noted(invoke<Status>("assistant_sign_in")),
-  cancelSignIn: () => invoke<void>("assistant_cancel_sign_in"),
-  signOut: () => noted(invoke<Status>("assistant_sign_out")),
+  signIn: () => noted(assistantCall<Status>("assistant_sign_in")),
+  cancelSignIn: () => assistantCall<void>("assistant_cancel_sign_in"),
+  signOut: () => noted(assistantCall<Status>("assistant_sign_out")),
   /** `told` says the user read the notice of what gets sent, for the service in use. */
   settings: (change: Partial<{ provider: Provider; model: string; shareMemos: boolean; keepHistory: boolean; planNoticeSeen: boolean; told: boolean }>) =>
-    noted(invoke<Status>("assistant_settings", { change })),
+    noted(assistantCall<Status>("assistant_settings", { change })),
   /** Saves an API key, or for `local` the server's address; either must list models first. */
-  setKey: (provider: Provider, key: string) => noted(invoke<Status>("assistant_set_key", { provider, key })),
+  setKey: (provider: Provider, key: string) => noted(assistantCall<Status>("assistant_set_key", { provider, key })),
   /** Forgets the key, or for `local` the server's address (the service stays as it is). */
-  forgetKey: (provider: Provider) => noted(invoke<Status>("assistant_forget_key", { provider })),
+  forgetKey: (provider: Provider) => noted(assistantCall<Status>("assistant_forget_key", { provider })),
   /**
    * Hears every status the app is given, so a change made in Settings (another service, say)
    * reaches the open panel at once. Returns how to stop listening.
@@ -221,44 +221,49 @@ export const assistant = {
       watching.delete(handler);
     };
   },
-  models: (refresh = false) => invoke<Model[]>("assistant_models", { refresh }),
-  threads: () => invoke<Listing[]>("assistant_threads"),
+  models: (refresh = false) => assistantCall<Model[]>("assistant_models", { refresh }),
+  threads: () => assistantCall<Listing[]>("assistant_threads"),
   /** The conversation, with its waiting cards brought up to date with `budget` as the window has it. */
-  thread: (budget: Budget, id: string) => read<ThreadView>(budget, "assistant_thread", { id }),
-  deleteThread: (id: string) => invoke<void>("assistant_delete_thread", { id }),
+  thread: (budget: Budget, id: string) => assistantRead<ThreadView>(budget, "assistant_thread", { id }),
+  deleteThread: (id: string) => assistantCall<void>("assistant_delete_thread", { id }),
   /** Gives a conversation another title, of 1 to 80 characters. */
-  renameThread: (id: string, title: string) => invoke<void>("assistant_rename_thread", { id, title }),
+  renameThread: (id: string, title: string) => assistantCall<void>("assistant_rename_thread", { id, title }),
   /** Starts a conversation that begins with what was said last in this one, and returns its id. */
-  continue: (threadId: string) => invoke<string>("assistant_continue", { threadId }),
+  continue: (threadId: string) => assistantCall<string>("assistant_continue", { threadId }),
   /** The user's thumb on a reply (by its `index`): up, down, or null to take it off. It stays on this computer. */
-  rate: (threadId: string, index: number, up: boolean | null) => invoke<void>("assistant_rate", { threadId, index, up }),
-  deleteAll: () => invoke<void>("assistant_delete_all"),
+  rate: (threadId: string, index: number, up: boolean | null) => assistantCall<void>("assistant_rate", { threadId, index, up }),
+  deleteAll: () => assistantCall<void>("assistant_delete_all"),
   /** Keeps a file for the next message, until it's sent or taken off again. `data` is base64. */
-  attach: (name: string, data: string) => invoke<Attachment>("assistant_attach", { name, data }),
+  attach: (name: string, data: string) => assistantCall<Attachment>("assistant_attach", { name, data }),
   /** Forgets a file taken off the message before it was sent. */
-  detach: (id: string) => invoke<void>("assistant_detach", { id }),
+  detach: (id: string) => assistantCall<void>("assistant_detach", { id }),
   /** Sends a message; the reply arrives as events. Returns the conversation id. */
   send: (budget: Budget, threadId: string | null, text: string, attachments: string[], screen: Screen) =>
-    read<string>(budget, "assistant_send", { threadId, text, attachments, screen }),
+    assistantRead<string>(budget, "assistant_send", { threadId, text, attachments, screen }),
   /** Asks again after an error, or for the rest of a reply that was cut short, without a new message. */
-  retry: (budget: Budget, threadId: string, screen: Screen) => read<void>(budget, "assistant_retry", { threadId, screen }),
-  stop: (threadId: string) => invoke<void>("assistant_stop", { threadId }),
+  retry: (budget: Budget, threadId: string, screen: Screen) => assistantRead<void>(budget, "assistant_retry", { threadId, screen }),
+  stop: (threadId: string) => assistantCall<void>("assistant_stop", { threadId }),
   /**
-   * The proposal's change as a patch for `budget`, or a refreshed card when the budget moved.
-   * The card isn't marked applied here: that's `mark`, once the change is in the budget.
+   * The proposal's change, made again on the saved budget once the window's edits are saved, and
+   * saved as one edit with its card marked applied (`assistant_apply_commit`, through
+   * `saved.commit`, which reviews one that needs approval first). When the budget moved past the
+   * card, nothing is saved (`patch` null) and the card comes back made again, saying why.
    */
-  apply: (budget: Budget, threadId: string, proposalId: string) =>
-    read<{ patch: Patch | null; proposal: Proposal }>(budget, "assistant_apply", { threadId, proposalId, settle: false }),
+  apply: async (saved: Saved, threadId: string, proposalId: string) => {
+    const reply = await saved.commit<{ proposal: Proposal }>("assistant_apply_commit", { threadId, proposalId });
+    for (const hear of marked) hear(threadId, reply.proposal);
+    return reply;
+  },
   /** The proposal as the user chose on its card, made again on `budget`: every row, those left out marked. */
   revise: (budget: Budget, threadId: string, proposalId: string, revision: Revision) =>
-    read<Proposal>(budget, "assistant_revise", { threadId, proposalId, revision }),
+    assistantRead<Proposal>(budget, "assistant_revise", { threadId, proposalId, revision }),
   /**
    * Records what was done with a card (applied, set aside, put back, undone) and returns it as
    * it is now; the core refuses a step that can't follow from where the card stands. `note` is
    * what the app has to say about it, which becomes the card's message.
    */
   mark: async (threadId: string, proposalId: string, status: ProposalStatus, note?: string) => {
-    const proposal = await invoke<Proposal>("assistant_mark", { threadId, proposalId, status, note });
+    const proposal = await assistantCall<Proposal>("assistant_mark", { threadId, proposalId, status, note });
     for (const hear of marked) hear(threadId, proposal);
     return proposal;
   },
@@ -273,16 +278,14 @@ export const assistant = {
       marked.delete(handler);
     };
   },
-  /** The change that makes the budget's notes for the assistant exactly `notes`, as a patch for `budget`. */
-  notes: (budget: Budget, notes: string[]) => read<Patch>(budget, "assistant_notes", { notes }),
   importFile: (threadId: string, proposalId: string) =>
-    invoke<{ account: string; name: string; csv: string }>("assistant_import", { threadId, proposalId }),
+    assistantCall<{ account: string; name: string; csv: string }>("assistant_import", { threadId, proposalId }),
   /** Saves the converted file where the user chooses; null when they cancel. */
   saveImport: (threadId: string, proposalId: string) => invoke<string | null>("assistant_save_import", { threadId, proposalId }),
-  open: (link: Link) => invoke<void>("assistant_open", { link }),
+  open: (link: Link) => assistantCall<void>("assistant_open", { link }),
   /** Sends only the text the user approved in the report form; returns its support reference. */
-  reportReply: (text: string, reason: string) => invoke<string>("assistant_report_reply", { text, reason }),
-  report: (threadId: string, proposalId: string) => invoke<ReportView>("assistant_report", { threadId, proposalId }),
+  reportReply: (text: string, reason: string) => assistantCall<string>("assistant_report_reply", { text, reason }),
+  report: (threadId: string, proposalId: string) => assistantCall<ReportView>("assistant_report", { threadId, proposalId }),
   /**
    * Saves the card's spreadsheet (or a report's tables) where the user chooses, with data sheets
    * filled from `budget`, and returns its path, or null when they cancel. `open` opens it in the

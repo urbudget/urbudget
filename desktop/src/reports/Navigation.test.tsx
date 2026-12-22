@@ -4,29 +4,34 @@ import { configureFormat, monthName, shiftDate, shiftMonth } from "../format";
 import { today, type Budget } from "../types";
 
 const read = vi.hoisted(() => vi.fn());
-vi.mock("../bridge", () => ({ read, api: {} }));
+vi.mock("../bridge", () => ({ engineRead: read, api: {} }));
 import { Reports, placeOf, warmReports } from "../Reports";
 import { WARM_AFTER } from "../ui";
 import { investingBudget, investingReport, portfolio } from "./portfolio.fixture";
+import { engineForecast } from "./forecast.fixture";
 
-/** Six months' figures for the overview: the fixture's balances, with income and spending in each month. */
+/** Six months' figures for the overview: the fixture's balances, with income and spending in each month, and the engine's figures for them. */
 const report = () => {
   const data = investingReport();
   data.months.forEach((m, i) => Object.assign(m, { income: 40_000, spending: 1_000 * (i + 1) }));
-  return { ...data, income: 120_000, spending: 6_000 };
+  return { ...data, income: 120_000, spending: 6_000, netIncome: 114_000, spendingPerMonth: 2_000 };
 };
 /** Today's balances and one bill in ten days. */
-const forecast = () => ({
+const forecast = () => engineForecast({
   balances: { checking: 520_000, card: -30_000 },
-  events: [{ date: shiftDate(today(), 10), amount: -100_000, payee: "Landlord", accountId: "checking", peerId: null, categoryId: null, scheduleId: null }],
-  recentSpending: 0,
+  events: [{ date: shiftDate(today(), 10), amount: -100_000, payee: "Landlord", accountId: "checking", peerId: null, categoryId: null, scheduleId: null, spending: 100_000 }],
+  // The engine's figures: 4,900.00 until the bill, then 3,900.00, its lowest.
+  line: [...Array(10).fill(490_000), 390_000],
+  lowest: { date: shiftDate(today(), 10), balance: 390_000 },
+  end: 390_000,
+  comingUp: [{ date: shiftDate(today(), 10), amount: -100_000, event: 0, balance: 390_000 }],
 });
 beforeEach(() => {
   configureFormat({ currency: "USD" });
   localStorage.clear();
   sessionStorage.clear();
   read.mockImplementation(async (_budget: unknown, command: string) =>
-    command === "investments_report" ? portfolio() : command === "forecast" ? forecast() : report(),
+    command === "investmentsReport" ? portfolio() : command === "forecast" ? forecast() : report(),
   );
 });
 afterEach(cleanup);
@@ -130,9 +135,9 @@ it("shows a card for each report over the last six months", async () => {
   const month = today().slice(0, 7);
   const six = { from: shiftMonth(month, -5), to: month, accountIds: [], categoryIds: [] };
   await waitFor(() => expect(card("Forecast").textContent).toContain("Lowest balance ahead"));
-  expect(read).toHaveBeenCalledWith(budget, "calculate_reports", { filter: six }, expect.any(AbortSignal));
-  expect(read).toHaveBeenCalledWith(budget, "investments_report", { filter: six, today: today() }, expect.any(AbortSignal));
-  expect(read).toHaveBeenCalledWith(budget, "forecast", { today: today(), through: shiftDate(today(), 0, 6), accountIds: [] }, expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith(budget, "reports", { ...six, today: today() }, expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith(budget, "investmentsReport", { today: today(), ...six }, expect.any(AbortSignal));
+  expect(read).toHaveBeenCalledWith(budget, "forecast", { today: today(), through: shiftDate(today(), 0, 6), accountIds: [] }, expect.any(AbortSignal), undefined);
   expect([...document.querySelectorAll(".report-card h2")].map((h) => h.textContent)).toEqual([
     "Spending", "Income", "Net worth", "Balance sheet", "Investments", "Forecast",
   ]);
@@ -172,7 +177,7 @@ it("opens the overview on its figures worked out ahead, asking for none of them 
   // The shared report, the investments' and the forecast's, one after another.
   await vi.advanceTimersByTimeAsync(1);
   await vi.runAllTimersAsync();
-  expect(read.mock.calls.map((call) => call[1])).toEqual(["calculate_reports", "investments_report", "forecast"]);
+  expect(read.mock.calls.map((call) => call[1])).toEqual(["reports", "investmentsReport", "forecast"]);
   vi.useRealTimers();
   stop();
   open(budget);
@@ -189,9 +194,9 @@ it("leaves the investments card out without holdings, and says what the overview
   open(budget);
   await waitFor(() => expect(card("Net worth").textContent).toContain("Last 6 months"));
   expect(screen.queryByRole("button", { name: "Investments" })).toBeNull();
-  expect(read.mock.calls.some((call) => call[1] === "investments_report")).toBe(false);
+  expect(read.mock.calls.some((call) => call[1] === "investmentsReport")).toBe(false);
   // The cards cover what the reports cover: the account left out is left out here, and named.
-  expect(read.mock.calls.find((call) => call[1] === "calculate_reports")![2].filter.accountIds).toEqual(["checking", "broker", "pension", "idle", "house"]);
+  expect(read.mock.calls.find((call) => call[1] === "reports")![2].accountIds).toEqual(["checking", "broker", "pension", "idle", "house"]);
   expect(read.mock.calls.find((call) => call[1] === "forecast")![2].accountIds).toEqual(["checking"]);
   expect(screen.getByText("Accounts left out:").parentElement!.textContent).toContain("Card");
   expect(screen.queryByRole("button", { name: /^Filters:/ })).toBeNull();
@@ -264,14 +269,14 @@ it("says what is in force on the one filter control", async () => {
 });
 
 /** The months figures have been asked for: the report's own, and the strip's twelve. */
-const asked = () => read.mock.calls.filter((call) => call[1] === "calculate_reports").map((call) => call[2].filter as { from: string; to: string });
+const asked = () => read.mock.calls.filter((call) => call[1] === "reports").map((call) => call[2] as { from: string; to: string });
 
 it("opens the views that say where a month went on the budget's month, and steps and names the period on the page", async () => {
   const now = today().slice(0, 7);
   const months = Array.from({ length: 12 }, (_, i) => ({ ...report().months[0], month: shiftMonth(now, i - 11), spending: 1_000 * (i + 1) }));
   // The report's own month, or the strip's twelve.
-  read.mockImplementation(async (_budget: unknown, command: string, args: { filter: { from: string; to: string } }) =>
-    command !== "calculate_reports" ? forecast() : { ...report(), months: args.filter.from === args.filter.to ? [months[11]] : months });
+  read.mockImplementation(async (_budget: unknown, method: string, params: { from: string; to: string }) =>
+    method !== "reports" ? forecast() : { ...report(), months: params.from === params.to ? [months[11]] : months });
   sessionStorage.setItem("lb:reports:place", "categories");
   // The budget goes back three years: the arrows stop at the first month with anything in it.
   const old = { id: "old", accountId: "checking", date: `${shiftMonth(now, -36)}-10`, amount: -1000, payee: "Shop", memo: "", approved: true,
@@ -323,7 +328,7 @@ it("says how much money moved into or out of investments Spending and Income lea
   // 2,500.00 moved into the investment accounts over the range, counted as neither spending nor income.
   let invested = 250_000;
   read.mockImplementation(async (_budget: unknown, command: string) =>
-    command === "investments_report" ? portfolio() : command === "forecast" ? forecast() : { ...report(), invested },
+    command === "investmentsReport" ? portfolio() : command === "forecast" ? forecast() : { ...report(), invested },
   );
   sessionStorage.setItem("lb:reports:place", "categories");
   const first = open();
@@ -378,8 +383,8 @@ it("goes back from a report opened on the overview to the overview, with Alt+Lef
 
 it("names the report and the dialog an account is opened from, and keeps them while it is away", async () => {
   const held = portfolio();
-  held.holdings[1].byAccount = [{ accountId: "broker", asOf: "2026-11-17", amount: null, currency: "USD", value: 400_000, cost: 400_000, gain: 0 }];
-  read.mockImplementation(async (_budget: unknown, command: string) => (command === "investments_report" ? held : report()));
+  held.holdings[1].byAccount = [{ accountId: "broker", asOf: "2026-11-17", amount: null, currency: "USD", value: 400_000, cost: 400_000, gain: 0, rate: 0, share: 0.3361 }];
+  read.mockImplementation(async (_budget: unknown, command: string) => (command === "investmentsReport" ? held : report()));
   const opened = vi.fn();
   const props = { budget: investingBudget(), budgetId: "test", month: today().slice(0, 7), onInspect: vi.fn(), onOpenAccount: opened };
   const { rerender } = render(<Reports {...props} />);

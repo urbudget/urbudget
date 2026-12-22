@@ -1,12 +1,21 @@
 import { useEffect, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { desktop } from "./bridge";
+import { desktop, libraryCall } from "./bridge";
 
 export type EditorDraft = { budgetId: string; editorId: string; epoch: string; target: unknown; baseline: unknown; draft: unknown };
-export const editorDrafts = (budgetId?: string) => invoke<EditorDraft[]>("editor_recovery", { budgetId: budgetId ?? null });
-export const discardEditorDraft = (draft: EditorDraft) => invoke("editor_discard", { budgetId: draft.budgetId, id: draft.editorId, epoch: draft.epoch });
+export const editorDrafts = (budgetId?: string) => libraryCall<EditorDraft[]>("editor_recovery", { budgetId: budgetId ?? null });
+export const discardEditorDraft = (draft: EditorDraft) => libraryCall("editor_discard", { budgetId: draft.budgetId, id: draft.editorId, epoch: draft.epoch });
 
 const pendingCheckpoints = new Set<EditorCheckpoint>();
+// The open transaction editors' category choices (payeeChoice.ts), by editor: where the category
+// came from, the payee it was looked up for and the pair shown. A checkpoint keeps them beside the
+// fields, so a recovered edit tells a suggestion from a category chosen on purpose.
+const editorChoices = new Map<string, unknown>();
+const captures = new Set<() => void>();
+export function publishEditorChoice(editor: string, choice: object | null) {
+  if (choice) editorChoices.set(editor, choice);
+  else if (!editorChoices.delete(editor)) return;
+  for (const capture of captures) capture();
+}
 /** Includes leaf editors outside App's dialog state; the close path bounds this drain. */
 export async function flushAllEditorDrafts() {
   while (pendingCheckpoints.size) await Promise.all([...pendingCheckpoints].map(checkpoint => checkpoint.flush()));
@@ -30,14 +39,14 @@ export class EditorCheckpoint {
     if (encoded === this.previous) return;
     this.previous = encoded;
     const epoch = ++this.epoch;
-    this.lane = this.lane.catch(() => {}).then(() => epoch === this.epoch ? invoke("editor_checkpoint", {
+    this.lane = this.lane.catch(() => {}).then(() => epoch === this.epoch ? libraryCall("editor_checkpoint", {
       budgetId: this.budgetId, id: this.id, epoch: String(epoch), target: this.target, baseline: this.baseline, values: JSON.parse(encoded),
     }).then(() => { this.failed = false; }) : undefined).catch(error => { this.failed = true; this.failure(error); });
     this.track();
   }
   discard(onlyIfActive = false) {
     const epoch = this.epoch;
-    this.lane = this.lane.catch(() => {}).then(() => onlyIfActive && this.failed ? undefined : invoke("editor_discard", { budgetId: this.budgetId, id: this.id, epoch: String(epoch), ...(onlyIfActive ? {onlyIfActive: true} : {}) })).catch(this.failure);
+    this.lane = this.lane.catch(() => {}).then(() => onlyIfActive && this.failed ? undefined : libraryCall("editor_discard", { budgetId: this.budgetId, id: this.id, epoch: String(epoch), ...(onlyIfActive ? {onlyIfActive: true} : {}) })).catch(this.failure);
     this.track();
   }
   flush() { return this.lane; }
@@ -64,6 +73,7 @@ export function useEditorCheckpoint(budgetId: string, kind: string | null, budge
     const owned = session.current;
     let active = true;
     let lastFields: unknown[] = [];
+    let hadChoices = false;
     const capture = () => {
       if (!active) return;
       const fields = Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
@@ -73,9 +83,13 @@ export function useEditorCheckpoint(budgetId: string, kind: string | null, budge
         value: field.value, checked: field instanceof HTMLInputElement ? field.checked : undefined,
       }));
       if (fields.length) lastFields = fields;
-      if (fields.length || owned.epoch === 0 || raw.current !== undefined) owned.save({ fields: fields.length ? fields : lastFields, state: raw.current });
+      const choices = editorChoices.size > 0;
+      if (fields.length || owned.epoch === 0 || raw.current !== undefined || choices || hadChoices)
+        owned.save({ fields: fields.length ? fields : lastFields, state: raw.current, ...(choices ? { categoryChoices: Object.fromEntries(editorChoices) } : {}) });
+      hadChoices = choices;
     };
     captureNow.current = capture;
+    captures.add(capture);
     capture();
     // Clicks include keypad and custom choice controls whose values are rendered after the event.
     const afterEvent = () => queueMicrotask(capture);
@@ -84,6 +98,7 @@ export function useEditorCheckpoint(budgetId: string, kind: string | null, budge
     document.addEventListener("click", afterEvent);
     return () => {
       active = false;
+      captures.delete(capture);
       document.removeEventListener("input", afterEvent);
       document.removeEventListener("change", afterEvent);
       document.removeEventListener("click", afterEvent);

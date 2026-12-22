@@ -1,11 +1,12 @@
 import { api } from "./bridge";
-import { learnFromRename, ruleChanges } from "./bankNames";
+import { workflow } from "./steps";
+import type { Transform } from "./useBudget";
+import type { PayeeRulePreview } from "./engineReads";
+import { payeeRuleSuggestion } from "./payees";
 import { errorText } from "./format";
 import { useToast } from "./ui";
 import { formatCount, t, tn } from "./i18n";
 import { id, type Budget, type Transaction } from "./types";
-
-type Transform = (fn: (b: Budget) => Promise<Budget>) => Promise<void>;
 
 /**
  * Returns a function to call after a transaction is saved: when it came from a bank file and
@@ -17,18 +18,28 @@ export function useLearnPayee(transform: Transform, undo?: () => void) {
   const fail = (e: unknown) => toast({ message: errorText(e), tone: "error" });
   const count = formatCount;
   return (before: Budget, saved: Transaction) => {
-    const learned = learnFromRename(before, saved);
-    if (!learned) return;
-    const rule = { ...learned, id: id() };
+    // Only a transaction from a bank file, saved under a new payee, says what its bank text is called.
+    const prev = before.transactions.find((t) => t.id === saved.id);
+    const raw = prev?.importedPayee;
+    if (!prev || !raw || saved.transferAccountId || prev.payee === saved.payee) return;
+    // The engine says which rule text would give that bank text this payee from now on, if any would.
+    void payeeRuleSuggestion(before, { payee: saved.payee, text: raw }).then(({ match }) => match && offer(match, saved.payee.trim()), () => {});
+  };
+  function offer(match: string, payee: string) {
+    const rule = { id: id(), match, payee, categoryId: null };
     const add = async () => {
-      let others = 0;
+      // The engine saves the rule and says what it would change on earlier transactions, with the
+      // key that applying it checks (payee_rules.rs): one logic for the count and the change.
+      let shown: PayeeRulePreview | null = null;
       await transform(async (b) => {
-        const next = { ...b, payeeRules: [...(b.payeeRules ?? []), rule] };
-        others = ruleChanges(next, new Set([rule.id]));
-        return next;
+        const steps = [workflow({ type: "savePayeeRule", rule })];
+        shown = await api.payeeRulePreview(b, { ruleIds: [rule.id] }, undefined, steps);
+        return steps;
       });
+      const preview = shown as PayeeRulePreview | null;
+      const others = preview?.count ?? 0;
       const reapply = () =>
-        transform((b) => api.action(b, { type: "reapplyPayeeRules", ruleIds: [rule.id] })).then(
+        transform([workflow({ type: "reapplyPayeeRules", ruleIds: [rule.id], confirmedPreviewKey: preview?.previewKey })]).then(
           () =>
             toast({
               message: tn(others, "Updated {count} transaction.", "Updated {count} transactions.", { count: count(others) }),
@@ -56,5 +67,5 @@ export function useLearnPayee(transform: Transform, undo?: () => void) {
       duration: 10000,
       action: { label: t("Add rule"), onClick: () => void add().catch(fail) },
     });
-  };
+  }
 }

@@ -1,4 +1,4 @@
-// The engine's first template and its empty one, as `budget_templates` answers in English, for
+// The engine's first template and its empty one, as `budgetTemplates` answers in English, for
 // tests that mock the bridge (budget_templates.rs has the full list).
 import type { BudgetTemplate } from "./types";
 

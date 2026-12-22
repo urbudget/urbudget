@@ -12,8 +12,9 @@ import { BudgetFormatFields } from "./BudgetFormatFields";
 import { Tabs, usePageData, useToast } from "./ui";
 import { errorText, numberFormatFor } from "./format";
 import type { Theme } from "./theme";
-import type { SyncState } from "./useBudget";
+import type { Edit, Saved, SyncState, Transform } from "./useBudget";
 import type { Budget, DatabaseStatus, ImportResult, YnabImportRequest } from "./types";
+import { workflow } from "./steps";
 import { usePref, type Prefs } from "./prefs";
 import { keyLabel } from "./platform";
 import { AssistantSettings } from "./assistant/AssistantSettings";
@@ -208,6 +209,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
       ["Ctrl+S", msg("Save now")],
       ["Ctrl+B", msg("Collapse or expand the sidebar")],
       ["Ctrl+J", msg("Open or close the assistant")],
+      ["Ctrl+K", msg("Open search, or go back to its field")],
     ],
   ],
   [
@@ -304,6 +306,7 @@ export function SettingsPage({
   metadata,
   edit,
   transform,
+  saved: savedCalls,
   flush,
   onReload,
   onExport,
@@ -341,9 +344,11 @@ export function SettingsPage({
   sync: SyncState;
   syncLabel: string;
   metadata: DatabaseStatus | null;
-  edit: (update: (draft: Budget) => void) => void;
-  /** Makes a change worked out elsewhere (the assistant's notes) as one undo step, and saves it. */
-  transform?: (work: (budget: Budget) => Promise<Budget>) => Promise<void>;
+  edit: Edit;
+  /** Makes a change worked out elsewhere as one undo step, and saves it. */
+  transform?: Transform;
+  /** The runtime's own saves (the assistant's notes, a broker's statement), each one undo step. */
+  saved?: Saved;
   flush: () => Promise<boolean>;
   onReload: () => void;
   onExport: () => void;
@@ -394,12 +399,12 @@ export function SettingsPage({
         ]}
       />
 
-      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} openBudget={openBudget} manageBudgets={onManageBudgets} />}
+      {tab === "sync" && <SyncSettings cloud={cloud} budgetId={budgetId} isClean={isClean} manageBudgets={onManageBudgets} />}
 
       {tab === "general" && (
         <>
-          <PrivacySettings />
-          <section className="panel">
+          <div className="search-anchor" data-search-anchor="settings.hideAmounts"><PrivacySettings /></div>
+          <section className="panel" data-search-anchor="settings.budgetFormat">
             <h2>{t("Budget")}</h2>
             <label className="field-wide">
               {t("Budget name")}
@@ -408,9 +413,12 @@ export function SettingsPage({
                 maxLength={200}
                 validate={(v) => !!v.trim()}
                 onCommit={(name) =>
-                  edit((d) => {
-                    d.name = name.trim();
-                  })
+                  edit(
+                    (d) => {
+                      d.name = name.trim();
+                    },
+                    [workflow({ type: "setBudgetSettings", name })],
+                  )
                 }
               />
             </label>
@@ -421,11 +429,15 @@ export function SettingsPage({
                 dateFormat: budget.dateFormat ?? "iso",
               }}
               onChange={(v) =>
-                edit((d) => {
-                  d.currency = v.currency;
-                  d.numberFormat = v.numberFormat;
-                  d.dateFormat = v.dateFormat;
-                })
+                edit(
+                  (d) => {
+                    d.currency = v.currency;
+                    d.numberFormat = v.numberFormat;
+                    d.dateFormat = v.dateFormat;
+                  },
+                  // The engine keeps any number-format setting this window doesn't know.
+                  [workflow({ type: "setBudgetSettings", currency: v.currency, numberFormat: v.numberFormat, dateFormat: v.dateFormat })],
+                )
               }
             />
             <p className="help">{t("The currency only changes how amounts are labelled. Amounts are never converted.")}</p>
@@ -434,7 +446,7 @@ export function SettingsPage({
             <h2>{t("App")}</h2>
             <p className="help">{t("These apply on this computer, to every budget.")}</p>
             <div className="setting-list">
-              {desktop && <UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} />}
+              {desktop && <div className="search-anchor" data-search-anchor="settings.updates"><UpdateSetting updates={updates} version={version} onInstall={onInstallUpdate} /></div>}
               {desktop && !updates.asksPassword && (
                 <Toggle
                   pref="autoUpdate"
@@ -442,8 +454,8 @@ export function SettingsPage({
                   help={t("Once one has downloaded, UrBudget installs it when it has sat unused for a while (a Microsoft Store copy, also when you close it), saving your budget first. Off, updates wait for you to install them.")}
                 />
               )}
-              <LanguageChoice />
-              <div className="setting-row">
+              <div className="search-anchor" data-search-anchor="settings.language"><LanguageChoice /></div>
+              <div className="setting-row" data-search-anchor="settings.theme">
                 <span>
                   <strong>{t("Theme")}</strong>
                   <small>{t("Light, dark, or whatever your system uses.")}</small>
@@ -479,7 +491,7 @@ export function SettingsPage({
                   ["6", t("Saturday")],
                 ]}
               />
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.resetLayout">
                 <span>
                   <strong>{t("Layout")}</strong>
                   <small>{t("Put column widths, collapsed groups and the sidebar back to how they started.")}</small>
@@ -495,7 +507,7 @@ export function SettingsPage({
                 </button>
               </div>
               <GuideRows />
-              <SendFeedbackRow />
+              <div className="search-anchor" data-search-anchor="settings.feedback"><SendFeedbackRow /></div>
             </div>
           </section>
         </>
@@ -574,13 +586,13 @@ export function SettingsPage({
         </section>
       )}
 
-      {tab === "assistant" && <AssistantSettings budget={budget} transform={transform} />}
+      {tab === "assistant" && <AssistantSettings budget={budget} saved={savedCalls} />}
 
       {tab === "import" && (
         <>
-          <BankSyncSettings budget={budget} edit={edit} onSync={onBankSync} />
-          {transform && <InvestmentsSettings budget={budget} transform={transform} />}
-          <YnabFileImport budget={budget} openBudget={openBudget} />
+          {transform && <BankSyncSettings budget={budget} edit={edit} transform={transform} onSync={onBankSync} />}
+          {transform && savedCalls && <div className="search-anchor" data-search-anchor="settings.ibkr"><InvestmentsSettings budget={budget} transform={transform} saved={savedCalls} /></div>}
+          <div className="search-anchor" data-search-anchor="settings.ynab"><YnabFileImport budget={budget} openBudget={openBudget} /></div>
           <YnabImport
             budgetId={budgetId}
             onResolve={resolveYnab}
@@ -606,7 +618,7 @@ export function SettingsPage({
       {tab === "backup" && (
         <>
           <section className="panel">
-            <h2>{t("Back up")}</h2>
+            <h2 data-search-anchor="settings.backups">{t("Back up")}</h2>
             <p className="help">
               {/* "backups" is the folder's name on disk. */}
               {t("A backup is a copy of this budget's database file, kept in the {folder} folder next to it. Safety copies are made before replacing imported or synced data.", { folder: <em>backups</em> })}
@@ -638,7 +650,7 @@ export function SettingsPage({
                 title={t("Back up when the app closes")}
                 help={t("A copy of this budget's database, saved in its backups folder each time you close the app.")}
               />
-              <BackupRetention fail={fail} />
+              <div className="search-anchor" data-search-anchor="settings.backupRetention"><BackupRetention fail={fail} /></div>
             </div>
           </section>
           <section className="panel">
@@ -650,7 +662,7 @@ export function SettingsPage({
               </div>
             )}
             <div className="setting-list">
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.fullBackup">
                 <span>
                   <strong>{t("Full backup file")}</strong>
                   <small>{t("Everything in this budget, including unsaved changes, as one .json file.")}</small>
@@ -668,7 +680,7 @@ export function SettingsPage({
                   <ArrowDownLeft size={15} /> {t("Restore…")}
                 </button>
               </div>
-              <div className="setting-row">
+              <div className="setting-row" data-search-anchor="settings.ynab">
                 <span>
                   <strong>{t("Export for YNAB")}</strong>
                   <small>{t("Plan and register CSV files in YNAB's format.")}</small>

@@ -1,16 +1,6 @@
 import { produce } from "immer";
 import { describe, expect, it } from "vitest";
-import {
-  addCategory,
-  addGroup,
-  deleteCategory,
-  deleteGroup,
-  moveCategory,
-  moveGroup,
-  renameGroup,
-  setHidden,
-  stepCategory,
-} from "./budgetEdits";
+import { moveGroup, stepCategory } from "./budgetEdits";
 import { orderedGroups } from "./categories";
 import type { Budget, Transaction } from "./types";
 
@@ -54,58 +44,28 @@ const base: Budget = {
 };
 const layout = (b: Budget) => orderedGroups(b, { empty: true }).map((g) => `${g.name}: ${g.categories.map((c) => c.id).join(",")}`);
 
+// A category's and a group's edits (saveCategory, organizeCategory, renameGroup, addGroup,
+// deleteGroup) are the engine's (workflows.rs and its tests); moving a group is the desktop's.
 describe("category and group edits", () => {
-  it("deleting a category moves its history and merges its assignments", () => {
-    const b = produce(base, (d) => deleteCategory(d, "food", "fun"));
-    expect(b.categories.map((c) => c.id)).not.toContain("food");
-    expect(b.transactions[0].splits[0].categoryId).toBe("fun");
-    expect(b.schedules![0].transaction.splits[0].categoryId).toBe("fun");
-    expect(b.payeeRules![0].categoryId).toBe("fun");
-    expect(b.loans![0].categoryId).toBe("fun");
-    expect(b.assignments).toEqual([
-      { month: "2026-10", categoryId: "fun", amount: 350 },
-      { month: "2026-11", categoryId: "fun", amount: 200 },
-    ]);
-  });
-  it("deleting into Unassigned releases assignments and unpairs loan terms", () => {
-    const b = produce(base, (d) => deleteCategory(d, "food", null));
-    expect(b.transactions[0].splits[0].categoryId).toBeNull();
-    // Moved there on purpose, so it doesn't then ask for a category.
-    expect(b.transactions[0].splits[0].unassigned).toBe(true);
-    expect(b.assignments.map((a) => a.categoryId)).toEqual(["fun"]);
-    expect(b.loans).toEqual([{ ...base.loans![0], categoryId: "" }]);
-  });
-  it("adds categories at the end of their group, and empty groups", () => {
-    const b = produce(base, (d) => {
-      addCategory(d, "Bills", "Water");
-      addGroup(d, "Savings");
-    });
-    const added = b.categories.at(-1)!.id;
-    expect(layout(b)).toEqual(["Bills: rent,power," + added, "Living: food,fun", "Savings: "]);
-    expect(produce(b, (d) => void addGroup(d, "Bills"))).toBe(b);
-  });
-  it("renames, merges and deletes groups", () => {
-    const renamed = produce(base, (d) => renameGroup(d, "Bills", "Housing"));
-    expect(layout(renamed)).toEqual(["Housing: rent,power", "Living: food,fun"]);
-    const merged = produce(base, (d) => renameGroup(d, "Bills", "Living"));
-    expect(layout(merged)).toEqual(["Living: rent,power,food,fun"]);
-    const deleted = produce(base, (d) => deleteGroup(d, "Bills", "Living"));
-    expect(layout(deleted)).toEqual(["Living: rent,power,food,fun"]);
-    const refused = produce(base, (d) => deleteGroup(d, "Bills"));
-    expect(layout(refused)).toEqual(layout(base));
-  });
-  it("moves categories and groups by drag or step", () => {
-    const dragged = produce(base, (d) => moveCategory(d, "fun", "Bills", "power"));
-    expect(layout(dragged)).toEqual(["Bills: rent,fun,power", "Living: food"]);
-    const stepped = produce(base, (d) => stepCategory(d, "food", -1));
-    expect(layout(stepped)).toEqual(["Bills: rent,power,food", "Living: fun"]);
-    const down = produce(base, (d) => stepCategory(d, "power", 1));
-    expect(layout(down)).toEqual(["Bills: rent", "Living: power,food,fun"]);
+  // Deleting a category is the engine's (category_replace.rs and its tests, brief 03b).
+  it("steps a category among the visible ones as the engine's move, and moves groups", () => {
+    // Up past the top of its group: last in the one above.
+    expect(stepCategory(base, "food", -1)).toEqual({ type: "organizeCategory", id: "food", group: "Bills" });
+    // Down past the bottom of its group: first in the one below.
+    expect(stepCategory(base, "power", 1)).toEqual({ type: "organizeCategory", id: "power", group: "Living", beforeId: "food" });
+    // Within its group: before the one it passes, or last.
+    expect(stepCategory(base, "fun", -1)).toEqual({ type: "organizeCategory", id: "fun", group: "Living", beforeId: "food" });
+    expect(stepCategory(base, "rent", 1)).toEqual({ type: "organizeCategory", id: "rent", group: "Bills" });
+    // A hidden neighbour is passed over; at either end there's nowhere to go.
+    const hidden = { ...base, categories: base.categories.map((c) => (c.id === "food" ? { ...c, hidden: true } : c)) };
+    expect(stepCategory(hidden, "power", 1)).toEqual({ type: "organizeCategory", id: "power", group: "Living", beforeId: "fun" });
+    expect(stepCategory(base, "rent", -1)).toBeNull();
+    expect(stepCategory(base, "fun", 1)).toBeNull();
     const groups = produce(base, (d) => moveGroup(d, "Living", "Bills"));
     expect(layout(groups)).toEqual(["Living: food,fun", "Bills: rent,power"]);
   });
-  it("hides categories into their own display group", () => {
-    const b = produce(base, (d) => setHidden(d, ["power"], true));
+  it("shows hidden categories in their own display group", () => {
+    const b = { ...base, categories: base.categories.map((c) => (c.id === "power" ? { ...c, hidden: true } : c)) };
     expect(layout(b)).toEqual(["Bills: rent", "Living: food,fun", "Hidden categories: power"]);
   });
 });

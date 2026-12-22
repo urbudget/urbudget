@@ -1,8 +1,9 @@
-import { invoke } from "@tauri-apps/api/core";
-import { change, read, type BankRow } from "./bridge";
-import { apply, type Patch } from "./patch";
+import { engineCall as bank } from "./engineCall";
+import { engineAsk, type BankRow } from "./bridge";
 import type { ImportChoice } from "./BankImport";
+import { step, type Step } from "./steps";
 import type { Budget } from "./types";
+import type { Saved } from "./useBudget";
 
 /** An account in the last statement from Interactive Brokers. */
 export type IbkrAccount = {
@@ -70,30 +71,28 @@ export type IbkrLink = {
 
 /** Interactive Brokers through its Flex Web Service (see ../crates/urbudget-services/src/ibkr.rs). */
 export const ibkr = {
-  status: () => invoke<IbkrStatus>("ibkr_status"),
+  status: () => bank<IbkrStatus>("ibkr_status"),
   /**
    * Checks the token and query by fetching the statement, and keeps them if it comes: beside
    * the logins already here, or in place of the one they renew.
    */
-  connect: (token: string, query: string) => invoke<IbkrStatus>("ibkr_connect", { token, query }),
+  connect: (token: string, query: string) => bank<IbkrStatus>("ibkr_connect", { token, query }),
   /** Fetches every login's statement again with the tokens that are kept. It can take a minute. */
-  fetch: () => invoke<IbkrStatus>("ibkr_fetch"),
+  fetch: () => bank<IbkrStatus>("ibkr_fetch"),
   /** Reads a statement saved from Client Portal, in place of a fetch. */
-  file: (content: string) => invoke<IbkrStatus>("ibkr_file", { content }),
+  file: (content: string) => bank<IbkrStatus>("ibkr_file", { content }),
   /** Forgets one login, by its query id, or all of them. */
-  disconnect: (query?: string) => invoke<IbkrStatus>("ibkr_disconnect", { query: query ?? null }),
+  disconnect: (query?: string) => bank<IbkrStatus>("ibkr_disconnect", { query: query ?? null }),
   /** Opens Interactive Brokers' page on making a Flex Web Service token. */
-  openGuide: () => invoke<void>("ibkr_open"),
+  openGuide: () => bank<void>("ibkr_open"),
   /** The last statement's accounts against `budget`: what's linked, what needs a rate, deposits to review. */
-  review: (budget: Budget) => read<IbkrReview>(budget, "ibkr_review"),
+  review: (budget: Budget) => engineAsk<IbkrReview>(budget, "ibkr_review"),
   /**
-   * Brings the last statement into every linked account, and into the ones in `links`. A
-   * statement that changes nothing gives `budget` itself back, so the caller can tell.
+   * Brings the last statement into every linked account, and into the ones in `links`, as one edit
+   * (`saved.commit`): the budget saved. A statement that changes nothing saves nothing, and gives
+   * the budget back as it was.
    */
-  apply: async (budget: Budget, links: IbkrLink[] = []) => {
-    const patch = await read<Patch>(budget, "ibkr_apply", { links });
-    return Object.values(patch).every((part) => part == null) ? budget : apply(budget, patch);
-  },
-  /** Imports reviewed deposits and withdrawals into `account`. */
-  import: (budget: Budget, account: string, choices: ImportChoice[]) => change(budget, "ibkr_import", { account, choices }),
+  apply: async (saved: Saved, links: IbkrLink[] = []) => (await saved.commit("ibkr_apply", { links })).budget,
+  /** The edit step that imports reviewed deposits and withdrawals into `account` (the engine's `investmentImport`). */
+  importStep: (account: string, choices: ImportChoice[]): Step => step("investmentImport", { accountId: account, choices }),
 };

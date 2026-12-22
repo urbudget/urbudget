@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Search, X } from "lucide-react";
 import { Popover } from "./ui";
-import { payeeIndex } from "./payees";
+import { usePayees } from "./payees";
 import { sameTerm, suggest, termLabel, type Suggestion, type Term } from "./search";
 import type { Budget } from "./types";
 import { getDirection, t, useLanguage } from "./i18n";
@@ -39,7 +39,8 @@ export function SearchBox({
   const [hidden, setHidden] = useState({ start: false, end: false });
   const [active, setActive] = useState(0);
   const expanded = used || terms.length > 0 || !!text;
-  const payees = useMemo(() => payeeIndex(budget).map((p) => p.name), [budget.transactions, budget.payees]);
+  const listed = usePayees(budget)?.payees;
+  const payees = useMemo(() => (listed ?? []).map((p) => p.name), [listed]);
   // Suggestions' labels are in the language in use.
   const language = useLanguage();
   const suggestions = useMemo(

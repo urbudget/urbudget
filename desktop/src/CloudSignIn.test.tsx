@@ -5,14 +5,21 @@ import { useCloud, type Cloud, type CloudStatus, type Overview } from "./cloud";
 import { ToastProvider } from "./ui";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({version:"1",activeId:null,entries:[]}) } }));
 let status: CloudStatus;
 let overview: Overview;
 let start: { ok: boolean; reviewAccess?: boolean; devCode?: string };
 const commands = (command: string) => native.invoke.mock.calls.filter(([name]) => name === command);
 const state = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });
-const syncView = (model: Cloud) => <ToastProvider><SyncSettings cloud={model} budgetId="test" isClean={() => true} openBudget={vi.fn()} /></ToastProvider>;
+const syncView = (model: Cloud) => <ToastProvider><SyncSettings cloud={model} budgetId="test" isClean={() => true} /></ToastProvider>;
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -41,7 +48,7 @@ it("renders lifecycle states with no open budget, including a newer native state
     // Simulate the native JSON boundary, where older frontends may see newer values.
     budgets: phases.map(phase => ({ id: phase, name: `Budget ${phase}`, state: phase, device: null, updatedAt: null, message: null })) as NonNullable<CloudStatus["sync"]["last"]>["budgets"],
   } } };
-  render(<ToastProvider><SyncSettings cloud={state()} budgetId="" isClean={() => true} openBudget={vi.fn()} /></ToastProvider>);
+  render(<ToastProvider><SyncSettings cloud={state()} budgetId="" isClean={() => true} /></ToastProvider>);
   // Listed: the ones that need someone, a state this version doesn't know among them.
   expect(await screen.findByText("Recovered local changes")).toBeTruthy();
   expect(screen.getByText("Sync needs you")).toBeTruthy();

@@ -38,15 +38,9 @@ export function YnabFileImport({
   const [preview, setPreview] = useState<Budget | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  // Keep the open budget's separators, dates and hidden-currency choice. Otherwise a different
-  // currency uses its own usual position. The preview and the created budget share this format.
-  const importedNumberFormat =
-    preview && preview.currency !== budget.currency
-      ? {
-          ...numberFormatFor(preview.currency, budget.numberFormat),
-          symbol: budget.numberFormat?.symbol === "none" ? "none" as const : numberFormatFor(preview.currency).symbol,
-        }
-      : budget.numberFormat;
+  // The preview's amounts as the created budget shows them: where it leaves the symbol out, in its
+  // currency's usual position.
+  const importedNumberFormat = preview ? numberFormatFor(preview.currency, preview.numberFormat) : undefined;
 
   const read = async (chosen: File[], dateOrder: Order) => {
     if (!chosen.length) return;
@@ -65,7 +59,10 @@ export function YnabFileImport({
       for (const file of chosen) {
         payload.push({ name: file.name, bytes: Array.from(new Uint8Array(await file.arrayBuffer())) });
       }
-      setPreview(await api.importYnabFiles(payload, dateOrder || null, budget.currency));
+      const read = await api.importYnabFiles(payload, dateOrder || null, budget.currency);
+      // What it takes from the open budget (its separators, dates and hidden-currency choice) is the
+      // engine's (`import_formats`): the preview and the created budget share it.
+      setPreview({ ...read, ...(await api.importFormats(read.currency, budget)) } as Budget);
       setMessage("");
     } catch (e) {
       setMessage(errorText(e));
@@ -76,7 +73,7 @@ export function YnabFileImport({
   const create = async () => {
     if (!preview || busy) return;
     setBusy(true);
-    const imported = { ...preview, numberFormat: importedNumberFormat, dateFormat: budget.dateFormat };
+    const imported = preview;
     try {
       if (onBudget) return await onBudget(imported);
       // Opening may fail after creation succeeded; a retry must reuse that saved budget.
@@ -159,13 +156,13 @@ export function YnabFileImport({
           <p>
             {t("{name}: {accounts} ({cash} budget, {credit} credit, {tracking} tracking), {categories}, {transactions} and {months} of assignments.", {
               name: <strong>{preview.name}</strong>,
-              accounts: tn(preview.accounts.length, "{count} accounts", "{count} accounts"),
+              accounts: tn(preview.accounts.length, "{count} account", "{count} accounts"),
               cash: kinds("cash").length,
               credit: kinds("credit").length,
               tracking: tracking.length,
-              categories: tn(preview.categories.length, "{count} categories", "{count} categories"),
-              transactions: tn(preview.transactions.length, "{count} transactions", "{count} transactions"),
-              months: tn(months, "{count} months", "{count} months"),
+              categories: tn(preview.categories.length, "{count} category", "{count} categories"),
+              transactions: tn(preview.transactions.length, "{count} transaction", "{count} transactions"),
+              months: tn(months, "{count} month", "{count} months"),
             })}
           </p>
           <p>

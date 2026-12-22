@@ -1,8 +1,8 @@
-import { invoke } from "@tauri-apps/api/core";
-import { change, read, type BankRow } from "./bridge";
+import { engineCall as bank } from "./engineCall";
+import { expand, type BankRow, type CompactReview } from "./bridge";
 import type { ImportChoice } from "./BankImport";
-import { apply, type Patch } from "./patch";
-import type { Budget } from "./types";
+import { bankImportStep, step, type Step } from "./steps";
+import type { Saved } from "./useBudget";
 
 /** An account at SimpleFIN Bridge, for choosing which budget account it fills. */
 export type SimpleFinAccount = {
@@ -38,8 +38,8 @@ export type AccountReview = {
   /** How many holdings the bank sent for an investment account: with any, `holdings` brings them in. */
   holdings?: number;
 };
-export type Synced = {
-  reviews: AccountReview[];
+export type Synced<Review = AccountReview> = {
+  reviews: Review[];
   messages: string[];
   /** The day of the download; an imported account is synced through it. */
   through: string;
@@ -47,30 +47,39 @@ export type Synced = {
   dailyLimit: number;
 };
 
+/** An account's review as the runtime sends it: each list of possible matches once (`expand`). */
+type CompactAccountReview = Omit<AccountReview, "rows"> & { rows: CompactReview["items"]; candidateSets?: CompactReview["candidateSets"] };
+
 /** Bank sync through SimpleFIN Bridge (see ../crates/urbudget-services/src/simplefin.rs). */
 export const simplefin = {
-  status: () => invoke<SimpleFinStatus>("simplefin_status"),
+  status: () => bank<SimpleFinStatus>("simplefin_status"),
   /** Claims a setup token (it works once) and lists the accounts. */
-  connect: (token: string) => invoke<SimpleFinStatus>("simplefin_connect", { token }),
+  connect: (token: string) => bank<SimpleFinStatus>("simplefin_connect", { token }),
   /** Lists the accounts again: one request. */
-  refresh: () => invoke<SimpleFinStatus>("simplefin_accounts"),
-  disconnect: () => invoke<SimpleFinStatus>("simplefin_disconnect"),
+  refresh: () => bank<SimpleFinStatus>("simplefin_accounts"),
+  disconnect: () => bank<SimpleFinStatus>("simplefin_disconnect"),
   /** Opens SimpleFIN Bridge's page for making a setup token. */
-  openBridge: () => invoke<void>("simplefin_open"),
+  openBridge: () => bank<void>("simplefin_open"),
   /**
-   * Every linked account's review rows. `refresh` downloads (one request, more for a long first
-   * sync); without it the last download is checked against `budget` again.
+   * Every linked account's review rows, checked against the saved budget, once the window's edits
+   * are saved (`saved.read`). `refresh` downloads (one request, more for a long first sync); without
+   * it the last download is checked again.
    */
-  sync: (budget: Budget, refresh: boolean) => read<Synced>(budget, "simplefin_sync", { refresh }),
-  /** Imports the reviewed rows into `account` and records it as synced through `through`. */
-  import: (budget: Budget, account: string, choices: ImportChoice[], through: string) =>
-    change(budget, "simplefin_import", { account, choices, through }),
-  /**
-   * Brings what the linked investment accounts hold into the budget, from the last download. A
-   * download that says what the last one did gives `budget` itself back, so nothing is saved.
-   */
-  holdings: async (budget: Budget) => {
-    const patch = await read<Patch>(budget, "simplefin_holdings");
-    return Object.values(patch).every((part) => part == null) ? budget : apply(budget, patch);
+  sync: async (saved: Saved, refresh: boolean): Promise<Synced> => {
+    const synced = await saved.read<Synced<CompactAccountReview>>("simplefin_sync", { refresh });
+    return {
+      ...synced,
+      reviews: synced.reviews.map(({ rows, candidateSets, ...review }) => ({ ...review, rows: expand({ items: rows, candidateSets: candidateSets ?? [] }) })),
+    };
   },
+  /** The edit step that imports the reviewed rows into `account`, as a bank file's are, and
+   * records it as synced through `through` (the engine's `bankApply`). */
+  importStep: (account: string, choices: ImportChoice[], through: string): Step =>
+    step("bankApply", { ...(bankImportStep(account, choices) as { params: Record<string, unknown> }).params, through }),
+  /**
+   * Brings what the linked investment accounts hold into the budget, from the last download, as
+   * one edit (`saved.commit`): the budget saved. A download that says what the last one did saves
+   * nothing, and gives the budget back as it was.
+   */
+  holdings: async (saved: Saved) => (await saved.commit("simplefin_holdings")).budget,
 };

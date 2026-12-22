@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { MessageSquareText, Undo2 } from "lucide-react";
-import { api, type BankRow, type RefundOf } from "./bridge";
-import { placeholder } from "./bankNames";
-import { unassignedLine } from "./accounting";
+import { Landmark, MessageSquareText, Undo2 } from "lucide-react";
+import { api, type BankRow, type MatchReason, type RefundOf, type StatementCharge } from "./bridge";
+import { subcategoryIndex, subcategoryPath } from "./categories";
 import { formatDate, money } from "./format";
 import { today, type Budget } from "./types";
+import type { NeedsCategory } from "./needsCategory";
 import { BusyLabel, Combobox, useVirtualRows, type Option } from "./ui";
 import { list, t, tn } from "./i18n";
 import "./import.css";
@@ -12,40 +12,19 @@ import "./import.css";
 /** Each review row is this tall, so a long bank file only renders the rows in view. */
 const REVIEW_ROW = 41;
 /**
- * A statement's text: UTF-16 or UTF-8 as its byte-order mark says, else UTF-8, else what the engine
- * makes of its bytes: a workbook's sheet as CSV (the one named, else the one most like a statement,
- * with the names of the others), a ZIP of statements, or text in the encoding its bytes fit
- * (Windows-1250 or -1252 in Europe, Shift_JIS, GBK, Windows-1251…). A PDF it turns away.
+ * A statement's text, as the engine reads the file's bytes (`decode_statement`): the encoding its
+ * byte-order mark says, UTF-16 without one, UTF-8, else the encoding its bytes fit (Windows-1250
+ * or -1252 in Europe, Shift_JIS, GBK, Windows-1251…); a workbook's sheet as CSV (the one named,
+ * else the one most like a statement, with the names of the others); a ZIP of statements. A PDF
+ * it turns away.
  */
 export async function statementFile(file: Blob, sheet: string | null = null): Promise<{ text: string; sheets: string[]; sheet?: string }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  const text = (t: string) => ({ text: t, sheets: [] });
-  const decode = (encoding: string, from = 0) => text(new TextDecoder(encoding).decode(bytes.subarray(from)));
-  // The engine gets the bytes as ISO-8859-1, a character for each.
-  const engine = async () => {
-    let latin1 = "";
-    for (let i = 0; i < bytes.length; i += 0x8000) latin1 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    const read = await api.decodeStatement(latin1, sheet);
-    return { text: read.text, sheets: read.sheets ?? [], sheet: read.sheet };
-  };
-  // An Excel or OpenDocument workbook, a ZIP, a PDF: not text at all.
-  const starts = (...signature: number[]) => signature.every((b, i) => bytes[i] === b);
-  if (starts(0x50, 0x4b, 0x03, 0x04) || starts(0xd0, 0xcf, 0x11, 0xe0) || starts(0x25, 0x50, 0x44, 0x46)) return engine();
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return decode("utf-16le", 2);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return decode("utf-16be", 2);
-  // UTF-16 without a mark: plain text has a zero in every other byte.
-  const head = bytes.subarray(0, 400);
-  const zeros = (odd: number) => head.filter((b, i) => i % 2 === odd && b === 0).length;
-  if (head.length >= 4 && zeros(1) > head.length / 4) return decode("utf-16le");
-  if (head.length >= 4 && zeros(0) > head.length / 4) return decode("utf-16be");
-  try {
-    return text(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    return engine();
-  }
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  const read = await api.decodeStatement(btoa(binary), sheet);
+  return { text: read.text, sheets: read.sheets ?? [], sheet: read.sheet };
 }
-/** A statement's text (see `statementFile`). */
-export const statementText = async (file: Blob) => (await statementFile(file)).text;
 
 /**
  * A row's choice lists at most this many possible matches, the nearest in date: an account with
@@ -86,22 +65,23 @@ export type Uncategorized = { ids: string[]; accounts: string[] };
 export const ATTACH_LIMIT = 200;
 
 /**
- * The transactions in `after` that weren't in `before` and still have no category: none at all,
- * or the Uncategorized placeholder. Payee rules may have categorized the rest. Tracking accounts
- * don't use categories, and transfers don't need one; nor does income, which is Unassigned's.
+ * The transactions in `after` that weren't in `before` and need a category, as the sidebar counts
+ * them: the engine's one Needs-a-category set through today (needsCategory.ts), and the budget
+ * accounts whose money they spend. Payee rules may have categorized the rest. The import is saved
+ * either way: when the set can't be read, there's nothing to offer.
  */
-export function uncategorizedImports(before: Budget, after: Budget): Uncategorized {
+export async function uncategorizedImports(before: Budget, after: Budget): Promise<Uncategorized> {
   const known = new Set(before.transactions.map((t) => t.id));
-  const budgeted = new Set(after.accounts.filter((a) => a.kind !== "tracking" && a.onBudget !== false).map((a) => a.id));
-  const fresh = after.transactions.filter(
-    (t) =>
-      !known.has(t.id) &&
-      budgeted.has(t.accountId) &&
-      !t.transferAccountId &&
-      t.splits.every((s) => !s.transferAccountId && (s.categoryId ? placeholder(after, s.categoryId) : !unassignedLine(t, s, (id) => budgeted.has(id)))),
-  );
-  const accounts = [...new Set(fresh.map((t) => t.accountId))].map((id) => after.accounts.find((a) => a.id === id)!.name);
-  return { ids: fresh.map((t) => t.id), accounts };
+  let read: NeedsCategory | null = null;
+  try {
+    read = await api.needsCategory(after, today());
+  } catch {
+    // Nothing to offer.
+  }
+  const fresh = (read?.transactions ?? []).filter((e) => !known.has(e.transactionId));
+  const names = new Map(after.accounts.map((a) => [a.id, a.name]));
+  const accounts = [...new Set(fresh.flatMap((e) => e.budgetAccountIds))].map((id) => names.get(id) ?? id);
+  return { ids: fresh.map((e) => e.transactionId), accounts };
 }
 const join = (names: string[]) =>
   names.length < 2 ? names.join("") : t("{items} and {last}", { items: list(names.slice(0, -1)), last: names[names.length - 1] });
@@ -123,21 +103,45 @@ export function categorizeText({ ids, accounts }: Uncategorized) {
 }
 
 export type ImportChoice = { row: BankRow; action: string; matchId: string | null };
-/** What's chosen in a review so far: each row's choice, and the ID each row added separately imports with. */
-export type ReviewChoices = { picked: Record<string, string>; separate?: Record<string, string> };
+/**
+ * What's chosen in a review so far: each row's choice, what the review said of the row when it
+ * was chosen (a choice holds only while that's unchanged), and the ID each row added separately
+ * imports with.
+ */
+export type ReviewChoices = { picked: Record<string, string>; evidence?: Record<string, string>; separate?: Record<string, string> };
 
 /**
- * Skip known bank IDs and take a single match only when that account side has not been imported.
- * A transfer the bank text doesn't back up is only suggested: amount and date alone can't tell it
- * from a card payment of the same sum.
+ * The engine's suggestion for a row (B03): skip what's imported, add what nothing could be, match
+ * only what it has evidence for, and leave the rest to the user. A row without one (an older
+ * engine's) is never matched on its amount alone.
  */
-const defaultChoice = (r: BankRow) => {
+export const defaultChoice = (r: BankRow) => {
+  if (r.suggestedAction) {
+    if (r.suggestedAction !== "match") return r.suggestedAction;
+    return r.suggestedMatchId && r.candidates.includes(r.suggestedMatchId) ? `match:${r.suggestedMatchId}` : "review";
+  }
   if (r.duplicate) return "skip";
-  if (r.possibleDuplicate) return "review";
-  if (!r.candidates.length) return "new";
-  const [only] = r.candidates;
-  if (r.candidates.length > 1 || r.previouslyMatchedCandidates?.includes(only)) return "review";
-  return r.transferCandidates?.includes(only) && !r.transferSure ? "review" : `match:${only}`;
+  return r.possibleDuplicate || r.candidates.length ? "review" : "new";
+};
+/** What the review said of a row: a choice made against it holds only while it's the same. */
+const evidenceOf = (r: BankRow) => [r.suggestedAction ?? "", r.suggestedMatchId ?? "", r.matchReason ?? "", r.candidates.length].join("|");
+
+/** Why a row waits for a choice, in the choice's own words (`bank_import::reason`). */
+const waitingLabel: Partial<Record<MatchReason, () => string>> = {
+  noMerchantEvidence: () => t("Same amount, another payee — choose"),
+  dateGap: () => t("Same amount, days apart — choose"),
+  ambiguous: () => t("Several could match — choose"),
+  sharedCandidate: () => t("Another row may be the same — choose"),
+  previouslyMatched: () => t("Matched to another bank row — choose"),
+  nearAmount: () => t("Amounts differ a little — choose"),
+  structural: () => t("Matching makes it a transfer — choose"),
+};
+/** Why a match is suggested. */
+const suggestedBecause: Partial<Record<MatchReason, () => string>> = {
+  sameMerchant: () => t("Suggested: same payee"),
+  payeeRule: () => t("Suggested: your payee rule"),
+  scheduled: () => t("Suggested: scheduled transaction"),
+  sameTransfer: () => t("Suggested: same transfer"),
 };
 
 /** What a row of money in may be: a refund of a purchase, with its category when it gives one. */
@@ -147,8 +151,25 @@ export function refundText(refund: RefundOf, budget: Budget) {
       payee: refund.payee,
     });
   const category = refund.categoryId && budget.categories.find((c) => c.id === refund.categoryId)?.name;
+  const child = refund.subcategoryId ? subcategoryIndex(budget).get(refund.subcategoryId) : undefined;
   const of = t("Refund of {payee} · {amount} on {date}", { payee: refund.payee, amount: money(-refund.amount), date: formatDate(refund.date) });
-  return `${of}${category ? ` · ${category}` : ""}`;
+  // A subcategory as the app writes it elsewhere: the translated path, each name in its own direction.
+  const where = category && child && child.categoryId === refund.categoryId ? subcategoryPath(category, child.name) : category;
+  return `${of}${where ? ` · ${where}` : ""}`;
+}
+
+/** Adding a row as a schedule's occurrence not entered yet ("Add as the scheduled Rent due 5 Jan 2027"). */
+export function scheduleLinkLabel(link: NonNullable<BankRow["scheduleLink"]>) {
+  const date = formatDate(link.scheduledDate);
+  return link.payee
+    ? t("Add as the scheduled {payee} due {date}", { payee: link.payee, date })
+    : t("Add as the scheduled transaction due {date}", { date });
+}
+
+/** What a lender's row on a planned loan's account becomes, imported as new: its installment's statement. */
+export function statementChargeText(charge: StatementCharge) {
+  const of = t("The lender's charge for the installment due {date}", { date: formatDate(charge.dueDate) });
+  return charge.replaces.length ? `${of} · ${t("replaces the estimate of {amount}", { amount: money(charge.estimated) })}` : of;
 }
 
 /**
@@ -200,15 +221,29 @@ export function ImportReview({
   const kept = given ?? own;
   const keep = onChoices ?? setOwn;
   const choices = kept.picked;
-  const setChoices = (picked: Record<string, string>) => keep({ ...kept, picked });
+  // A choice made by the user, with what the review said of each row it's for.
+  const setChoices = (picked: Record<string, string>) => {
+    const evidence = { ...kept.evidence };
+    for (const r of rows) if (picked[r.id] !== undefined && picked[r.id] !== choices[r.id]) evidence[r.id] = evidenceOf(r);
+    keep({ ...kept, picked, evidence });
+  };
+  // Whether the user's choice for a row was made when the review said something else of it (a
+  // skip always holds): it's asked for again, never replaced by the suggestion.
+  const outdated = (r: BankRow) => {
+    const selected = choices[r.id];
+    const seen = kept.evidence?.[r.id];
+    return selected !== undefined && selected !== "skip" && seen !== undefined && seen !== evidenceOf(r);
+  };
   // The accounts a row can be a transfer with: none for a row that names its other side.
   const offered = (r: BankRow) =>
     r.duplicate || r.transferAccountId ? [] : (others ?? []).filter((a) => a.since === undefined || a.since <= r.date);
   // Kept choices are checked against the rows as they are now, as any other.
   const choice = (r: BankRow) => {
     if (r.duplicate) return r.idless && choices[r.id] === "separate" ? "separate" : "skip";
+    if (outdated(r)) return "review";
     const selected = choices[r.id];
     if (selected?.startsWith("match:") && !r.candidates.includes(selected.slice(6))) return "review";
+    if (selected === "schedule" && !r.scheduleLink) return "review";
     // An account chosen for it that it can no longer be a transfer with.
     if (selected?.startsWith("transfer:") && !offered(r).some((a) => a.id === selected.slice(9))) return defaultChoice(r);
     return selected ?? defaultChoice(r);
@@ -241,6 +276,12 @@ export function ImportReview({
     const chosen = choice(r).startsWith("match:") ? choice(r).slice(6) : null;
     return chosen && !list.includes(chosen) ? [...list, chosen] : list;
   };
+  // The suggested match first: the likeliest, as the engine judged this row.
+  const ranked = (r: BankRow) => {
+    const all = listed(r);
+    const first = r.suggestedMatchId;
+    return first && all.includes(first) ? [first, ...all.filter((id) => id !== first)] : all;
+  };
   const transfer = (r: BankRow, c: string) => c !== "skip" && c !== "review" &&
     (!!r.transferAccountId || c.startsWith("transfer:") || c.startsWith("match:") && !!r.transferCandidates?.includes(c.slice(6)));
   const importing = rows.filter((r) => choice(r) !== "skip").length;
@@ -266,8 +307,10 @@ export function ImportReview({
         const importId = (separate[row.id] ??= `bank:manual:${crypto.randomUUID()}`);
         return { row: { ...row, importId }, action: "new", matchId: null };
       }
-      if (c.startsWith("transfer:")) return { row: { ...row, transferAccountId: c.slice(9) }, action: "new", matchId: null };
-      return { row, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
+      // The suggestion goes back only with a choice left to it, for the engine to work out again.
+      const own = choices[row.id] !== undefined && row.suggestedAction ? { ...row, suggestedAction: "" as const } : row;
+      if (c.startsWith("transfer:")) return { row: { ...own, transferAccountId: c.slice(9) }, action: "new", matchId: null };
+      return { row: own, action: c.startsWith("match:") ? "match" : c, matchId: c.startsWith("match:") ? c.slice(6) : null };
     });
     if (Object.keys(separate).length !== Object.keys(kept.separate ?? {}).length) keep({ ...kept, separate });
     return out;
@@ -325,6 +368,10 @@ export function ImportReview({
               const transferLabel = destination && (r.amount < 0
                 ? t("Transfer to {account}", { account: destination })
                 : t("Transfer from {account}", { account: destination }));
+              // What a row may be (a refund, a lender's charge): a line of its own under the payee,
+              // and in the cell's tooltip, so a long note is cut at its end and can still be read.
+              const refund = r.refundOf && !r.duplicate ? refundText(r.refundOf, budget) : undefined;
+              const statement = r.statementCharge && !r.duplicate ? statementChargeText(r.statementCharge) : undefined;
               return (
                 <tr key={`${r.id}:${index}`} className={r.duplicate ? "muted" : ""}>
                   <td>{formatDate(r.date)}</td>
@@ -332,13 +379,22 @@ export function ImportReview({
                     r.rename ? t("{name}, from the bank's “{payee}”", { name: r.rename, payee: r.payee }) : transferLabel || r.payee,
                     transferLabel && r.payee,
                     r.memo,
+                    refund,
+                    statement,
                   ].filter(Boolean).join(" · ")}>
-                    {transferLabel || r.rename || r.payee}
-                    {(r.rename || transferLabel) && r.payee && <small className="bank-text">{r.payee}</small>}
-                    {r.memo && <small className="bank-text" title={r.memo}>{r.memo}</small>}
-                    {r.refundOf && !r.duplicate && (
-                      <small className="refund-note">
-                        <Undo2 size={11} aria-hidden /> {refundText(r.refundOf, budget)}
+                    <span className="import-payee">
+                      {transferLabel || r.rename || r.payee}
+                      {(r.rename || transferLabel) && r.payee && <small className="bank-text">{r.payee}</small>}
+                      {r.memo && <small className="bank-text" title={r.memo}>{r.memo}</small>}
+                    </span>
+                    {refund && (
+                      <small className="import-row-note refund-note">
+                        <Undo2 size={11} aria-hidden /> {refund}
+                      </small>
+                    )}
+                    {statement && (
+                      <small className="import-row-note">
+                        <Landmark size={11} aria-hidden /> {statement}
                       </small>
                     )}
                   </td>
@@ -349,6 +405,9 @@ export function ImportReview({
                     ) : (
                       <Combobox
                         label={t("Import action {number}", { number: index + 1 })}
+                        // A row waiting for a choice is marked, so "1 row needs a choice" can be
+                        // found; its reason is the field's tooltip when the column cuts it (A6-F25).
+                        className={choice(r) === "review" ? "needs-choice" : ""}
                         disabled={busy}
                         value={choice(r)}
                         onChange={(value) => setChoices({ ...choices, [r.id]: value })}
@@ -358,10 +417,12 @@ export function ImportReview({
                             ? t("May already be imported — choose")
                             : r.transferCandidates?.length
                               ? t("Transfer suggested — check it and choose")
-                              : t("Choose a match or add it") }] : []),
+                              : (r.matchReason && waitingLabel[r.matchReason]?.()) || t("Choose a match or add it") }] : []),
                           r.duplicate
                             ? { id: "separate", label: t("Add as a separate transaction") }
                             : { id: "new", label: transferLabel ? t("Add as a transfer") : (plainLabel ?? t("Add as a new transaction")) },
+                          // A schedule's occurrence not entered yet: the person says whether this is it.
+                          ...(r.scheduleLink && !r.duplicate ? [{ id: "schedule", label: scheduleLinkLabel(r.scheduleLink) }] : []),
                           ...offered(r).map((a): Option => ({
                             id: `transfer:${a.id}`,
                             label: r.amount > 0
@@ -369,7 +430,7 @@ export function ImportReview({
                               : t("Add as a transfer to {account}", { account: a.name }),
                           })),
                           { id: "skip", label: r.duplicate ? t("Already imported — skip") : t("Skip") },
-                          ...(r.duplicate ? [] : listed(r)).map((id): Option => {
+                          ...(r.duplicate ? [] : ranked(r)).map((id): Option => {
                             const detail = r.candidateDetails?.find((c) => c.id === id);
                             const tx = byId.get(detail?.transactionId ?? id);
                             const part = detail && tx?.splits[detail.splitIndex];
@@ -384,10 +445,11 @@ export function ImportReview({
                                 ? t("Transfer from {account}: {date} · {payee}", { account: other, ...values })
                                 : t("Transfer to {account}: {date} · {payee}", { account: other, ...values })
                               : t("Match: {date} · {payee}", values);
+                            const because = id === r.suggestedMatchId && r.matchReason && suggestedBecause[r.matchReason]?.();
                             return {
                               id: `match:${id}`,
                               label: label + (detail ? ` · ${t("Split {number}", { number: detail.splitIndex + 1 })}` : ""),
-                              description: [r.previouslyMatchedCandidates?.includes(id) && t("Previously imported"), differs, memo].filter(Boolean).join(" · "),
+                              description: [because, r.previouslyMatchedCandidates?.includes(id) && t("Previously imported"), differs, memo].filter(Boolean).join(" · "),
                             };
                           }),
                         ]}

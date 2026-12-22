@@ -1,14 +1,15 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
+import { engineSummary } from "./summary.fixture";
 
 // A page opened from a report is that report's child: Back returns to the report as it was.
 vi.mock("./useBudget", async (importOriginal) => ({
   ...await importOriginal<typeof import("./useBudget")>(),
   useBudget: () => ({
     budget: demoBudget(),
-    summary: { readyToAssign: 0, assigned: 0, activity: 0, available: 0, income: 0, netWorth: 0, accounts: [], categories: [] },
+    summary: engineSummary(),
     displaySummary: null,
     calculationError: "",
     retryCalculation: vi.fn(),
@@ -25,6 +26,8 @@ vi.mock("./useBudget", async (importOriginal) => ({
     setExitDrain: () => {},
     refreshDatabase: vi.fn(),
     canAdoptIncoming: () => true,
+    edits: { done: [], undone: [] },
+    lastEdit: () => null,
   }),
 }));
 vi.mock("./updates", async (importOriginal) => ({

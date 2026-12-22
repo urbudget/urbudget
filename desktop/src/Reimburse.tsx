@@ -5,10 +5,11 @@ import { DateInput, PayeeInput } from "./ui";
 import { Placeholder } from "./ui/page";
 import { editableAmount, errorText, evaluateAmount, formatDate, money } from "./format";
 import { getPref } from "./prefs";
-import { AppliedChangeError } from "./useBudget";
 import { id, today, type Budget, type Transaction } from "./types";
-import type { ReimbursementDetails, ReimburseRequest } from "./reimbursements";
-import { t } from "./i18n";
+import type { ReimbursementDetails, ReimbursementPreview, ReimburseRequest } from "./reimbursements";
+import { codeOf } from "./engineCall";
+import { formatCount, t } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
 
 /**
  * Money that came back for an expense: a friend's share of a dinner, a work trip paid back. All of
@@ -22,6 +23,7 @@ export function ReimburseForm({
   load,
   record,
   reverse,
+  preview,
   close,
 }: {
   budget: Budget;
@@ -29,6 +31,9 @@ export function ReimburseForm({
   /** Reads the expense's reimbursements and the deposits that could pay it back, from `budget`. */
   load: (signal: AbortSignal) => Promise<ReimbursementDetails>;
   record: (request: ReimburseRequest) => Promise<void>;
+  /** What `record` would write for the same request (reimburse::preview): read when the engine
+   * asks for consent to less detail, or says the consent given no longer holds. */
+  preview: (request: ReimburseRequest) => Promise<ReimbursementPreview>;
   reverse: (transactionId: string, deleteTransaction: boolean) => Promise<void>;
   close: () => void;
 }) {
@@ -61,8 +66,9 @@ export function ReimburseForm({
 
   const accountName = useMemo(() => new Map(budget.accounts.map((a) => [a.id, a.name])), [budget.accounts]);
   const targets = budget.accounts.filter((a) => !a.archived && a.kind !== "tracking" && a.onBudget !== false);
+  const categoryNames = useMemo(() => new Map(budget.categories.map((c) => [c.id, c.name])), [budget.categories]);
   const categories = useMemo(() => {
-    const names = new Map(budget.categories.map((c) => [c.id, c.name]));
+    const names = categoryNames;
     const ids = [...new Set(expense.splits.filter((s) => s.amount < 0 && !s.transferAccountId).map((s) => s.categoryId ?? null))];
     return ids.map((c) => (c ? (names.get(c) ?? t("Unassigned")) : t("Unassigned")));
   }, [expense, budget.categories]);
@@ -78,7 +84,8 @@ export function ReimburseForm({
   const [memo, setMemo] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [retrySave, setRetrySave] = useState<(() => Promise<void>) | null>(null);
+  // Money back that fits the deposit only with less detail, as the person is asked to confirm it.
+  const [reduced, setReduced] = useState<ReimbursementPreview | null>(null);
   const focused = useRef(false);
   const form = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -122,36 +129,46 @@ export function ReimburseForm({
     !confirming &&
     (via === "recorded" ? !!candidate : !!receiver && !!date && !ahead);
 
+  const request = (): ReimburseRequest =>
+    via === "recorded" && candidate
+      ? { expenseId: expense.id, amount, existingId: candidate.transactionId }
+      : {
+          expenseId: expense.id,
+          amount,
+          deposit: {
+            id: depositId,
+            accountId: account!,
+            date,
+            payee: from.trim(),
+            memo: memo.trim(),
+            status: getPref("newCleared") ? "cleared" : "uncleared",
+          },
+        };
+  // A consent belongs to the request it was given for: any change to it asks again.
+  const asked = `${via}|${candidate?.transactionId ?? ""}|${account ?? ""}|${date}|${amount}`;
+  useEffect(() => setReduced(null), [asked]);
   const submit = async () => {
     if (busy) return;
     try {
-      if (retrySave) {
-        setBusy(true);
-        await retrySave();
-        close();
-        return;
-      }
       if (!details || !valid) return;
       setBusy(true);
       setError("");
-      await record(
-        via === "recorded" && candidate
-          ? { expenseId: expense.id, amount, existingId: candidate.transactionId }
-          : {
-              expenseId: expense.id,
-              amount,
-              deposit: {
-                id: depositId,
-                accountId: account!,
-                date,
-                payee: from.trim(),
-                memo: memo.trim(),
-                status: getPref("newCleared") ? "cleared" : "uncleared",
-              },
-            },
-      );
+      const asking = request();
+      try {
+        await record(reduced ? { ...asking, confirmedPreviewKey: reduced.previewKey } : asking);
+      } catch (e) {
+        // The engine's coded refusals (reimburse.rs), which this form answers itself.
+        const code = codeOf(e);
+        if (code !== "CONFIRM_REDUCED_DETAIL" && code !== "STALE_PREVIEW") throw e;
+        // Nothing was written. Read afresh what would be, and ask again: never retried by itself.
+        setReduced(null);
+        const fresh = await preview(asking);
+        if (fresh.reducedDetail) setReduced(fresh);
+        if (code === "STALE_PREVIEW")
+          setError(t("The expense or the deposit changed since you checked. Check what will be recorded and confirm again."));
+        setBusy(false);
+      }
     } catch (e) {
-      if (e instanceof AppliedChangeError) setRetrySave(() => e.retrySave);
       setError(errorText(e));
       setBusy(false);
     }
@@ -163,7 +180,6 @@ export function ReimburseForm({
       setError("");
       await reverse(transactionId, deleteTransaction);
     } catch (e) {
-      if (e instanceof AppliedChangeError) setRetrySave(() => e.retrySave);
       setError(errorText(e));
     } finally {
       setConfirming(null);
@@ -185,15 +201,17 @@ export function ReimburseForm({
           void submit();
         }}
       >
+        {/* The expense, as a fact like the card payment's: when, where and what it was for above,
+            who and how much below. */}
         <div className="reimburse-expense">
+          <small>
+            {formatDate(expense.date)} · {accountName.get(expense.accountId) ?? ""} ·{" "}
+            <span>{categories.length > 1 ? t("Split") : categories[0]}</span>
+          </small>
           <span>
             <strong>{expense.payee || t("No payee")}</strong>
-            <small>
-              {formatDate(expense.date)} · {accountName.get(expense.accountId) ?? ""}
-            </small>
-            <small>{categories.length > 1 ? t("Split") : categories[0]}</small>
+            <b className="num">{details && money(details.spent)}</b>
           </span>
-          <b className="num negative">{money(expense.amount)}</b>
         </div>
         {details && details.reimbursements.length > 0 && (
           <section className="reimburse-so-far" aria-label={t("Reimbursed so far")}>
@@ -225,13 +243,13 @@ export function ReimburseForm({
                           <button type="button" className="danger" disabled={busy} onClick={() => void doReverse(r.transactionId, true)}>{t("Delete")}</button>
                         </div>
                       ) : (
-                        <button type="button" className="link-button danger" disabled={busy || !!retrySave} onClick={() => setConfirming(r.transactionId)}>
+                        <button type="button" className="link-button danger" disabled={busy} onClick={() => setConfirming(r.transactionId)}>
                           {r.reversal === "delete" ? t("Delete…") : t("Undo")}
                         </button>
                       )
                     ) : (
                       <button type="button" className="link-button" title={t("Keep the money where it is, but stop counting it as paid back")}
-                        disabled={busy || !!retrySave} onClick={() => void doReverse(r.transactionId, false)}>
+                        disabled={busy} onClick={() => void doReverse(r.transactionId, false)}>
                         {t("Unlink")}
                       </button>
                     )}
@@ -254,23 +272,14 @@ export function ReimburseForm({
             <CircleCheck size={16} aria-hidden /> {t("Reimbursed in full")}
           </p>
         ) : (
-          <fieldset disabled={busy || !!retrySave} className="reimburse-fields">
-            {via === "new" && (
-              <label className="reimburse-account">
-                {t("Into account")}
-                <select value={receiver?.id ?? ""} onChange={(e) => setAccount(e.target.value)}>
-                  <option disabled value="">{t("Choose account")}</option>
-                  {targets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-                </select>
-              </label>
-            )}
+          <fieldset disabled={busy} className="reimburse-fields">
             <fieldset className="pay-options">
               <legend>{t("How much came back?")}</legend>
               <label className={`pay-option${mode === "full" ? " chosen" : ""}`}>
                 <input type="radio" name="reimburse-amount" checked={mode === "full"} onChange={() => setMode("full")} />
                 <span>
                   <strong>{t("Full")}</strong>
-                  {reimbursed > 0 && <small>{t("Everything still to come back")}</small>}
+                  <small>{t("Everything still to come back")}</small>
                 </span>
                 <b className="num">{money(remaining)}</b>
               </label>
@@ -286,7 +295,7 @@ export function ReimburseForm({
                     </small>
                   )}
                 </span>
-                <input
+                <PrivateAmountInput
                   aria-label={t("Amount that came back")}
                   className="num-input"
                   inputMode="decimal"
@@ -301,7 +310,8 @@ export function ReimburseForm({
               </label>
             </fieldset>
             <fieldset className="reimburse-money">
-              <legend>{t("Money in")}</legend>
+              {/* Over the fields themselves it would be a second label: there, only screen readers have it. */}
+              <legend className={candidates.length ? undefined : "sr-only"}>{t("Money in")}</legend>
               {candidates.length > 0 && (
                 <div className="segmented small" role="radiogroup" aria-label={t("Money in")}>
                   <button type="button" role="radio" aria-checked={source === "new"} className={source === "new" ? "selected" : ""} onClick={() => setSource("new")}>
@@ -339,6 +349,13 @@ export function ReimburseForm({
                 <>
                   <div className="form-grid">
                     <label>
+                      {t("Into account")}
+                      <select value={receiver?.id ?? ""} onChange={(e) => setAccount(e.target.value)}>
+                        <option disabled value="">{t("Choose account")}</option>
+                        {targets.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                      </select>
+                    </label>
+                    <label>
                       {t("Date")}
                       <DateInput value={date} onChange={setDate} />
                       {ahead && (
@@ -347,11 +364,11 @@ export function ReimburseForm({
                         </small>
                       )}
                     </label>
-                    {/* Who paid it back is a payee, picked or added as on the transaction form. */}
-                    <div className="field">
-                      <span>{t("From")}</span>
-                      <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
-                    </div>
+                  </div>
+                  {/* Who paid it back is a payee, picked or added as on the transaction form. */}
+                  <div className="field">
+                    <span>{t("From")}</span>
+                    <PayeeInput budget={budget} value={from} onChange={setFrom} label={t("From")} placeholder={t("Who paid you back")} />
                   </div>
                   <label>
                     {t("Memo")}
@@ -392,6 +409,23 @@ export function ReimburseForm({
             </p>
           </fieldset>
         )}
+        {reduced && !done && (
+          <section className="reimburse-reduced" aria-label={t("Less detail")}>
+            <p>
+              {t("This deposit can only take {count} lines, so each category's share goes on one line without its subcategories.", {
+                count: formatCount(100),
+              })}
+            </p>
+            <ul>
+              {reduced.allocations.map((a) => (
+                <li key={`${a.categoryId}:${a.subcategoryId ?? ""}`}>
+                  <span>{a.categoryId ? (categoryNames.get(a.categoryId) ?? t("Deleted category")) : t("Unassigned")}</span>
+                  <b className="num positive">{money(a.amount)}</b>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -405,11 +439,13 @@ export function ReimburseForm({
           ) : (
             <>
               <button type="button" className="secondary" onClick={close}>
-                {retrySave ? t("Close (draft kept)") : t("Cancel")}
+                {t("Cancel")}
               </button>
-              <button className="primary" disabled={busy || (!retrySave && !valid)}>
+              <button className="primary" disabled={busy || !valid}>
                 <HandCoins size={15} aria-hidden />{" "}
-                {retrySave ? t("Retry saving") : t("Record {amount}", { amount: money(Number.isFinite(amount) && amount > 0 ? amount : 0) })}
+                {reduced
+                  ? t("Confirm and record {amount}", { amount: money(Number.isFinite(amount) && amount > 0 ? amount : 0) })
+                  : t("Record {amount}", { amount: money(Number.isFinite(amount) && amount > 0 ? amount : 0) })}
               </button>
             </>
           )}

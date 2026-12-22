@@ -7,7 +7,7 @@ import { holdingLine, kindName, ownAmount, sourceName } from "../holdings";
 import { lackOf, staleHoldings } from "../Investments";
 import { Held, PageProgress, Placeholder, Tabs, useChanged, useKeptRoom } from "../ui";
 import { list, ltr, msg, t, tn } from "../i18n";
-import type { Budget, Portfolio, PortfolioAccount, PortfolioPart } from "../types";
+import type { Budget, Portfolio, PortfolioAccount } from "../types";
 import { usePortfolio } from "./portfolio";
 import { OTHER, Panel, ReportTable, SERIES, Tiles, fmt, headingWidth, ranked, signed, sum, useReportColumns } from "./shared";
 
@@ -126,7 +126,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
     const s = m.split?.[a.accountId];
     return s ? [{ ...a, ...s, end: m.byAccount[a.accountId]!, rate: null }] : [];
   }) : p.accounts;
-  const subtotal = m?.split ? { start: m.value - m.gain - m.put, end: m.value, put: m.put, gain: m.gain, rate: null } : total;
+  const subtotal = m?.split ? { start: m.start, end: m.value, put: m.put, gain: m.gain, rate: null } : total;
   // The six largest accounts have a colour each; the rest share one.
   const bySize = [...p.accounts].sort((a, b) => b.end - a.end);
   const rest = bySize.slice(6);
@@ -141,10 +141,8 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
       ? [{ key: "__other", label: t("Other"), color: OTHER, values: p.months.map((m) => sum(rest.map((a) => m.byAccount[a.accountId] ?? 0))) }]
       : []),
   ];
-  // Money put in by each month's end: the value less every gain so far, so the room between the
-  // columns and the line is the gain.
-  let gained = 0;
-  const putIn = p.months.map((m) => m.value - (gained += m.gain));
+  // Money put in by each month's end, so the room between the columns and the line is the gain so far.
+  const putIn = p.months.map((m) => m.putIn);
   const estimated = sum(p.accounts.map((a) => a.estimatedDays));
   const lacking = [...new Set(p.accounts.flatMap((a) => a.missing))].map(lackOf).filter((text): text is string => !!text);
   const sparse = p.accounts.filter((a) => a.sparse).map((a) => name(a.accountId));
@@ -177,7 +175,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
       <Panel title={t("Performance")} aside={<Tabs<"value" | "gain" | "rate"> label={t("Show")} value={measure} onChange={setMeasure}
         tabs={[{id:"value", label:t("Value")},{id:"gain", label:t("Gain")},{id:"rate", label:t("Return") + " %"}]} />}>
         {/* Over the chart, as on the other reports. */}
-        <PointControls point={point}>{m && <>{t("Cumulative")} · {t("Gain")} {signed(m.value - putIn[point.index])} · {t("Return")} {rate(m.rate ?? null)}</>}</PointControls>
+        <PointControls point={point}>{m && <>{t("Cumulative")} · {t("Gain")} {signed(m.cumulativeGain)} · {t("Return")} {rate(m.rate ?? null)}</>}</PointControls>
         <div key={measure} className={swapped ? "chart-swap" : undefined}>
         {measure === "value" ? <><ColumnChart
           selection={point}
@@ -198,7 +196,7 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
         </> : <LinesChart key={measure} selection={point} keys={months} height={260}
           label={measure === "gain" ? t("Gain") : t("Return")}
           series={[{key:measure, label:measure === "gain" ? t("Gain") : t("Return"), color:SERIES(0),
-            values:p.months.map((m,i) => measure === "gain" ? m.value - putIn[i] : m.rate ?? null)}]}
+            values:p.months.map((m) => measure === "gain" ? m.cumulativeGain : m.rate ?? null)}]}
           axisFormat={measure === "rate" ? v => percent(v) : undefined} least={measure === "rate" ? 0.01 : 1}
           format={measure === "rate" ? rate : signed} />}
         </div>
@@ -304,16 +302,12 @@ export function Performance({ portfolio: p, budget, onOpenAccount, initialMonth 
 }
 
 type Split = "type" | "kind" | "account" | "currency";
-/** The engine's names for holdings a source gave no kind for; here they go by the Balance sheet's name for them. */
+/**
+ * The engine's names for holdings a source gave no kind for; its `kinds` has them as one part,
+ * named as the Balance sheet names it, and a holding of theirs goes under that part here too.
+ */
 const UNKINDED = ["Holdings", "Other holdings"];
 const OTHER_INVESTMENTS = msg("Other investments");
-/** The kinds with the unkinded holdings as one part, largest first. */
-function kindsOf(byKind: PortfolioPart[]) {
-  const rest = byKind.filter((k) => UNKINDED.includes(k.key));
-  const kinds = byKind.filter((k) => !UNKINDED.includes(k.key));
-  if (rest.length) kinds.push({ key: OTHER_INVESTMENTS, value: sum(rest.map((k) => k.value)), share: sum(rest.map((k) => k.share)) });
-  return kinds.sort((x, y) => y.value - x.value);
-}
 /** How many of the merged holdings show before "Show all". */
 const FIRST = 10;
 
@@ -328,27 +322,15 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
   const [chosen, setFilter] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [inspect, setInspect] = useState<string | null>(null);
-  const positive = a.positiveTotal ?? a.total;
-  const net = a.net ?? a.total;
-  // Cash and accrued income are among the kinds.
-  const legacy = by === "type" ? a.byInstrument ?? [] : by === "kind" ? kindsOf(a.byKind) : by === "account" ? a.byAccount : a.byCurrency;
+  const positive = a.positiveTotal;
+  const net = a.net;
+  // The engine's parts, cash and accrued income among the kinds: each keeps its signed net, and
+  // its parts above zero rank it and weigh it in the ring, so an offset part still has a row.
   const keyOf = (x: NonNullable<typeof a.components>[number]) => by === "account" ? x.accountId : by === "currency" ? x.currency :
     by === "type" ? x.instrument || x.kind : UNKINDED.includes(x.kind) ? OTHER_INVESTMENTS : x.kind;
   const label = (key: string) => (by === "kind" || by === "type" ? (key === OTHER_INVESTMENTS ? t(OTHER_INVESTMENTS) : kindName(key)) : by === "account" ? name(key) : key);
-  // Rank by the positive components, but retain the signed net for every row, even an offset.
-  const groups = new Map<string, { net: number; gross: number }>();
-  for (const c of a.components ?? []) {
-    if (!c.value) continue;
-    const key = keyOf(c);
-    const group = groups.get(key) ?? { net: 0, gross: 0 };
-    group.net += c.value;
-    group.gross += Math.max(0, c.value);
-    groups.set(key, group);
-  }
-  const parts = (groups.size ? Array.from(groups, ([key, { net, gross }]) => ({
-    key, value: net, weight: gross, share: positive > 0 ? gross / positive : 0,
-    amount: legacy.find(r => r.key === key && r.value === net)?.amount,
-  })) : legacy.map(x => ({ ...x, weight: x.positive ?? Math.max(0, x.value) })))
+  const parts = (by === "type" ? a.byInstrument ?? [] : by === "kind" ? a.kinds : by === "account" ? a.byAccount : a.byCurrency)
+    .map((x) => ({ ...x, weight: x.positive }))
     .sort((x, y) => y.weight - x.weight || y.value - x.value);
   const { coloured } = ranked(parts.map(x => ({ ...x, label: label(x.key) })));
   const ring = ranked(coloured.filter(x => x.weight > 0 && positive > 0).map(x => ({ ...x, value: x.weight }))).folded;
@@ -368,25 +350,23 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
         accounts: rows.map(r => r.accountId), byAccount: rows, share: positive > 0 ? Math.max(0, value) / positive : 0 }];
     }
     if (by === "account") {
-      const row = positionIn(h, filter, positive);
+      const row = positionIn(h, filter);
       return row ? [row] : [];
     }
     const key = by === "type" ? h.instrument || h.group : by === "currency" ? h.currency : UNKINDED.includes(h.group) ? OTHER_INVESTMENTS : h.group;
     return matches(key) ? [h] : [];
   });
+  // A type's share of its kind, as the engine gives it.
   const parentShare = (key: string) => {
     const type = a.byInstrument?.find(x => x.key === key);
-    if (!type?.parent || type.parent === key || type.share <= 0 || positive <= 0) return undefined;
-    const parent = a.byKind.find(x => x.key === type.parent);
-    if (!parent || parent.share <= 0) return undefined;
-    return t("{share} of {parent}", { share: part(type.share / parent.share), parent: kindName(parent.key) });
+    if (!type?.parent || type.parentShare === undefined || positive <= 0) return undefined;
+    return t("{share} of {parent}", { share: part(type.parentShare), parent: kindName(type.parent) });
   };
   const largest = positive > 0 ? p.holdings.find(h => h.value > 0) : undefined;
   const detail = matching.find(h => h.key === inspect);
   const shown = all ? matching : matching.slice(0, FIRST);
   const selectedTotal = sum(parts.filter(x => matches(x.key)).map(x => x.value));
-  const reconcile = a.balance != null && (a.balance !== net || a.reconcile?.some(r => r.ledger !== r.statement));
-  const cashShare = positive > 0 ? (a.byKind.find(x => x.key === "Cash")?.positive ?? Math.max(0, a.cash)) / positive : null;
+  const reconcile = a.difference !== 0 || a.reconcile.some(r => r.ledger !== r.statement);
   return (
     <>
       <Tiles
@@ -394,7 +374,7 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
           { label: t("Holdings"), value: a.count, note: fmt(net) },
           { label: t("Largest holding"), value: part(positive > 0 ? a.largestShare : null), note: largest ? largest.name || largest.symbol : undefined },
           { label: t("Top five holdings"), value: part(positive > 0 ? a.topFiveShare : null) },
-          { label: t("Cash"), value: part(cashShare), note: fmt(a.cash) },
+          { label: t("Cash"), value: part(a.cashShare), note: fmt(a.cash) },
         ]}
       />
       <Panel
@@ -417,19 +397,19 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
         {filter && <div className="report-points" role="status">
           <button className="link-button" onClick={() => setFilter(null)}>{t("All holdings")}</button>
           {filter === "__other" ? t("Other") : label(filter)} · {tn(matching.length, "{count} holding", "{count} holdings")} · {money(selectedTotal)}
-          {by === "kind" && positive > 0 && a.byInstrument?.filter(x => x.parent === filter && (x.positive ?? x.value) > 0).map(x => <button className="secondary" key={x.key}
+          {by === "kind" && positive > 0 && a.byInstrument?.filter(x => x.parent === filter && x.parentShare !== undefined).map(x => <button className="secondary" key={x.key}
             onClick={() => { setBy("type"); setFilter(x.key); }}>{kindName(x.key)} · {t("{share} of {parent} · {whole}", {
-              share: part((x.positive ?? x.value) / (groups.get(filter)?.gross || positive)), parent: label(filter), whole: part(x.share),
+              share: part(x.parentShare!), parent: label(filter), whole: part(x.share),
             })}</button>)}
         </div>}
-        {!ring.length && a.net != null && <p>{t("Net at statement dates")} {money(net)}</p>}
+        {!ring.length && <p>{t("Net at statement dates")} {money(net)}</p>}
         {coloured.length ? (
           <div className={ring.length ? "donut-layout" : undefined}>
             {ring.length > 0 && <Donut
               key={by} selected={filter} linked={preview} onPreview={setPreview} onSelect={select} slices={ring}
               label={by === "kind" ? t("By kind") : by === "type" ? t("Type") : by === "account" ? t("By account") : t("By currency")}
               format={fmt}
-              center={{ value: money(net), label: a.net == null ? t("Value") : t("Net at statement dates") }}
+              center={{ value: money(net), label: t("Net at statement dates") }}
             />}
             <BarList selected={filter} linked={preview} onPreview={setPreview} signed={coloured.some(x => x.value < 0)}
               rows={coloured.map((x) => ({
@@ -463,17 +443,17 @@ export function Allocation({ portfolio: p, budget, onOpenAccount }: Body) {
             {aged(x) && ` · ${aged(x)}`}
           </p>
         ))}
-        {reconcile && a.balance != null && <details className="report-disclosure report-note"><summary>{t("Account balance")} · {money(a.balance)}{a.balanceOn && " · " + formatDate(a.balanceOn)}</summary>
+        {reconcile && <details className="report-disclosure report-note"><summary>{t("Account balance")} · {money(a.balance)}{a.balanceOn && " · " + formatDate(a.balanceOn)}</summary>
           {p.accounts.map(x => {
-            const row = a.reconcile?.find(r => r.accountId === x.accountId);
+            const row = a.reconcile.find(r => r.accountId === x.accountId);
             return <p key={x.accountId}>{name(x.accountId)} · {t("Prices from")} {formatDate(x.asOf)}
               {row && <> · {money(row.statement)} → {money(row.ledger)}
                 {row.moved !== 0 && <> · {t("Transfers")} {signed(row.moved)}</>}
-                {row.ledger !== row.statement + row.moved && <> · {t("Difference")} {signed(row.ledger - row.statement - row.moved)}</>}
+                {row.difference !== 0 && <> · {t("Difference")} {signed(row.difference)}</>}
               </>}
             </p>;
           })}
-          <p>{t("Net at statement dates")} {money(net)} · {t("Difference")} {signed(a.balance - net)}</p>
+          <p>{t("Net at statement dates")} {money(net)} · {t("Difference")} {signed(a.difference)}</p>
         </details>}
       </Panel>
       {p.holdings.length > 0 && (
@@ -538,7 +518,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
   // Amounts that are none of the four have a column only where there are any.
   const other = inc.months.some((m) => m.other !== 0);
   // Commissions have a series and a column where a statement gives them by month.
-  const monthly = inc.months.some((m) => m.commissions !== null);
+  const monthly = inc.commissionsByMonth !== null;
   // That column's heading is longer than its amounts, so it sets the columns' width.
   const months = useReportColumns(
     "earnings-months",
@@ -556,12 +536,8 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
     Math.max(112, headingWidth(t("Dividends and interest")), headingWidth(t("Fees, tax and commissions"))),
   );
   const name = nameIn(budget);
-  // By month where they are known that way, and a statement's one figure for the other accounts.
-  const byMonth = sum(inc.months.map((m) => m.commissions ?? 0));
-  const commissions = inc.untied == null ? byMonth + sum(inc.commissions.map((c) => c.amount)) : byMonth;
-  const earned = inc.dividends + inc.interest;
-  const costs = inc.tax + inc.fees + commissions;
-  const net = earned + costs + inc.other;
+  // The months' commissions are among the costs; a statement's one figure, over its own period, isn't.
+  const { earned, costs, net } = inc;
   const keys = inc.months.map((m) => m.month);
   const series: Series[] = [
     { key: "dividends", label: t("Dividends"), color: SERIES(0), values: inc.months.map((m) => m.dividends) },
@@ -571,21 +547,15 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
     ...(monthly ? [{ key: "commissions", label: t("Commissions on trades"), color: SERIES(4), values: inc.months.map((m) => m.commissions ?? 0) }] : []),
     ...(other ? [{ key: "other", label: t("Other"), color: OTHER, values: inc.months.map((m) => m.other) }] : []),
   ].filter((s) => s.values.some((v) => v !== 0));
-  // Each account over the range, its trades' commissions among its costs.
+  // Each account over the range, or in the month picked, its months' commissions among its costs.
   const rows = inc.byAccount.flatMap((account) => {
-    const a = pinned ? account.months?.find(x => x.month === pinned.month) : account;
-    if (!a) return [];
-    const statement = inc.untied != null && inc.commissions.some(c => c.accountId === account.accountId);
-    const earned = a.dividends + a.interest;
-    const costs = a.tax + a.fees + (statement ? 0 : a.commissions ?? 0);
-    return [{ id: account.accountId, earned, costs, net: earned + costs + a.other }];
+    const a = pinned ? account.months.find(x => x.month === pinned.month) : account;
+    return a ? [{ id: account.accountId, earned: a.earned, costs: a.costs, net: a.net }] : [];
   });
   const cell = (n: number): ReactNode => (n === 0 ? money(0) : signed(n));
   const payers = !pinned ? inc.byHolding : inc.byHolding.flatMap(h => {
-    const rows = h.payments?.filter(r => r.month === pinned.month);
-    if (!rows?.length) return [];
-    const dividends = sum(rows.map(x => x.dividends));
-    return [{...h, dividends, tax:sum(rows.map(x => x.tax)), yield:h.value && h.value > 0 ? dividends / h.value : null}];
+    const month = h.byMonth.find(x => x.month === pinned.month);
+    return month ? [{ ...h, dividends: month.dividends, tax: month.tax, yield: month.yield }] : [];
   });
   const shownHoldings = all ? payers : payers.slice(0, FIRST);
   return (
@@ -597,8 +567,8 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
             label: t("Fees, tax and commissions"),
             value: signed(costs),
             tone: costs < 0 ? "negative" : undefined,
-            // All of them: the ones in the months' table, and the statements' own figures, which aren't.
-            note: monthly || inc.commissions.length ? `${t("Commissions on trades")} ${signed(commissions)}` : undefined,
+            // The ones in the months' table; a statement's own figure is under By account.
+            note: inc.commissionsByMonth === null ? undefined : `${t("Commissions on trades")} ${signed(inc.commissionsByMonth)}`,
           },
           { label: t("Net"), value: signed(net), tone: toned(net) },
           { label: t("Yield"), value: part(inc.yield), note: t("Income over the average value") },
@@ -607,7 +577,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
       {inc.months.length > 0 && (
         <Panel title={t("By month")}>
           {detail && <HoldingDetails h={detail} budget={budget} portfolio={p} basis={t("Positive balances")} denominator={p.allocation.positiveTotal ?? p.allocation.total} close={() => setInspect(null)} onOpenAccount={onOpenAccount} month={point.selected} />}
-          <PointControls point={point}>{pinned && <>{t("Dividends and interest")} {money(pinned.dividends + pinned.interest)} · {t("Fees, tax and commissions")} {money(pinned.tax + pinned.fees + (pinned.commissions ?? 0))}</>}</PointControls>
+          <PointControls point={point}>{pinned && <>{t("Dividends and interest")} {money(pinned.earned)} · {t("Fees, tax and commissions")} {money(pinned.costs)}</>}</PointControls>
           <ColumnChart selection={point} months={keys} series={series} label={t("Income and costs")} format={(v) => `${v > 0 ? "+" : ""}${fmt(v)}`} height={220} />
           <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
           <ReportTable>
@@ -628,7 +598,6 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
               </thead>
               <tbody>
                 {inc.months.map((m) => {
-                  const sumOf = m.dividends + m.interest + m.tax + m.fees + m.other + (m.commissions ?? 0);
                   // A month with nothing in it is on the chart, not in the table.
                   if (![m.dividends, m.interest, m.tax, m.fees, m.other, m.commissions].some(Boolean)) return null;
                   return (
@@ -640,7 +609,7 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                       <td className="num">{cell(m.fees)}</td>
                       {other && <td className="num">{cell(m.other)}</td>}
                       {monthly && <td className="num">{m.commissions === null ? "—" : cell(m.commissions)}</td>}
-                      <td className={`num ${toned(sumOf) ?? ""}`}>{cell(sumOf)}</td>
+                      <td className={`num ${toned(m.net) ?? ""}`}>{cell(m.net)}</td>
                       <td aria-hidden />
                     </tr>
                   );
@@ -654,8 +623,8 @@ export function Earnings({ portfolio: p, budget, onOpenAccount }: Body) {
                   <th className="num">{cell(inc.tax)}</th>
                   <th className="num">{cell(inc.fees)}</th>
                   {other && <th className="num">{cell(inc.other)}</th>}
-                  {monthly && <th className="num">{cell(byMonth)}</th>}
-                  <th className="num">{cell(inc.dividends + inc.interest + inc.tax + inc.fees + inc.other + byMonth)}</th>
+                  {monthly && <th className="num">{cell(inc.commissionsByMonth ?? 0)}</th>}
+                  <th className="num">{cell(net)}</th>
                   <th aria-hidden />
                 </tr>
               </tfoot>

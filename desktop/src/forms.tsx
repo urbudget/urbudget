@@ -13,19 +13,45 @@ import {
   Plus,
   X,
 } from "lucide-react";
-import { TargetFields, type TargetMonthContext } from "./TargetFields";
+import { TargetFields, useTargetOpening, type TargetFieldValues, type TargetForm, type TargetMonthContext } from "./TargetFields";
+import { sameFields, saveWithTreatment, savedTreatment, TreatmentField, useTreatmentRead } from "./TargetEditor";
+import { saveCategory, type WorkflowAction } from "./budgetEdits";
+import { workflow } from "./steps";
+import type { Transform, Work } from "./useBudget";
+import type { TreatmentChoice } from "./forecastTreatment";
+import { isLinked } from "./effectiveTarget";
+import { editorCategory, removeTargetChange, setTarget as setTargetAction, setTargetChange, targetChanges, versionIn } from "./targetChanges";
 import { FormHelpButton } from "./GuideTour";
 import { frequencies } from "./Planning";
 import { flagsOf, FROM_UNASSIGNED, INCOME } from "./TransactionRow";
 import { uncategorizedTest } from "./uncategorized";
+import { childToSave, subcategoryIndex } from "./categories";
+import {
+  collapsed,
+  committed,
+  contextOf,
+  keepingCleared,
+  lookupKey,
+  opening,
+  picked,
+  reevaluated,
+  restored,
+  saving as savedChoice,
+  takeChoice,
+  typed,
+  type CategoryChoice,
+} from "./payeeChoice";
+import { usePayeeChoices } from "./usePayeeChoices";
+import { publishEditorChoice } from "./editorCheckpoint";
 import { BusyLabel, CategoryPicker, DateInput, PayeeInput, READY_TO_ASSIGN } from "./ui";
-import { editableAmount, errorText, evaluateAmount } from "./format";
+import { editableAmount, errorText, evaluateAmount, money, monthName, tone } from "./format";
 import { getPref } from "./prefs";
-import { ACCOUNT_TYPES, accountType, creditLimitOf, isLiability, isLoanType, kindForType, typeName } from "./accounts";
+import { ACCOUNT_TYPES, creditLimitOf, onBudget, typeName } from "./accounts";
+import { accountIn, typeIn, useAccountView, type AccountsView, type BalanceMode } from "./accountView";
 import { api } from "./bridge";
 import { loanTerms } from "./Planning";
 import { LoanDetailsFields, loanDraft, loanTermsOf } from "./LoanDetails";
-import type { LoanTerms } from "./types";
+import type { LoanTerms, TargetChange } from "./types";
 import {
   id,
   scheduledAhead,
@@ -38,7 +64,11 @@ import {
   type Status,
   type Split,
 } from "./types";
-import { msg, t } from "./i18n";
+import { msg, t, tc, tn } from "./i18n";
+import { PrivateAmountInput } from "./ui/privacy";
+
+/** The engine's workflow actions, in turn, as one edit's steps. */
+const steps = (actions: WorkflowAction[]) => actions.map(workflow);
 
 /** A text field that saves after a pause in typing, on Enter, or on blur — not per keystroke. */
 export function CommitInput({
@@ -178,44 +208,62 @@ export function Modal({
   );
 }
 
-export function AccountForm({
+/** The account form, once the engine's reading of the accounts is in: the types and the one it opens on. */
+export function AccountForm(props: Omit<Parameters<typeof AccountFields>[0], "view">) {
+  const view = useAccountView(props.budget);
+  return view ? <AccountFields {...props} view={view} /> : null;
+}
+
+function AccountFields({
   initial,
-  balance: current,
+  view,
   budget,
   focusLoan,
+  focusNote,
   guided = false,
   close,
   save,
 }: {
   initial?: Account;
-  /** The account's balance now, so an untyped tracking account is read as an asset or a debt the
-   * way the sidebar and register read it (left out, by its starting balance). */
-  balance?: number;
-  /** For a debt's loan details (left out, the form has none). */
-  budget?: Budget;
+  /** The accounts as the engine reads them (accountView.ts): the types, and the type an account opens on. */
+  view: AccountsView;
+  /** The budget, for a debt's loan details. */
+  budget: Budget;
   /** Opened from "Edit loan details": start in them. */
   focusLoan?: boolean;
+  /** Opened from search's account note: start in the notes. */
+  focusNote?: boolean;
   /** Opened from the guide (Add an account): its tour starts by itself the first time. */
   guided?: boolean;
   close: () => void;
-  /** `loan` is the loan details to save, null to remove them, or left out when unchanged. */
-  save: (a: Account, loan?: LoanTerms | null) => void;
+  /** `loan` is the loan details to save, null to remove them, or left out when unchanged.
+   * `opening`, for a new debt, is the balance as typed and what it means, for the engine to sign
+   * (accounts.rs `signed_opening`); the account carries the signed result too. */
+  save: (a: Account, loan?: LoanTerms | null, opening?: { balance: number; balanceMode: BalanceMode }) => void | Promise<void>;
 }) {
   const [name, setName] = useState(initial?.name ?? "");
-  const [type, setType] = useState(() => {
-    if (!initial) return "checking";
-    const selected = accountType(initial, current);
-    // Imported descriptions can differ from the stored accounting kind (a tracked card).
-    // Editing its name must not silently move its history into or out of the budget.
-    return kindForType(selected) === initial.kind
-      ? selected
-      : accountType({ ...initial, accountType: undefined, source: undefined }, current);
-  });
-  const kind = kindForType(type);
+  // An imported description can differ from the stored accounting kind (a tracked card): it opens
+  // on a type of its kind, so editing its name never moves its history into or out of the budget.
+  const [startType] = useState(() => accountIn(view, initial?.id)?.editingType ?? "checking");
+  const [type, setType] = useState(startType);
+  const chosen = typeIn(view, type);
+  const kind = chosen?.kind ?? "tracking";
   const [netWorth, setNetWorth] = useState(initial?.netWorth !== false);
   const [balance, setBalance] = useState(
     editableAmount(initial?.openingBalance ?? 0),
   );
+  // A new debt's balance is typed as its size, and said to be owed (the default) or a credit.
+  // An existing account's stays signed, as saved: an overpaid card keeps its credit.
+  const sized = !initial && !!chosen?.liability;
+  const [mode, setMode] = useState<"owed" | "positive">("owed");
+  // What the engine will start it at: owed below zero, a positive balance above.
+  const signed = (typed: string) => (mode === "owed" ? -1 : 1) * Math.abs(evaluateAmount(typed)) || 0;
+  let opening: number | null = null;
+  try {
+    opening = sized ? signed(balance || "0") : null;
+  } catch {
+    // Shown once the balance reads as money.
+  }
   // A credit account's limit, blank for none.
   const [limit, setLimit] = useState(() => {
     const cents = initial && creditLimitOf(initial);
@@ -223,6 +271,8 @@ export function AccountForm({
   });
   const [accountNote, setAccountNote] = useState(initial?.note ?? "");
   const [archived, setArchived] = useState(initial?.archived ?? false);
+  // F05 (brief 01): changes to this account's reconciled entries are reviewed first.
+  const [protect, setProtect] = useState(initial?.confirmReconciledChanges === true);
   const [error, setError] = useState("");
   const [accountId] = useState(() => initial?.id ?? id());
   const saved = budget && initial ? loanTerms(budget, initial.id) : undefined;
@@ -247,7 +297,7 @@ export function AccountForm({
     };
   }, []);
   // Loan details are for debts outside the budget, and stay editable on any account that has them.
-  const showLoan = !!budget && ((kind === "tracking" && isLoanType(type)) || !!saved);
+  const showLoan = (kind === "tracking" && !!chosen?.loan) || !!saved;
   return (
     <Modal
       title={initial ? t("Edit account") : t("New account")}
@@ -275,16 +325,24 @@ export function AccountForm({
               netWorth: kind !== "tracking" || netWorth,
               onBudget: kind !== "tracking" && initial?.onBudget !== false,
               note: accountNote,
-              openingBalance: evaluateAmount(balance),
+              openingBalance: sized ? signed(balance) : evaluateAmount(balance),
               archived,
             };
+            if (initial) account.confirmReconciledChanges = protect;
+            // A type left as the form found it stays as saved: renaming an imported tracked card
+            // never makes it a debt with loan details.
+            if (initial && type === startType) {
+              if (initial.accountType === undefined) delete account.accountType;
+              else account.accountType = initial.accountType;
+            }
             // A credit account's limit; blank (or zero) removes it.
             if (kind === "credit") {
               if (creditLimit > 0) account.creditLimit = creditLimit;
               else delete account.creditLimit;
             }
-            if (terms === undefined) save(account);
-            else save(account, terms);
+            const sizedOpening = sized ? { balance: Math.abs(evaluateAmount(balance)), balanceMode: mode } : undefined;
+            const done = sizedOpening ? save(account, terms, sizedOpening) : terms === undefined ? save(account) : save(account, terms);
+            if (done) void done.catch((e: unknown) => setError(errorText(e)));
           } catch (e) {
             setError(errorText(e));
           }
@@ -317,25 +375,47 @@ export function AccountForm({
           </label>
           <label data-form-stop="balance">
             {t("Opening balance")}
-            <input
+            <PrivateAmountInput
               required
               inputMode="decimal"
               value={balance}
-              onChange={(e) => setBalance(e.target.value)}
+              onChange={(e) => {
+                const typed = e.target.value;
+                // A debt's size: a pasted minus means owed, and goes.
+                if (sized && /^\s*[-−]/.test(typed)) {
+                  setMode("owed");
+                  setBalance(typed.replace(/^\s*[-−]\s*/, ""));
+                } else setBalance(typed);
+              }}
             />
           </label>
-          {kind === "credit" && (
-            <label>
-              {t("Credit limit")}
-              <input
-                inputMode="decimal"
-                placeholder={t("Optional")}
-                value={limit}
-                onChange={(e) => setLimit(e.target.value)}
-              />
-            </label>
-          )}
         </div>
+        {/* Money owed or a positive balance belongs to the opening balance: right under it, before
+            the credit limit (A6-F79). */}
+        {sized && (
+          <div className="balance-mode">
+            <div className="segmented small" role="radiogroup" aria-label={t("Balance")}>
+              <button type="button" role="radio" aria-checked={mode === "owed"} className={mode === "owed" ? "selected" : ""} onClick={() => setMode("owed")}>
+                {t("Money owed")}
+              </button>
+              <button type="button" role="radio" aria-checked={mode === "positive"} className={mode === "positive" ? "selected" : ""} onClick={() => setMode("positive")}>
+                {t("Positive balance")}
+              </button>
+            </div>
+            {opening !== null && <span className={`num ${tone(opening)}`}>{t("Starts at {amount}", { amount: money(opening) })}</span>}
+          </div>
+        )}
+        {kind === "credit" && (
+          <label>
+            {t("Credit limit")}
+            <PrivateAmountInput
+              inputMode="decimal"
+              placeholder={t("Optional")}
+              value={limit}
+              onChange={(e) => setLimit(e.target.value)}
+            />
+          </label>
+        )}
         {initial && (
           <p className="help">
             {t("To switch between cash, credit, and tracking, create a new account so past transactions keep their budget treatment.")}
@@ -345,7 +425,7 @@ export function AccountForm({
           {kind === "tracking"
             ? `${t("Tracking accounts hold things you own or owe outside the budget; their changes don't affect your categories.")} `
             : `${t("Budget accounts hold the money you give jobs to.")} `}
-          {isLiability(type) ? `${t("Enter what you owe as a negative amount.")} ` : ""}
+          {chosen?.liability && !sized ? `${t("Enter what you owe as a negative amount.")} ` : ""}
           {t("This balance is the starting point, before any transactions you add.")}
         </p>
         {kind === "tracking" && (
@@ -381,7 +461,7 @@ export function AccountForm({
                 setLoanChanged(true);
               }}
             />
-            {!isLoanType(type) && (
+            {!chosen?.loan && (
               <p className="help">
                 {t("Loan details are for debts. This is set as {type}: choose a loan type above, such as Personal loan, to list it with your debts.", {
                   type: typeName(type).toLowerCase(),
@@ -394,9 +474,22 @@ export function AccountForm({
           {t("Account notes")}
           <textarea
             value={accountNote}
+            data-autofocus={focusNote || undefined}
             onChange={(e) => setAccountNote(e.target.value)}
           />
         </label>
+        {initial && (
+          <>
+            <label className="checkbox-label">
+              <input type="checkbox" checked={protect} onChange={(e) => setProtect(e.target.checked)} />
+              {t("Ask before reconciled entries change")}
+            </label>
+            <p className="help">
+              {t("Changing, deleting or undoing a reconciled entry in this account first shows what changes, with the balance and cleared balance before and after.")}
+              {` ${t("Older UrBudget apps don't ask first.")}`}
+            </p>
+          </>
+        )}
         {initial && (
           <label className="checkbox-label">
             <input
@@ -423,16 +516,22 @@ export function AccountForm({
 
 export function CategoryForm({
   initial,
+  versions,
   groups,
   close,
-  save,
+  budget,
+  transform,
   month,
   currentMonth,
 }: {
   initial?: Category;
+  versions?: TargetChange[];
   groups: string[];
   close: () => void;
-  save: (c: Category) => void;
+  /** The budget the dialog edits: its target fields are read from it, and how the Forecast counts the target (F11). */
+  budget: Budget;
+  /** The dialog's edits as one engine change (saveCategory, then the target's action), one Undo step. */
+  transform: Transform;
 } & TargetMonthContext) {
   const [name, setName] = useState(initial?.name ?? "");
   const [group, setGroup] = useState(
@@ -440,20 +539,71 @@ export function CategoryForm({
   );
   const [categoryNote, setCategoryNote] = useState(initial?.note ?? "");
   const [hidden, setHidden] = useState(initial?.hidden ?? false);
-  const [goal, setGoal] = useState<Record<string, unknown>>(
-    initial?.goal ?? {
-      goal_type: "NEED",
-      goal_cadence: 1,
-      goal_cadence_frequency: 1,
-      goal_needs_whole_amount: true,
-      goal_creation_month: `${today().slice(0, 7)}-01`,
-    },
-  );
-  const [goalChanged, setGoalChanged] = useState(false);
+  // The target in effect in the month shown (Request 59): the category's own, or a change from an
+  // earlier month, which saving the dialog changes alone.
+  const shown = month ?? currentMonth ?? today().slice(0, 7);
+  const now = currentMonth ?? today().slice(0, 7);
+  const projected = initial && editorCategory(initial, versions);
+  const [inMonth] = useState(() => (projected ? versionIn(projected, shown) : null));
+  const changeFrom = inMonth?.change?.from ?? null;
+  // The form's fields as they opened on that version, the engine's reading (`targetFields`), and as
+  // they are: the engine builds the goal they save (target_changes/form.rs). A new category has no
+  // target yet: its fields are a new target's, as the engine opens one. The snooze switch opens as
+  // the engine reads it too.
+  const [request] = useState(() => (initial ? { categoryId: initial.id, month: shown, from: changeFrom } : { month: shown, newCategory: true }));
+  const fieldsRead = useTargetOpening(budget, request);
+  const [opened, setOpened] = useState<TargetFieldValues | null>(null);
+  const [fields, setFields] = useState(opened);
+  const [openedSnoozed, setOpenedSnoozed] = useState(false);
+  const [snoozed, setSnoozed] = useState(false);
+  if (!opened && fieldsRead.opening) {
+    setOpened(fieldsRead.opening.fields);
+    setFields(fieldsRead.opening.fields);
+    setOpenedSnoozed(fieldsRead.opening.snoozed);
+    setSnoozed(fieldsRead.opening.snoozed);
+  }
+  const loaded = fields !== null && opened !== null;
+  const switchShown = shown === now && !initial?.paymentAccountId;
+  const untouched = loaded && sameFields(fields, opened) && snoozed === openedSnoozed;
   const [target, setTarget] = useState(
-    editableAmount(initial?.target ?? 0),
+    editableAmount(inMonth?.target ?? 0),
   );
   const [error, setError] = useState("");
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [treatment, setTreatment] = useState<TreatmentChoice>(initial ? savedTreatment(initial) : "automatic");
+  const [saving, setSaving] = useState(false);
+  // A new category's id, the same however often saving is tried.
+  const [newCategoryId] = useState(() => id());
+  const formFor = (amount: number): TargetForm => ({
+    fields: fields!, opened: opened!, amount, month: shown, from: changeFrom, newChange: false, ...(switchShown ? { snoozed } : {}),
+  });
+  // The target as it would be saved, for the treatment's read: none while unfinished or unchanged.
+  const typed = (() => {
+    try {
+      return target.trim() ? evaluateAmount(target) : 0;
+    } catch {
+      return null;
+    }
+  })();
+  const draft = !loaded || typed === null || typed <= 0 || (typed === initial?.target && untouched) ? null : formFor(typed);
+  const linked = !!initial && isLinked(initial);
+  // The changes a removed target takes with it, as the engine reads them: none ignored, none twice.
+  const ahead = projected ? targetChanges(projected).length : 0;
+  /** The dialog's own fields, as the engine's saveCategory (only what's given changes). */
+  const details = (id: string) => saveCategory(id, { name: name.trim(), group: group.trim(), note: categoryNote, hidden });
+  const run = (work: Work) => {
+    setSaving(true);
+    transform(work)
+      .then(close, (e) => setError(errorText(e)))
+      .finally(() => setSaving(false));
+  };
+  /** Removes the change in effect (the engine's removeTargetChange), with the dialog's other edits. */
+  const removeTheChange = () => {
+    if (!initial || !changeFrom) return;
+    if (!name.trim() || !group.trim()) return setError(t("Enter a category name and group."));
+    run(steps([details(initial.id), removeTargetChange(initial.id, changeFrom)]));
+  };
+  const read = useTreatmentRead(initial?.id ?? "", initial && !linked && !changeFrom ? budget : undefined, draft, target);
   return (
     <Modal
       title={initial ? t("Edit category") : t("New category")}
@@ -467,21 +617,34 @@ export function CategoryForm({
             if (!name.trim() || !group.trim())
               throw new Error(t("Enter a category name and group."));
             if (amount < 0) throw new Error(t("Targets cannot be negative."));
-            save({
-              ...initial,
-              id: initial?.id ?? id(),
-              name: name.trim(),
-              group: group.trim(),
-              target: amount,
-              note: categoryNote,
-              hidden,
-              goal:
-                amount === initial?.target && !goalChanged
-                  ? initial?.goal
-                  : { ...goal, goal_target: amount * 10 },
-            });
+            const id = initial?.id ?? newCategoryId;
+            // A linked loan goal's target is its plan's: only the dialog's own fields change.
+            if (linked) return run(steps([details(id)]));
+            if (!loaded) return;
+            const form = formFor(amount);
+            if (initial && changeFrom) {
+              // A change from an earlier month is in effect: the category's own target stays, and
+              // the change is saved with the engine's setTargetChange in the same step.
+              if (!amount) throw new Error(t("Enter a target amount, or remove this change."));
+              if (amount === inMonth!.target && untouched) return run(steps([details(id)]));
+              return run(steps([details(id), setTargetChange(id, form)]));
+            }
+            if (!amount && ahead && !confirmRemoval) {
+              setConfirmRemoval(true);
+              return;
+            }
+            // A target removed takes its changes from later months and its Forecast treatment with it
+            // (the engine's removeTarget). The engine builds a saved one's goal from the form, and
+            // refuses one due before the month it starts in its own words.
+            const had = !!initial && (initial.target > 0 || initial.goal != null);
+            const saved = initial ? savedTreatment(initial) : "automatic";
+            if (!amount) return run(steps(had ? [details(id), { type: "removeTarget", categoryId: id }] : [details(id)]));
+            if (initial && !initial.paymentAccountId && (treatment !== saved || saved !== "automatic"))
+              return run((b) => saveWithTreatment(b, id, [details(id)], form, treatment));
+            if (amount !== (initial?.target ?? 0) || !untouched) return run(steps([details(id), setTargetAction(id, form)]));
+            run(steps([details(id)]));
           } catch (e) {
-            setError(String(e));
+            setError(errorText(e));
           }
         }}
       >
@@ -511,28 +674,52 @@ export function CategoryForm({
               ))}
             </datalist>
           </label>
-          <label>
-            {t("Target amount")}
-            <input
-              inputMode="decimal"
-              value={target}
-              onChange={(e) => setTarget(e.target.value)}
-            />
-          </label>
+          {!linked && (
+            <label>
+              {t("Target amount")}
+              <PrivateAmountInput
+                inputMode="decimal"
+                value={target}
+                onChange={(e) => { setConfirmRemoval(false); setTarget(e.target.value); }}
+              />
+            </label>
+          )}
         </div>
-        <p className="help">
-          {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
-        </p>
-        <TargetFields
-          goal={goal}
-          month={month}
-          currentMonth={currentMonth}
-          paymentCategory={!!initial?.paymentAccountId}
-          onChange={(g) => {
-            setGoal(g);
-            setGoalChanged(true);
-          }}
-        />
+        {/* The target amount above is a change's from its month on (Request 59). */}
+        {changeFrom && <p className="target-from">{tc("target change", "From {month}", { month: monthName(changeFrom) })}</p>}
+        {linked ? (
+          // A linked loan goal's target is its plan, edited in the planner; saving keeps it.
+          <p className="help">
+            {t("This category's target comes from its loan payment plan. Change the plan to change what it asks for.")}
+          </p>
+        ) : (
+          <p className="help">
+            {t("A target helps you plan. Set it to zero if you prefer to decide as you go.")}
+          </p>
+        )}
+        {!linked && (loaded ? (
+          <TargetFields
+            fields={fields}
+            opened={opened}
+            snoozed={snoozed}
+            onSnooze={setSnoozed}
+            month={shown}
+            currentMonth={now}
+            paymentCategory={!!initial?.paymentAccountId}
+            startMonth={!changeFrom}
+            onChange={setFields}
+          />
+        ) : (
+          fieldsRead.error && (
+            <p className="form-error" role="alert">
+              {fieldsRead.error}{" "}
+              <button type="button" className="link-button" onClick={fieldsRead.reload}>
+                {t("Try again")}
+              </button>
+            </p>
+          )
+        ))}
+        <TreatmentField read={read} treatment={treatment} onChange={setTreatment} />
         <label>
           {t("Category notes")}
           <textarea
@@ -550,12 +737,25 @@ export function CategoryForm({
           {t("Hidden category")}
         </label>
         {error && <p className="form-error">{error}</p>}
+        {/* Above the buttons, where an error is, not squeezed in their row. */}
+        {confirmRemoval && initial && (
+          <p role="alert">
+            {t("Remove the target for {name}?", { name: initial.name })}{" "}
+            {tn(ahead, "Its {count} change ahead is removed too.", "Its {count} changes ahead are removed too.")}
+          </p>
+        )}
         <div className="modal-actions">
-          <button type="button" className="secondary" onClick={close}>
+          {/* What the zero amount's error above asks for, as the target editor offers it. */}
+          {changeFrom && !confirmRemoval && (
+            <button type="button" className="link-button danger" disabled={saving} onClick={removeTheChange}>
+              {t("Remove this change")}
+            </button>
+          )}
+          <button type="button" className="secondary" onClick={confirmRemoval ? () => setConfirmRemoval(false) : close}>
             {t("Cancel")}
           </button>
-          <button className="primary">
-            {initial ? t("Update category") : t("Add category")}
+          <button className={confirmRemoval ? "danger" : "primary"} disabled={saving || (!linked && !loaded)}>
+            {confirmRemoval ? t("Remove target") : initial ? t("Update category") : t("Add category")}
           </button>
         </div>
       </form>
@@ -563,13 +763,40 @@ export function CategoryForm({
   );
 }
 
+/** A line in the transaction form: the saved line it came from, as the form edits it. */
+type FormLine = Omit<Split, "amount" | "categoryId" | "memo" | "payee"> & {
+  categoryId: string;
+  amount: string;
+  memo: string;
+  payee: string;
+  rowKey: string;
+  savedCategoryId?: string | null;
+  /** The saved line's subcategory, kept as it is while its category stays (even one that no
+   * longer holds), until changed on purpose. */
+  savedSubcategoryId?: unknown;
+  /** The line's subcategory, chosen with its category: the category alone clears it. */
+  subcategoryId: string | null;
+};
+/** A new line carries nothing of another's. */
+const newFormLine = (): FormLine => ({ categoryId: "", subcategoryId: null, amount: "", memo: "", payee: "", rowKey: id() });
+
 /** The transaction form's kinds, as its buttons name them. */
 const KIND_NAMES: Record<string, string> = { outflow: msg("Outflow"), inflow: msg("Inflow"), transfer: msg("Transfer") };
 
-export function TransactionForm({
+/**
+ * The transaction form, once the engine has said where a new one starts (accounts.rs
+ * `purchase_account`): an open register's account, else the first budget account, Cash then Credit.
+ */
+export function TransactionForm(props: Omit<Parameters<typeof TransactionFields>[0], "purchaseDefault">) {
+  const view = useAccountView(props.budget, { scope: props.prefill?.accountId ?? props.defaultAccount });
+  return view ? <TransactionFields {...props} purchaseDefault={view.purchaseDefault} /> : null;
+}
+
+function TransactionFields({
   budget,
+  prefill,
   initial,
-  defaultAccount,
+  purchaseDefault,
   close,
   save,
   frequency,
@@ -600,7 +827,10 @@ export function TransactionForm({
   schedule?: boolean;
   /** Opened from the guide (Add a transaction): its tour starts by itself the first time. */
   guided?: boolean;
+  prefill?: { accountId?: string; categoryId?: string; payee?: string; transfer?: boolean };
   defaultAccount?: string;
+  /** Where a new one starts, the engine's (accountView); null when no account qualifies. */
+  purchaseDefault: string | null;
   close: () => void;
   /** `repeat` is a schedule frequency, when the user chose one. */
   save: (t: Transaction, repeat?: string) => void | Promise<void>;
@@ -615,18 +845,15 @@ export function TransactionForm({
   // same transaction instead of adding another one.
   const [transactionId] = useState(() => initial?.id ?? id());
   const [kind, setKind] = useState(
-    initial?.transferAccountId
+    initial?.transferAccountId || (!initial && prefill?.transfer)
       ? "transfer"
-      : (initial?.amount ?? -1) > 0
+      : (initial?.amount ?? -1) > 0 || prefill?.categoryId === READY_TO_ASSIGN
         ? "inflow"
         : "outflow",
   );
-  const [account, setAccount] = useState(
-    initialAccount ??
-      budget.accounts.find((a) => a.id === defaultAccount && !a.archived)?.id ??
-      budget.accounts.find((a) => !a.archived)?.id ??
-      "",
-  );
+  // An open register's account, else the first budget account, Cash then Credit; with none, the
+  // person chooses.
+  const [account, setAccount] = useState(initialAccount || purchaseDefault || "");
   const [other, setOther] = useState(
     initialOther ??
       budget.accounts.find((a) => a.id !== account && !a.archived)?.id ??
@@ -634,7 +861,7 @@ export function TransactionForm({
   );
   const [date, setDate] = useState(initial?.date ?? today());
   const [repeat, setRepeat] = useState(initialRepeat);
-  const [payee, setPayee] = useState(initial?.payee ?? "");
+  const [payee, setPayee] = useState(initial?.payee ?? prefill?.payee ?? "");
   const [memo, setMemo] = useState(
     String((reverseTransfer ? initial?.transferSource?.memo ?? initial?.memo : initial?.memo) ?? ""),
   );
@@ -675,17 +902,17 @@ export function TransactionForm({
     setStatus(next > today() || !getPref("newCleared") ? "uncleared" : "cleared");
     setTransferStatus("uncleared");
   };
-  const [splits, setSplits] = useState<
-    (Omit<Split, "amount" | "categoryId" | "memo" | "payee"> & {
-      categoryId: string;
-      amount: string;
-      memo: string;
-      payee: string;
-    })[]
-  >(
+  // The lines, each the saved line it came from (all it carries: its id, what it pays back, its
+  // bank ids) or a clean new one, named by `rowKey` whatever its place. `savedCategoryId` is the
+  // saved line's category, whose detail (a subcategory) goes when the line's category changes.
+  const [splits, setSplits] = useState<FormLine[]>(
     initial?.splits.length
       ? initial.splits.map((s) => ({
           ...s,
+          rowKey: id(),
+          savedCategoryId: s.categoryId,
+          savedSubcategoryId: s.subcategoryId,
+          subcategoryId: typeof s.subcategoryId === "string" ? s.subcategoryId : null,
           memo: s.memo ?? "",
           payee: s.payee ?? "",
           // No category means none chosen yet in a new transaction's draft, and in spending that
@@ -693,14 +920,67 @@ export function TransactionForm({
           categoryId: s.categoryId ?? (isNew || uncategorizedTest(budget, "9999-12-31")(initial, s) ? "" : READY_TO_ASSIGN),
           amount: editableAmount(s.amount * (initial.amount < 0 ? -1 : 1)),
         }))
-      : [{ categoryId: "", amount: "", memo: "", payee: "" }],
+      : [{ ...newFormLine(), categoryId: prefill?.categoryId ?? "" }],
   );
-  const needsCategory =
-    kind !== "transfer" ||
-    (budget.accounts.find((a) => a.id === account)?.kind === "tracking") !==
-      (budget.accounts.find((a) => a.id === other)?.kind === "tracking");
-  const tracking =
-    budget.accounts.find((a) => a.id === account)?.kind === "tracking";
+  // With one line, its category and where it came from (payeeChoice.ts): on a new transaction one
+  // the payee suggested follows the payee until a category is chosen by hand. A draft from the
+  // register's row comes with the row's choice.
+  const [choice, setChoice] = useState<CategoryChoice>(() => {
+    const own = splits.length === 1 ? splits[0].categoryId || null : null;
+    const ownChild = splits.length === 1 ? splits[0].subcategoryId : null;
+    if (!isNew) return opening(initial, null, own, ownChild);
+    const handed = takeChoice(initial?.id);
+    return handed ? restored(handed) : opening(null, own);
+  });
+  const lines = splits.length === 1 ? [{ ...splits[0], categoryId: choice.categoryId ?? "", subcategoryId: choice.subcategoryId ?? null }] : splits;
+  // A category and its subcategory are one choice: the category alone clears the detail.
+  const setLineCategory = (index: number, categoryId: string, subcategoryId: string | null = null) =>
+    splits.length === 1
+      ? setChoice(picked(categoryId || null, categoryId ? subcategoryId : null))
+      : setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId, subcategoryId: categoryId ? subcategoryId : null } : r)));
+  const addLine = () => {
+    if (splits.length > 1) return setSplits([...splits, newFormLine()]);
+    // The first line is the one there was, with all it carries; the new one starts clean.
+    setSplits([lines[0], newFormLine()]);
+    setChoice({ categoryId: null, provenance: "split" });
+  };
+  const removeLine = (index: number) => {
+    const next = splits.filter((_, i) => i !== index);
+    setSplits(next);
+    // One line left, even with the first taken away: its category, as that line has it.
+    if (next.length === 1) {
+      const categoryId = next[0].categoryId || null;
+      const subcategoryId = categoryId ? next[0].subcategoryId : null;
+      setChoice(isNew ? collapsed(categoryId, subcategoryId) : { categoryId, ...(subcategoryId ? { subcategoryId } : {}), provenance: "existing" });
+    }
+  };
+  // A transfer needs a category when it crosses the budget's edge (accounts.ts onBudget).
+  const outside = (x: string) => !budget.accounts.some((a) => a.id === x && onBudget(a));
+  const needsCategory = kind !== "transfer" || outside(account) !== outside(other);
+  const tracking = outside(account);
+  // Whether a line can carry a subcategory: spending or a refund with a budget side.
+  const owner = { accountId: account, transferAccountId: kind === "transfer" ? other || null : null };
+  const carries = (line?: { transferAccountId?: string | null }) =>
+    subcategoryIndex(budget).carries(owner, kind === "transfer" ? undefined : line?.transferAccountId);
+  // A new transaction's category comes from the engine's suggestions for its payee, looked up
+  // when a payee is committed: chosen in the list, typed and left, or saved.
+  const choices = usePayeeChoices(isNew ? budget : null);
+  const payeeText = useRef(payee);
+  const [committedPayee, setCommittedPayee] = useState(payee);
+  const keyFor = (name: string) =>
+    lookupKey(contextOf(budget, account, kind === "transfer" ? other || "transfer" : null), kind === "inflow" ? "inflow" : "outflow", name);
+  const commit = (name: string) => {
+    setCommittedPayee(name);
+    setChoice((c) => committed(c, keyFor(name), choices));
+  };
+  // Money in or out, another account or a transfer: look the committed payee up again.
+  const lookup = keyFor(committedPayee);
+  useEffect(() => setChoice((c) => reevaluated(c, lookup, choices)), [lookup]);
+  useEffect(() => {
+    if (choices) setChoice((c) => (c.pending ? reevaluated(c, c.pending, choices) : c));
+  }, [choices]);
+  useEffect(() => publishEditorChoice("form", isNew ? { ...choice, payee: committedPayee } : null), [choice, committedPayee]);
+  useEffect(() => () => publishEditorChoice("form", null), []);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -708,6 +988,11 @@ export function TransactionForm({
     e.preventDefault();
     if (saving.current || !e.currentTarget.reportValidity()) return;
     try {
+      // An untouched suggestion answers the payee as it is now (typed and saved straight away).
+      const final = kind === "transfer" ? choice : savedChoice(choice, keyFor(payeeText.current), choices);
+      if (final !== choice) setChoice(final);
+      const rows = splits.length === 1 ? [{ ...splits[0], categoryId: final.categoryId ?? "", subcategoryId: final.subcategoryId ?? null }] : splits;
+      const suggested = splits.length === 1 && final.provenance === "suggested";
       const total = evaluateAmount(amount);
       if (total < 0)
         throw new Error(t("Enter a non-negative transaction amount."));
@@ -725,29 +1010,40 @@ export function TransactionForm({
       // has one (uncategorized.ts).
       const parsed = !needsCategory
         ? []
-        : splits.map(({ unassigned: _, ...s }) => ({
-            ...s,
-            // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
-            ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
-            categoryId:
-              s.transferAccountId &&
-              (budget.accounts.find((a) => a.id === s.transferAccountId)
-                ?.kind !==
-                "tracking") ===
-                !tracking
+        : rows.map(({ unassigned: _, rowKey: _row, savedCategoryId, savedSubcategoryId, subcategoryId, ...s }) => {
+            const categoryId =
+              s.transferAccountId && outside(s.transferAccountId) === tracking
                 ? null
                 : s.categoryId === "__rta"
                   ? null
-                  : s.categoryId || null,
-            ...(s.transferAccountId
-              ? {
-                  transferAccountId:
-                    kind === "transfer" ? null : s.transferAccountId,
-                  transferStatus: s.transferStatus ?? "uncleared",
-                }
-              : {}),
-            amount: (splits.length === 1 ? total : evaluateAmount(s.amount)) * sign,
-          }));
+                  : s.categoryId || null;
+            const transferAccountId = s.transferAccountId ? (kind === "transfer" ? null : s.transferAccountId) : undefined;
+            // The detail chosen with the category: kept when it holds here, or when it's the
+            // saved line's own under the category it had; a suggestion's only while active.
+            const child = categoryId
+              ? childToSave(
+                  budget,
+                  { accountId: account, transferAccountId: kind === "transfer" ? other : null },
+                  { categoryId, subcategoryId, transferAccountId: transferAccountId ?? null },
+                  { categoryId: savedCategoryId, subcategoryId: savedSubcategoryId },
+                  { activeOnly: suggested },
+                )
+              : null;
+            return {
+              ...s,
+              ...(child ? { subcategoryId: child } : {}),
+              // Unassigned chosen is marked, so it isn't mistaken for none chosen (uncategorized.ts).
+              ...(s.categoryId === READY_TO_ASSIGN ? { unassigned: true } : !s.categoryId ? { unassigned: false } : {}),
+              categoryId,
+              ...(s.transferAccountId
+                ? {
+                    transferAccountId,
+                    transferStatus: s.transferStatus ?? "uncleared",
+                  }
+                : {}),
+              amount: (rows.length === 1 ? total : evaluateAmount(s.amount)) * sign,
+            };
+          });
       if (
         needsCategory &&
         parsed.reduce((n, s) => n + s.amount, 0) !== total * sign
@@ -785,7 +1081,9 @@ export function TransactionForm({
       saving.current = true;
       setBusy(true);
       setError("");
-      await (frequency ? save(transaction, frequency) : save(transaction));
+      // A new single-line entry whose category was cleared on purpose keeps it cleared (brief 03b).
+      const saved = keepingCleared(transaction, final, !!isNew && kind !== "transfer" && splits.length === 1);
+      await (frequency ? save(saved, frequency) : save(saved));
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -811,6 +1109,7 @@ export function TransactionForm({
           : t("Account")}
       </span>
       <select value={account} onChange={(e) => setAccount(e.target.value)}>
+        {!account && <option value="">{t("Choose an account.")}</option>}
         {budget.accounts
           .filter((a) => !a.archived || a.id === initialAccount)
           .map((a) => (
@@ -871,27 +1170,33 @@ export function TransactionForm({
         </select>
       </label>
     ) : (
-      <div className="field" data-form-stop="payee">
+      <div
+        className="field"
+        data-form-stop="payee"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) commit(payeeText.current);
+        }}
+      >
         <span>{t("Payee")}</span>
         <PayeeInput
           budget={budget}
           value={payee}
-          onChange={setPayee}
-          placeholder={t("Who was it for?")}
-          onPick={(info) => {
-            // Fill in the payee's usual category when none is chosen yet. Its usual "none" is
-            // Unassigned only for income; spending is left for a category.
-            if (info.categoryId === undefined || splits.length !== 1 || splits[0].categoryId) return;
-            if (info.categoryId === null && kind !== "inflow") return;
-            setSplits((rows) => [{ ...rows[0], categoryId: info.categoryId ?? READY_TO_ASSIGN }]);
+          onChange={(text) => {
+            setPayee(text);
+            payeeText.current = text;
+            setChoice(typed);
           }}
+          placeholder={t("Who was it for?")}
+          // Its saved default, else its latest category, for an untouched category; one with none
+          // clears what an earlier payee suggested.
+          onPick={(info) => commit(info.name)}
         />
       </div>
     );
   const amountField = (
     <label data-form-stop="amount">
       {t("Amount ({currency})", { currency: budget.currency })}
-      <input required inputMode="decimal" placeholder={editableAmount(0)} value={amount} onChange={(e) => setAmount(e.target.value)} />
+      <PrivateAmountInput required inputMode="decimal" placeholder={editableAmount(0)} value={amount} onChange={(e) => setAmount(e.target.value)} />
     </label>
   );
   // The tour lights the whole of it for the category, then the Split button in it.
@@ -903,25 +1208,26 @@ export function TransactionForm({
           type="button"
           className="text-button"
           data-form-stop="split"
-          onClick={() => setSplits((s) => [...s, { categoryId: "", amount: "", memo: "", payee: "" }])}
+          onClick={addLine}
         >
           <Plus size={14} />
           {t("Split transaction")}
         </button>
       </div>
-      {splits.map((s, index) => (
-        <div className="split-row" key={index}>
+      {lines.map((s, index) => (
+        <div className="split-row" key={s.rowKey}>
           <CategoryPicker
             budget={budget}
             label={t("Category {number}", { number: index + 1 })}
             value={s.categoryId || null}
-            onChange={(categoryId) => setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)))}
-            onClear={() => setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId: "" } : r)))}
+            onChange={(categoryId) => setLineCategory(index, categoryId ?? "")}
+            subcategories={{ value: s.subcategoryId, eligible: carries(s), onChange: (categoryId, subcategoryId) => setLineCategory(index, categoryId, subcategoryId) }}
+            onClear={() => setLineCategory(index, "")}
             onCreate={
               onCreateCategory &&
               ((name) =>
                 void onCreateCategory(name).then((categoryId) => {
-                  if (categoryId) setSplits((rows) => rows.map((r, i) => (i === index ? { ...r, categoryId } : r)));
+                  if (categoryId) setLineCategory(index, categoryId);
                 }))
             }
             readyToAssign={kind === "inflow" ? t(INCOME) : s.categoryId === READY_TO_ASSIGN ? t(FROM_UNASSIGNED) : false}
@@ -973,7 +1279,7 @@ export function TransactionForm({
           )}
           {splits.length > 1 && (
             <>
-              <input
+              <PrivateAmountInput
                 aria-label={t("Split amount {number}", { number: index + 1 })}
                 inputMode="decimal"
                 placeholder={editableAmount(0)}
@@ -996,7 +1302,7 @@ export function TransactionForm({
                 type="button"
                 className="icon-button"
                 aria-label={t("Remove split {number}", { number: index + 1 })}
-                onClick={() => setSplits((rows) => rows.filter((_, i) => i !== index))}
+                onClick={() => removeLine(index)}
               >
                 <X size={15} />
               </button>
@@ -1009,10 +1315,10 @@ export function TransactionForm({
       )}
       {/* What a category does here, where people get it wrong (docs/plans/learn-the-method-2.md). */}
       {kind === "inflow" &&
-        splits.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
+        lines.some((s) => s.categoryId && s.categoryId !== READY_TO_ASSIGN && !budget.categories.find((c) => c.id === s.categoryId)?.paymentAccountId) && (
           <p className="help guide-form-hint">{t("Money in with a category is a refund to it. Pay and other income go to Unassigned.")}</p>
         )}
-      {kind === "transfer" && !tracking && budget.accounts.find((a) => a.id === other)?.kind === "tracking" && (
+      {kind === "transfer" && !tracking && outside(other) && (
         <p className="help guide-form-hint">{t("This leaves your budget, so it needs a category, like spending.")}</p>
       )}
     </div>
@@ -1178,9 +1484,8 @@ export function ScheduleDialog({
       schedule?.transaction ?? {
         id: id(),
         date: "",
-        accountId:
-          budget.accounts.find((a) => a.id === defaultAccount && !a.archived)?.id ??
-          budget.accounts.find((a) => !a.archived)?.id ?? "",
+        // The transaction form starts it where a purchase in that register would.
+        accountId: "",
         payee: "",
         memo: "",
         amount: 0,
@@ -1251,11 +1556,12 @@ export function ReconcileForm({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
+          if (busy) return;
           setBusy(true);
           try {
             await save(evaluateAmount(balance));
           } catch (e) {
-            setError(String(e));
+            setError(errorText(e));
             setBusy(false);
           }
         }}
@@ -1267,9 +1573,10 @@ export function ReconcileForm({
         </p>
         <label>
           {t("Bank balance")}
-          <input
+          <PrivateAmountInput
             required
             inputMode="decimal"
+            disabled={busy}
             value={balance}
             onChange={(e) => setBalance(e.target.value)}
           />

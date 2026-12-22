@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ScheduleDialog, TransactionForm } from "./forms";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { configureFormat } from "./format";
 import type { Transaction } from "./types";
 afterEach(() => {

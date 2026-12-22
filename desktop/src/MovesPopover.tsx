@@ -1,8 +1,11 @@
 import { useMemo } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { Popover, type Anchor } from "./ui";
+import { Popover, usePageData, type Anchor } from "./ui";
 import { money, monthName } from "./format";
-import { categoryMoves, type CategoryMove } from "./moves";
+import { MASK } from "./privacy";
+import { Masked } from "./ui/privacy";
+import { engineRead } from "./bridge";
+import { moveLines, type CategoryMove, type CategoryMovesRead } from "./moves";
 import type { Budget } from "./types";
 import { localDateTime, monthNames, t, useLanguage } from "./i18n";
 
@@ -16,7 +19,30 @@ export const moveDay = (at: string) => {
 };
 /** When exactly, for a tooltip. */
 const when = (at: string) => localDateTime(new Date(at), { dateStyle: "medium", timeStyle: "short" });
-const signed = (n: number) => `${n < 0 ? "−" : "+"}${money(Math.abs(n))}`;
+const signed = (n: number) => {
+  const text = money(Math.abs(n));
+  // Hidden, the sign goes with the figure.
+  return text === MASK ? text : `${n < 0 ? "−" : "+"}${text}`;
+};
+
+/**
+ * A category's moves in a month as the engine lists them (`categoryMoves`), named in the language
+ * in use; none while they're read, or with no category. Read again when moves or assignments change.
+ */
+export function useCategoryMoves(budget: Budget, categoryId: string | null, month: string): CategoryMove[] {
+  const language = useLanguage();
+  const moves = usePageData<CategoryMovesRead>(
+    "category-moves",
+    { categoryId, month },
+    categoryId ? (signal) => engineRead<CategoryMovesRead>(budget, "categoryMoves", { categoryId, month }, signal) : null,
+    [budget.moneyMoves, budget.assignments],
+  );
+  const data = categoryId ? moves.data : undefined;
+  return useMemo(
+    () => (data ? moveLines(data, new Map(budget.categories.map((c) => [c.id, c.name]))) : []),
+    [data, budget.categories, language],
+  );
+}
 
 /** A category's moves: when, what (where the money came from or went), and the change. */
 export function MoveList({ lines, label }: { lines: CategoryMove[]; label: string }) {
@@ -32,7 +58,7 @@ export function MoveList({ lines, label }: { lines: CategoryMove[]; label: strin
             <span />
           )}
           <span>
-            {l.what}
+            {l.raw ? <Masked label={t("Change hidden while amounts are hidden")}>{l.what}</Masked> : l.what}
             {l.detail && <small>{l.detail}</small>}
           </span>
           <span className="move-amount">{signed(l.amount)}</span>
@@ -62,12 +88,7 @@ export function MovesPopover({
   onClose: () => void;
   onMoveFunds: () => void;
 }) {
-  // The lines' words are in the language in use.
-  const language = useLanguage();
-  const lines = useMemo(
-    () => categoryMoves(budget, categoryId, month, assigned),
-    [budget.moneyMoves, budget.categories, categoryId, month, assigned, language],
-  );
+  const lines = useCategoryMoves(budget, categoryId, month);
   return (
     <Popover open onClose={onClose} anchor={anchor} placement="bottom-end" label={t("{name} moves", { name: categoryName })} className="activity-popover moves-popover">
       <div className="activity-head">

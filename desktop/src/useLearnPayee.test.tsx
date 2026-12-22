@@ -1,27 +1,13 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Budget, Transaction } from "./types";
-
-vi.mock("./bridge", () => ({
-  api: {
-    action: vi.fn(async (b: Budget, a: { type: string; ruleIds?: string[] }) => {
-      const { reapplied } = await import("./bankNames");
-      const only = a.ruleIds && new Set(a.ruleIds);
-      return {
-        ...b,
-        transactions: b.transactions.map((t) => {
-          const r = reapplied(b, t, only);
-          return r ? { ...t, payee: r.payee } : t;
-        }),
-      };
-    }),
-  },
-}));
-import { api } from "./bridge";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
+import { settled } from "./testEngine";
+import { standInTransform } from "./engineSteps.fixture";
 import { ToastProvider } from "./ui";
 import { useLearnPayee } from "./useLearnPayee";
 
+// The engine suggests the rule, counts what it would change and saves it (payee_rules.rs).
 afterEach(cleanup);
 
 function setup() {
@@ -31,9 +17,7 @@ function setup() {
   b.transactions.push(from("i1", "SQ *LITTLE CAFE 0042"), from("i2", "SQ *LITTLE CAFE 0077"));
   let current = b;
   const undo = vi.fn();
-  const transform = async (fn: (b: Budget) => Promise<Budget>) => {
-    current = await fn(current);
-  };
+  const transform = standInTransform(() => current, (next) => (current = next));
   let learn: ReturnType<typeof useLearnPayee> = () => {};
   function Probe() {
     learn = useLearnPayee(transform, undo);
@@ -44,11 +28,11 @@ function setup() {
       <Probe />
     </ToastProvider>,
   );
-  return { before: b, budget: () => current, learn: (before: Budget, t: Transaction) => learn(before, t) };
+  return { before: b, budget: () => current, transform, learn: (before: Budget, t: Transaction) => learn(before, t) };
 }
 
 it("offers to remember a bank name after a rename, then to rename the others", async () => {
-  const { before, budget, learn } = setup();
+  const { before, budget, transform, learn } = setup();
   const saved = { ...before.transactions.find((t) => t.id === "i1")!, payee: "Little café" };
   learn(before, saved);
   expect(await screen.findByText("Always use Little café for bank payees with “little cafe”?")).toBeTruthy();
@@ -58,17 +42,20 @@ it("offers to remember a bank name after a rename, then to rename the others", a
   expect(budget().payeeRules).toEqual([expect.objectContaining({ match: "little cafe", payee: "Little café", categoryId: null })]);
   fireEvent.click(screen.getByRole("button", { name: "Apply" }));
   expect(await screen.findByText("Updated 2 transactions.")).toBeTruthy();
-  expect(api.action).toHaveBeenCalledWith(expect.anything(), {
+  // With the key of the count it offered, which the engine checked.
+  expect(transform.actions().at(-1)).toEqual({
     type: "reapplyPayeeRules",
     ruleIds: [budget().payeeRules![0].id],
+    confirmedPreviewKey: expect.any(String),
   });
   expect(budget().transactions.filter((t) => t.payee === "Little café").map((t) => t.id)).toContain("i2");
 });
 
-it("says nothing when the payee didn't change or the rules already give that name", () => {
+it("says nothing when the payee didn't change or the rules already give that name", async () => {
   const { before, learn } = setup();
   const t = before.transactions.find((x) => x.id === "i1")!;
   learn(before, { ...t, memo: "lunch" });
   learn({ ...before, payeeRules: [{ id: "r", match: "sq little cafe", payee: "Little café", categoryId: null }] }, { ...t, payee: "Little café" });
+  await settled();
   expect(screen.queryByRole("button", { name: "Add rule" })).toBeNull();
 });

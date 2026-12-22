@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import type { Budget, Holdings, HoldingsPage } from "./types";
-import type { IbkrReview, IbkrReviewAccount, IbkrStatus } from "./ibkr";
+import type { IbkrLink, IbkrReview, IbkrReviewAccount, IbkrStatus } from "./ibkr";
 
 // The page's figures are the engine's: each test says what the engine answers.
 const engine = vi.hoisted(() => ({ page: null as HoldingsPage | null, error: null as Error | null }));
@@ -20,8 +20,10 @@ vi.mock("./bridge", async (original) => {
   };
 });
 
-vi.mock("./ibkr", () => ({
+vi.mock("./ibkr", async (original) => ({
   ibkr: {
+    // The step an import saves is the real one.
+    importStep: (await original<typeof import("./ibkr")>()).ibkr.importStep,
     status: vi.fn(),
     connect: vi.fn(),
     fetch: vi.fn(),
@@ -29,8 +31,8 @@ vi.mock("./ibkr", () => ({
     disconnect: vi.fn(),
     openGuide: vi.fn(async () => {}),
     review: vi.fn(),
-    apply: vi.fn(),
-    import: vi.fn(),
+    // A statement brought in is the runtime's `ibkr_apply`, stood in below (`savedOn`).
+    apply: (await original<typeof import("./ibkr")>()).ibkr.apply,
   },
 }));
 // The chart measures its own width, which a test page doesn't have.
@@ -57,6 +59,10 @@ vi.mock("./charts/Charts", () => ({
 import { ibkr } from "./ibkr";
 import { api } from "./bridge";
 import { brokerPage } from "./holdingsPage.fixture";
+import { runSteps, standInSaved, stepsOf } from "./engineSteps.fixture";
+import { settled } from "./testEngine";
+import type { Step } from "./steps";
+import type { Transform } from "./useBudget";
 import {
   FLEX_REQUEST,
   HoldingsHeader,
@@ -69,7 +75,7 @@ import {
   useDailyIbkrSync,
 } from "./Investments";
 import { TransactionsPage } from "./Register";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { configureFormat } from "./format";
 import { ToastProvider, forgetPages } from "./ui";
 
@@ -159,12 +165,27 @@ it("reads holdings and shows the broker's numbers as written", () => {
   expect(FLEX_REQUEST.length).toBeLessThanOrEqual(200);
 });
 
+/** Every edit's steps, in order. */
+const sent: Step[][] = [];
+/** The window's transform, as these pages use it: each edit made on `b` and handed to `set`. */
+const transformOn = (b: Budget, set: (b: Budget) => void): Transform => async (work) => {
+  const steps = await stepsOf(b, work);
+  sent.push(steps);
+  const next = await runSteps(b, steps);
+  set(next);
+  return next;
+};
+
+/** The runtime's `ibkr_apply`: the statement brought into `b`, through the window's `saved`. */
+const ibkrApply = vi.fn<(b: Budget, links?: IbkrLink[]) => Promise<Budget>>();
+const savedOn = (b: Budget, set: (b: Budget) => void) => standInSaved(() => b, set, { ibkr_apply: (b, p) => ibkrApply(b, p.links as IbkrLink[]) });
+
 const settings = vi.fn();
 function Header({ start, balance = held.total, account = "broker" }: { start: Budget; balance?: number; account?: string }) {
   const [b, setB] = useState(start);
   return (
     <ToastProvider>
-      <InvestmentActionsContext.Provider value={{ transform: async (work) => setB(await work(b)), settings }}>
+      <InvestmentActionsContext.Provider value={{ transform: transformOn(b, setB), saved: savedOn(b, setB), settings }}>
         <HoldingsHeader budget={b} account={b.accounts.find((a) => a.id === account)!} balance={balance} />
       </InvestmentActionsContext.Provider>
     </ToastProvider>
@@ -333,12 +354,12 @@ function Page({ start, account = "broker", initialFilter }: { start: Budget; acc
   const found = start.accounts.find((a) => a.id === account)!;
   return (
     <ToastProvider>
-      <InvestmentActionsContext.Provider value={{ transform: vi.fn(), settings }}>
+      <InvestmentActionsContext.Provider value={{ transform: vi.fn(), saved: standInSaved(() => start), settings }}>
         <TransactionsPage
           budget={start}
           accountId={found.id}
           account={found}
-          summary={{ id: found.id, balance: held.total, cleared: held.total, uncleared: 0 }}
+          summary={{ id: found.id, balance: held.total, cleared: held.total, uncleared: 0, creditLeft: null }}
           netWorth={0}
           edit={vi.fn()}
           transform={vi.fn()}
@@ -413,13 +434,13 @@ it("opens on the transactions when sent to particular ones, and leaves other acc
 it("syncs from the account's page, and a sync that brings nothing new changes nothing", async () => {
   vi.mocked(ibkr.status).mockResolvedValue(status());
   vi.mocked(ibkr.fetch).mockResolvedValue(status({ accounts: [found] }));
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => b);
+  ibkrApply.mockImplementation(async (b) => b);
   vi.mocked(ibkr.review).mockResolvedValue(reviewed({ accountId: "broker" }));
   render(<Header start={budget()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
-  await waitFor(() => expect(ibkr.apply).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(ibkrApply).toHaveBeenCalledTimes(1));
   expect(ibkr.fetch).toHaveBeenCalledTimes(1);
-  expect(vi.mocked(ibkr.apply).mock.calls[0][1]).toEqual([]);
+  expect(ibkrApply.mock.calls[0][1]).toEqual([]);
   expect(await screen.findByText("Brokerage is up to date.")).toBeTruthy();
 });
 
@@ -499,10 +520,12 @@ it("offers the review from what the budget keeps, with no statement this session
   expect(action.value).toBe("Add with no other account");
   fireEvent.click(action);
   fireEvent.click(screen.getByRole("option", { name: "Add as a transfer from Everyday" }));
-  vi.mocked(ibkr.import).mockImplementation(async (budget) => budget);
+  sent.length = 0;
   fireEvent.click(within(dialog).getByRole("button", { name: "Import 1 transaction" }));
-  await waitFor(() => expect(ibkr.import).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(ibkr.import).mock.calls[0].slice(1)).toEqual(["broker", [{ row: { ...row, transferAccountId: "bank" }, action: "new", matchId: null }]]);
+  await waitFor(() => expect(sent).toHaveLength(1));
+  expect(sent[0]).toEqual([
+    { method: "investmentImport", params: { accountId: "broker", choices: [{ row: { ...row, transferAccountId: "bank" }, action: "new", matchId: null }] } },
+  ]);
 });
 
 it("says when the balance has drifted from the broker's value, and when prices are old", async () => {
@@ -605,7 +628,7 @@ function Settings({ start }: { start: Budget }) {
   const [b, setB] = useState(start);
   return (
     <ToastProvider>
-      <IbkrSettings budget={b} transform={async (work) => setB(await work(b))} />
+      <IbkrSettings budget={b} transform={transformOn(b, setB)} saved={savedOn(b, setB)} />
     </ToastProvider>
   );
 }
@@ -617,7 +640,7 @@ it("walks through the setup, connects with a query and a token, then adds the ac
   vi.mocked(ibkr.status).mockResolvedValue(status({ connected: false }));
   vi.mocked(ibkr.connect).mockResolvedValue(status({ accounts: [found] }));
   vi.mocked(ibkr.review).mockResolvedValue(reviewed());
-  vi.mocked(ibkr.apply).mockImplementation(async (b, links) => ({
+  ibkrApply.mockImplementation(async (b, links) => ({
     ...b,
     accounts: [...b.accounts, { id: links![0].account, name: "Long term", kind: "tracking", accountType: "investment", openingBalance: 0, archived: false }],
     investments: [{ ...held, accountId: links![0].account }],
@@ -666,8 +689,8 @@ it("walks through the setup, connects with a query and a token, then adds the ac
   vi.mocked(ibkr.review).mockImplementation(async (b) => reviewed({ accountId: b.investments?.[0]?.accountId ?? null }));
   vi.mocked(ibkr.status).mockResolvedValue(status({ accounts: [found] }));
   fireEvent.click(screen.getByRole("button", { name: "Add to my budget" }));
-  await waitFor(() => expect(ibkr.apply).toHaveBeenCalledTimes(1));
-  const [link] = vi.mocked(ibkr.apply).mock.calls[0][1]!;
+  await waitFor(() => expect(ibkrApply).toHaveBeenCalledTimes(1));
+  const [link] = ibkrApply.mock.calls[0][1]!;
   expect(link).toMatchObject({ source: "U1234567", create: true });
   // The statement from connecting is the one brought in: Interactive Brokers isn't asked twice.
   expect(ibkr.fetch).not.toHaveBeenCalled();
@@ -711,7 +734,7 @@ it("keeps a second login beside the first, says which one failed, and removes on
   const refused = { ...both, logins: [both.logins[0], { ...both.logins[1], error: "Your Flex Web Service token has expired." }] };
   vi.mocked(ibkr.fetch).mockResolvedValue(refused);
   vi.mocked(ibkr.status).mockResolvedValue(refused);
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => b);
+  ibkrApply.mockImplementation(async (b) => b);
   vi.mocked(ibkr.review).mockResolvedValue({
     ...reviewed({ accountId: "broker" }),
     accounts: [...reviewed({ accountId: "broker" }).accounts, ...reviewed({ ...other, accountId: "other" }).accounts],
@@ -743,7 +766,7 @@ it("says on the account's page when its own login was refused while others synce
   const refused = status({ accounts: [found], logins: [{ query: "987654", accounts: ["U1234567"], error: "Your Flex Web Service token has expired." }] });
   vi.mocked(ibkr.status).mockResolvedValueOnce(status()).mockResolvedValue(refused);
   vi.mocked(ibkr.fetch).mockResolvedValue(refused);
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => b);
+  ibkrApply.mockImplementation(async (b) => b);
   vi.mocked(ibkr.review).mockResolvedValue(reviewed({ accountId: "broker" }));
   render(<Header start={budget()} />);
   fireEvent.click(await screen.findByRole("button", { name: "Sync" }));
@@ -782,7 +805,7 @@ it("lists what the budget already holds before a sync, and connects a computer w
   // With a token, the same list has Sync now, which asks Interactive Brokers.
   vi.mocked(ibkr.status).mockResolvedValue(status());
   vi.mocked(ibkr.fetch).mockResolvedValue(status({ accounts: [found] }));
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => b);
+  ibkrApply.mockImplementation(async (b) => b);
   render(<Settings start={budget()} />);
   fireEvent.click(await screen.findByRole("button", { name: /Sync now/ }));
   await waitFor(() => expect(ibkr.fetch).toHaveBeenCalledTimes(1));
@@ -792,20 +815,20 @@ it("lists what the budget already holds before a sync, and connects a computer w
 it("asks for an exchange rate only when the statement can't give one", async () => {
   vi.mocked(ibkr.status).mockResolvedValue(status({ accounts: [found] }));
   vi.mocked(ibkr.review).mockResolvedValue(reviewed({ needsRate: ["USD", "JPY"] }));
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => ({ ...b }));
+  ibkrApply.mockImplementation(async (b) => ({ ...b }));
   render(<Settings start={budget({ investments: [] })} />);
   const add = (await screen.findByRole("button", { name: "Add to my budget" })) as HTMLButtonElement;
   expect(add.disabled).toBe(true);
   fireEvent.change(screen.getByLabelText("1 USD in JPY"), { target: { value: "150,5" } });
   expect(add.disabled).toBe(false);
   fireEvent.click(add);
-  await waitFor(() => expect(ibkr.apply).toHaveBeenCalledTimes(1));
-  expect(vi.mocked(ibkr.apply).mock.calls[0][1]![0]).toMatchObject({ source: "U1234567", create: true, rate: "150.5" });
+  await waitFor(() => expect(ibkrApply).toHaveBeenCalledTimes(1));
+  expect(ibkrApply.mock.calls[0][1]![0]).toMatchObject({ source: "U1234567", create: true, rate: "150.5" });
 });
 
 function Daily({ start }: { start: Budget }) {
   const [b, setB] = useState(start);
-  useDailyIbkrSync(b, async (work) => setB(await work(b)));
+  useDailyIbkrSync(b, savedOn(b, setB));
   return <output>{b.investments?.[0]?.asOf}</output>;
 }
 
@@ -814,7 +837,7 @@ it("syncs once a day when the app opens, and only with a token and the setting o
   vi.mocked(ibkr.status).mockResolvedValue(status());
   vi.mocked(ibkr.fetch).mockResolvedValue(status({ accounts: [found] }));
   vi.mocked(ibkr.review).mockResolvedValue(reviewed({ accountId: "broker", asOf: "2026-11-16" }));
-  vi.mocked(ibkr.apply).mockImplementation(async (b) => ({ ...b, investments: [{ ...held, asOf: "2026-11-16" }] }));
+  ibkrApply.mockImplementation(async (b) => ({ ...b, investments: [{ ...held, asOf: "2026-11-16" }] }));
   const open = (b: Budget) =>
     render(
       <ToastProvider>
@@ -828,6 +851,8 @@ it("syncs once a day when the app opens, and only with a token and the setting o
     await vi.advanceTimersByTimeAsync(4100);
   });
   expect(ibkr.fetch).toHaveBeenCalledTimes(1);
+  // The engine saves what was fetched.
+  await settled();
   expect(screen.getByText("2026-11-16")).toBeTruthy();
   expect(screen.getByText(/Interactive Brokers: prices from/)).toBeTruthy();
   expect(dailySync.due()).toBe(false);

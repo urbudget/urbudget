@@ -8,7 +8,14 @@ import type { BudgetSync, Cloud, CloudStatus, Overview, SyncDevice } from "./clo
 import { ToastProvider } from "./ui";
 
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({ version: "1", activeId: null, entries: [] }) } }));
 
 let status: CloudStatus;
@@ -21,7 +28,7 @@ const commands = (command: string) => native.invoke.mock.calls.filter(([name]) =
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 const view = (model: Cloud) => (
   <ToastProvider>
-    <SyncSettings cloud={model} budgetId="open" isClean={() => true} openBudget={vi.fn()} manageBudgets={manageBudgets} />
+    <SyncSettings cloud={model} budgetId="open" isClean={() => true} manageBudgets={manageBudgets} />
   </ToastProvider>
 );
 const state = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });
@@ -187,7 +194,8 @@ it("keeps a budget that says something in the list, though it syncs", async () =
   expect(await screen.findByText("Assignments made on both devices were added together.")).toBeTruthy();
   expect(screen.getByText("Budget merged")).toBeTruthy();
   expect(screen.queryByText("Budget plain")).toBeNull();
-  expect(screen.getByText("1 budget is syncing.")).toBeTruthy();
+  expect(screen.getByText("2 budgets are syncing.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /review|dismiss/i })).toBeNull();
 });
 
 it("shows the plan only when there's something to do or to know about it", async () => {
@@ -215,17 +223,4 @@ it("says in sync's one line what it's waiting for", async () => {
   status = syncing([budget("a", "queued")], {}, { state: "waiting" });
   render(view(state()));
   expect(await screen.findByText("Sync is on. Changes are waiting to sync.")).toBeTruthy();
-});
-
-it("opens the budgets that are simply syncing on the older sync, where each is stopped by hand", async () => {
-  status = syncing([budget("a", "synced"), budget("b", "synced")], { protocol: 1, secret: "passphrase" });
-  lists = [new Error("Not available for this account.")];
-  render(view(state()));
-  const count = await screen.findByText("2 budgets are syncing.");
-  const fold = count.closest("details")!;
-  expect(fold.open).toBe(false);
-  expect(within(fold).getAllByRole("button", { name: "Stop syncing" })).toHaveLength(2);
-  // An account with no list of devices says nothing about one.
-  expect(screen.queryByText("Not available for this account.")).toBeNull();
-  expect(screen.getByRole("button", { name: "Add a device" })).toBeTruthy();
 });

@@ -6,15 +6,16 @@ import { api } from "./bridge";
 import { BudgetFormatFields, type FormatValue } from "./BudgetFormatFields";
 import { YnabFileImport } from "./YnabFileImport";
 import { YnabImport } from "./YnabImport";
-import { demoBudget } from "./demo";
 import { dateFormats, errorText } from "./format";
 import { HowItWorksLink } from "./Guide";
 import { localeDefaults } from "./locale";
+import { NEW_BUDGET_SCHEMA } from "./newBudget";
 import { newDraft, readDraft, readMark, writeDraft } from "./setup";
 import { useToast } from "./ui";
 import { AppMark } from "./WindowControls";
 import { ltr, msg, t, useLanguage } from "./i18n";
-import type { Budget, ImportResult, YnabImportRequest } from "./types";
+import { today, type Budget, type ImportResult, type YnabImportRequest } from "./types";
+import type { Transform } from "./useBudget";
 import "./welcome.css";
 
 /** The currency a budget made without one is in (Budget::default in domain.rs). */
@@ -35,9 +36,7 @@ export async function openSample(budget: Budget, budgetId: string, openBudget: (
   const id =
     existing?.id ??
     (await api.createBudget({
-      ...demoBudget(),
-      name: t(SAMPLE_NAME),
-      currency: budget.currency,
+      ...(await api.sampleBudget(today().slice(0, 7), { name: t(SAMPLE_NAME), currency: budget.currency })),
       numberFormat: budget.numberFormat,
       dateFormat: budget.dateFormat,
       sample: { from: budgetId },
@@ -109,7 +108,7 @@ export function Welcome({
 }: {
   budget: Budget;
   budgetId: string;
-  transform: (work: (b: Budget) => Promise<Budget>) => Promise<void>;
+  transform: Transform;
   /** Switches to another budget (saving this one first). */
   openBudget: (id: string) => Promise<void>;
   /** Opens the setup walkthrough on this budget. */
@@ -150,7 +149,7 @@ export function Welcome({
           </button>
         </div>
       )}
-      <p className="welcome-links">
+      <div className="welcome-links">
         {/* The method in a minute, ending where this page goes: setting the budget up. */}
         {!ynab && <HowItWorksLink finish={{ label: t("Set up this budget"), run: onSetup }} />}
         {!ynab && (
@@ -166,12 +165,12 @@ export function Welcome({
             {ynab ? t("Set it up step by step instead") : t("I'm coming from YNAB")}
           </button>
         )}
-      </p>
+      </div>
       {ynab && (
         <FromYnab
           budget={budget}
           openBudget={openBudget}
-          onBudget={(imported) => transform(async () => imported)}
+          onBudget={async (imported) => void (await transform(() => imported))}
           importYnab={importYnab}
           acceptYnab={acceptYnab}
           resolveYnab={resolveYnab}
@@ -258,7 +257,7 @@ export function FirstRunWelcome({
   const [way, setWay] = useState<Way | null>(null);
   const [busy, setBusy] = useState(false);
   const backup = useRef<HTMLInputElement>(null);
-  const blank: Budget = { schemaVersion: 2, name: t("My budget"), ...format, accounts: [], categories: [], transactions: [], assignments: [] };
+  const blank: Budget = { schemaVersion: NEW_BUDGET_SCHEMA, name: t("My budget"), ...format, accounts: [], categories: [], transactions: [], assignments: [] };
   const currency = useMemo(() => {
     try {
       return new Intl.DisplayNames([language], { type: "currency" }).of(format.currency) ?? format.currency;
@@ -373,7 +372,7 @@ export function FirstRunWelcome({
           </div>
         )}
       </div>
-      <p className="welcome-links">
+      <div className="welcome-links">
         {/* The method in a minute, for anyone who wants it before starting. It ends on this
             page's own button, so reading it is a step towards the budget, not a detour. */}
         <HowItWorksLink
@@ -387,7 +386,7 @@ export function FirstRunWelcome({
         <button className="link-button" disabled={busy} onClick={() => setExisting(true)}>
           {t("I already have a budget")}
         </button>
-      </p>
+      </div>
     </div>
   );
 }

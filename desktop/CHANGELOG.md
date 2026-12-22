@@ -4,6 +4,25 @@ Notable changes to UrBudget, organized using [Keep a Changelog](https://keepacha
 
 ## [Unreleased]
 
+<!-- Draft English for Search UrBudget (Request 57), from lead/search. Not released and not published: give it the release's version and date when that is planned. Gemini translates the apps, not this file. -->
+
+Search UrBudget finds anything in your budget or the app from one field, and answers questions about your money, all on this computer.
+
+### Added
+
+- Search UrBudget, on every page: click it under the budget switcher at the top of the sidebar (a magnifier when the sidebar is collapsed), or press ⌘K on a Mac or Ctrl+K on Windows and Linux. It finds transactions by payee, memo or amount; payees, categories, accounts, bills, loans, holdings and saved views; pages, settings, reports and forms; and Learn's lessons, words and tours. All, Transactions, Budget, Go to and Learn narrow it, Up and Down move through the results, Enter opens one and Escape closes search. A result's Related lists its other links, and See all matching transactions opens them in the register.
+- Questions in plain words: "How much did I spend on groceries last month?", "How much is left in groceries?", "What's due in the next 7 days?", "Did I pay rent?", "When will I finish my mortgage?", "What needs attention?" and more. The answer comes first, with the dates it covers and a link to the transactions behind it, from the same figures as Budget, Reports and the register. A name that fits more than one thing asks which you mean.
+- Opening a form or an action from search only opens it, filled in, to check and confirm there: searching never changes your budget. After opening a result, Back (Alt+Left, ⌘[ on a Mac, or the mouse's back button) returns to the search as you left it.
+- It stays on this computer: search reads only the open budget, sends nothing over the network or to the assistant, and keeps no history of what you typed. With Hide amounts on, amounts stay hidden in the results (Show amounts in this answer shows one answer's), and a match in a memo says Matched memo without showing it.
+- Search all of UrBudget under the search fields of Payees & rules and Learn's glossary, and Search Learn in each page's help. Settings › Shortcuts lists it.
+
+### Changed
+
+- The transactions search matches words in any order and ignores accents, as saved views do; put words in quotes to find that exact phrase. Searching "Reimbursed" or "Reimbursement" finds money paid back, as before.
+- In the transactions search, `>50` now finds amounts over 50, not 50 itself, and `<50` amounts under 50. To include the amount, type `>=50` or `<=50` (or `≥`, `≤`). Saved views keep the bounds they were saved with.
+- Needs a category counts the same everywhere: the sidebar, Budget, the register it opens, the weekly check-in and the first-month guide all leave out future-dated entries and transfers between your accounts, so some counts may change. Searching the register with the Needs a category chip still finds future entries.
+- A saved view made by a newer version of UrBudget stays in Views and asks you to update to open it.
+
 ## [1.0.20] - 2026-12-12
 
 UrBudget now speaks 14 languages, and the Forecast is useful from a budget's first day.

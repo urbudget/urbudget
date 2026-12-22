@@ -8,21 +8,22 @@ import engineReport from "../../../shared/fixtures/investments-report-expected.j
 
 const mocked = vi.hoisted(() => ({ read: vi.fn(), exportInvestments: vi.fn(), exportReports: vi.fn(), reveal: vi.fn() }));
 vi.mock("../bridge", () => ({
-  read: mocked.read,
+  engineRead: mocked.read,
   api: { exportInvestments: mocked.exportInvestments, exportReports: mocked.exportReports, reveal: mocked.reveal },
 }));
 import { Reports } from "../Reports";
 import { ToastProvider } from "../ui";
 import { Allocation, Earnings, Performance } from "./Investing";
 import { investingBudget, investingReport, portfolio, portfolioWithWhatsHeld } from "./portfolio.fixture";
+import { engineForecast } from "./forecast.fixture";
 import { cashByCurrency, decimal, inCurrency, ownAmount, whatItIs } from "../holdings";
 
 beforeEach(() => {
   configureFormat({ currency: "USD" });
   localStorage.clear();
   sessionStorage.clear();
-  mocked.read.mockImplementation(async (_budget: unknown, command: string) =>
-    command === "investments_report" ? portfolio() : command === "forecast" ? { balances: {}, events: [], recentSpending: 0 } : investingReport(),
+  mocked.read.mockImplementation(async (_budget: unknown, method: string) =>
+    method === "investmentsReport" ? portfolio() : method === "forecast" ? engineForecast() : investingReport(),
   );
 });
 afterEach(cleanup);
@@ -56,7 +57,7 @@ it("has no Investments report until an account has holdings", async () => {
   expect(screen.getByRole("tab", { name: "Overview" }).getAttribute("aria-selected")).toBe("true");
   expect(screen.queryByRole("button", { name: "Investments" })).toBeNull();
   await waitFor(() => expect(mocked.read).toHaveBeenCalled());
-  expect(mocked.read.mock.calls.some((call) => call[1] === "investments_report")).toBe(false);
+  expect(mocked.read.mock.calls.some((call) => call[1] === "investmentsReport")).toBe(false);
   none.unmount();
 
   mocked.read.mockClear();
@@ -76,10 +77,10 @@ it("reads the investments report for the accounts with holdings, and opens an ac
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Investments");
   expect(screen.getByRole("tab", { name: "Performance" }).getAttribute("aria-selected")).toBe("true");
   await screen.findByRole("heading", { level: 2, name: "Gain each month" });
-  const sent = () => mocked.read.mock.calls.filter((call) => call[1] === "investments_report").at(-1)![2].filter;
+  const sent = () => mocked.read.mock.calls.filter((call) => call[1] === "investmentsReport").at(-1)![2];
   expect(sent()).toMatchObject({ accountIds: [], categoryIds: [] });
   // The shared report isn't asked for again while these reports show.
-  expect(mocked.read.mock.calls.at(-1)![1]).toBe("investments_report");
+  expect(mocked.read.mock.calls.at(-1)![1]).toBe("investmentsReport");
 
   // The filter lists only the accounts with holdings.
   fireEvent.click(screen.getByRole("button", { name: /^Filters:/ }));
@@ -236,20 +237,20 @@ it("folds the holdings past the tenth behind Show all", () => {
 it("shows what the investments earned and cost, by month and by account", () => {
   render(<Earnings portfolio={portfolio()} budget={investingBudget()} />);
   expect(tile("Dividends and interest")).toContain("+$45.00");
-  // Tax and fees over the months, and the statement's commissions.
-  expect(tile("Fees, tax and commissions")).toContain("-$60.40");
-  // The commissions aren't in the months' net, and the tile says how much they are.
-  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$25.00");
-  expect(tile("Net")).toContain("-$15.40");
+  // Tax and fees over the months: the statement's one figure for commissions is the engine's to
+  // leave out, and with none by month the tile says nothing of them.
+  expect(tile("Fees, tax and commissions")).toContain("-$35.40");
+  expect(tile("Fees, tax and commissions")).not.toContain("Commissions on trades");
+  expect(tile("Net")).toContain("+$9.60");
   expect(tile("Yield")).toContain("0.5%");
   expect(tile("Yield")).toContain("Income over the average value");
   const months = within(panel("By month")).getByRole("table");
   expect(cells(months, "Sept 2026") ?? cells(months, "Sep 2026")).toEqual(["+$12.00", "+$3.00", "-$1.80", "-$10.00", "+$3.20"]);
   expect(cells(months, "Total")).toEqual(["+$36.00", "+$9.00", "-$5.40", "-$30.00", "+$9.60"]);
-  // Each account's row is the engine's, with its statement's commissions among the costs.
+  // Each account's row is the engine's; its statement's commissions are a line of their own.
   const accounts = within(panel("By account")).getByRole("table");
-  expect(cells(accounts, "Broker")).toEqual(["+$45.00", "-$60.40", "-$15.40"]);
-  expect(cells(accounts, "Total")).toEqual(["+$45.00", "-$60.40", "-$15.40"]);
+  expect(cells(accounts, "Broker")).toEqual(["+$45.00", "-$35.40", "+$9.60"]);
+  expect(cells(accounts, "Total")).toEqual(["+$45.00", "-$35.40", "+$9.60"]);
   expect(screen.getByText("No income or costs reported: Pension.")).toBeTruthy();
   expect(screen.getByText(/^Broker · Commissions on trades -\$25\.00/)).toBeTruthy();
 });
@@ -257,16 +258,16 @@ it("shows what the investments earned and cost, by month and by account", () => 
 it("lists the dividends by holding, ten at first, and draws commissions only where they are known by month", () => {
   const p = portfolio();
   p.income.byHolding = Array.from({ length: 12 }, (_, i) => ({
-    key: `h${i}`, symbol: `H${i + 1}`, name: `Holding ${i + 1}`, dividends: 1_200 - i * 100, tax: -180, value: null, yield: null,
+    key: `h${i}`, symbol: `H${i + 1}`, name: `Holding ${i + 1}`, dividends: 1_200 - i * 100, tax: -180, value: null, yield: null, byMonth: [],
   }));
   render(<Earnings portfolio={p} budget={investingBudget()} />);
   const body = () => within(panel("By holding")).getByRole("table").querySelectorAll("tbody tr");
   expect(body()).toHaveLength(10);
   fireEvent.click(screen.getByRole("button", { name: "Show all 12" }));
   expect(body()).toHaveLength(12);
-  // With no commissions by month there is no column for them, and the note is the statement's figure.
+  // With no commissions by month there is no column for them, and no note under the costs.
   expect(within(panel("By month")).queryByRole("columnheader", { name: "Commissions on trades" })).toBeNull();
-  expect(tile("Fees, tax and commissions")).toContain("Commissions on trades -$25.00");
+  expect(tile("Fees, tax and commissions")).not.toContain("Commissions on trades");
   cleanup();
   render(<Earnings portfolio={portfolio()} budget={investingBudget()} />);
   expect(screen.queryByRole("heading", { level: 2, name: "By holding" })).toBeNull();
@@ -274,7 +275,10 @@ it("lists the dividends by holding, ten at first, and draws commissions only whe
 
 it("says so when nothing reports income", () => {
   const p: Portfolio = portfolio();
-  p.income = { months: [], byAccount: [], byHolding: [], dividends: 0, interest: 0, tax: 0, fees: 0, other: 0, yield: null, commissions: [], reporting: [], silent: ["broker", "pension"] };
+  p.income = {
+    months: [], byAccount: [], byHolding: [], dividends: 0, interest: 0, tax: 0, fees: 0, other: 0, yield: null, commissions: [], reporting: [], silent: ["broker", "pension"],
+    commissionsByMonth: null, earned: 0, costs: 0, net: 0,
+  };
   render(<Earnings portfolio={p} budget={investingBudget()} />);
   expect(tile("Yield")).toContain("—");
   expect(tile("Fees, tax and commissions")).not.toContain("Commissions on trades");
@@ -372,12 +376,16 @@ it("pins a monthly split, keeps the range totals and clears with Escape", () => 
 });
 
 it("keeps negative-only groups visible without a ring or percentages and hides a balanced reconciliation", () => {
+  const short = (key: string) => ({ key, value: -50_000, positive: 0, negative: -50_000, share: 0 });
   const p: Portfolio = {
     ...engineReport,
     holdings: engineReport.holdings.filter(h => h.value < 0),
     allocation: { ...engineReport.allocation, components: engineReport.allocation.components.filter(c => c.value < 0),
       count: 1, total: 0, positiveTotal: 0, largestShare: 0, topFiveShare: 0, cash: 0, accrued: 0,
-      net: -50_000, balance: -50_000, reconcile: [] },
+      net: -50_000, balance: -50_000, difference: 0, reconcile: [], cashShare: null,
+      // The engine's parts for the one short put: nothing above zero, so no shares.
+      kinds: [short("Options")], byKind: [short("Options")], byInstrument: [{ ...short("Put option"), parent: "Options" }],
+      byAccount: [short("broker")], byCurrency: [short("USD")] },
   };
   render(<Allocation portfolio={p} budget={engineBudget.budget as unknown as Budget} />);
   const view = panel("What it holds");

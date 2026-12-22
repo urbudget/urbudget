@@ -3,6 +3,7 @@ import { createPortal, flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { FileDown, X } from "lucide-react";
 import { formatDate } from "../format";
+import { amountsHidden, confirmRealValues } from "../privacy";
 import { SlowSpinner, usePageData } from "../ui";
 import { assistant, type ReportView } from "./api";
 import { Markdown } from "./Markdown";
@@ -107,6 +108,9 @@ const framePrinting = () => typeof navigator !== "undefined" && /Chrome\//.test(
  * printers, and the report's title becomes the file's suggested name.
  */
 export async function printReport(report: ReportView, mode: "frame" | "page" = framePrinting() ? "frame" : "page") {
+  // Printed or saved as a PDF, it has the real figures: while amounts are hidden, asked first.
+  // (Without hidden amounts nothing is asked, and printing starts in this same turn.)
+  if (amountsHidden() && !(await confirmRealValues("export"))) return;
   endPrint();
   if (mode === "frame") return printInFrame(report);
   // WebKit (macOS, Linux) prints the window natively: show only the report on the page.
@@ -140,6 +144,9 @@ export function ReportPreview({ threadId, proposalId, onClose }: { threadId: str
   const controls = () => [...(dialog.current?.querySelectorAll<HTMLElement>("button:not(:disabled)") ?? [])];
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      // A dialog over the preview (Export real amounts?, from Print) has the keys: its Escape
+      // answers it, and its Tab goes round its own buttons.
+      if ((document.activeElement as HTMLElement | null)?.closest(".modal")) return;
       if (e.key === "Escape") close.current();
       // The keyboard stays in the preview: Tab goes round its controls.
       if (e.key !== "Tab") return;

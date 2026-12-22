@@ -3,8 +3,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("./bridge", async () => {
   const { templatesFixture } = await import("./budgetTemplates.fixture");
+  const { withEngine } = await import("./testEngine");
   return {
-    api: {
+    api: withEngine({
       listBudgets: vi.fn(async () => []),
       createBudget: vi.fn(async () => "sample-id"),
       deleteBudget: vi.fn(async () => []),
@@ -14,7 +15,7 @@ vi.mock("./bridge", async () => {
         { id: "jobs", title: "Give all of it a job", text: "Put it into categories.", rows: [{ label: "Groceries", amount: -4000, before: 0, tone: "negative" }] },
       ]),
       importYnab: vi.fn(),
-    },
+    }),
   };
 });
 vi.mock("./cloud", async (original) => {
@@ -127,6 +128,9 @@ it("opens the sample as its own budget in this budget's currency", async () => {
   const sample = vi.mocked(api.createBudget).mock.calls[0][0];
   expect(sample).toMatchObject({ name: "Sample budget", currency: "CAD", sample: { from: "b1" } });
   expect(sample.accounts.length).toBeGreaterThan(0);
+  // The engine's sample (practice.rs): made at schema 3 with its subcategories (Request 35).
+  expect(sample.schemaVersion).toBe(3);
+  expect(sample.subcategories?.length).toBe(4);
 });
 
 it("leaves the sample for the budget it came from, deleting it if asked", async () => {

@@ -12,7 +12,8 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
 }
-.loan-fields legend {
+.loan-fields legend,
+.loan-reshape-lines legend {
   padding: 0 4px;
   color: var(--text-2);
   font-size: 12px;
@@ -91,6 +92,18 @@
   justify-content: flex-end;
   gap: 8px;
 }
+/* Always at the header's end, never alone in the first column under the figures (A6-F40): on the
+   figures' row, with the status lines, issues and errors under them across the whole header, so
+   a status line doesn't take the buttons' place beside the figures and push them down. */
+.loan-header > .loan-actions {
+  grid-column: 2;
+}
+.loan-header:not(.loan-prompt) > .loan-actions {
+  grid-row: 1;
+}
+.loan-header > :is(.loan-status, .loan-issues, .form-error) {
+  grid-column: 1 / -1;
+}
 .loan-note {
   display: flex;
   flex-wrap: wrap;
@@ -158,6 +171,13 @@
 .loan-planner .loan-try {
   margin-bottom: 8px;
 }
+/* "What if" stands above its fields, and the buttons apart from the footnote (A6-F85). */
+.loan-planner .loan-try-title {
+  margin: 14px 0 8px;
+}
+.loan-planner > .button-row + .help {
+  margin-top: 12px;
+}
 .loan-needed {
   margin: 0 0 10px;
   color: var(--text-2);
@@ -220,3 +240,32 @@
   font-size: 12.5px;
 }
 
+
+/* Brief 06: the quote's status lines, what needs a look, the plan form and the payment lines. */
+.loan-status { margin: 6px 0 0; font-size: 13px; }
+/* In Pay, between the figures and the fields: room under it before Amount (A6-F45). */
+.pay-facts + .loan-status { margin: -4px 0 12px; }
+.loan-funding { color: var(--muted); }
+.loan-issues { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+.loan-issues li { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+/* An issue's answers: a row of choices, or one line per charge or payment to choose between.
+   A row wraps as one group, beside the issue or under it (A6-F84). */
+.loan-answers,
+.loan-choices { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; }
+ul.loan-choices { list-style: none; margin: 0; padding-inline-start: 12px; display: grid; gap: 2px; flex-basis: 100%; }
+.loan-applied { margin: 8px 0; padding-inline-start: 18px; font-size: 13px; }
+.loan-plan-form { display: grid; gap: 10px; }
+.loan-plan-form h3, .loan-try-title { margin: 4px 0 0; font-size: 14px; }
+.loan-funding-change { border-inline-start: 3px solid var(--accent); padding-inline-start: 10px; }
+.loan-funding-change p { margin: 0 0 4px; }
+.loan-reshape-lines { border: 0; padding: 0; margin: 0 0 8px; display: grid; gap: 6px; min-width: 0; }
+/* A group with a legend is a box, as Edit account's Loan details (A6-F86). */
+.loan-reshape-lines:has(> legend) { border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 10px 14px 8px; margin: 4px 0 12px; }
+.inline-fields { display: flex; gap: 6px; }
+.inline-fields > * { min-width: 0; }
+/* A select keeps room for its longest choice and its chevron; the field beside it gives way (A6-F87). */
+.inline-fields > input { flex: 1 1 0; }
+.inline-fields > select { flex: none; }
+.radio-row { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+/* Its caption as a field's, over the choices (Compare debts' Pay extra to). */
+.radio-row > legend { margin-bottom: 4px; padding: 0; color: var(--text-2); font-size: 12px; font-weight: 500; }

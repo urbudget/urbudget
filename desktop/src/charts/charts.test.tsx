@@ -1,18 +1,21 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { compactMoney, compactMoneyBy, heatLevels, niceTicks, spanTicks, squarify } from "./scale";
+import { compactApart, compactMoney, compactMoneyBy, heatLevels, niceTicks, spanTicks, squarify } from "./scale";
 import { ColumnChart, Donut, LinesChart } from "./Charts";
 import { money, shiftDate } from "../format";
 import { today } from "../types";
 
 const mocked = vi.hoisted(() => ({ read: vi.fn(), exportReports: vi.fn(), reveal: vi.fn() }));
 vi.mock("../bridge", () => ({
-  read: mocked.read,
+  engineRead: mocked.read,
   api: { exportReports: mocked.exportReports, reveal: mocked.reveal },
 }));
 import { Reports } from "../Reports";
 import { foldPayees } from "../reports/Spending";
-import { demoBudget } from "../demo";
+import { demoBudget } from "../demo.fixture";
+import { engineForecast } from "../reports/forecast.fixture";
+import { drillOf, noFigures, noMonthFigures } from "../reports/figures.fixture";
+import type { BalanceSheet } from "../reports/balanceSheet";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -24,31 +27,58 @@ beforeEach(() => {
 });
 
 const MONTH = {
+  ...noMonthFigures,
   income: 0,
   spending: 0,
   netIncome: 0,
   assets: 0,
   debt: 0,
   netWorth: 0,
+  market: 0,
+  invested: 0,
   inflow: 0,
   outflow: 0,
   categories: {},
   incomeSources: {},
   accounts: {},
+  margin: {},
 };
+/** A report with the engine's figures for it; a test that reads a figure gives it in `extra`. */
 const reportData = (extra: Record<string, unknown> = {}) => ({
+  ...noFigures,
   months: [{ month: "2026-10", ...MONTH }],
   categories: {},
   incomeSources: {},
   payees: {},
+  transactionCount: 0,
   days: {},
   income: 0,
   spending: 0,
+  invested: 0,
   ageOfMoney: null,
   ageOfMoneyByMonth: { "2026-10": null },
+  openingAccounts: {},
+  openingMargin: {},
   ...extra,
 });
 
+/** The engine's balance sheet (the `balanceSheet` read) of whole accounts, cash and credit cards, by start and end. */
+const sheetOf = (owned: Record<string, [number, number]>, owed: Record<string, [number, number]>): BalanceSheet => {
+  const line = (section: string) => ([id, [start, end]]: [string, [number, number]]) =>
+    ({ key: id, accountId: id, section, part: "whole" as const, asOf: null, start, end });
+  const total = (side: Record<string, [number, number]>) => Object.values(side).reduce((t, [start, end]) => ({ start: t.start + start, end: t.end + end }), { start: 0, end: 0 });
+  const assets = total(owned), debts = total(owed);
+  return {
+    from: "2026-08", to: "2026-10",
+    assets: Object.entries(owned).map(line("cash")), debts: Object.entries(owed).map(line("creditCards")), apart: [],
+    byAccount: Object.entries(owned).map(([accountId, [start, end]]) => ({ accountId, start, end, change: end - start })),
+    sections: { assets: [{ section: "cash", ...assets }], debts: [{ section: "creditCards", ...debts }] },
+    totals: { assets, debts, netWorth: { start: assets.start - debts.start, end: assets.end - debts.end } },
+    startUnknown: [], unsplit: [], mixed: [], stocksAndFunds: null, crossed: false,
+    cash: { liquid: assets.end, budget: assets.end, broker: 0, other: 0, showBroker: false, covered: null },
+    investments: null, held: {}, portfolio: null,
+  };
+};
 it("ticks are round, include zero and cover the data", () => {
   const ticks = niceTicks(-123_400, 9_876_500);
   expect(ticks).toContain(0);
@@ -60,6 +90,14 @@ it("ticks are round, include zero and cover the data", () => {
   expect(compactMoney(150_000)).toBe("1.5K");
   expect(compactMoney(2_500_000)).toBe("25K");
   expect(compactMoney(-1_234_500_000)).toBe("-12M");
+});
+
+it("rounds a short amount half away from zero, the same for spending and income, and says enough to tell two apart", () => {
+  // 1,950.00 is 2K whichever its sign; 999.95 rounds up to 1K, and 9,999.50 to 10K, not 1000 or 10.0K.
+  expect([195_000, -195_000, 95_000, 99_995, 999_950, -50, -40].map((c) => compactMoney(c))).toEqual(["2K", "-2K", "950", "1K", "10K", "-1", "0"]);
+  expect(compactApart(2_180_000, 2_200_000)).toBe("21.8K");
+  expect(compactApart(2_200_000, 2_180_000)).toBe("22K");
+  expect(compactApart(2_215_000, 2_195_000)).toBe("22.2K");
 });
 
 it("stacks columns and shows every series with the total on focus", () => {
@@ -89,9 +127,10 @@ it("breaks spending down by group, then by category, then opens the register", a
   const categories = { [rent.id]: 2000, [groceries.id]: 1000 };
   mocked.read.mockResolvedValue(
     reportData({
-      months: [{ ...MONTH, month: "2026-10", spending: 3000, netIncome: -3000, categories }],
+      months: [{ ...MONTH, month: "2026-10", spending: 3000, netIncome: -3000, categories, groups: { Essentials: 3000 } }],
       categories,
       spending: 3000,
+      groups: { Essentials: 3000 },
     }),
   );
   const onInspect = vi.fn();
@@ -201,9 +240,11 @@ it("puts grouped columns side by side, without a stacked total", () => {
 });
 
 it("opens a payee's transactions from the payee treemap", async () => {
-  mocked.read.mockResolvedValue(
-    reportData({ payees: { Lulu: { amount: 3000, count: 3 }, Cafe: { amount: 1000, count: 4 } }, spending: 4000 }),
-  );
+  const data = reportData({ payees: { Lulu: { amount: 3000, count: 3, average: 1000 }, Cafe: { amount: 1000, count: 4, average: 250 } }, transactionCount: 7, spending: 4000,
+    payeeSpending: 4000, topFivePayees: 4000, averagePerTransaction: 571 });
+  // The payee's lines are the engine's (reportDrill).
+  const lulu = { transactionId: "lulu", date: "2026-10-04", accountId: "checking", categoryId: "groceries", payee: "Lulu", memo: "", amount: 3000, lineKey: "lulu:0" };
+  mocked.read.mockImplementation(async (_b: unknown, method: string) => (method === "reportDrill" ? drillOf([lulu]) : data));
   const onInspect = vi.fn();
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={onInspect} />);
   fireEvent.click(screen.getByRole("tab", { name: "Payee" }));
@@ -216,11 +257,13 @@ it("opens a payee's transactions from the payee treemap", async () => {
   expect(within(map.parentElement!).getByRole("status").textContent).toContain("75.0% of spending");
   fireEvent.click(first);
   const dialog = screen.getByRole("dialog", { name: "Lulu" });
+  expect(await within(dialog).findByRole("table", { name: "Lulu transactions" })).toBeTruthy();
+  expect(mocked.read).toHaveBeenCalledWith(expect.anything(), "reportDrill", expect.objectContaining({ dimension: "payee", key: "Lulu" }), expect.anything());
   fireEvent.click(within(dialog).getByRole("button", { name: /Open in register/ }));
   expect(onInspect).toHaveBeenCalledWith(expect.objectContaining({
     reportQuery: expect.objectContaining({ payee: "Lulu" }),
   }), "Lulu");
-  // 40.00 over 7 transactions.
+  // The engine's 40.00 over 7 transactions.
   expect(screen.getByText("Average per transaction").parentElement!.textContent).toContain("5.71");
 });
 
@@ -228,7 +271,7 @@ it("forecasts from today's balance, known money and everyday spending", async ()
   const b = demoBudget();
   mocked.read.mockImplementation(async (_b: unknown, command: string) =>
     command === "forecast"
-      ? {
+      ? engineForecast({
           balances: { checking: 100_000, credit: -20_000 },
           events: [
             {
@@ -262,16 +305,17 @@ it("forecasts from today's balance, known money and everyday spending", async ()
               spending: 0,
             },
           ],
-          recentSpending: 60_000,
           ahead: { everyday: 51_667, suggested: 51_667, everydaySource: "history", everydayTyped: false, historyMonths: 3, historySpending: 60_000,
             covered: 8_333, income: 0, incomeMonthly: 0, incomeSource: "none", payday: null, paydayTyped: false, wholeBudget: true, planned: [], change: [] },
-        }
+          // The engine's Coming up: the card payment moves money between two budget accounts, so it isn't there.
+          comingUp: [{ date: shiftDate(today(), 1), amount: -50_000, event: 0, balance: 30_000 }],
+        })
       : reportData(),
   );
   render(<Reports budget={b} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   fireEvent.click(screen.getByRole("tab", { name: "Forecast" }));
   await screen.findByText("Landlord");
-  expect(mocked.read).toHaveBeenCalledWith(expect.anything(), "forecast", expect.objectContaining({ today: today() }), expect.any(AbortSignal));
+  expect(mocked.read).toHaveBeenCalledWith(expect.anything(), "forecast", expect.objectContaining({ today: today() }), expect.any(AbortSignal), undefined);
   // The card payment moves money between two budget accounts, so it's left out.
   expect(screen.queryByText("Card payment")).toBeNull();
   expect(screen.getByText("Today", { selector: "dt" }).parentElement!.textContent).toContain("800.00");
@@ -298,12 +342,15 @@ it("opens every report without errors", async () => {
   }));
   mocked.read.mockImplementation(async (_b: unknown, command: string) =>
     command === "forecast"
-      ? { balances: { checking: 700_000 }, events: [], recentSpending: 300_000 }
-      : reportData({
+      ? engineForecast({ balances: { checking: 700_000 } })
+      : command === "balanceSheet"
+        ? sheetOf({ checking: [650_000, 700_000], savings: [300_000, 300_000] }, { credit: [40_000, 50_000] })
+        : reportData({
           months,
           categories: { rent: 600_000, groceries: 330_000 },
           incomeSources: { Employer: 1_500_000 },
-          payees: { Landlord: { amount: 600_000, count: 3 } },
+          payees: { Landlord: { amount: 600_000, count: 3, average: 200_000 } },
+          transactionCount: 3,
           days: { "2026-10-02": 12_000 },
           income: 1_500_000,
           spending: 930_000,
@@ -350,11 +397,15 @@ it("reopens the last view in each report", () => {
   expect(tab("In and out").getAttribute("aria-selected")).toBe("true");
 });
 
-it("puts an overdrawn account with what you owe and a card in credit with what you own", async () => {
-  const accounts = { checking: -5_000, savings: 100_000, credit: 2_000 };
-  mocked.read.mockResolvedValue(
-    reportData({ months: [{ ...MONTH, month: "2026-10", accounts }], openingAccounts: accounts }),
-  );
+it("names the sections the engine puts an overdrawn account and a card in credit in", async () => {
+  // The engine's balance sheet: an overdrawn account is owed, a card in credit is owned.
+  const sheet = sheetOf({ savings: [100_000, 100_000], credit: [2_000, 2_000] }, { checking: [5_000, 5_000] });
+  sheet.assets[1].section = "inCredit";
+  sheet.sections.assets = [{ section: "cash", start: 100_000, end: 100_000 }, { section: "inCredit", start: 2_000, end: 2_000 }];
+  sheet.debts[0].section = "overdrawn";
+  sheet.sections.debts = [{ section: "overdrawn", start: 5_000, end: 5_000 }];
+  sheet.crossed = true;
+  mocked.read.mockImplementation(async (_b: unknown, command: string) => (command === "balanceSheet" ? sheet : reportData()));
   sessionStorage.setItem("lb:reports:place", "balance");
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   const owe = await screen.findByRole("list", { name: "Liabilities by type" });
@@ -363,6 +414,7 @@ it("puts an overdrawn account with what you owe and a card in credit with what y
   expect(screen.getByRole("list", { name: "Assets by type" }).textContent).toContain("Accounts in credit");
   expect(screen.getByText("Total assets", { selector: "dt" }).parentElement!.textContent).toContain("1,020.00");
   expect(screen.getByText("Net worth", { selector: "dt" }).parentElement!.textContent).toContain("970.00");
+  expect(screen.getByText(/Accounts below zero count as owed/)).toBeTruthy();
 });
 
 it("folds payees too small to read into one others tile", () => {
@@ -380,9 +432,9 @@ it("folds payees too small to read into one others tile", () => {
 
 it("maps the top payees and points to the rest in the table", async () => {
   const payees = Object.fromEntries(
-    Array.from({ length: 30 }, (_, i) => [`Payee ${i + 1}`, { amount: i < 10 ? 10_000 : 100, count: 1 }]),
+    Array.from({ length: 30 }, (_, i) => [`Payee ${i + 1}`, { amount: i < 10 ? 10_000 : 100, count: 1, average: i < 10 ? 10_000 : 100 }]),
   );
-  mocked.read.mockResolvedValue(reportData({ payees, spending: 102_000 }));
+  mocked.read.mockResolvedValue(reportData({ payees, spending: 102_000, payeeSpending: 102_000 }));
   sessionStorage.setItem("lb:reports:place", "payees");
   render(<Reports budget={demoBudget()} budgetId="test" month="2026-10" onInspect={vi.fn()} />);
   const map = await screen.findByRole("list", { name: "Spending by payee" });

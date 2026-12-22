@@ -4,6 +4,8 @@ import { CategorizeOffer, ImportReview, uncategorizedImports, type ImportChoice,
 import { simplefin, type AccountReview, type SimpleFinAccount, type SimpleFinStatus, type Synced } from "./simplefin";
 import { errorText, formatDate, money } from "./format";
 import { today, type Account, type Budget, type Summary } from "./types";
+import { workflow, type Step } from "./steps";
+import type { Edit, Saved, Transform } from "./useBudget";
 import { BusyLabel, BusySpinner, DateInput, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { t, tn } from "./i18n";
 import "./import.css";
@@ -16,12 +18,16 @@ export const daysAgo = (n: number, from = today()) => {
   return `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 };
 
-/** Links `sf` to the account `target` (or to none), in an edit draft. One budget account per SimpleFIN account. */
-export function linkAccount(d: Budget, sf: SimpleFinAccount, target: string | null, from = daysAgo(FIRST_DAYS)) {
-  for (const a of d.accounts) if (a.simplefin?.id === sf.id) delete a.simplefin;
-  const account = d.accounts.find((a) => a.id === target);
-  if (account) account.simplefin = { id: sf.id, name: sf.name, org: sf.org, from };
-}
+/**
+ * Links `sf` to the account `target`, or to none: the engine's `setBankLink`, which unlinks any other
+ * account it filled (one budget account per SimpleFIN account), or `unlinkBank`.
+ */
+export const linkStep = (sf: SimpleFinAccount, target: string | null, from = daysAgo(FIRST_DAYS)): Step =>
+  target
+    ? workflow({ type: "setBankLink", accountId: target, bankId: sf.id, from, name: sf.name, org: sf.org })
+    : workflow({ type: "unlinkBank", bankId: sf.id });
+/** Every budget account linked to the SimpleFIN account `bankId` unlinked (the engine's `unlinkBank`). */
+const unlinkStep = (bankId: string): Step => workflow({ type: "unlinkBank", bankId });
 
 /** Every SimpleFIN account to show: the ones SimpleFIN listed, then any linked ones it hasn't listed yet. */
 export function listedAccounts(budget: Budget, listed: SimpleFinAccount[]): SimpleFinAccount[] {
@@ -66,10 +72,12 @@ function useConnection() {
 export function BankSyncSettings({
   budget,
   edit,
+  transform,
   onSync,
 }: {
   budget: Budget;
-  edit: (update: (draft: Budget) => void) => void;
+  edit: Edit;
+  transform: Transform;
   onSync: () => void;
 }) {
   const connection = useConnection();
@@ -91,6 +99,7 @@ export function BankSyncSettings({
       setBusy("");
     }
   };
+  const save = (steps: Step[]) => void transform(steps).catch((e) => setMessage(errorText(e)));
   // The first time, it opens once the connection's state is read, rather than popping in and
   // pushing the panels below it down; after that the state is kept, and it's simply there.
   if (!status) return <Reveal open={false}>{null}</Reveal>;
@@ -196,7 +205,7 @@ export function BankSyncSettings({
                               <select
                                 aria-label={t("Account for {name}", { name: sf.name })}
                                 value={into?.id ?? ""}
-                                onChange={(e) => edit((d) => linkAccount(d, sf, e.target.value || null))}
+                                onChange={(e) => save([linkStep(sf, e.target.value || null)])}
                               >
                                 <option value="">{t("Don't sync")}</option>
                                 {open.map((a) => (
@@ -218,12 +227,14 @@ export function BankSyncSettings({
                                   <DateInput
                                     label={t("First day to bring in for {name}", { name: sf.name })}
                                     value={into.simplefin.from}
-                                    onChange={(from) =>
-                                      edit((d) => {
-                                        const link = d.accounts.find((a) => a.id === into.id)!.simplefin!;
-                                        link.from = from > today() ? today() : from < daysAgo(365) ? daysAgo(365) : from;
-                                      })
-                                    }
+                                    onChange={(typed) => {
+                                      const from = typed > today() ? today() : typed < daysAgo(365) ? daysAgo(365) : typed;
+                                      // The same link again keeps the rest of it (setBankLink).
+                                      edit(
+                                        (d) => void (d.accounts.find((a) => a.id === into.id)!.simplefin!.from = from),
+                                        [workflow({ type: "setBankLink", accountId: into.id, bankId: sf.id, from })],
+                                      );
+                                    }}
                                   />
                                 )}
                                 {into.kind === "credit" && (
@@ -231,11 +242,13 @@ export function BankSyncSettings({
                                     <input
                                       type="checkbox"
                                       checked={!!into.simplefin.flipSigns}
-                                      onChange={(e) =>
-                                        edit((d) => {
-                                          d.accounts.find((a) => a.id === into.id)!.simplefin!.flipSigns = e.target.checked;
-                                        })
-                                      }
+                                      onChange={(e) => {
+                                        const flipSigns = e.target.checked;
+                                        edit(
+                                          (d) => void (d.accounts.find((a) => a.id === into.id)!.simplefin!.flipSigns = flipSigns),
+                                          [workflow({ type: "setBankLink", accountId: into.id, bankId: sf.id, from: into.simplefin!.from, flipSigns })],
+                                        );
+                                      }}
                                     />
                                     {t("Purchases arrive as money in")}
                                   </label>
@@ -272,10 +285,8 @@ export function BankSyncSettings({
                   onClick={async () => {
                     if (await run("remove", simplefin.disconnect)) {
                       setRemoving(false);
-                      if (linked.length)
-                        edit((d) => {
-                          for (const a of d.accounts) delete a.simplefin;
-                        });
+                      const banks = new Set(budget.accounts.flatMap((a) => (a.simplefin ? [a.simplefin.id] : [])));
+                      if (banks.size) save([...banks].map(unlinkStep));
                     }
                   }}
                 >
@@ -318,6 +329,7 @@ export function BankSync({
   balances,
   first,
   transform,
+  saved,
   close,
   onAsk,
   onCategorize,
@@ -326,7 +338,9 @@ export function BankSync({
   balances: Map<string, Summary["accounts"][number]>;
   /** The account whose Sync was pressed, reviewed first. */
   first?: string;
-  transform: (work: (b: Budget) => Promise<Budget>) => Promise<void>;
+  transform: Transform;
+  /** The bank's review and holdings, of the saved budget (useBudget). */
+  saved: Saved;
   close: () => void;
   /** Opens the assistant about an account's sync, with what went wrong. */
   onAsk?: (account: Account, problem: string) => void;
@@ -346,18 +360,24 @@ export function BankSync({
   const latest = useRef(budget);
   latest.current = budget;
   const nothingNew = (r: AccountReview) => !r.error && r.rows.every((row) => row.duplicate);
-  // Imports into the budget, then checks the remaining rows against the budget they'll go into.
-  const commit = (work: (b: Budget) => Promise<Budget>, count = 0) =>
-    transform(async (b) => {
-      const next = await work(b);
-      const again = await simplefin.sync(next, false);
-      const fresh = uncategorizedImports(b, next);
-      setSynced(again);
-      setBase(next);
-      setImported((n) => n + count);
-      setLeft((l) => ({ ids: [...l.ids, ...fresh.ids], accounts: [...new Set([...l.accounts, ...fresh.accounts])] }));
-      return next;
+  // Saves the steps as one edit, then checks the rows against the budget saved. Its reply can be
+  // a different object from the preview, even for the same financial edit. Advance the account
+  // list only after the save succeeds.
+  const commit = async (work: (b: Budget) => Step[] | Promise<Step[]>, count = 0) => {
+    let before: Budget | undefined;
+    const made = await transform(async (b) => {
+      before = b;
+      return work(b);
     });
+    if (!before) return;
+    const after = made ?? before;
+    const refreshed = await simplefin.sync(saved, false);
+    const fresh = await uncategorizedImports(before, after);
+    setSynced(refreshed);
+    setBase(after);
+    setImported((n) => n + count);
+    setLeft((l) => ({ ids: [...l.ids, ...fresh.ids], accounts: [...new Set([...l.accounts, ...fresh.accounts])] }));
+  };
   // One download per dialog, even when React runs the effect twice: each one counts against
   // SimpleFIN's daily requests.
   const started = useRef(false);
@@ -366,23 +386,23 @@ export function BankSync({
     started.current = true;
     void (async () => {
       try {
-        const s = await simplefin.sync(budget, true);
+        let s = await simplefin.sync(saved, true);
+        let shown = budget;
+        // What a brokerage sends of its holdings goes in with the sync, with nothing to review: an
+        // edit of its own, and the rows are checked again against the budget it saved.
+        if (s.reviews.some((r) => r.holdings)) {
+          const after = await simplefin.holdings(saved);
+          if (after !== shown) [shown, s] = [after, await simplefin.sync(saved, false)];
+        }
         // Accounts with nothing new are synced through today; ones already marked are left alone,
         // so a quiet sync adds no empty undo step.
         const quiet = s.reviews.filter(
-          (r) => nothingNew(r) && budget.accounts.find((a) => a.id === r.accountId)?.simplefin?.lastSync !== s.through,
+          (r) => nothingNew(r) && shown.accounts.find((a) => a.id === r.accountId)?.simplefin?.lastSync !== s.through,
         );
-        // What a brokerage sends of its holdings goes in with the sync, with nothing to review.
-        const held = s.reviews.some((r) => r.holdings);
-        if (quiet.length || held)
-          await commit(async (b) => {
-            let next = b;
-            for (const r of quiet) next = await simplefin.import(next, r.accountId, [], s.through);
-            return held ? simplefin.holdings(next) : next;
-          });
+        if (quiet.length) await commit(() => quiet.map((r) => simplefin.importStep(r.accountId, [], s.through)));
         else {
           setSynced(s);
-          setBase(budget);
+          setBase(shown);
         }
       } catch (e) {
         setError(errorText(e));
@@ -401,14 +421,14 @@ export function BankSync({
     try {
       if (latest.current !== base) {
         // Something else changed the budget (a schedule posting): check the rows again first.
-        setSynced(await simplefin.sync(latest.current, false));
+        setSynced(await simplefin.sync(saved, false));
         setBase(latest.current);
         setMessage(t("Your budget changed, so these rows were checked again. Look them over, then import."));
         return;
       }
-      await commit(async (b) => {
+      await commit((b) => {
         if (b !== base) throw Error(t("Your budget changed. Sync again before importing."));
-        return simplefin.import(b, r.accountId, choices, synced!.through);
+        return [simplefin.importStep(r.accountId, choices, synced!.through)];
       }, count);
     } catch (e) {
       setMessage(errorText(e));
@@ -562,15 +582,14 @@ export function BankSync({
   );
 }
 
-/** Whether an account syncs with SimpleFIN. */
-export const syncs = (a?: Account) => !!a?.simplefin && !a.archived;
 
 /** An account's bank sync at a glance: where it syncs from, when, the bank's balance beside the budget's. */
 export function BankSyncDetails({
   budget,
   account,
   balances,
-  edit,
+  transform,
+  undo,
   onSync,
   onSettings,
   onAsk,
@@ -579,7 +598,8 @@ export function BankSyncDetails({
   budget: Budget;
   account: Account;
   balances: Map<string, Summary["accounts"][number]>;
-  edit: (update: (draft: Budget) => void) => void;
+  transform: Transform;
+  undo: () => void;
   onSync: () => void;
   onSettings: () => void;
   onAsk?: () => void;
@@ -595,21 +615,14 @@ export function BankSyncDetails({
   const org = listed?.org || link.org;
   const reversed =
     account.kind === "credit" && !!listed?.balance && !!balance && Math.sign(listed.balance) !== Math.sign(balance);
+  // Every account linked to this bank account stops syncing with it, and Undo brings the link
+  // back as it was, its last sync included.
   const unlink = () => {
-    edit((d) => {
-      delete d.accounts.find((a) => a.id === account.id)!.simplefin;
-    });
     close();
-    toast({
-      message: t("{name} no longer syncs with its bank.", { name: account.name }),
-      action: {
-        label: t("Undo"),
-        onClick: () =>
-          edit((d) => {
-            d.accounts.find((a) => a.id === account.id)!.simplefin = link;
-          }),
-      },
-    });
+    transform([unlinkStep(link.id)]).then(
+      () => toast({ message: t("{name} no longer syncs with its bank.", { name: account.name }), action: { label: t("Undo"), onClick: undo } }),
+      (e) => toast({ message: errorText(e), tone: "error" }),
+    );
   };
   return (
     <div className="bank-sync-details">

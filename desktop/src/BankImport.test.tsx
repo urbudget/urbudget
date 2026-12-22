@@ -5,24 +5,23 @@ import type { Budget, Transaction } from "./types";
 
 vi.mock("./bridge", () => ({
   api: {
-    previewBank: vi.fn(async () => [
-      { id: "r1", date: "2026-10-03", payee: "Grocery store", memo: "", amount: -8540, duplicate: false, candidates: [] },
-    ]),
-    decodeStatement: vi.fn(async (latin1: string) => ({ text: latin1, encoding: "ISO-8859-1" })),
+    // The engine's decode_statement, stood in: the bytes read as UTF-8.
+    decodeStatement: vi.fn(async (base64: string) => ({ text: new TextDecoder().decode(Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))), encoding: "UTF-8" })),
   },
 }));
-import { api } from "./bridge";
+import { api, type BankRow, type MatchReason } from "./bridge";
 import {
   ImportReview,
   bankTemplate,
   categorizeText,
   importHelpText,
+  scheduleLinkLabel,
+  statementChargeText,
   statementFile,
-  statementText,
   uncategorizedImports,
   type ReviewChoices,
 } from "./BankImport";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { formatDate } from "./format";
 
 afterEach(cleanup);
@@ -215,13 +214,74 @@ it("lets a distinct receipt be added instead of automatically merging into an im
   expect(onImport).toHaveBeenCalledWith([{ row, action: "new", matchId: null }], 1);
 });
 
-it("still defaults to matching one account side that has not been imported", () => {
-  const row = { id: "bank:new", date: "2026-10-03", payee: "Shop", memo: "", amount: -500, duplicate: false, candidates: ["payment"] };
+it("matches one unused account side only when the engine has evidence for it, never on its amount alone", () => {
+  const plain = { id: "bank:new", date: "2026-10-03", payee: "Shop", memo: "", amount: -500, duplicate: false, candidates: ["payment"] };
   const onImport = vi.fn();
-  render(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  const view = render(<ImportReview budget={demoBudget()} rows={[plain]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  // An older engine's row, or one the engine has no evidence for: the user chooses.
+  expect(actionInput().value).toBe("Choose a match or add it");
+  expect(screen.getByRole("button", { name: "Import 1 transaction" }).hasAttribute("disabled")).toBe(true);
+  const unrelated = { ...plain, suggestedAction: "review" as const, matchReason: "noMerchantEvidence" as const };
+  view.rerender(<ImportReview budget={demoBudget()} rows={[unrelated]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(actionInput().value).toBe("Same amount, another payee — choose");
+  // Marked as the row that needs a choice, its reason whole in the tooltip (A6-F25).
+  expect(actionInput().closest(".combobox")!.classList.contains("needs-choice")).toBe(true);
+  expect(actionInput().title).toBe("Same amount, another payee — choose");
+  // Suggested: chosen for the user, and sent back with its suggestion for the engine to check.
+  const row = { ...plain, suggestedAction: "match" as const, suggestedMatchId: "payment", matchReason: "sameMerchant" as const };
+  view.rerender(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toContain("Match:");
+  expect(actionInput().closest(".combobox")!.classList.contains("needs-choice")).toBe(false);
   fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
   expect(onImport).toHaveBeenCalledWith([{ row, action: "match", matchId: "payment" }], 1);
+  // Chosen by the user instead, it goes without the suggestion.
+  chooseAction(1, "Add as a new transaction");
+  fireEvent.click(screen.getByRole("button", { name: "Import 1 transaction" }));
+  expect(onImport.mock.lastCall![0]).toEqual([{ row: { ...row, suggestedAction: "" }, action: "new", matchId: null }]);
+});
+
+it("judges two same-day rows sharing one pool of matches each on its own", () => {
+  const b = demoBudget();
+  const bill = { ...imported("bill", "checking", "groceries", -9000), date: "2026-12-01", payee: "Electricity Co" };
+  // One pool, as a phone's compact review sends it once for both rows.
+  const pool = ["bill"];
+  const rows = [
+    { id: "bank:a", date: "2026-12-01", payee: "ELECTRICITY CO", memo: "", amount: -9000, duplicate: false, candidates: pool, suggestedAction: "match" as const, suggestedMatchId: "bill", matchReason: "sameMerchant" as const },
+    { id: "bank:b", date: "2026-12-01", payee: "CORNER MARKET", memo: "", amount: -9000, duplicate: false, candidates: pool, suggestedAction: "review" as const, matchReason: "noMerchantEvidence" as const },
+  ];
+  const onImport = vi.fn();
+  render(<ImportReview budget={{ ...b, transactions: [bill] }} rows={rows} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(actionInput(1).value).toBe(`Match: ${formatDate("2026-12-01")} · Electricity Co`);
+  expect(actionInput(2).value).toBe("Same amount, another payee — choose");
+  expect(screen.getByText("1 row needs a choice")).toBeTruthy();
+  // The suggested match comes first, and says why.
+  fireEvent.click(actionInput(1));
+  expect(screen.getAllByRole("option", { name: /^Match:/ })[0].textContent).toContain("Suggested: same payee");
+  fireEvent.click(screen.getAllByRole("option", { name: /^Match:/ })[0]);
+  chooseAction(2, "Add as a new transaction");
+  fireEvent.click(screen.getByRole("button", { name: "Import 2 transactions" }));
+  expect(onImport.mock.calls[0][0]).toEqual([
+    { row: { ...rows[0], suggestedAction: "" }, action: "match", matchId: "bill" },
+    { row: { ...rows[1], suggestedAction: "" }, action: "new", matchId: null },
+  ]);
+});
+
+it("keeps a choice while the review says the same of its row, and asks again when it changes", () => {
+  const row = { id: "bank:x", date: "2026-12-11", payee: "CORNER MARKET", memo: "", amount: -9000, duplicate: false, candidates: ["bill"], suggestedAction: "review" as const, matchReason: "dateGap" as const };
+  const onImport = vi.fn();
+  function Kept({ rows }: { rows: BankRow[] }) {
+    const [choices, setChoices] = useState<ReviewChoices>({ picked: {} });
+    return <ImportReview budget={demoBudget()} rows={rows} busy={false} icon={null} onCancel={() => {}} onImport={onImport} choices={choices} onChoices={setChoices} />;
+  }
+  const view = render(<Kept rows={[row]} />);
+  chooseAction(1, "Add as a new transaction");
+  // Sorted, reopened or checked again with the same evidence: the choice holds.
+  view.rerender(<Kept rows={[{ ...row }]} />);
+  expect(actionInput().value).toBe("Add as a new transaction");
+  // Another transaction now looks like it: the user is asked again.
+  view.rerender(<Kept rows={[{ ...row, candidates: ["bill", "other"], matchReason: "ambiguous" as const }]} />);
+  expect(actionInput().value).toBe("Several could match — choose");
+  expect(screen.getByRole("button", { name: "Import 1 transaction" }).hasAttribute("disabled")).toBe(true);
 });
 
 it("labels and submits receiving split legs independently", () => {
@@ -272,7 +332,8 @@ it("makes a template in the chosen date order", () => {
 it("offers the other side of money moved from another account as a transfer", () => {
   const b = demoBudget();
   const move: Transaction = { ...imported("move", "savings", null, -20000), payee: "TO EVERYDAY", date: "2026-10-02" };
-  const row = { id: "bank:in", date: "2026-10-03", payee: "From savings", memo: "", amount: 20000, duplicate: false, candidates: ["move"], transferCandidates: ["move"], transferSure: true };
+  const row = { id: "bank:in", date: "2026-10-03", payee: "From savings", memo: "", amount: 20000, duplicate: false, candidates: ["move"], transferCandidates: ["move"], transferSure: true,
+    suggestedAction: "match" as const, suggestedMatchId: "move", matchReason: "transferSure" as const };
   const onImport = vi.fn();
   render(<ImportReview budget={{ ...b, transactions: [move] }} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toMatch(/^Transfer from Savings:/);
@@ -287,8 +348,9 @@ it("offers the other side of money moved from another account as a transfer", ()
 it("only suggests a transfer the bank text doesn't back up, and pairs the suggestions in one go", () => {
   const b = demoBudget();
   const move = (id: string): Transaction => ({ ...imported(id, "savings", null, -20000), payee: "A. Example", date: "2026-10-02" });
-  const row = (id: string, other: string) => ({ id, date: "2026-10-03", payee: "Incoming", memo: "", amount: 20000, duplicate: false, candidates: [other], transferCandidates: [other] });
-  const rows = [row("bank:a", "m1"), row("bank:b", "m2"), { ...row("bank:c", "m3"), transferSure: true }];
+  const row = (id: string, other: string) => ({ id, date: "2026-10-03", payee: "Incoming", memo: "", amount: 20000, duplicate: false, candidates: [other], transferCandidates: [other],
+    suggestedAction: "review" as const, suggestedMatchId: undefined as string | undefined, matchReason: "transferSuggested" as MatchReason });
+  const rows = [row("bank:a", "m1"), row("bank:b", "m2"), { ...row("bank:c", "m3"), transferSure: true, suggestedAction: "match" as const, suggestedMatchId: "m3", matchReason: "transferSure" as const }];
   const onImport = vi.fn();
   render(<ImportReview budget={{ ...b, transactions: [move("m1"), move("m2"), move("m3")] }} rows={rows} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
   expect(actionInput().value).toBe("Transfer suggested — check it and choose");
@@ -328,28 +390,17 @@ it("lists the nearest fifty of thousands of possible matches", () => {
   expect(screen.getByText("70 more of the same amount within ten days aren't listed")).toBeTruthy();
 });
 
-it("reads statements in the encodings banks write", async () => {
+// Which encoding a file is in is the engine's (bank_csv.rs `decode_base64`, with its own tests):
+// the window sends the bytes as they are, and the sheet asked for.
+it("sends a statement's bytes to the engine as they are, with the sheet asked for", async () => {
   const bytes = (...values: number[]) => new Blob([new Uint8Array(values)]);
-  // Not UTF-8 (Windows-1250, as Polish banks export): the engine tells which encoding, given a
-  // character for each byte.
   vi.mocked(api.decodeStatement).mockResolvedValueOnce({ text: "Tytuł;ŻABKA", encoding: "windows-1250" });
-  expect(await statementText(bytes(0x54, 0x79, 0x74, 0x75, 0xb3, 0x3b, 0xaf, 0x41, 0x42, 0x4b, 0x41))).toBe("Tytuł;ŻABKA");
-  expect(api.decodeStatement).toHaveBeenCalledWith("Tytu\u00b3;\u00afABKA", null);
-  // An Excel workbook (a ZIP inside) goes to the engine too, which gives back its sheet as CSV.
-  vi.mocked(api.decodeStatement).mockResolvedValueOnce({ text: "Date,Payee,Amount", encoding: "spreadsheet" });
-  expect(await statementText(bytes(0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 0x08, 0x00))).toBe("Date,Payee,Amount");
-  // UTF-8, with and without a byte-order mark.
-  expect(await statementText(bytes(0xef, 0xbb, 0xbf, 0x42, 0xc3, 0xa4))).toBe("Bä");
-  expect(await statementText(bytes(0x42, 0xc3, 0xa4))).toBe("Bä");
-  // UTF-16, as Excel saves "Unicode text", with a mark or without one.
-  expect(await statementText(bytes(0xff, 0xfe, 0x44, 0x00, 0xe4, 0x00))).toBe("Dä");
-  expect(await statementText(bytes(0xfe, 0xff, 0x00, 0x44, 0x00, 0xe4))).toBe("Dä");
-  expect(await statementText(bytes(0x44, 0x00, 0x61, 0x00, 0x74, 0x00, 0x65, 0x00))).toBe("Date");
-  expect(api.decodeStatement).toHaveBeenCalledTimes(2);
+  expect((await statementFile(bytes(0x54, 0x79, 0x74, 0x75, 0xb3, 0x3b, 0xaf, 0x41, 0x42, 0x4b, 0x41))).text).toBe("Tytuł;ŻABKA");
+  expect(api.decodeStatement).toHaveBeenCalledWith(btoa("Tytu\u00b3;\u00afABKA"), null);
   // A workbook's other sheet, by its name, and the sheets it has.
   vi.mocked(api.decodeStatement).mockResolvedValueOnce({ text: "Fecha,Importe", encoding: "spreadsheet", sheet: "Resumen", sheets: ["Resumen", "Movimientos"] });
   expect(await statementFile(bytes(0x50, 0x4b, 0x03, 0x04), "Resumen")).toEqual({ text: "Fecha,Importe", sheet: "Resumen", sheets: ["Resumen", "Movimientos"] });
-  expect(api.decodeStatement).toHaveBeenLastCalledWith("PK\u0003\u0004", "Resumen");
+  expect(api.decodeStatement).toHaveBeenLastCalledWith(btoa("PK\u0003\u0004"), "Resumen");
 });
 
 it("shows the name a payee rule gives a row beside the bank's, and what a refund may be of", () => {
@@ -367,6 +418,51 @@ it("shows the name a payee rule gives a row beside the bank's, and what a refund
   const groceries = b.categories.find((c) => c.id === "groceries")!.name;
   expect(screen.getByText(new RegExp(`Refund of Amazon EU · .*23[.,]99.* on .* · ${groceries}`))).toBeTruthy();
   expect(screen.getByText("Possible refund · 2 purchases from Zalando match")).toBeTruthy();
+});
+
+it("names the subcategory a refund takes when its purchases all have it", () => {
+  const b = { ...demoBudget(), subcategories: [{ id: "sc-books", categoryId: "groceries", name: "Books" }] };
+  const refundOf = { id: "p1", date: "2026-10-07", payee: "Amazon EU", amount: -2399, categoryId: "groceries", subcategoryId: "sc-books", purchases: 2 };
+  const row = { id: "a", date: "2026-10-12", memo: "", duplicate: false, candidates: [], payee: "AMAZON EU", amount: 2399, refundOf };
+  render(<ImportReview budget={b} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
+  const groceries = b.categories.find((c) => c.id === "groceries")!.name;
+  // Written as subcategory paths are elsewhere (subcategoryPath): each name isolated in its own direction.
+  expect(screen.getByText(new RegExp(`Refund of Amazon EU · .* · \u2068${groceries}\u2069 › \u2068Books\u2069$`))).toBeTruthy();
+});
+
+// Brief 04 wave 3 (Requests 36, 44): a lender's row on a planned loan's account says which
+// installment's statement it is, and the estimate it replaces.
+it("says which installment a lender's charge is the statement for, and the estimate it replaces", () => {
+  const charge = { dueDate: "2027-01-20", interest: 6000, fees: 0, escrow: 0, replaces: ["loan-charge:x"], estimated: 6000 };
+  const row = { id: "a", date: "2027-01-21", memo: "", duplicate: false, candidates: [], payee: "INTEREST", amount: -6000, statementCharge: charge };
+  const before = { ...row, id: "b", date: "2027-02-19", statementCharge: { ...charge, dueDate: "2027-02-20", replaces: [], estimated: 0 } };
+  render(<ImportReview budget={demoBudget()} rows={[row, before]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={() => {}} />);
+  const note = screen.getByText(/^The lender's charge for the installment due .+ · replaces the estimate of .*60[.,]00/);
+  expect(statementChargeText(before.statementCharge)).toMatch(/^The lender's charge for the installment due [^·]+$/);
+  // A line of its own under the payee, in neutral text (a charge isn't money in), and in the
+  // cell's tooltip, so it can be read whole when the column cuts it (A6-F3).
+  const line = note.closest("small")!;
+  expect(line.className).toContain("import-row-note");
+  expect(line.className).not.toContain("refund-note");
+  expect(line.closest("td")!.getAttribute("title")).toBe(`INTEREST · ${statementChargeText(charge)}`);
+});
+
+// Brief 04 wave 3 (Requests 36, 44): a schedule's occurrence not entered yet is offered for the
+// person to confirm, never chosen for them; confirmed, the row goes as the schedule action.
+it("offers a row as a schedule's unentered occurrence only for the person to choose", async () => {
+  const link = { scheduleId: "rent", scheduledDate: "2027-01-05", payee: "Rent" };
+  const row = { id: "a", date: "2027-01-06", memo: "", duplicate: false, candidates: [], payee: "ACME PROPERTIES", amount: -9000,
+    suggestedAction: "new" as const, matchReason: "noCandidates" as const, scheduleLink: link };
+  const onImport = vi.fn();
+  render(<ImportReview budget={demoBudget()} rows={[row]} busy={false} icon={null} title="File" onCancel={() => {}} onImport={onImport} />);
+  expect(scheduleLinkLabel(link)).toBe(`Add as the scheduled Rent due ${formatDate("2027-01-05")}`);
+  expect(scheduleLinkLabel({ ...link, payee: "" })).toBe(`Add as the scheduled transaction due ${formatDate("2027-01-05")}`);
+  const action = screen.getByRole("combobox", { name: "Import action 1" });
+  expect((action as HTMLInputElement).value).toBe("Add as a new transaction");
+  fireEvent.click(action);
+  fireEvent.click(await screen.findByRole("option", { name: scheduleLinkLabel(link) }));
+  fireEvent.click(screen.getByRole("button", { name: /Import/ }));
+  expect(onImport.mock.calls[0][0][0]).toMatchObject({ action: "schedule", matchId: null, row: { scheduleLink: link } });
 });
 
 it("words the request to the assistant, with the problem when there is one", () => {
@@ -398,22 +494,24 @@ const after = (b: Budget, ...added: Transaction[]): Budget => ({
   transactions: [...b.transactions, ...added],
 });
 
-it("finds the new transactions an import left without a category", () => {
-  const b = { ...demoBudget(), accounts: [...demoBudget().accounts, { id: "car", name: "Car", kind: "tracking" as const, openingBalance: 0, archived: false }] };
-  const next = after(
-    b,
-    imported("bank:a", "checking", "local-uncategorized"),
-    // Income with no category is Unassigned's: it needs none.
-    imported("bank:b", "checking", null, 250000),
-    // A payee rule categorized this one.
-    imported("bank:c", "checking", "groceries"),
-    imported("bank:d", "credit", "local-uncategorized"),
-    // Tracking accounts don't use categories.
-    imported("bank:e", "car", null),
-  );
-  expect(uncategorizedImports(b, next)).toEqual({ ids: ["bank:a", "bank:d"], accounts: ["Everyday account", "Credit card"] });
-  // Transactions that were already there (a match) don't count, even without a category.
-  expect(uncategorizedImports(next, next)).toEqual({ ids: [], accounts: [] });
+it("offers the new transactions the engine's Needs-a-category set has, by the accounts whose money they spend", async () => {
+  const b = demoBudget();
+  const next = after(b, imported("bank:a", "checking", "local-uncategorized"), imported("bank:d", "credit", "local-uncategorized"));
+  const entry = (transactionId: string, budgetAccountIds: string[]) =>
+    ({ transactionId, date: "2026-10-16", accountId: budgetAccountIds[0], budgetAccountIds, amount: -1000, lines: [] });
+  // The engine's set (needsCategory.ts): an older transaction is in it too, and the import's own
+  // are listed by the budget accounts each spends, each named once.
+  vi.mocked(api).needsCategory = vi.fn(async () => ({
+    asOfDate: "2026-10-16", count: 3, amount: -3000, byAccount: {},
+    transactions: [entry(b.transactions[0].id, ["checking"]), entry("bank:a", ["checking"]), entry("bank:d", ["credit", "checking"])],
+  }));
+  expect(await uncategorizedImports(b, next)).toEqual({ ids: ["bank:a", "bank:d"], accounts: ["Everyday account", "Credit card"] });
+  expect(api.needsCategory).toHaveBeenCalledWith(next, expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/));
+  // Transactions that were already there (a match) don't count.
+  expect(await uncategorizedImports(next, next)).toEqual({ ids: [], accounts: [] });
+  // The import is saved either way: without the set, there's nothing to offer.
+  vi.mocked(api).needsCategory = vi.fn(async () => Promise.reject(new Error("unreadable")));
+  expect(await uncategorizedImports(b, next)).toEqual({ ids: [], accounts: [] });
 });
 
 it("words the request with the count and the accounts", () => {

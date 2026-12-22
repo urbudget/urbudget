@@ -4,13 +4,10 @@ import { FLAGS, FlagIcon } from "./TransactionRow";
 import type { Budget } from "./types";
 import { t } from "./i18n";
 
-/** Keeps names for the flags in the budget, or none when every flag goes by its color. */
-export function setFlagNames(b: Budget, names: Record<string, string>) {
-  if (Object.keys(names).length) b.flagNames = names;
-  else delete b.flagNames;
-}
-
-/** Names for the six flag colors, kept with the budget. A blank name goes back to the color. */
+/**
+ * Names for the six flag colors, kept with the budget. A blank name goes back to the color: `save`
+ * gets every color, blank ones as "", for the engine's `setBudgetSettings`.
+ */
 export function FlagNamesDialog({
   budget,
   close,
@@ -23,14 +20,7 @@ export function FlagNamesDialog({
   const [names, setNames] = useState<Record<string, string>>(() => ({ ...budget.flagNames }));
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    save(
-      Object.fromEntries(
-        FLAGS.flatMap(([flag]) => {
-          const name = names[flag]?.trim();
-          return name ? [[flag, name]] : [];
-        }),
-      ),
-    );
+    save(Object.fromEntries(FLAGS.map(([flag]) => [flag, names[flag]?.trim() ?? ""])));
     close();
   };
   return (

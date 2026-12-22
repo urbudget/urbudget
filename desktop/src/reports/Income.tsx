@@ -8,11 +8,13 @@ import { ltr, t, tn } from "../i18n";
 import {
   Panel,
   ReportTable,
+  OTHER,
   SERIES,
   SectionRow,
   Tiles,
   fmt,
-  ranked,
+  groupLabel,
+  rateText,
   share,
   signed,
   sum,
@@ -29,24 +31,19 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
   const months = data.months.map((m) => m.month);
   const point = usePoint(months);
   const month = data.months[point.index];
-  const n = Math.max(1, months.length);
+  const averages = data.averages;
+  // The engine's surplus figures: each month's, its rate and running total, and the range's.
   const net = data.months.map((m) => m.netIncome);
-  const kept = data.income - data.spending;
-  const rates = data.months.map((m) => (m.income > 0 ? Math.round((m.netIncome / m.income) * 1000) / 10 : null));
-  let running = 0;
-  const cumulative = net.map((v) => (running += v));
-  const savedMonths = net.filter((v) => v > 0).length;
-  const best = data.months.reduce<(typeof data.months)[number] | null>(
-    (b, m) => (!b || m.netIncome > b.netIncome ? m : b),
-    null,
-  );
+  const kept = data.netIncome;
+  const rates = data.months.map((m) => (m.surplusRate === null ? null : Math.round(m.surplusRate / 100) / 10));
+  const cumulative = data.months.map((m) => m.runningNetIncome);
   const sources = Object.entries(data.incomeSources).sort((a, b) => b[1] - a[1]);
   const groupRows = spendingGroups
     .map((g) => {
       const ids = Object.keys(data.categories).filter((id) => groupOf.get(id) === g);
       return {
         group: g,
-        values: data.months.map((m) => sum(ids.map((id) => m.categories[id] ?? 0))),
+        values: data.months.map((m) => m.groups[g] ?? 0),
         categories: ids
           .map((id) => ({ id, values: data.months.map((m) => m.categories[id] ?? 0) }))
           .sort((a, b) => sum(b.values) - sum(a.values)),
@@ -54,7 +51,8 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
     })
     .filter((g) => g.values.some((v) => v !== 0));
   const table = useReportColumns("income-expense", months.length + 2);
-  const cells = (values: number[], strong = false) => (
+  // Each row's total, and its average a month as the engine works it out.
+  const cells = (values: number[], average: number, strong = false) => (
     <>
       {values.map((v, i) => (
         <td key={months[i]} data-picked={months[i] === point.selected} className={`num${v < 0 && strong ? " negative" : ""}`}>
@@ -64,7 +62,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
       <td className="num">
         <strong>{money(sum(values))}</strong>
       </td>
-      <td className="num">{money(Math.round(sum(values) / n))}</td>
+      <td className="num">{money(average)}</td>
       <td aria-hidden />
     </>
   );
@@ -72,23 +70,23 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
     <>
       <Tiles
         items={[
-          { label: t("Income"), value: fmt(data.income), note: t("{amount} a month", { amount: fmt(Math.round(data.income / n)) }) },
-          { label: t("Spending"), value: fmt(data.spending), note: t("{amount} a month", { amount: fmt(Math.round(data.spending / n)) }) },
+          { label: t("Income"), value: fmt(data.income), note: t("{amount} a month", { amount: fmt(data.incomePerMonth) }) },
+          { label: t("Spending"), value: fmt(data.spending), note: t("{amount} a month", { amount: fmt(data.spendingPerMonth) }) },
           {
             label: t("Budget surplus"),
             value: fmt(kept),
             tone: kept < 0 ? "negative" : "positive",
-            note: t("{amount} a month", { amount: signed(Math.round(kept / n)) }),
+            note: t("{amount} a month", { amount: signed(data.surplusPerMonth) }),
           },
           {
             label: t("Budget surplus rate"),
-            value: data.income > 0 ? ltr(`${((kept / data.income) * 100).toFixed(1)}%`) : "—",
+            value: data.surplusRate === null ? "—" : rateText(data.surplusRate),
             note: t("surplus as a share of income"),
           },
           {
             label: t("Positive-surplus months"),
-            value: t("{count} of {total}", { count: savedMonths, total: data.months.length }),
-            note: best && best.netIncome > 0 ? t("best: {month}", { month: monthName(best.month) }) : undefined,
+            value: t("{count} of {total}", { count: data.surplusMonths, total: data.months.length }),
+            note: data.bestMonth ? t("best: {month}", { month: monthName(data.bestMonth) }) : undefined,
           },
         ]}
       />
@@ -161,13 +159,14 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
               {sources.map(([payee]) => (
                 <tr key={`in-${payee}`}>
                   <td><button className="link-button" onClick={() => scope.show({title:payee || t("No payee"), payee,income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})})}>{payee || t("No payee")}</button></td>
-                  {cells(data.months.map((m) => m.incomeSources[payee] ?? 0))}
+                  {cells(data.months.map((m) => m.incomeSources[payee] ?? 0), averages.incomeSources[payee] ?? 0)}
                 </tr>
               ))}
               <tr className="total-row">
                 <td>{t("Total income")}</td>
                 {cells(
                   data.months.map((m) => m.income),
+                  data.incomePerMonth,
                   true,
                 )}
               </tr>
@@ -188,16 +187,16 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                           })
                         }
                       >
-                        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {g.group}
+                        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />} {groupLabel(g.group)}
                       </button>
                     </td>
-                    {cells(g.values)}
+                    {cells(g.values, averages.groups[g.group] ?? 0)}
                   </tr>,
                   ...(expanded
                     ? g.categories.map((c) => (
                         <tr key={`c-${c.id}`} className="child-line">
                           <td>{nameOf.get(c.id) ?? c.id}</td>
-                          {cells(c.values)}
+                          {cells(c.values, averages.categories[c.id] ?? 0)}
                         </tr>
                       ))
                     : []),
@@ -207,12 +206,13 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                 <td>{t("Total spending")}</td>
                 {cells(
                   data.months.map((m) => m.spending),
+                  data.spendingPerMonth,
                   true,
                 )}
               </tr>
               <tr className="net-row">
                 <td>{t("Budget surplus")}</td>
-                {cells(net, true)}
+                {cells(net, data.surplusPerMonth, true)}
               </tr>
               <tr className="net-row">
                 <td>{t("Budget surplus rate")}</td>
@@ -222,7 +222,7 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
                   </td>
                 ))}
                 <td className="num">
-                  <strong>{data.income > 0 ? ltr(`${((kept / data.income) * 100).toFixed(1)}%`) : "—"}</strong>
+                  <strong>{data.surplusRate === null ? "—" : rateText(data.surplusRate)}</strong>
                 </td>
                 <td className="num" />
                 <td aria-hidden />
@@ -238,41 +238,32 @@ export function IncomeExpense({ scope }: { scope: Scope }) {
 /** Where income comes from: sources ranked, as a whole and month by month. */
 export function IncomeBreakdown({ scope }: { scope: Scope }) {
   const { data } = scope;
-  const n = Math.max(1, data.months.length);
   const [preview,setPreview] = useState<string | null>(null);
   const all = Object.entries(data.incomeSources).map(([name, value]) => ({
     key: name,
     label: name || t("No payee"),
     value,
   }));
-  const positive = all.filter((s) => s.value > 0).sort((a, b) => b.value - a.value);
   const negative = all.filter((s) => s.value < 0).sort((a, b) => a.value - b.value);
-  const { coloured, folded } = ranked(positive, t("Other sources"));
-  const total = sum(positive.map((s) => s.value));
-  const topKeys = new Set(coloured.slice(0, 7).map((s) => s.key));
+  // The engine's sources that gave money, largest first, the first seven with their own colour and
+  // the rest folded into "Other sources" (figures.rs `folds`).
+  const { parts, other } = data.folds.incomeSources;
+  const positive = parts.map((p) => ({ key: p.key, label: p.key || t("No payee"), value: p.amount, color: p.slot === null ? OTHER : SERIES(p.slot) }));
+  // The engine's: what the sources that gave money gave, and what was taken out at the others.
+  const total = data.incomeReceived;
   const months = data.months.map((m) => m.month);
   const point = usePoint(months);
   const month = data.months[point.index];
   const openSource = (key: string) => {
     scope.show({title:key || t("No payee"), payee:key, income:true, ...(month ? {from:firstDay(month.month),to:lastDay(month.month)} : {})});
   };
-  const series = folded.map((s) => ({
-    key: s.key,
-    label: s.label,
-    color: s.color,
-    values: data.months.map((m) =>
-      s.key === "__other"
-        ? sum(
-            Object.entries(m.incomeSources)
-              .filter(([k, v]) => !topKeys.has(k) && v > 0)
-              .map(([, v]) => v),
-          )
-        : Math.max(0, m.incomeSources[s.key] ?? 0),
-    ),
-  }));
-  const withIncome = data.months.filter((m) => m.income > 0).length;
+  const series = [
+    ...parts.flatMap((p) => (p.slot === null ? [] : [{ key: p.key, label: p.key || t("No payee"), color: SERIES(p.slot), values: p.months }])),
+    ...(other ? [{ key: "__other", label: t("Other sources"), color: OTHER, values: other.months }] : []),
+  ];
   const table = useReportColumns("income-sources", 4, 200);
-  const top = positive[0];
+  const top = data.biggestSource === null ? undefined
+    : { label: data.biggestSource || t("No payee"), value: data.incomeSources[data.biggestSource] ?? 0 };
   return (
     <>
       <Tiles
@@ -281,29 +272,29 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
             label: t("Income"),
             value: fmt(data.income),
             note: negative.length
-              ? t("after {amount} taken out", { amount: fmt(-sum(negative.map((s) => s.value))) })
+              ? t("after {amount} taken out", { amount: fmt(data.incomeTakenOut) })
               : tn(positive.length, "from {count} source", "from {count} sources"),
           },
-          { label: t("Monthly average"), value: fmt(Math.round(data.income / n)) },
+          { label: t("Monthly average"), value: fmt(data.incomePerMonth) },
           {
             label: t("Largest source"),
             value: top?.label ?? "—",
             note: top ? `${fmt(top.value)} · ${share(top.value, total)}` : undefined,
           },
-          { label: t("Months with income"), value: t("{count} of {total}", { count: withIncome, total: data.months.length }) },
+          { label: t("Months with income"), value: t("{count} of {total}", { count: data.incomeMonths, total: data.months.length }) },
         ]}
       />
       <Panel title={t("Where your income comes from")}>
         {positive.length ? (
           <div className="donut-layout">
             <Donut
-              slices={coloured} linked={preview} onPreview={setPreview} onSelect={openSource}
+              slices={positive} linked={preview} onPreview={setPreview} onSelect={openSource}
               label={t("Income by source")}
               format={fmt}
               center={{ value: money(total), label: t("Positive sources") }}
             />
             <BarList
-              linked={preview} onPreview={setPreview} rows={coloured.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
+              linked={preview} onPreview={setPreview} rows={positive.map((s) => ({ ...s, onSelect:() => openSource(s.key), detail: share(s.value, total) }))}
               color={SERIES(0)}
               format={fmt}
               label={t("Income by source")}
@@ -350,7 +341,7 @@ export function IncomeBreakdown({ scope }: { scope: Scope }) {
                     </button>
                   </td>
                   <td className={`num${s.value < 0 ? " negative" : ""}`}>{money(s.value)}</td>
-                  <td className="num">{money(Math.round(s.value / n))}</td>
+                  <td className="num">{money(data.averages.incomeSources[s.key] ?? 0)}</td>
                   <td className="num">{s.value > 0 ? share(s.value, total) : "—"}</td>
                   <td className="num">{data.months.filter((m) => (m.incomeSources[s.key] ?? 0) !== 0).length}</td>
                   <td aria-hidden />
@@ -378,23 +369,22 @@ export function CashFlow({ scope }: { scope: Scope }) {
   const months = data.months.map((m) => m.month);
   const point = usePoint(months);
   const month = data.months[point.index];
-  const n = Math.max(1, months.length);
-  const inflow = data.months.map((m) => m.inflow ?? 0);
-  const outflow = data.months.map((m) => m.outflow ?? 0);
-  const net = inflow.map((v, i) => v - outflow[i]);
-  let running = 0;
-  const cumulative = net.map((v) => (running += v));
-  const totalIn = sum(inflow),
-    totalOut = sum(outflow);
+  // The engine's flows: each month's, its net and running total, and the range's, and a month of each.
+  const inflow = data.months.map((m) => m.inflow);
+  const outflow = data.months.map((m) => m.outflow);
+  const net = data.months.map((m) => m.netFlow);
+  const cumulative = data.months.map((m) => m.runningNetFlow);
+  const totalIn = data.inflow,
+    totalOut = data.outflow;
   const table = useReportColumns("cash-flow", 4);
   return (
     <>
       <Tiles
         items={[
-          { label: t("Money in"), value: fmt(totalIn), note: t("{amount} a month", { amount: fmt(Math.round(totalIn / n)) }) },
-          { label: t("Money out"), value: fmt(totalOut), note: t("{amount} a month", { amount: fmt(Math.round(totalOut / n)) }) },
-          { label: t("Net flow"), value: fmt(totalIn - totalOut), tone: totalIn - totalOut < 0 ? "negative" : "positive" },
-          { label: t("Months in the black"), value: t("{count} of {total}", { count: net.filter((v) => v > 0).length, total: months.length }) },
+          { label: t("Money in"), value: fmt(totalIn), note: t("{amount} a month", { amount: fmt(data.inflowPerMonth) }) },
+          { label: t("Money out"), value: fmt(totalOut), note: t("{amount} a month", { amount: fmt(data.outflowPerMonth) }) },
+          { label: t("Net flow"), value: fmt(data.netFlow), tone: data.netFlow < 0 ? "negative" : "positive" },
+          { label: t("Months in the black"), value: t("{count} of {total}", { count: data.flowMonths, total: months.length }) },
         ]}
       />
       <Panel title={t("Money in and out by month")}>
@@ -459,9 +449,9 @@ export function CashFlow({ scope }: { scope: Scope }) {
             <tfoot>
               <tr>
                 <th>{t("Average")}</th>
-                <th className="num">{money(Math.round(totalIn / n))}</th>
-                <th className="num">{money(Math.round(totalOut / n))}</th>
-                <th className="num">{money(Math.round((totalIn - totalOut) / n))}</th>
+                <th className="num">{money(data.inflowPerMonth)}</th>
+                <th className="num">{money(data.outflowPerMonth)}</th>
+                <th className="num">{money(data.netFlowPerMonth)}</th>
                 <th className="num" />
                 <th aria-hidden />
               </tr>

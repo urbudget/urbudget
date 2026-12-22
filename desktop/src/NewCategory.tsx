@@ -1,11 +1,13 @@
 import { useCallback, useState } from "react";
 import { Modal } from "./forms";
 import { groupNames } from "./categories";
-import { addCategory } from "./budgetEdits";
-import type { Budget } from "./types";
+import { saveCategory } from "./budgetEdits";
+import { workflow } from "./steps";
+import type { Transform } from "./useBudget";
+import { errorText } from "./format";
+import { id, type Budget } from "./types";
 import { t } from "./i18n";
 
-type Edit = (fn: (b: Budget) => void) => void;
 const NEW_GROUP = "\u0000new";
 
 /** Groups a new spending category can go in: every group but the credit card payments one. */
@@ -28,7 +30,8 @@ export function NewCategoryDialog({
   name: string;
   groups: string[];
   close: () => void;
-  create: (name: string, group: string) => void;
+  /** Adds it; refused, the dialog says why. */
+  create: (name: string, group: string) => Promise<void>;
 }) {
   const [text, setText] = useState(name);
   const [group, setGroup] = useState(groups.includes(lastGroup) ? lastGroup : (groups[0] ?? NEW_GROUP));
@@ -45,7 +48,7 @@ export function NewCategoryDialog({
           if (!text.trim()) return setError(t("Enter a name for the category."));
           if (!chosen) return setError(t("Name the new group."));
           lastGroup = chosen;
-          create(text.trim(), chosen);
+          create(text.trim(), chosen).catch((e: unknown) => setError(errorText(e)));
         }}
       >
         <label>
@@ -83,11 +86,12 @@ export function NewCategoryDialog({
 }
 
 /**
- * Creating a category from a category picker. `create(name)` asks for its group, adds it, and
- * resolves to the new category's id, or null when the user cancels. Render `dialog` outside the
- * editor that asked, so its Enter and Escape stay with the dialog.
+ * Creating a category from a category picker. `create(name)` asks for its group, adds it (the
+ * engine's saveCategory: last in its group, one Undo step), and resolves to the new category's
+ * id, or null when the user cancels. Render `dialog` outside the editor that asked, so its Enter
+ * and Escape stay with the dialog.
  */
-export function useCategoryCreator(budget: Budget | null, edit: Edit) {
+export function useCategoryCreator(budget: Budget | null, transform: Transform) {
   const [pending, setPending] = useState<{ name: string; done: (id: string | null) => void } | null>(null);
   const create = useCallback((name: string) => new Promise<string | null>((done) => setPending({ name, done })), []);
   const dialog = pending && budget && (
@@ -98,12 +102,10 @@ export function useCategoryCreator(budget: Budget | null, edit: Edit) {
         pending.done(null);
         setPending(null);
       }}
-      create={(name, group) => {
-        let added = "";
-        edit((d) => {
-          added = addCategory(d, group, name);
-        });
-        pending.done(added || null);
+      create={async (name, group) => {
+        const added = id();
+        await transform([workflow(saveCategory(added, { name, group }))]);
+        pending.done(added);
         setPending(null);
       }}
     />

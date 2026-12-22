@@ -1,10 +1,13 @@
+import type { SubcategorySelector } from "../categories";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { money } from "../format";
+import { money, plusMoney } from "../format";
 import { ltr, t } from "../i18n";
 import { tableWidth, textWidth, useColumns } from "../ui/columns";
 import { useChanged } from "../ui/page";
 import type { Budget } from "../types";
 import type { RegisterFilter } from "../Register";
+import { UNCATEGORIZED_CATEGORY } from "../accounting";
+import { NEEDS_CATEGORY } from "../uncategorized";
 
 export type Month = {
   month: string;
@@ -15,16 +18,16 @@ export type Month = {
   debt: number;
   netWorth: number;
   /** What markets changed the investment accounts by that month: their generated Market change lines. */
-  market?: number;
+  market: number;
   /**
    * Money moved into investment accounts less what came back out of them. It counts as neither
    * spending nor income; it is here instead.
    */
-  invested?: number;
+  invested: number;
   /** Money into budget accounts from outside them. */
-  inflow?: number;
+  inflow: number;
   /** Money out of budget accounts, as a positive amount. */
-  outflow?: number;
+  outflow: number;
   categories: Record<string, number>;
   incomeSources: Record<string, number>;
   accounts: Record<string, number>;
@@ -32,32 +35,142 @@ export type Month = {
    * What each investment account owed its broker at the month's end (cash below zero there, a
    * margin loan). It is in `debt`, and in `assets` on top of the account's balance, which is net of it.
    */
-  margin?: Record<string, number>;
+  margin: Record<string, number>;
+  /** Spending by group, keyed as `groupLabel` reads it, from the engine as the rest of the month's figures (reports/figures.rs `MonthFigures`). */
+  groups: Record<string, number>;
+  /** `inflow − outflow`, and its running total from the range's first month. */
+  netFlow: number;
+  runningNetFlow: number;
+  /** The running total of `netIncome` from the range's first month. */
+  runningNetIncome: number;
+  /** `netIncome` as a share of `income`, in thousandths of a percent; null without income. */
+  surplusRate: number | null;
+  /** Net worth's change from the month before (the opening net worth for the first), and the part markets didn't make. */
+  netWorthChange: number;
+  otherChange: number;
 };
-export type ReportData = {
+/** One row of the last month against the months before it: the change, and the average it is against. */
+export type Change = { change: number; average: number };
+/**
+ * The figures the engine works out beside a report's totals (reports/figures.rs `Figures`). Money
+ * in cents, rates in thousandths of a percent (25000 is 25%), averages rounded half up.
+ */
+export type ReportFigures = {
+  groups: Record<string, number>;
+  netIncome: number;
+  surplusRate: number | null;
+  surplusMonths: number;
+  bestMonth: string | null;
+  inflow: number;
+  outflow: number;
+  netFlow: number;
+  flowMonths: number;
+  openingNetWorth: number;
+  netWorthChange: number;
+  market: number;
+  otherChange: number;
+  /** `netWorthChange` as a share of the opening net worth, when that was above zero. */
+  netWorthChangeRate: number | null;
+  /** What markets made as a share of `netWorthChange`, when the two went the same way. */
+  marketShare: number | null;
+  /** Each account's range over the months; `idle`, closed with nothing in it all along. */
+  accountsRange: { accountId: string; start: number; end: number; change: number; low: number; high: number; idle: boolean }[];
+  biggestMover: string | null;
+  incomeReceived: number;
+  incomeTakenOut: number;
+  biggestSource: string | null;
+  incomeMonths: number;
+  spendingPerMonth: number;
+  /** Income, the surplus (`netIncome`) and the net flow a month, over the same months. */
+  incomePerMonth: number;
+  surplusPerMonth: number;
+  netFlowPerMonth: number;
+  inflowPerMonth: number;
+  outflowPerMonth: number;
+  /** A month of each group (`__uncategorized` included), category and income source; groups a day too (empty without days). */
+  averages: { groups: Record<string, number>; categories: Record<string, number>; incomeSources: Record<string, number>; groupsPerDay: Record<string, number> };
+  /** The month with the most spending, and the one with the least among those already over. */
+  highestMonth: string | null;
+  lowestMonth: string | null;
+  /** Over the days so far (`calendar.days`); null without days. */
+  spendingPerDay: number | null;
+  categoriesWithSpending: number;
+  biggestCategory: string | null;
+  groupsWithSpending: number;
+  biggestGroup: string | null;
+  payeeSpending: number;
+  payeeRefunds: number;
+  topFivePayees: number;
+  averagePerTransaction: number | null;
+  /** The last `months` months' average spending against the `months` before them; `direction`, the
+   * later half's spending against the earlier half's. */
+  trend: { months: number; recent: number; earlier: number; change: number | null; direction: "up" | "down" | "same" } | null;
+  /**
+   * The range's days through today. `weekdays`: the average spent on each, Sunday first.
+   * `biggestDays`: up to ten, most first, `biggestDay` the first. `from` and `to`: the days the
+   * heat map draws, at most about ten years from the first.
+   */
+  calendar: {
+    days: number;
+    average: number | null;
+    noSpendDays: number;
+    biggestDay: { date: string; amount: number } | null;
+    weekdays: number[];
+    biggestDays: { date: string; amount: number }[];
+    from: string | null;
+    to: string | null;
+  };
+  /** `month` against the `months` before it; only rows that changed. */
+  changes: { month: string; months: number; groups: Record<string, Change>; categories: Record<string, Change> } | null;
+  cashAge: { change: number | null; highest: number | null; lowest: number | null };
+  incomeLead: "nothing" | "about" | "spendingMore" | "spendingLess";
+  /** The spending groups and income sources as the charts show them: the first seven each with a
+   * colour `slot`, the rest folded into one Other (figures.rs `folds`). */
+  folds: { groups: Fold; incomeSources: Fold };
+};
+/**
+ * A list folded for the charts (figures.rs `Fold`): every part, in its order (the groups' budget
+ * order, the sources' largest first), with its colour slot (null: in Other), what it comes to over
+ * the range and each month, and a group's average a month; `other` adds up the folded ones, or is
+ * null when none is.
+ */
+export type Fold = {
+  parts: { key: string; slot: number | null; amount: number; months: number[]; average?: number }[];
+  other: { keys: string[]; amount: number; months: number[]; average?: number } | null;
+};
+export type ReportData = ReportFigures & {
   months: Month[];
   categories: Record<string, number>;
   incomeSources: Record<string, number>;
-  /** Spending by payee, and how many transactions it took. */
-  payees?: Record<string, { amount: number; count: number }>;
+  /** Spending by payee, how many transactions it took and their average. */
+  payees: Record<string, { amount: number; count: number; average: number }>;
   /** Unique saved transactions contributing spending, including refunds, across all payees. */
-  transactionCount?: number;
+  transactionCount: number;
   /** Spending on each day that had any. */
-  days?: Record<string, number>;
+  days: Record<string, number>;
   income: number;
   spending: number;
   /**
    * Money moved into investment accounts less what came back out of them. It counts as neither
    * spending nor income; it is here instead.
    */
-  invested?: number;
+  invested: number;
   ageOfMoney: number | null;
   ageOfMoneyByMonth: Record<string, number | null>;
   /** Balances just before the range starts. */
-  openingAccounts?: Record<string, number>;
+  openingAccounts: Record<string, number>;
   /** What each investment account owed its broker just before the range starts. */
-  openingMargin?: Record<string, number>;
+  openingMargin: Record<string, number>;
 };
+
+/**
+ * What a group of the engine's figures reads as: spending that needs a category has a key of its
+ * own (`__uncategorized`), named for it in the language in use, and any other key is a group's
+ * name. Figures stay keyed by the engine's key, so a group named "Needs a category" stays apart.
+ */
+export const groupLabel = (key: string) => (key === UNCATEGORIZED_CATEGORY ? t(NEEDS_CATEGORY) : key);
+/** A rate in thousandths of a percent (the engine's) as a percentage with `digits` decimals; `signed` puts + before a rise: "+12%". */
+export const rateText = (rate: number, digits = 1, signed = false) => ltr(`${signed && rate >= 0 ? "+" : ""}${(rate / 1000).toFixed(digits)}%`);
 
 /** Everything a report needs: the data, the budget, the filters and a way into the register. */
 export type Scope = {
@@ -83,8 +196,11 @@ export type Scope = {
   /** Lists the transactions behind a figure in a dialog (dates default to the range). */
   show: (figure: Figure) => void;
 };
-/** A figure whose transactions can be listed: a payee, a category, an income source or a day. */
-export type Figure = { title: string; payee?: string; categoryId?: string; income?: boolean; from?: string; to?: string };
+/**
+ * A figure whose transactions can be listed: a payee, a category, an income source or a day. A
+ * category's can keep a subcategory chosen in its dialog, by id, for Back to return to.
+ */
+export type Figure = { title: string; payee?: string; categoryId?: string; income?: boolean; from?: string; to?: string; subcategory?: SubcategorySelector };
 
 export const SERIES = (i: number) => `var(--series-${i + 1})`;
 export const OTHER = "var(--series-other)";
@@ -92,7 +208,7 @@ export const fmt = (n: number) => money(n, { symbol: true });
 export const sum = (values: number[]) => values.reduce((n, v) => n + v, 0);
 export const share = (n: number, total: number) => (total > 0 ? ltr(`${((n / total) * 100).toFixed(1)}%`) : "—");
 // The sign stays with the amount in Arabic too.
-export const signed = (n: number) => ltr(`${n > 0 ? "+" : ""}${money(n)}`);
+export const signed = (n: number) => plusMoney(n);
 /** How a signed figure is tinted: gains and growth green, losses red. */
 export const toned = (n: number) => (n < 0 ? "negative" : n > 0 ? "positive" : undefined);
 export const firstDay = (month: string) => `${month}-01`;
@@ -161,9 +277,11 @@ export const headingWidth = (text: string) => Math.ceil(textWidth(text.toUpperCa
 
 /**
  * Fixed widths for a report table: a label column, value columns sharing one width, and spare
- * room. `value` is the least a value column is wide, for headings longer than the amounts.
+ * room. `value` is the least a value column is wide, for headings longer than the amounts. With
+ * `grow`, that value column (0 the first) takes the spare room instead, never narrower than the
+ * others: a text column whose rows say more than a name (the Forecast's payee and its notes).
  */
-export function useReportColumns(id: string, values: number, label = 170, value = 112) {
+export function useReportColumns(id: string, values: number, label = 170, value = 112, grow?: number) {
   const group = useRef<HTMLTableColElement>(null);
   const [contentWidth, setContentWidth] = useState(value);
   useLayoutEffect(() => {
@@ -196,11 +314,13 @@ export function useReportColumns(id: string, values: number, label = 170, value 
     if (next !== contentWidth) setContentWidth(next);
   });
   const columns = useColumns(`report-${id}`, { label, value: contentWidth }, { value: contentWidth });
-  const widths = [columns.widths.label, ...Array<number>(values).fill(columns.widths.value), null];
+  const widths: (number | null)[] = [columns.widths.label, ...Array<number>(values).fill(columns.widths.value)];
+  if (grow === undefined) widths.push(null);
+  else widths[grow + 1] = null;
   return {
     grip: columns.grip,
     cols: <colgroup ref={group}>{widths.map((width, index) => <col key={index} style={width === null ? undefined : { width }} />)}</colgroup>,
-    style: { minWidth: tableWidth(widths) },
+    style: { minWidth: tableWidth(widths) + (grow === undefined ? 0 : columns.widths.value) },
   };
 }
 

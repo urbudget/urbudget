@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { SettingsPage } from "./SettingsPage";
 import { ToastProvider } from "./ui";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { getPref } from "./prefs";
 import type { Cloud } from "./cloud";
 import type { Updates } from "./updates";

@@ -5,6 +5,7 @@ import { api } from "./bridge";
 import { errorText, formatDate, money, monthName } from "./format";
 import { Modal } from "./forms";
 import { BusyLabel, SLOW_MS } from "./ui";
+import { MaskText, MaskedBlock, RevealButton, useMasked, useReveal } from "./ui/privacy";
 import { useLasted } from "./useSteady";
 import type { ImportDifference, ImportResult, SavedYnabToken, YnabImportRequest, YnabPlan } from "./types";
 import { KEYRING, os, tokenStore as systemStore } from "./platform";
@@ -19,8 +20,9 @@ const FIELDS: Record<string, string> = {
   activity: msg("activity"),
 };
 /** A total that differs from YNAB's, in words: "Car Loan balance: −10,600.00 here, −10,831.27 in YNAB". */
-export function differenceText(d: ImportDifference) {
-  const amounts = t("{actual} here, {expected} in YNAB", { actual: money(d.actual), expected: money(d.expected) });
+export function differenceText(d: ImportDifference, exact = false) {
+  // Shown, the privacy setting applies; written into a message for the assistant, the real figures.
+  const amounts = t("{actual} here, {expected} in YNAB", { actual: money(d.actual, { exact }), expected: money(d.expected, { exact }) });
   const month = d.month ? monthName(d.month.slice(0, 7)) : "";
   if (d.kind === "account") {
     const known = FIELDS[d.field ?? "balance"];
@@ -45,12 +47,16 @@ const CONFLICT_FIELDS: Record<string, string> = {
   transferStatus: msg("transfer's cleared"),
   accountId: msg("account"),
 };
-/** A value in the conflict review: the side in words, plain text, an amount as money, or the record's JSON. */
+/**
+ * A value in the conflict review: the side in words, plain text, an amount as money, or the
+ * record's JSON. Only called while it's shown (amounts showing, or the review's eye pressed), so an
+ * amount is its real figure: plain `money` would still be the mask under the eye.
+ */
 function conflictValue(value: unknown, field?: string | null, text?: string | null) {
   if (value === null || value === undefined) return t("Deleted");
   if (text) return text;
   if (typeof value === "string") return value || t("(empty)");
-  if (typeof value === "number") return field === "amount" ? money(value) : String(value);
+  if (typeof value === "number") return field === "amount" ? money(value, { exact: true }) : String(value);
   if (typeof value === "boolean") return value ? t("Yes") : t("No");
   return JSON.stringify(value, null, 2);
 }
@@ -62,7 +68,7 @@ export function ynabHelpText(plan: string, problem: { differences: ImportDiffere
       { plan, error: problem.error },
     );
   }
-  const lines = problem.differences.map((d) => `- ${differenceText(d)}`);
+  const lines = problem.differences.map((d) => `- ${differenceText(d, true)}`);
   return [
     t("I imported {plan} from YNAB, but these totals came out different from what YNAB shows:", { plan }),
     ...lines,
@@ -105,6 +111,11 @@ export function YnabImport({
 }) {
   // Linux has a keyring only where one is running, so the app is asked; other systems always have theirs.
   const [keyring, setKeyring] = useState<string | null>(null);
+  // Hide amounts (F16): the engine writes the competing versions as text with their figures in
+  // it, so while amounts are hidden the review's values are kept off the page until its eye.
+  const masked = useMasked();
+  const reveal = useReveal();
+  const hideValues = masked && !reveal.revealed;
   useEffect(() => {
     if (givenStore !== undefined || os !== "linux") return;
     void api.secretStore().then((store) => setKeyring(store ? KEYRING : null), () => undefined);
@@ -273,7 +284,9 @@ export function YnabImport({
           <TriangleAlert size={16} aria-hidden />
           <div>
             <strong>{t("The import stopped. Nothing was changed.")}</strong>
-            <p>{failure}</p>
+            <MaskedBlock label={t("Message hidden while amounts are hidden")}>
+              <p>{failure}</p>
+            </MaskedBlock>
             <div className="form-actions">
               {onAsk && (
                 <button
@@ -334,6 +347,12 @@ export function YnabImport({
         <div className="conflict-review">
           <h3>{t("Choose which changes to keep")}</h3>
           <p>{t("Independent edits are merged automatically. Only these competing changes need a choice.")}</p>
+          {masked && (
+            <div className="masked-block">
+              <span className="masked-block-text">{t("Amounts are hidden. Show them to compare the versions.")}</span>
+              <RevealButton revealed={reveal.revealed} onToggle={reveal.toggle} label={t("Show amounts")} />
+            </div>
+          )}
           <table>
             <thead>
               <tr>
@@ -355,10 +374,10 @@ export function YnabImport({
                     )}
                   </td>
                   <td>
-                    <pre>{conflictValue(c.local, c.field, c.localText)}</pre>
+                    <pre>{hideValues ? <MaskText /> : conflictValue(c.local, c.field, c.localText)}</pre>
                   </td>
                   <td>
-                    <pre>{conflictValue(c.remote, c.field, c.remoteText)}</pre>
+                    <pre>{hideValues ? <MaskText /> : conflictValue(c.remote, c.field, c.remoteText)}</pre>
                   </td>
                   <td>
                     <select
@@ -521,6 +540,7 @@ export function YnabImport({
             <span>
               {t("Replace this budget")}
               <small>{t("Starts over from YNAB's version. The current budget stays in a backup.")}</small>
+              <small>{t("Subcategories aren't kept: YNAB has none.")}</small>
             </span>
           </label>
         </fieldset>

@@ -8,7 +8,7 @@ export function syncLabel(report: SyncReport | null | undefined, activeId?: stri
   if (!report) return pending ? msg("Waiting to sync") : msg("Sync");
   const active = activeId ? report.budgets.find((b) => b.id === activeId) : undefined;
   if (report.state === "offline") return msg("Offline");
-  if (report.budgets.some((b) => ["conflict", "error", "update_app", "recovery", "subscription_required", "deletion_conflict"].includes(b.state))) return msg("Sync needs you");
+  if (report.budgets.some((b) => ["error", "update_app", "recovery", "subscription_required"].includes(b.state))) return msg("Sync needs you");
   if (report.state === "waiting" || report.budgets.some(b => b.state === "queued")) return msg("Waiting to sync");
   if (report.budgets.some(b => ["paused", "locked", "signed_out"].includes(b.state))) return msg("Sync paused");
   if (report.state !== "ok") return msg("Sync needs you");

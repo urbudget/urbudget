@@ -262,6 +262,8 @@ async function launch(expectedText) {
   throw new Error("Installed release did not expose a WebView CDP page within 30 seconds; no release smoke pass claimed.");
 }
 const invoke = (cdp, method, params = {}) => cdp.evaluate(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(method)}, ${JSON.stringify(params)})`);
+// The runtime's methods go through one command, by name, as the phones send them (lib.rs `engine_call`).
+const engineCall = (cdp, method, params = {}) => invoke(cdp, "engine_call", {method, params});
 async function pageReady(cdp, expected, until) {
   while (Date.now() < until) {
     const view = await cdp.evaluate(`({text:document.body?.innerText ?? "",bridge:typeof window.__TAURI_INTERNALS__?.invoke === "function",scripts:[...document.scripts].map(s=>s.src).filter(Boolean)})`, Math.max(1, until - Date.now()));
@@ -327,31 +329,32 @@ try {
   }
   report.checks.push("first-run titlebar and window-control layout");
   await diagnostics("first-run");
-  const initial = await invoke(cdp, "library_snapshot");
+  const initial = await engineCall(cdp, "library_snapshot");
   assert(initial.firstRun === true && initial.entries.length === 0 && !initial.activeId, "Installed release did not open a pristine library.");
-  assert((await invoke(cdp, "load_budget")).budget === null, "First run manufactured a budget.");
+  assert((await engineCall(cdp, "load_budget")).budget === null, "First run manufactured a budget.");
   report.checks.push("bundled first-run UI and empty native library");
-  // Exact desktop lib.rs commands and domain.rs schema, all local; no account/sync commands.
+  // The runtime's methods (runtime.rs) and domain.rs schema, all local; no account/sync methods.
   const budget = {schemaVersion: 2, name: "Release smoke local budget", currency: "SAR",
     accounts: [{id: "smoke-cash", name: "Release smoke cash", kind: "cash", openingBalance: 100000, archived: false}],
     categories: [], transactions: [], assignments: []};
-  const id = await invoke(cdp, "create_budget", {budget, localOnly: true});
-  const opened = await invoke(cdp, "library_open", {id});
+  const id = await engineCall(cdp, "create_budget", {budget, localOnly: true});
+  const opened = await engineCall(cdp, "library_open", {id});
   assert(opened.budget.name === budget.name && typeof opened.token === "string" && opened.token, "Created budget did not open.");
-  await invoke(cdp, "apply_patch", {patch: {name: "Release smoke saved budget", accounts: {upsert: [{...budget.accounts[0], openingBalance: 99850}]}}});
-  await invoke(cdp, "commit_budget", {expectedToken: opened.token});
-  const saved = await invoke(cdp, "load_budget");
+  // One edit through the engine's history (edit_history.rs), as the window saves every change.
+  await engineCall(cdp, "edit_budget", {expectedToken: opened.token, month: new Date().toISOString().slice(0, 7),
+    steps: [{patch: {name: "Release smoke saved budget", accounts: {upsert: [{...budget.accounts[0], openingBalance: 99850}]}}}]});
+  const saved = await engineCall(cdp, "load_budget");
   assert(saved.budget.name === "Release smoke saved budget" && saved.budget.accounts[0].openingBalance === 99850, "Native save did not persist expected data.");
-  const library = await invoke(cdp, "library_snapshot");
+  const library = await engineCall(cdp, "library_snapshot");
   assert(library.entries.length === 1 && library.entries[0].id === id && library.entries[0].scope === "local", "Smoke budget was not local-only.");
-  report.checks.push("native local create/open/patch/commit");
+  report.checks.push("native local create/open/edit");
   cdp.close(); await stopApps();
   const second = await launch("Release smoke cash"); cdp = second.cdp;
   const reopenedView = second.view;
   assert(reopenedView.text.includes("998.50"), "Restarted UI did not render the saved 998.50 account balance.");
   await writeFile(join(evidence, "restarted-dom.json"), JSON.stringify(reopenedView, null, 2));
   await cdp.screenshot("restarted.png");
-  const reopened = await invoke(cdp, "load_budget"), restored = await invoke(cdp, "library_snapshot");
+  const reopened = await engineCall(cdp, "load_budget"), restored = await engineCall(cdp, "library_snapshot");
   assert(reopened.budget.name === saved.budget.name && reopened.budget.accounts[0].openingBalance === 99850 && restored.activeId === id && restored.firstRun === false,
     "Installed release failed save/restart persistence.");
   report.checks.push("restarted UI and native persistence");

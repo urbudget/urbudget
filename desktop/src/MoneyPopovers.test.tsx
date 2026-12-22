@@ -1,8 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { coverAmount, MoveMoneyPopover } from "./MoneyPopovers";
-import { AppliedChangeError } from "./useBudget";
-import { demoBudget } from "./demo";
+import { demoBudget } from "./demo.fixture";
 import { editableAmount, money } from "./format";
 import { READY_TO_ASSIGN } from "./ui";
 afterEach(cleanup);
@@ -46,21 +45,19 @@ it("opens Assign money with the amount empty, not with all of Unassigned for one
   expect(screen.queryByText(/ unassigned$/)).toBeNull();
 });
 
-it("offers save-only retries after a move was already applied, keeping its fields frozen", async () => {
-  const retry = vi.fn().mockRejectedValueOnce(new Error("Still unavailable")).mockResolvedValue(undefined);
-  const move = vi.fn().mockRejectedValue(new AppliedChangeError(retry));
+it("keeps a move's fields when it's refused, to move again", async () => {
+  // Refused, an edit saves nothing (edit_history.rs): the fields stay as they were, and Move sends it again.
+  const move = vi.fn().mockRejectedValueOnce(new Error("Still unavailable")).mockResolvedValue(undefined);
   const close = vi.fn();
   render(<MoveMoneyPopover budget={demoBudget()} anchor={{ current: document.body }} source="groceries"
     sourceName="Groceries" available={-1000} balances={new Map()} readyToAssign={10000} onMove={move} onClose={close} />);
   fireEvent.click(screen.getByRole("button", { name: "Move" }));
-  await screen.findByRole("button", { name: "Retry saving" });
-  expect(screen.getByLabelText("Amount").matches(":disabled")).toBe(true);
-  fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
   await screen.findByText("Still unavailable");
-  fireEvent.click(screen.getByRole("button", { name: "Retry saving" }));
+  expect(screen.getByLabelText("Amount").matches(":disabled")).toBe(false);
+  expect(close).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Move" }));
   await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
-  expect(move).toHaveBeenCalledTimes(1);
-  expect(retry).toHaveBeenCalledTimes(2);
+  expect(move).toHaveBeenCalledTimes(2);
 });
 
 it("covers from Unassigned to start with only while Unassigned has money; with none, the place is left to choose", () => {
@@ -76,4 +73,17 @@ it("covers from Unassigned to start with only while Unassigned has money; with n
   fireEvent.click(screen.getByRole("button", { name: "Move" }));
   expect(screen.getByRole("alert").textContent).toBe("Choose where the money comes from.");
   expect(onMove).not.toHaveBeenCalled();
+});
+
+it("offers a card's payment category to move money into or take it from, as the engine moves it (H-12)", () => {
+  const onMove = vi.fn(async () => {});
+  render(<MoveMoneyPopover budget={demoBudget()} anchor={{ current: document.body }} source="groceries" sourceName="Groceries"
+    available={20000} balances={new Map([["card-payment", 0]])} readyToAssign={0} onMove={onMove} onClose={vi.fn()} />);
+  const to = screen.getByRole("combobox", { name: "Move to" });
+  to.focus();
+  fireEvent.change(to, { target: { value: "Credit card" } });
+  fireEvent.click(screen.getAllByRole("option", { name: /^Credit card/ })[0]);
+  fireEvent.change(screen.getByLabelText("Amount"), { target: { value: "50" } });
+  fireEvent.click(screen.getByRole("button", { name: "Move" }));
+  expect(onMove).toHaveBeenCalledWith("groceries", "card-payment", 5000);
 });

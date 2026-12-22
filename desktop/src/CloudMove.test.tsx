@@ -6,14 +6,21 @@ import { ToastProvider } from "./ui";
 
 // Settings › Account & sync for an account that still syncs on protocol 1 (sync.rs `sync_upgrade`).
 const native = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: native.invoke }));
+// The window asks every account and sync method through `engine_call`; the mock sees each by its name.
+vi.mock("@tauri-apps/api/core", async () => {
+  const { envelope } = await import("./envelope.fixture");
+  return {
+    invoke: (command: string, args?: { method: string; params: Record<string, unknown> }) =>
+      command === "engine_call" ? envelope(() => native.invoke(args!.method, args!.params)) : native.invoke(command, args),
+  };
+});
 vi.mock("./bridge", () => ({ desktop: true, api: { library: async () => ({ version: "1", activeId: null, entries: [] }) } }));
 let status: CloudStatus;
 let upgrade: () => Promise<unknown>;
 const overview: Overview = { user: { id: "user", email: "person@example.test", createdAt: "2026-01-01" }, subscription: null, sync: { active: true, budgets: 1, bytes: 1 } };
 const upgrades = () => native.invoke.mock.calls.filter(([name]) => name === "sync_upgrade");
 const model = (): Cloud => ({ status, setStatus: vi.fn(), refresh: vi.fn(async () => status), syncNow: vi.fn(async () => null), syncing: false });
-const view = (cloud: Cloud) => render(<ToastProvider><SyncSettings cloud={cloud} budgetId="" isClean={() => true} openBudget={vi.fn()} /></ToastProvider>);
+const view = (cloud: Cloud) => render(<ToastProvider><SyncSettings cloud={cloud} budgetId="" isClean={() => true} /></ToastProvider>);
 const v1 = (sync: Partial<CloudStatus["sync"]>): CloudStatus => ({
   email: "person@example.test", credentialStore: "Keychain", site: "https://urbudget.app",
   sync: { unlocked: true, protocol: 1, last: null, upgradeAvailable: true, upgradeNeedsPassphrase: false, ...sync },
@@ -71,6 +78,15 @@ it("keeps the dialog open with the engine's answer when the move fails", async (
   // The refreshed status decides whether the passphrase field now shows.
   await waitFor(() => expect(cloud.refresh).toHaveBeenCalled());
   expect(cloud.syncNow).not.toHaveBeenCalled();
+});
+
+it("says what the last pass said beside the move: an account still on protocol 1 syncs nothing", async () => {
+  const held = "Move to the new sync in Sync settings to keep syncing. Your budgets are saved on this device.";
+  status = v1({ last: { at: "2026-12-21T10:00:00Z", state: "attention", message: held, budgets: [], openChanged: false } });
+  view(model());
+  expect(await screen.findByRole("button", { name: "Move to the new sync" })).toBeTruthy();
+  expect(screen.getByText(held)).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Budgets" })).toBeNull();
 });
 
 it("offers nothing to accounts that can't move or already have", async () => {
