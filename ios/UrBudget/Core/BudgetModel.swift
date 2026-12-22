@@ -70,8 +70,12 @@ struct BudgetModel: Equatable, Sendable {
     var futureReadyToAssign: Int64
     var monthNote: String?
     /// The longest figures each column must fit, for sizing the columns once.
+    /// The longest figures its columns hold: a row's, which share their column with a marker or a
+    /// pill's room, and a group's total, which has the column to itself.
     var widestAssigned: String
     var widestAvailable: String
+    var widestAssignedTotal: String
+    var widestAvailableTotal: String
 
     static func == (a: BudgetModel, b: BudgetModel) -> Bool {
         a.readyToAssign == b.readyToAssign && a.groups == b.groups && a.uncategorized == b.uncategorized
@@ -229,12 +233,7 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
     var groups = groupNames(budget).map { model($0, byGroup[$0] ?? []) }
     let hidden = rows.filter(\.hidden)
     if !hidden.isEmpty { groups.append(model(HiddenGroup, hidden)) }
-    var assignedTexts = rows.map(\.assignedText) + [money(0, currency)]
-    var availableTexts = rows.map(\.availableText) + [money(summary.long("uncategorized"), currency)]
-    for group in groups {
-        assignedTexts.append(money(group.assigned, currency))
-        availableTexts.append(money(group.available, currency))
-    }
+    func widest(_ texts: [String]) -> String { texts.max { $0.count < $1.count } ?? "" }
     let note = budget.rows("ynabMonths").first { $0.text("month").hasPrefix(month) }?.text("note")
     return BudgetModel(
         readyToAssign: summary.long("readyToAssign"), groups: groups,
@@ -243,8 +242,10 @@ func buildBudgetModel(budget: JSON, summary: JSON, month: String, needsCategory:
         shortfalls: summary.rows("futureShortfalls").map { ($0.text("month"), $0.long("amount")) },
         futureAssigned: summary.long("futureAssigned"), futureReadyToAssign: summary.long("futureReadyToAssign"),
         monthNote: note?.isEmpty == false ? note : nil,
-        widestAssigned: assignedTexts.max { $0.count < $1.count } ?? "",
-        widestAvailable: availableTexts.max { $0.count < $1.count } ?? "")
+        widestAssigned: widest(rows.map(\.assignedText) + [money(0, currency)]),
+        widestAvailable: widest(rows.map(\.availableText) + [money(summary.long("uncategorized"), currency)]),
+        widestAssignedTotal: widest(groups.map { money($0.assigned, currency) }),
+        widestAvailableTotal: widest(groups.map { money($0.available, currency) }))
 }
 
 /// A category's moves in a month, oldest first, named by where the money came from or went

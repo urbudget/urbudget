@@ -207,23 +207,66 @@ struct ReportReadoutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(title).font(.caption).foregroundStyle(Color.secondary).lineLimit(1)
-            ReportFlowLayout(spacing: 14, lineSpacing: 2) {
-                if rows.isEmpty { Text("Nothing").font(.subheadline).foregroundStyle(Color.secondary) }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    // Wider than the readout (large text, a long name), the name wraps under itself
-                    // rather than being cut; the figure keeps its line.
-                    HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if let color = row.color { ReportLegendKey(color: ReportPalette.color(color), line: row.line, dashed: row.dashed) }
-                        Text(amounts: row.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).layoutPriority(1)
-                        Text(row.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(3)
-                    }
-                }
-            }
+            ReportReadoutFlow(rows: rows)
         }
         .frame(maxWidth: .infinity, minHeight: 38, alignment: .topLeading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(rows.isEmpty ? String(localized: "Nothing") : AmountPrivacy.spoken(rows.map { "\($0.label) \($0.value)" }.joined(separator: ", ")))
+    }
+}
+
+/// Figures beside their names, as many to a line as fit: a chart's readout, or what a month was made of.
+struct ReportReadoutFlow: View {
+    var rows: [ReportReadout]
+
+    var body: some View {
+        ReportFlowLayout(spacing: 14, lineSpacing: 2) {
+            if rows.isEmpty { Text("Nothing").font(.subheadline).foregroundStyle(Color.secondary) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                // Wider than the readout (large text, a long name), the name wraps under itself
+                // rather than being cut; the figure keeps its line.
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    if let color = row.color { ReportLegendKey(color: ReportPalette.color(color), line: row.line, dashed: row.dashed) }
+                    Text(amounts: row.value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).layoutPriority(1)
+                    Text(row.label).font(.caption).foregroundStyle(Color.secondary).lineLimit(3)
+                }
+            }
+        }
+    }
+}
+
+/// What a month's figure was made of, as a bar in the chart's colours as long as the month beside
+/// the longest one; `open`, its parts are written out under it. Hidden amounts (AmountPrivacy)
+/// leave the bar out, whose length would compare the months.
+struct ReportSplitBar: View {
+    var split: ReportSpendingSplit
+    var open: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if !AmountPrivacy.shared.hidden {
+                GeometryReader { geometry in
+                    let gap: CGFloat = 1.5
+                    let length = geometry.size.width * min(1, max(0.01, split.fraction))
+                    let room = max(0, length - gap * CGFloat(split.parts.count - 1))
+                    let total = split.parts.reduce(0) { $0 + $1.value }
+                    HStack(spacing: gap) {
+                        ForEach(split.parts.indices, id: \.self) { i in
+                            Rectangle().fill(ReportPalette.color(split.parts[i].color)).frame(width: room * split.parts[i].value / total)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(height: 8)
+                .accessibilityElement()
+                .accessibilityLabel(open ? "" : AmountPrivacy.spoken(split.spoken))
+                .accessibilityHidden(open || split.spoken.isEmpty)
+            }
+            if open && !split.figures.isEmpty { ReportReadoutFlow(rows: split.figures) }
+        }
+        .padding(.top, 4)
     }
 }
 
@@ -1346,6 +1389,10 @@ struct ReportMiniBars: View {
                 }
             }
             RuleMark(y: .value("Zero", 0.0)).foregroundStyle(Color.secondary.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1)).accessibilityHidden(true)
+            // With nothing to draw yet, room above zero all the same: the line stays at the foot.
+            if model.series.allSatisfy({ $0.values.allSatisfy { $0 == 0 } }) {
+                RuleMark(y: .value("Zero", 1.0)).foregroundStyle(.clear).accessibilityHidden(true)
+            }
         }
         .chartXScale(domain: ids)
         .chartXAxis {
@@ -1552,11 +1599,67 @@ struct ReportTilesView: View {
     }
 }
 
+private enum FigureCell { case title, figure, detail }
+private struct FigureCellKey: LayoutValueKey { static let defaultValue = FigureCell.detail }
+
+/// A row's title and figure, with its detail under the title: beside the figure while that's one
+/// line, else (or when it's `wide`) beneath both, the row's whole width, rather than wrapped into
+/// the title's column.
+private struct FigureOverDetail: Layout {
+    var wide: Bool
+    private static let gap: CGFloat = 2, apart: CGFloat = 10
+
+    private struct Arrangement { var size: CGSize; var frames: [CGRect] }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let width = proposal.width, width.isFinite else {
+            let line = subviews.filter { $0[FigureCellKey.self] != .detail }.map { $0.sizeThatFits(.unspecified).width }
+            return arrange(line.reduce(0, +) + Self.apart, subviews).size
+        }
+        return arrange(width, subviews).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, arrange(bounds.width, subviews).frames) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(width: frame.width, height: frame.height))
+        }
+    }
+
+    private func arrange(_ width: CGFloat, _ subviews: Subviews) -> Arrangement {
+        let cells = subviews.map { $0[FigureCellKey.self] }
+        let figure = cells.firstIndex(of: .figure).map { subviews[$0].sizeThatFits(ProposedViewSize(width: width, height: nil)) } ?? .zero
+        let room = max(0, width - figure.width - (figure.width > 0 ? Self.apart : 0))
+        let title = cells.firstIndex(of: .title).map { subviews[$0].sizeThatFits(ProposedViewSize(width: room, height: nil)) } ?? .zero
+        let details = cells.indices.filter { cells[$0] == .detail }
+        let beside = !wide && details.allSatisfy { subviews[$0].sizeThatFits(.unspecified).width <= room }
+        let first = beside ? title.height : max(title.height, figure.height)
+        var frames = [CGRect](repeating: .zero, count: subviews.count)
+        var y = first
+        for i in details {
+            let wide = beside ? room : width
+            let size = subviews[i].sizeThatFits(ProposedViewSize(width: wide, height: nil))
+            frames[i] = CGRect(x: 0, y: y + Self.gap, width: wide, height: size.height)
+            y += size.height + Self.gap
+        }
+        let height = max(y, figure.height)
+        let shift = (height - y) / 2
+        for i in details { frames[i].origin.y += shift }
+        if let i = cells.firstIndex(of: .title) { frames[i] = CGRect(x: 0, y: shift + (first - title.height) / 2, width: title.width, height: title.height) }
+        if let i = cells.firstIndex(of: .figure) {
+            frames[i] = CGRect(x: width - figure.width, y: beside ? (height - figure.height) / 2 : shift + (first - figure.height) / 2, width: figure.width, height: figure.height)
+        }
+        return Arrangement(size: CGSize(width: width, height: height), frames: frames)
+    }
+}
+
 /// A row of a report's list: its title over a detail line, and its figure.
 struct ReportFigureRowView: View {
     var row: ReportFigureRow
     /// A group's last row: the line that joins its rows to it stops short of the row's foot.
     var last = false
+    /// What the figure was made of, drawn under it, and written out while `open`.
+    var split: ReportSpendingSplit? = nil
+    var open = false
 
     var body: some View {
         let strong = row.style == .total || row.style == .net || row.style == .group
@@ -1568,18 +1671,18 @@ struct ReportFigureRowView: View {
             // A sentence under the figures, at its full length.
             Text(row.title).font(.footnote).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
         } else {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(row.title).font(child ? .subheadline : .body).fontWeight(strong ? .semibold : .regular)
-                        .foregroundStyle(row.style == .muted ? Color.secondary : ink).lineLimit(2)
-                    if let subtitle = row.subtitle {
-                        Text(amounts: ReportFigureRowView.signsKept(subtitle)).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(3)
-                    }
+            FigureOverDetail(wide: split != nil) {
+                Text(row.title).font(child ? .subheadline : .body).fontWeight(strong ? .semibold : .regular)
+                    .foregroundStyle(row.style == .muted ? Color.secondary : ink).lineLimit(2)
+                    .layoutValue(key: FigureCellKey.self, value: .title)
+                if let subtitle = row.subtitle {
+                    Text(amounts: ReportFigureRowView.signsKept(subtitle)).font(.footnote).monospacedDigit().foregroundStyle(Color.secondary).lineLimit(3)
                 }
-                Spacer(minLength: 8)
+                if let split { ReportSplitBar(split: split, open: open) }
                 if !row.value.isEmpty {
                     Text(amounts: row.value).font(child ? .subheadline : .body).fontWeight(strong ? .bold : child ? .regular : .medium).monospacedDigit().lineLimit(1)
                         .foregroundStyle(row.tone == .negative ? Color.urNegative : row.tone == .positive ? Color.urPositive : ink)
+                        .layoutValue(key: FigureCellKey.self, value: .figure)
                 }
             }
             .padding(.leading, child ? 20 : 0)

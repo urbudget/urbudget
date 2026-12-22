@@ -463,6 +463,7 @@ private struct ReportOverTimeBody: View {
     @Binding var byGroup: Bool
 
     @State private var pin: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ReportTilesSection(tiles: model.tiles)
@@ -472,15 +473,35 @@ private struct ReportOverTimeBody: View {
                 Text("Total").tag(false)
             }
             .pickerStyle(.segmented)
-            VStack(alignment: .leading, spacing: 10) {
-                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
-                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+            if model.chart.empty {
+                ContentUnavailableView("No spending", systemImage: "chart.bar", description: Text("No spending in these months."))
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                    PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+                }
+                .padding(.vertical, 6)
             }
-            .padding(.vertical, 6)
         } header: {
             ReportSectionHeader(title: String(localized: "Spending by month"))
         }
-        // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+        // Each month as a bar in the chart's colours. A tap picks it on the chart and writes its groups out.
+        if !model.chart.empty {
+            Section {
+                ReportFold(rows: model.rows.filter { !ReportMath.staysInView($0.style) }) { row in
+                    ReportPinRow(on: pin == row.key) {
+                        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = pin == row.key ? nil : row.key }
+                    } label: {
+                        ReportFigureRowView(row: row, split: model.splits[row.key], open: pin == row.key)
+                    }
+                }
+                ForEach(model.rows.filter { ReportMath.staysInView($0.style) }) { ReportFigureRowView(row: $0, split: model.splits[$0.key], open: true) }
+            } header: {
+                ReportSectionHeader(title: String(localized: "Month by month"))
+            }
+        }
+        // The pinned month's categories, largest first, each opening its transactions that month (as
+        // on the desktop): after the months, so the one tapped stays where it is.
         if let pin, let picked = model.monthCategories[pin], !picked.isEmpty {
             Section {
                 ReportFigureList(rows: picked, link: { $0.drill.map(actions.drill) })
@@ -489,11 +510,20 @@ private struct ReportOverTimeBody: View {
                                     aside: model.chart.keys.firstIndex(of: pin).flatMap { model.chart.titles.indices.contains($0) ? model.chart.titles[$0] : nil } ?? ReportMath.monthName(pin))
             }
         }
-        Section {
-            ReportFigureList(rows: model.rows)
-        } header: {
-            ReportSectionHeader(title: String(localized: "Month by month"))
-        }
+    }
+}
+
+/// A row that picks its month on the chart above it, tinted across while it's the one picked.
+private struct ReportPinRow<Label: View>: View {
+    var on: Bool
+    var tap: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    var body: some View {
+        Button(action: tap) { label().contentShape(Rectangle()) }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(on ? .isSelected : [])
+            .listRowBackground(Color.cardBackground.overlay(Color.urAccent.opacity(on ? 0.12 : 0)))
     }
 }
 
@@ -1309,13 +1339,11 @@ private struct ReportAgeBody: View {
         Section {
             ReportFold(rows: model.rows) { row in
                 let on = pin == row.key
-                Button {
+                ReportPinRow(on: on) {
                     withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) { pin = on ? nil : row.key }
                 } label: {
-                    ReportFigureRowView(row: row).background(on ? Color.urAccent.opacity(0.12) : .clear)
+                    ReportFigureRowView(row: row)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(on ? .isSelected : [])
             }
         } header: {
             ReportSectionHeader(title: String(localized: "By month"))
@@ -1629,16 +1657,18 @@ struct ReportForecastBody: View {
             }
             .pickerStyle(.segmented)
             if let model {
-                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin, days: true)
                 Group {
-                    ZStack(alignment: .topLeading) {
-                        // Another length is another chart, faded over this one: its lines don't
-                        // stretch from one set of days to the other.
-                        ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
-                            .id(figuresFor)
-                            .transition(.opacity)
+                    VStack(alignment: .leading, spacing: 10) {
+                        ZStack(alignment: .topLeading) {
+                            // Another length is another chart, faded over this one: its lines don't
+                            // stretch from one set of days to the other.
+                            ReportLinesChart(model: model.chart, legend: model.legend, height: 260, pin: $pin)
+                                .id(figuresFor)
+                                .transition(.opacity)
+                        }
+                        .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: figuresFor)
+                        PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin, days: true)
                     }
-                    .animation(reduceMotion ? nil : .smooth(duration: 0.35), value: figuresFor)
                     .padding(.vertical, 6)
                     Button(action: editEveryday) {
                         HStack {

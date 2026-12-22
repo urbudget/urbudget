@@ -201,6 +201,7 @@
 		FABF7E6439A8B5D87AF3F8B9 /* payee-choices.json in Resources */ = {isa = PBXBuildFile; fileRef = 3DC056918E5CB29396450C30 /* payee-choices.json */; };
 		FC624F6717A7A75ACF13AFCF /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = B8D61B5169FF65FB118B4CA3 /* Localizable.xcstrings */; };
 		FD76B5A6714738CAF97D2711 /* Planner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B96D5CBE0614941FDE51CC3 /* Planner.swift */; };
+		A1C0B0D9E7F2440C9B6E51D3 /* BudgetRowLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0B0D9E7F2440C9B6E51D2 /* BudgetRowLayout.swift */; };
 		FE9E42F0F847011D8DB25450 /* BudgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 434CC7B1D9814E9D19D051CB /* BudgetView.swift */; };
 /* End PBXBuildFile section */
 
@@ -299,6 +300,7 @@
 		3F8988E3188E3BCE315975BD /* SyncKeyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncKeyTests.swift; sourceTree = "<group>"; };
 		42252795A5AFE1192385F660 /* TargetChangesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TargetChangesTests.swift; sourceTree = "<group>"; };
 		4266C65B7D7EF132096FA4A0 /* SetupFlow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupFlow.swift; sourceTree = "<group>"; };
+		A1C0B0D9E7F2440C9B6E51D2 /* BudgetRowLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetRowLayout.swift; sourceTree = "<group>"; };
 		434CC7B1D9814E9D19D051CB /* BudgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BudgetView.swift; sourceTree = "<group>"; };
 		44124046CD0B36FEE7F24118 /* PageLoadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageLoadingTests.swift; sourceTree = "<group>"; };
 		4465976751C909FF60CC4F37 /* WidgetMore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetMore.swift; sourceTree = "<group>"; };
@@ -626,6 +628,7 @@
 				0889F8AB42F4BAEBCFE96E2D /* ArrangeCategories.swift */,
 				161968AA5B509E25D53AA40A /* BudgetCalendarView.swift */,
 				392AD846D80626C36AA6507F /* BudgetForms.swift */,
+				A1C0B0D9E7F2440C9B6E51D2 /* BudgetRowLayout.swift */,
 				434CC7B1D9814E9D19D051CB /* BudgetView.swift */,
 				EBFDF55C87D8A75A70186AB2 /* CategoryPlanView.swift */,
 				D9026C64860A8498783D34CA /* CategorySheet.swift */,
@@ -1135,6 +1138,7 @@
 				093768C1726C057B3EE0C871 /* BudgetModel.swift in Sources */,
 				B3DD7E7F7B1A508472D963D3 /* BudgetPatch.swift in Sources */,
 				5768748AFCE79DFB09818D34 /* BudgetStore.swift in Sources */,
+				A1C0B0D9E7F2440C9B6E51D3 /* BudgetRowLayout.swift in Sources */,
 				FE9E42F0F847011D8DB25450 /* BudgetView.swift in Sources */,
 				CA7B9CB768072114024AFF8F /* CardPaymentSheet.swift in Sources */,
 				97A8FC795DDF89DD9DB0012A /* CategoryPlanView.swift in Sources */,

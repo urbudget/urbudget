@@ -175,6 +175,20 @@ struct ReportPayeeModel: Hashable, Sendable {
     var legend: [ReportLegendItem] = []
 }
 
+/// What a month's spending was made of, as its row under the chart draws it: `parts` in the chart's
+/// colours along a bar `fraction` of the longest month's, `spoken` what the bar says, and `figures`
+/// the parts written out, for the month picked.
+struct ReportSpendingSplit: Hashable, Sendable {
+    struct Part: Hashable, Sendable {
+        var color: Int
+        var value: Double
+    }
+    var parts: [Part]
+    var fraction: Double
+    var spoken: String
+    var figures: [ReportReadout]
+}
+
 struct ReportOverTimeModel: Hashable, Sendable {
     var byGroup: Bool
     var tiles: [ReportTile]
@@ -183,6 +197,8 @@ struct ReportOverTimeModel: Hashable, Sendable {
     var rows: [ReportFigureRow]
     /// A pinned month's categories, largest first, each opening its transactions that month (as the desktop's Over time).
     var monthCategories: [String: [ReportFigureRow]] = [:]
+    /// Each row's bar, by the row's key: the months', and their average's.
+    var splits: [String: ReportSpendingSplit] = [:]
 }
 
 struct ReportHeatMonth: Hashable, Sendable {
@@ -1347,14 +1363,25 @@ extension ReportMath {
                                     : [ReportColumnSeries(key: "total", label: String(localized: "Spending"), color: 0, values: totals.map { Double($0) })],
                                 format: { ctx.money(rounding: $0) }, axis: moneyAxis, unit: ctx.axisUnit,
                                 average: (String(localized: "Average"), Double(average)))
-        var rows = data.months.enumerated().map { i, m in
-            let parts = shown.filter { $0.values[i] != 0 }.map { "\($0.label) \(ctx.money(rounding: $0.values[i]))" }.joined(separator: " · ")
-            return ReportFigureRow(key: m.month, title: monthName(m.month, short: true), value: ctx.money(m.spending),
-                                   subtitle: byGroup && !parts.isEmpty ? parts : nil)
+        var rows = data.months.map { ReportFigureRow(key: $0.month, title: monthName($0.month, short: true), value: ctx.money($0.spending)) }
+        rows.append(ReportFigureRow(key: "__average", title: String(localized: "Average"), value: ctx.money(average), style: .total))
+        // Each month as a bar in the chart's colours, as long as its spending beside the longest
+        // month's: the groups' figures in words made a paragraph of every row.
+        func made(of value: (ReportColumnSeries) -> Double) -> [(series: ReportColumnSeries, value: Double)] {
+            chart.series.map { ($0, value($0)) }.filter { $0.1 != 0 }
         }
-        let seriesAverages = shown.map { s in "\(s.label) \(ctx.money(averages[s.key] ?? 0))" }.joined(separator: " · ")
-        rows.append(ReportFigureRow(key: "__average", title: String(localized: "Average"), value: ctx.money(average),
-                                    subtitle: byGroup && !seriesAverages.isEmpty ? seriesAverages : nil, style: .total))
+        func length(_ parts: [(series: ReportColumnSeries, value: Double)]) -> Double { parts.reduce(0) { $0 + Swift.max(0, $1.value) } }
+        var bars = data.months.indices.map { i in (key: data.months[i].month, parts: made { $0.values[i] }) }
+        bars.append((key: "__average", parts: made { Double(byGroup ? averages[$0.key] ?? 0 : average) }))
+        let longest = bars.map { length($0.parts) }.max() ?? 0
+        var splits: [String: ReportSpendingSplit] = [:]
+        for row in bars where length(row.parts) > 0 {
+            splits[row.key] = ReportSpendingSplit(
+                parts: row.parts.filter { $0.value > 0 }.map { ReportSpendingSplit.Part(color: $0.series.color, value: $0.value) },
+                fraction: length(row.parts) / longest,
+                spoken: byGroup ? row.parts.map { "\($0.series.label) \(ctx.money(rounding: $0.value))" }.joined(separator: " · ") : "",
+                figures: byGroup ? row.parts.map { ReportReadout(label: $0.series.label, value: ctx.money(rounding: $0.value), color: $0.series.color) } : [])
+        }
         return ReportOverTimeModel(byGroup: byGroup, tiles: [
             ReportTile(label: String(localized: "Monthly average"), value: ctx.money(average)),
             ReportTile(label: String(localized: "Highest month"), value: highest.map { ctx.money($0.spending) } ?? "—",
@@ -1363,7 +1390,8 @@ extension ReportMath {
                        note: lowest.map { monthName($0.month) }),
             trendTile(f.trend),
         ], chart: chart, legend: byGroup ? shown.map { ReportLegendItem(label: $0.label, color: $0.color) } : [], rows: rows,
-           monthCategories: Dictionary(data.months.map { ($0.month, overTimeMonthCategories($0, ctx)) }, uniquingKeysWith: { first, _ in first }))
+           monthCategories: Dictionary(data.months.map { ($0.month, overTimeMonthCategories($0, ctx)) }, uniquingKeysWith: { first, _ in first }),
+           splits: splits)
     }
 
     /// A month's categories on Over time, as the desktop pins them: largest first, its group beside it,
@@ -1436,7 +1464,8 @@ extension ReportMath {
         let weekdayChart = columnModel(label: String(localized: "Average spending on each day of the week"), keys: weekdays.map(String.init),
                                        series: [ReportColumnSeries(key: "avg", label: String(localized: "Average"), color: 0, values: byWeekday.map { Double($0) })],
                                        format: { ctx.money(rounding: $0) }, axis: moneyAxis, unit: ctx.axisUnit,
-                                       xTick: { key, _ in plainTick(weekdayName(Int(key) ?? 0, short: true)) }, title: { weekdayName(Int($0) ?? 0) })
+                                       xTick: { key, _ in plainTick(weekdayName(Int(key) ?? 0, short: true)) }, title: { weekdayName(Int($0) ?? 0) },
+                                       opensOn: figures.biggestDay == nil ? nil : top)
         let biggest = figures.biggestDays.map { day in
             ReportFigureRow(key: day.date, title: Money.date(day.date), value: ctx.money(day.amount), subtitle: weekdayName(jsWeekday(day.date), short: true),
                             drill: ReportDrillTarget(title: dayTitle(day.date), dimension: "day", key: day.date, from: day.date, to: day.date))
@@ -1470,7 +1499,7 @@ extension ReportMath {
         let tiles = [
             ReportTile(label: income, value: ctx.money(data.income), note: aMonth(ctx.money(f.incomePerMonth))),
             ReportTile(label: spending, value: ctx.money(data.spending), note: aMonth(ctx.money(f.spendingPerMonth))),
-            ReportTile(label: surplus, value: ctx.money(kept), note: aMonth(ctx.signed(f.surplusPerMonth)), tone: kept < 0 ? .negative : .positive),
+            ReportTile(label: surplus, value: ctx.money(kept), note: aMonth(ctx.signed(f.surplusPerMonth)), tone: kept < 0 ? .negative : kept > 0 ? .positive : .none),
             ReportTile(label: surplusRate, value: rateText, note: String(localized: "surplus as a share of income")),
             ReportTile(label: String(localized: "Positive-surplus months"), value: String(localized: "\(saved) of \(data.months.count)", locale: .app),
                        note: bestNote),
@@ -1625,7 +1654,7 @@ extension ReportMath {
         return ReportCashFlowModel(tiles: [
             ReportTile(label: moneyIn, value: ctx.money(totalIn), note: String(localized: "\(averageIn) a month")),
             ReportTile(label: moneyOut, value: ctx.money(totalOut), note: String(localized: "\(averageOut) a month")),
-            ReportTile(label: netFlow, value: ctx.money(f.netFlow), tone: f.netFlow < 0 ? .negative : .positive),
+            ReportTile(label: netFlow, value: ctx.money(f.netFlow), tone: f.netFlow < 0 ? .negative : f.netFlow > 0 ? .positive : .none),
             ReportTile(label: String(localized: "Months in the black"), value: String(localized: "\(blackMonths) of \(keys.count)", locale: .app)),
         ], chart: chart, legend: [ReportLegendItem(label: moneyIn, color: 0), ReportLegendItem(label: moneyOut, color: 1),
                                   ReportLegendItem(label: netFlow, color: ReportColors.line, line: true)],
@@ -1674,7 +1703,7 @@ extension ReportMath {
         var tiles = [
             ReportTile(label: netWorth, value: ctx.money(last.netWorth), note: String(localized: "end of \(lastName)")),
             ReportTile(label: String(localized: "Change"), value: ctx.signed(change), note: String(localized: "since \(firstName) began") + percent,
-                       tone: change < 0 ? .negative : .positive),
+                       tone: change < 0 ? .negative : change > 0 ? .positive : .none),
             ReportTile(label: assets, value: ctx.money(last.assets)),
             ReportTile(label: debts, value: ctx.money(last.debt), note: last.assets > 0 ? String(localized: "\(debtShare) of assets") : nil),
         ]
@@ -2670,8 +2699,8 @@ extension ReportMath {
         cards.append(ReportOverviewCard(
             id: "income", figure: ctx.signed(kept), negative: kept < 0, note: incomeLead(data.figures.incomeLead),
             bars: ReportMiniBarsModel(labels: labels, series: [
-                mini(String(localized: "Income"), ReportColors.positive, data.months.map(\.income), ctx.money),
-                mini(String(localized: "Spending"), 0, spent, ctx.money),
+                mini(String(localized: "Income"), 0, data.months.map(\.income), ctx.money),
+                mini(String(localized: "Spending"), 1, spent, ctx.money),
             ], titles: titles, partial: partial)))
 
         // Net worth: what it is now, with its change over the months, over net worth by month.

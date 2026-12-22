@@ -577,7 +577,9 @@ private struct ReportsOverview: View {
             headline(card, at: at)
             smallChart(card, at: at)
         }
-        .padding(.vertical, 4)
+        // The card's two rows are one card: the figure sits close under the question it answers.
+        .padding(.top, -10)
+        .padding(.bottom, 4)
     }
 
     /// The card's figure and its note; a month picked on its small chart takes their place.
@@ -630,6 +632,8 @@ private struct ReportCardLink: View {
                 Label(report.label, systemImage: report.icon).font(.headline).foregroundStyle(Color.urAccent)
                 Text(report.question).font(.subheadline).foregroundStyle(Color.secondary)
             }
+            // Its figure's row follows close under it (`cardRows`).
+            .padding(.bottom, -8)
         }
     }
 }

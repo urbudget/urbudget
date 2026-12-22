@@ -488,8 +488,14 @@ final class ReportsTests: XCTestCase {
         XCTAssertEqual(trends.tiles[2].note, ReportMath.monthName("2026-09"))
         // Spending without a category is its own series, named as the reports name it.
         XCTAssertEqual(trends.chart.series.map(\.label), ["Bills", "Food", ReportMath.needsCategory])
-        let average = try XCTUnwrap(trends.rows.first { $0.key == "__average" })
-        XCTAssertEqual(average.subtitle, "Bills 3.00 · Food 1.33 · Needs a category 0.33")
+        // What each month was made of is its row's bar, in the chart's colours, as long as the month beside the longest.
+        XCTAssertTrue(trends.rows.allSatisfy { $0.subtitle == nil })
+        let average = try XCTUnwrap(trends.splits["__average"])
+        XCTAssertEqual(average.spoken, "Bills 3.00 · Food 1.33 · Needs a category 0.33")
+        XCTAssertEqual(average.figures.map(\.value), ["3.00", "1.33", "0.33"])
+        let september = try XCTUnwrap(trends.splits["2026-09"])
+        XCTAssertEqual(september.parts, [ReportSpendingSplit.Part(color: 1, value: 400)])
+        XCTAssertEqual(september.fraction, 400.0 / 900, accuracy: 0.0001)
         // Without the engine's months, nothing to say.
         let none = ReportMath.overTimeView(data(months), ctx, byGroup: false)
         XCTAssertEqual(none.tiles[1].value, "—")
@@ -507,7 +513,7 @@ final class ReportsTests: XCTestCase {
         let trends = ReportMath.overTimeView(data(months, figures: figures), ctx, byGroup: true)
         XCTAssertEqual(trends.chart.series.map(\.key), [ReportMath.needsCategory, ReportMath.uncategorized])
         XCTAssertEqual(trends.chart.series.map(\.values), [[200], [100]])
-        XCTAssertEqual(trends.rows.first { $0.key == "__average" }?.subtitle, "Needs a category 2.00 · Needs a category 1.00")
+        XCTAssertEqual(trends.splits["__average"]?.spoken, "Needs a category 2.00 · Needs a category 1.00")
     }
 
     func testCalendarCountsDaysUpToTodayAndAveragesWeekdays() {
@@ -1065,6 +1071,16 @@ final class ReportsTests: XCTestCase {
     }
 
     /// Android's chartsOpenOnTheLastCompleteMonthAndSayWhichIsUnderWay.
+    func testAPartOnItsOwnIsItsOwnTotalAndAChartCanOpenElsewhere() {
+        let whole: (Double) -> String = { "\(Int64($0))" }
+        let chart = ReportMath.columnModel(label: "Chart", keys: ["2026-09", "2026-10"], series: [
+            ReportColumnSeries(key: "a", label: "Bills", color: 0, values: [100, 50]), ReportColumnSeries(key: "b", label: "Food", color: 1, values: [20, 0]),
+        ], format: whole, axis: whole, unit: nil, current: nil, opensOn: 0)
+        XCTAssertEqual(chart.readouts[0].map(\.value), ["100", "20", "120"])
+        XCTAssertEqual(chart.readouts[1].map(\.label), ["Bills"])
+        XCTAssertEqual(chart.opening, 0)
+    }
+
     func testChartsOpenOnTheLastCompleteMonthAndSayWhichIsUnderWay() {
         let keys = ["2026-08", "2026-09", "2026-10"]
         let series = [ReportColumnSeries(key: "in", label: "Income", color: 0, values: [100, 200, 50]),

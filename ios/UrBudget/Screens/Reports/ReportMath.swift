@@ -299,6 +299,12 @@ enum ReportMath {
         return ticks
     }
 
+    /// An axis's words, without a second "0" above the line where there's nothing to draw.
+    static func axisLabels(_ ticks: [Double], _ axis: (Double) -> String) -> [String] {
+        let zero = axis(0)
+        return ticks.map { $0 != 0 && zero != AmountPrivacy.mask && axis($0) == zero ? "" : axis($0) }
+    }
+
     /// Five steps of magnitude: each positive value gets 1 to 5 by its quintile among the others.
     static func heatLevels(_ values: [Int64]) -> ReportHeatScale {
         let sorted = values.filter { $0 > 0 }.sorted()
@@ -999,17 +1005,18 @@ enum ReportMath {
         label: String, keys: [String], series: [ReportColumnSeries], format: (Double) -> String, axis: @escaping (Double) -> String, unit: String?,
         grouped: Bool = false, line: ReportLineOverlay? = nil, average: (label: String, value: Double)? = nil,
         xTick: (String, Int) -> ReportXTick? = { key, _ in ReportMath.monthXTick(key) }, title: (String) -> String = { ReportMath.monthTitle($0) },
-        current: String? = Dates.currentMonth
+        current: String? = Dates.currentMonth, opensOn: Int? = nil
     ) -> ReportColumnModel {
         func at(_ s: ReportColumnSeries, _ i: Int) -> Double { i < s.values.count ? s.values[i] : 0 }
         let ticks = columnTicks(count: keys.count, series: series, grouped: grouped, line: line, average: average?.value)
         let partial = partialIndex(keys, current: current)
         let readouts = keys.indices.map { i -> [ReportReadout] in
-            var rows = series.filter { at($0, i) != 0 }.map { ReportReadout(label: $0.label, value: format(at($0, i)), color: $0.color) }
+            let drawn = series.filter { at($0, i) != 0 }
+            var rows = drawn.map { ReportReadout(label: $0.label, value: format(at($0, i)), color: $0.color) }
             let total = series.reduce(0) { $0 + at($1, i) }
             let overlay: Double? = line.flatMap { i < $0.values.count ? $0.values[i] : nil }
-            // A line that is the stack's total (net worth) is its total already.
-            if series.count > 1 && !grouped && (overlay == nil || abs((overlay ?? 0) - total) >= 0.005) {
+            // A line that is the stack's total (net worth) is its total already, and so is a part on its own.
+            if drawn.count != 1 && series.count > 1 && !grouped && (overlay == nil || abs((overlay ?? 0) - total) >= 0.005) {
                 rows.append(ReportReadout(label: String(localized: "Total"), value: format(total), color: nil))
             }
             if let overlay, let line { rows.append(ReportReadout(label: line.label, value: format(overlay), color: line.color, line: true, dashed: line.dashed)) }
@@ -1018,10 +1025,10 @@ enum ReportMath {
         let texts = series.map { s in keys.indices.map { format(at(s, $0)) } }
         let lineTexts = line.map { line in keys.indices.map { i -> String? in (i < line.values.count ? line.values[i] : nil).map(format) } }
         return ReportColumnModel(label: label, keys: keys, series: series, grouped: grouped, line: line, average: average?.value,
-                                 averageText: average.map { "\($0.label) \(format($0.value))" }, ticks: ticks, tickLabels: ticks.map(axis), unit: unit,
+                                 averageText: average.map { "\($0.label) \(format($0.value))" }, ticks: ticks, tickLabels: axisLabels(ticks, axis), unit: unit,
                                  xTicks: keys.enumerated().map { xTick($0.element, $0.offset) },
                                  titles: keys.enumerated().map { $0.offset == partial ? soFar(title($0.element)) : title($0.element) }, readouts: readouts,
-                                 texts: texts, lineTexts: lineTexts ?? [], partial: partial, axis: ReportAxisFormat(write: axis))
+                                 texts: texts, lineTexts: lineTexts ?? [], partial: partial, axis: ReportAxisFormat(write: axis), opensOn: opensOn)
     }
 
     /// A column chart's scale: its stacks (or tallest bars, grouped) and line, with zero.
@@ -1051,7 +1058,7 @@ enum ReportMath {
             return format(last)
         }
         let texts = series.map { s in keys.indices.map { at(s, $0).map(format) } }
-        return ReportLinesModel(label: label, keys: keys, series: series, wash: wash ?? (series.count == 1), ticks: ticks, tickLabels: ticks.map(axis),
+        return ReportLinesModel(label: label, keys: keys, series: series, wash: wash ?? (series.count == 1), ticks: ticks, tickLabels: axisLabels(ticks, axis),
                                 unit: unit, xTicks: keys.enumerated().map { xTick($0.element, $0.offset) },
                                 titles: keys.enumerated().map { $0.offset == partial ? soFar(title($0.element)) : title($0.element) },
                                 readouts: readouts, endLabels: ends, texts: texts, partial: partial, axis: ReportAxisFormat(write: axis))
@@ -1844,9 +1851,14 @@ struct ReportColumnModel: Hashable, Sendable {
     var partial = -1
     /// How the axis writes a value, to relabel it when series are hidden.
     var axis: ReportAxisFormat? = nil
+    /// The column to open on where it isn't the latest that matters (the weekdays' busiest).
+    var opensOn: Int? = nil
+
+    /// Nothing to draw: every column is zero.
+    var empty: Bool { series.allSatisfy { $0.values.allSatisfy { $0 == 0 } } }
 
     /// The column a chart opens on: the latest, unless it's the month still under way.
-    var opening: Int { partial == keys.count - 1 && keys.count > 1 ? keys.count - 2 : keys.count - 1 }
+    var opening: Int { opensOn ?? (partial == keys.count - 1 && keys.count > 1 ? keys.count - 2 : keys.count - 1) }
 
     /// The chart with the series named in `hidden` taken out (by their legend label), rescaled to
     /// what's left. The total and the average are about every series, so they go too. Hiding
