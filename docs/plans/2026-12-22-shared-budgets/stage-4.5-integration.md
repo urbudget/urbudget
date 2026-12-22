@@ -8,7 +8,7 @@ Use the [combined protocol](architecture.md). The Worker, Rust service and all t
 
 For Stage 5, select a specific local budget and send its `budgetId` and `uid` to `sync_membership` with `action=promote`. After promotion, `invite` returns the invitation text. The owner must pass it privately. The recipient calls `accept` with the complete invitation. If the reply contains `needsSync`, set up or unlock sync and submit the same invitation again. A claim alone gives no access to content.
 
-The preview implementations used different records. Use the Worker and clients together on a fresh local sharing fixture. The populated pre-sharing migration and December client are covered. Converting already-shared data from an unpublished preview was outside these tests. Do not apply the revised migration over an existing preview database without a separate conversion or restore plan.
+The preview implementations used different records. Use the Worker and clients together on a fresh local sharing fixture. The populated pre-sharing migration and the pre-sharing build at `58125b25` are covered. The [Stage 5 tests](stage-5.md) add the actual December release. Converting already-shared data from an unpublished preview was outside these tests. Do not apply the revised migration over an existing preview database without a separate conversion or restore plan.
 
 ## Review of the ten reported issues
 
@@ -17,7 +17,7 @@ The preview implementations used different records. Use the Worker and clients t
 | A server listing could cause an unsolicited share | Promotion checks the local head, UID, alias and grant. The owner’s encrypted record controls recipients. Separate checks cover a never-shared budget, a stranger added to an existing household, changed identities, expired invitations and reassigned grants. |
 | Sharing erased the owner’s personal data | Owner and second owner device retain import history, bank links, assistant notes, matching identifiers and loan history. Guests receive the financial fields, with private import text and connector data filtered out. |
 | Lost owner passphrase | Locked trash, confirmed reset and confirmed account deletion succeed. Missing or stale confirmation fails. A guest’s unrelated budget survives. |
-| December clients stopped syncing | A client built from `58125b25` continues syncing private changes. The shared budget requires an upgrade. The upgraded device catches up and publishes its pending edit. |
+| Pre-sharing clients stopped syncing | A client built from `58125b25` continues syncing private changes. The shared budget requires an upgrade. The upgraded device catches up and publishes its pending edit. |
 | Unsent changes after removal | Removal while locked, restart and recovery produce a separate device-only copy. A missed demotion followed by promotion also isolates the previous edits. A committed save whose answer was lost is not duplicated. |
 | Month notes | Month identity survives filtering and edits. Members see notes while import-only fields stay personal. |
 | Stale windows and cached results | A lock, sign-out, credential loss or access change closes shared content. Tests cover warm search results, prepared registers, a private register prepared before promotion, guest exports and a desktop form open during closure. |
@@ -63,7 +63,7 @@ The one-account comparison used two devices on a private budget. All other measu
 
 ## Repeating the local checks
 
-Build the `sync_qa` example with the keyring feature and a debug build that accepts loopback endpoints. Set `SYNC_QA_RELEASED` to the local December test binary for the compatibility cases. The sharing suite creates a local Worker and rejects externally supplied endpoints.
+Build the `sync_qa` example with the keyring feature and a debug build that accepts loopback endpoints. Set `SYNC_QA_RELEASED` to the local test binary from `58125b25` for the compatibility cases. The sharing suite creates a local Worker and rejects externally supplied endpoints.
 
 ```sh
 node web/scripts/sync-v2-instances.mjs --sharing --live-off

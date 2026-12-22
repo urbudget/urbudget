@@ -56,6 +56,11 @@ struct AccountSyncView: View {
     /// again for a new device's name.
     @State private var devicesAdded = 0
     @State private var devicesAsked = 0
+    @State private var managingHousehold = false
+    @State private var pendingInvitation = ""
+    private var household: Bool {
+        overview?["sync"].flag("household") == true && overview?["user"].text("email") == signedIn
+    }
     @State private var showingLibrary = false
     @State private var confirmSignOut = false
     @State private var deletingAccount = false
@@ -87,6 +92,13 @@ struct AccountSyncView: View {
             if let error { FormErrorView(message: error) }
             accountSection
             if !signedIn.isEmpty {
+                if household {
+                    Section {
+                        Button { managingHousehold = true } label: {
+                            Label("Shared budgets", systemImage: "person.2")
+                        }
+                    }
+                }
                 SyncSubscriptionSection(overview: overview, reload: { planReads += 1 })
                 syncSection
                 if stage == .unlocked { devicesSection }
@@ -101,6 +113,20 @@ struct AccountSyncView: View {
         // A budget coming to need something after a sync, or the line counting those that sync,
         // makes room for itself.
         .animation(.snappy, value: budgetsShown)
+        .sheet(isPresented: $managingHousehold) {
+            if household {
+                HouseholdSheet(account: signedIn, unlocked: sync.unlocked, initialCode: pendingInvitation) { code, message in
+                    pendingInvitation = code
+                    notice = message
+                    planReads += 1
+                    keyReads += 1
+                }.id(signedIn)
+            }
+        }
+        .onChange(of: signedIn) { managingHousehold = false; pendingInvitation = "" }
+        .onChange(of: sync.unlocked) {
+            if !sync.unlocked { managingHousehold = false; pendingInvitation = "" }
+        }
         .navigationDestination(isPresented: $showingLibrary) { LibraryView() }
         .navigationTitle("Account & sync")
         .inlineTitle()
@@ -308,8 +334,13 @@ struct AccountSyncView: View {
                 lockedRows
             case .none:
                 // Nothing to choose or type: the key is made here, and its recovery code comes back to show.
-                Text("Budgets are encrypted with a key only your devices hold. UrBudget can't read or recover them.")
-                    .font(.subheadline).foregroundStyle(Color.secondary)
+                Group {
+                    if household {
+                        Text("Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.")
+                    } else {
+                        Text("Budgets are encrypted with a key only your devices hold. UrBudget can't read or recover them.")
+                    }
+                }.font(.subheadline).foregroundStyle(Color.secondary)
                 Button(action: turnOn) {
                     Label("Turn on sync", systemImage: "key").fontWeight(.semibold).frame(maxWidth: .infinity)
                 }

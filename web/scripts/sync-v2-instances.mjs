@@ -145,7 +145,7 @@ try {
     await sharingChecks({ local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause,
       accounts: positiveArgument("--accounts", 3),
       samples: process.argv.includes("--measure-shared") ? positiveArgument("--samples", 20) : 0,
-      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED });
+      size: positiveArgument("--sharing-size", 0), live: !repairMode, only: process.env.SYNC_QA_ONLY, binary, released: process.env.SYNC_QA_RELEASED, tagged: process.env.SYNC_QA_TAGGED });
   }else{
   const [a, b, c] = await Promise.all([device("desktop"), device("phone"), device("third")]);
   for (const d of devices) { assert.equal((await d.call("load_budget")).budget, null); await signIn(d); }

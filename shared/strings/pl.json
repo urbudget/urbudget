@@ -1177,6 +1177,8 @@
   "cloud_email": "Adres e-mail",
   "cloud_encrypted_sync_detail": "Budżety są szyfrowane przed przesłaniem. Otworzyć je mogą tylko Twoje urządzenia.",
   "cloud_hide_typed": "Ukryj wpisany tekst",
+  "cloud_household": "Udostępnione budżety",
+  "cloud_household_detail": "Udostępnione budżety są szyfrowane dla członków. Właściciel płaci za synchronizację. Przed edycją zaktualizuj wszystkie urządzenia. Starsze aplikacje mogą przestać synchronizować zmieniony budżet.",
   "cloud_intro": "Twoje budżety pozostają na tym urządzeniu. Synchronizacja jest opcjonalna.",
   "cloud_line_attention": "Budżet wymaga Twojej uwagi. Zobacz Budżety poniżej.",
   "cloud_line_failed": "Ostatnia synchronizacja nie została ukończona.",

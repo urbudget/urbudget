@@ -1,4 +1,4 @@
-import { claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
+import { decline, claim, readable, visibleHead, unlocked, validSession, membership, needsMaintenance, needsUpdate, shareable } from "./resources";
 import { MAX_CELLS_BODY, readCells, writeCells } from "./personal";
 import { enabled, fastSaves, notify, subscribe } from "./live";
 import { Hono, type Context } from "hono";
@@ -79,7 +79,7 @@ syncV2.get("/bootstrap", async c => {
     // What this account wrote down about each budget it shares, sealed with its own key.
     trust: capable(c) ? (await statement(c.env.DB,`SELECT budget_uid AS uid,version,sealed FROM sync_personal
       WHERE user_id=$user AND cell='trust' ORDER BY budget_uid`,{user:user(c)}).all()).results : [],
-    sharing: c.env.SYNC_SHARING_ENABLED==="1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
+    admissions: c.env.SYNC_ADMISSIONS_ENABLED==="1", sharing: c.env.SYNC_SHARING_ENABLED==="1", budgetIdentities: 1, orderedEdits: 1, editReceipts: 1, editProofs: 1, effects: c.env.SYNC_EFFECTS_ENABLED === "1", convertLegacy: c.env.SYNC_EFFECTS_ENABLED === "1" && c.env.SYNC_V2_PUBLICATION_PAUSED !== "1", actions: c.env.SYNC_ACTIONS_ENABLED === "1", live: enabled(c.env, user(c)), fastSaves: fastSaves(c.env, user(c)), accountId: user(c), protocol: a?.protocol ?? 1, keyGeneration,
     salt: a?.protocol === 2 ? a.salt : legacy?.salt ?? null, check: a?.protocol === 2 ? a.key_check : legacy?.key_check ?? null,
     // What the key is made from, so a device knows what to ask for: a recovery code the app made
     // ("code") or a passphrase someone chose. `recovery` is a replacement recovery code's copy of the key.
@@ -458,13 +458,28 @@ syncV2.post("/sharing/keys",async c=>{
 syncV2.post("/sharing/membership",async c=>c.json(await membership(c.env,await caller(c),await jsonBody(c.req.raw))));
 syncV2.get("/sharing/resources",async c=>{
   const p=await caller(c);
+  // Only the management screen needs addresses. Keep them out of sync, feeds and guest responses.
+  const people = c.req.query("manage") === "1" ? `,
+    CASE WHEN r.role='owner' AND i.key_epoch>0 THEN (
+      SELECT json_group_array(json_object('grant',grant_id,'email',email,'role',role,'status',status,
+        'expires',expires_at,'offered',i.successor=grant_id))
+      FROM (
+        SELECT m.grant_id,u.email,m.role,m.status,NULL AS expires_at FROM sync_members m
+          JOIN users u ON u.id=m.user_id WHERE m.budget_uid=i.budget_uid
+        UNION ALL SELECT grant_id,recipient,role,'invited',expires_at FROM sync_invitations
+          WHERE budget_uid=i.budget_uid AND expires_at>$at ORDER BY email
+      )
+    ) END AS people, i.rotating,i.consent,
+    (SELECT state FROM sync_heads_v2 WHERE user_id=i.user_id AND budget_id=i.budget_id) AS state` : "";
   const rows=await statement(c.env.DB,`SELECT r.budget_uid AS uid,r.alias AS budgetId,r.grant_id AS grantId,
       r.role,r.status,r.roster,r.write_revision AS writeRevision,r.key_epoch AS epoch,
       ${needsMaintenance} AS maintenance,
-      i.successor=r.grant_id AS offered
+      i.successor=r.grant_id AS offered${people}
     FROM sync_access r JOIN sync_budget_identities i USING(budget_uid)
     WHERE r.user_id=$user AND ${unlocked}`,p).all();
-  return c.json({resources:rows.results});
+  return c.json({resources:rows.results.map(({people,...row}) =>
+    typeof people === "string" ? {...row,people:JSON.parse(people)} : row),
+    admissions:c.env.SYNC_ADMISSIONS_ENABLED==="1"});
 });
 // For the owner's devices alone. `proof` shows that a new member's key came with the invitation.
 // `keyed` is whether they have the present key. New members are `waiting` while admissions are
@@ -481,6 +496,25 @@ syncV2.get("/sharing/:uid/roster",async c=>{
 });
 // The person an invitation was given to says so. Asked for before there is a plan, a key or even
 // an account ready to sync, so it needs only the sign-in.
+// Show the verified account and intended role before a claim. No address lookup by email.
+syncV2.post("/sharing/preview",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:preview:${user(c)}`,60,3600);
+  const {grant}=await jsonBody(c.req.raw);
+  if (!validId(grant)) throw new ApiError(400,"invalid_scope","Invalid invitation.");
+  const row=await statement(c.env.DB,`SELECT v.budget_uid AS uid, v.role, u.email,
+    k.key_id AS keyId, k.public_key AS publicKey
+    FROM sync_invitations v JOIN sync_budget_identities i USING(budget_uid)
+    JOIN users u ON u.id=i.user_id JOIN sync_sharing_keys k ON k.user_id=i.user_id
+    WHERE v.grant_id=$grant AND v.expires_at>$at AND v.recipient=$email
+      AND (v.claimed_by IS NULL OR v.claimed_by=$user)`,
+    {grant,at:now(),email:c.get("user").email,user:user(c)}).first();
+  if (!row) throw new ApiError(404,"invitation_unavailable","Invitation unavailable.");
+  return c.json(row);
+});
+syncV2.post("/sharing/decline",async c=>{
+  await rateLimit(c.env.DB,`sync-v2:decline:${user(c)}`,60,3600);
+  return c.json(await decline(c.env,user(c),(await jsonBody(c.req.raw)).grant));
+});
 syncV2.post("/sharing/claim",async c=>{
   await rateLimit(c.env.DB,`sync-v2:claim:${user(c)}`,60,3600);
   return c.json(await claim(c.env,user(c),(await jsonBody(c.req.raw)).grant));

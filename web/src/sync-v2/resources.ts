@@ -1,7 +1,7 @@
 import { statement, headJson, entitlement } from "./repository";
 import type { Manifest } from "./protocol";
 import type { Env } from "../env";
-import { now, randomId, ApiError } from "../util";
+import { now, randomId, ApiError, normalizeEmail } from "../util";
 import { dispatch } from "./live";
 import { validId } from "./protocol";
 // Exact set shown to the signed-in owner, including every membership revision.
@@ -203,6 +203,9 @@ export function depart(db: D1Database, p: Params, allowed: string) {
       JOIN sync_budget_identities i USING(budget_uid) WHERE i.claim=$claim AND r.status='active' AND r.user_id<>$user`,
       p,
     ),
+    // A recreated account must never inherit a claim or a targeted invitation.
+    statement(db, `DELETE FROM sync_invitations
+      WHERE (claimed_by=$user OR recipient=(SELECT email FROM users WHERE id=$user)) AND ${allowed}`, p),
     ...dismiss(db, p, "user_id=$user", claimed),
     ...endSharing(db, p),
     ...announce(db, p),
@@ -293,6 +296,7 @@ export async function claim(env: Env, user: string, grant: unknown) {
   const row = await statement(
     env.DB,
     `UPDATE sync_invitations SET claimed_by=$user WHERE grant_id=$grant AND expires_at>$at AND (claimed_by IS NULL OR claimed_by=$user)
+    AND recipient=(SELECT email FROM users WHERE id=$user)
     AND NOT EXISTS(SELECT 1 FROM sync_readers r WHERE r.budget_uid=sync_invitations.budget_uid AND r.user_id=$user)
     AND NOT EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user) RETURNING budget_uid AS uid,role,
     (SELECT roster FROM sync_budget_identities i WHERE i.budget_uid=sync_invitations.budget_uid) AS roster`,
@@ -300,6 +304,16 @@ export async function claim(env: Env, user: string, grant: unknown) {
   ).first<{ uid: string; role: string; roster: number }>();
   if (!row) throw new ApiError(404, "invitation_unavailable", "This invitation was used, withdrawn or has expired.");
   return row;
+}
+
+// Declining should never require a plan, a sync key or even claiming the invitation.
+export async function decline(env: Env, user: string, grant: unknown) {
+  if (!validId(grant)) throw new ApiError(400, "invalid_scope", "Invalid invitation.");
+  const row = await statement(env.DB, `DELETE FROM sync_invitations WHERE grant_id=$grant
+    AND recipient=(SELECT email FROM users WHERE id=$user) AND (claimed_by IS NULL OR claimed_by=$user)
+    RETURNING grant_id`, {user, grant}).first();
+  if (!row) throw new ApiError(404, "invitation_unavailable", "Invitation unavailable.");
+  return {declined:true};
 }
 
 // These are authenticated internal commands. No invitation secrets, key
@@ -318,6 +332,7 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
     claim: randomId("change"),
     role: role === "viewer" ? "viewer" : role === "editor" ? "editor" : "",
     proof: typeof proof === "string" && /^[A-Za-z0-9_-]{43}$/.test(proof) ? proof : "",
+    email: action === "invite" ? normalizeEmail(b.email) : "",
     expiry: new Date(Date.now() + 7 * 86400000).toISOString(),
   };
   const guard = `EXISTS(SELECT 1 FROM sync_budget_identities WHERE ${owned})`;
@@ -333,13 +348,17 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
   switch (action) {
     case "promote":
       if (env.SYNC_SHARING_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Promotion paused.");
-      rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch=0 AND ${active} AND ${entitlement}`;
+      rule = `${owner} AND i.owner_grant=$grant AND i.key_epoch=0 AND i.rotating=0 AND ${active} AND ${entitlement}
+        AND EXISTS(SELECT 1 FROM sync_heads_v2 h WHERE h.user_id=i.user_id AND h.budget_id=i.budget_id
+          AND json_extract(h.payload,'$.context.writer') IN ('effects-1','effects-base-1'))`;
       update = "rotating=1";
       break;
     // The owner's device names the grant, having already written it and its secret in its record.
     case "invite":
       if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
-      rule = `${owner} AND i.key_epoch>0 AND ${active} AND ${entitlement} AND $role<>''
+      rule = `${owner} AND i.key_epoch>0 AND i.successor IS NULL
+        AND NOT EXISTS(SELECT 1 FROM sync_readers r JOIN users u ON u.id=r.user_id WHERE r.budget_uid=$uid AND u.email=$email)
+        AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE budget_uid=$uid AND recipient=$email AND expires_at>$at) AND ${active} AND ${entitlement} AND $role<>''
         AND NOT EXISTS(SELECT 1 FROM sync_readers WHERE grant_id=$grant) AND NOT EXISTS(SELECT 1 FROM sync_invitations WHERE grant_id=$grant)
         AND (SELECT COUNT(*) FROM sync_members WHERE budget_uid=$uid)
           +(SELECT COUNT(*) FROM sync_invitations WHERE budget_uid=$uid AND expires_at>$at)<7`;
@@ -348,13 +367,15 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
         statement(db, `DELETE FROM sync_invitations WHERE budget_uid=$uid AND expires_at<=$at AND ${guard}`, p),
         statement(
           db,
-          `INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at) SELECT $grant,$uid,$role,$expiry WHERE ${guard}`,
+          `INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at,recipient) SELECT $grant,$uid,$role,$expiry,$email WHERE ${guard}`,
           p,
         ),
       ];
       break;
     case "accept":
-      rule = `${active} AND $proof<>'' AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user)
+      if (env.SYNC_ADMISSIONS_ENABLED !== "1") throw new ApiError(409, "activation_disabled", "Admissions paused.");
+      rule = `${active} AND i.successor IS NULL AND ${entitlement.replaceAll("$user", "i.user_id")}
+        AND EXISTS(SELECT 1 FROM users WHERE id=$user AND email=(SELECT recipient FROM sync_invitations WHERE grant_id=$grant)) AND $proof<>'' AND EXISTS(SELECT 1 FROM sync_sharing_keys WHERE user_id=$user)
         AND EXISTS(${invited} AND v.claimed_by=$user AND v.expires_at>$at)`;
       update = "successor=successor";
       changes = [
@@ -378,11 +399,15 @@ export async function membership(env: Env, caller: Caller, b: Record<string, unk
       ];
       break;
     case "offer":
-      rule = `${owner} AND ${active} AND i.rotating=0 AND ${member("m.status='active'")}`;
+      rule = `${owner} AND ${active} AND i.rotating=0 AND i.successor IS NULL
+        AND NOT EXISTS(SELECT 1 FROM sync_members WHERE budget_uid=$uid AND status='accepted') AND ${member("m.status='active'")}`;
       update = "successor=$grant,consent=0";
       break;
+    case "cancel":
+      rule = `i.successor=$grant AND (${owner} OR ${member("m.user_id=$user AND m.status='active'")})`;
+      break;
     case "consent":
-      rule = `i.successor=$grant AND ${active} AND ${entitlement} AND ${member("m.user_id=$user AND m.status='active'")}`;
+      rule = `i.successor=$grant AND i.consent=0 AND ${active} AND ${entitlement} AND ${member("m.user_id=$user AND m.status='active'")}`;
       update = "consent=1";
       break;
     case "leave":

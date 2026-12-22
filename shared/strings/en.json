@@ -1177,6 +1177,8 @@
   "cloud_email": {"en":"Email address","android":"cloud_email","ios":"Email address"},
   "cloud_encrypted_sync_detail": {"en":"Budgets are encrypted before uploading. Only your devices can open them.","android":"cloud_encrypted_sync_detail"},
   "cloud_hide_typed": {"en":"Hide what’s typed","android":"cloud_hide_typed"},
+  "cloud_household": {"en":"Shared budgets","desktop":"Shared budgets","ios":"Shared budgets","android":"cloud_household"},
+  "cloud_household_detail": {"en":"Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.","ios":"Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.","desktop":"Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.","android":"cloud_household_detail"},
   "cloud_intro": {"en":"Your budgets stay on this device. Sync is optional.","android":"cloud_intro"},
   "cloud_line_attention": {"en":"A budget needs you. See Budgets below.","android":"cloud_line_attention"},
   "cloud_line_failed": {"en":"The last sync didn’t finish.","android":"cloud_line_failed"},

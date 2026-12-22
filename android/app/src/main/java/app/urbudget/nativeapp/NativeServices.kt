@@ -193,7 +193,7 @@ object NativeServices {
             // Each changes the statement Interactive Brokers' status and review read from.
             "ibkr_connect", "ibkr_fetch", "ibkr_file", "ibkr_disconnect",
             // Each changes the account's sync key or the recovery code kept here, which sync_key_info and sync_recovery_unsaved read.
-            "sync_setup", "sync_unlock", "sync_reset", "sync_lock", "sync_now", "sync_recovery_create", "sync_recovery_saved")
+            "sync_setup", "sync_unlock", "sync_reset", "sync_lock", "sync_now", "sync_membership", "sync_recovery_create", "sync_recovery_saved")
         if (changesReadContext) readEpoch.incrementAndGet()
         try {
             val request = "{\"version\":1,\"method\":${JSONObject.quote(method)},\"params\":$params}"

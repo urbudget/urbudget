@@ -478,7 +478,7 @@ export type BudgetListing = {
   budgetUid?: string;
   /** Someone else's budget that can't be read here now: for want of the account, or of its sync key. */
   closed?: "signIn" | "unlock";
-  access?: { role: "owner" | "editor" | "viewer"; accessRevision: string; canRead: boolean; canWrite: boolean; canManage: boolean };
+  access?: { roleLabel?: string; role: "owner" | "editor" | "viewer"; accessRevision: string; canRead: boolean; canWrite: boolean; canManage: boolean };
   scope?: "local" | "account";
   accountId?: string;
   lifecycle?: "active" | "trashed" | "purged" | "recovery";

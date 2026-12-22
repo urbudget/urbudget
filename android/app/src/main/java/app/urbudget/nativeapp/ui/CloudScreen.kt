@@ -231,6 +231,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             else -> R.string.billing_none_found
         })
     }
+    val household = overview?.optJSONObject("sync")?.optBoolean("household") == true &&
+        overview.optJSONObject("user")?.optString("email") == signedIn
+    var invitation by remember(signedIn) { mutableStateOf("") }
     val plan = planNotice(status, overview)
     val budgets = remember(status) { syncBudgets(status) }
     val newSync = sync?.optInt("protocol", 1) == 2
@@ -270,6 +273,11 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             }
         } }
         if (signedIn.isNotBlank()) {
+            if (household) item(key = "household") { Box(pageItem()) {
+                ListCard { ListRow(stringResource(R.string.cloud_household), icon = Icons.Outlined.Group, onClick = {
+                    if (!busy) dialog = "household"
+                }) }
+            } }
             // 2. The plan, only when there's something to do or to know. One in good standing is under More.
             if (plan != PlanNotice.None) {
                 item(key = "plan:title") { Box(pageItem()) { SectionTitle(stringResource(R.string.cloud_subscription)) } }
@@ -343,7 +351,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 SyncKey.None -> item(key = "sync:off") { Box(pageItem().then(heldStatus)) {
                     CloudCard {
                         if (turnOn) {
-                            Text(stringResource(R.string.cloud_encrypted_sync_detail), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
+                            Text(stringResource(if (household) R.string.cloud_household_detail else R.string.cloud_encrypted_sync_detail), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                             PrimaryButton(stringResource(R.string.cloud_turn_on_sync), { if (!busy) call("sync_setup") { vm.service("sync_now") } }, Modifier.fillMaxWidth(), enabled = !busy)
                         } else Text(stringResource(R.string.cloud_subscription_needed), color = ur.text2, style = MaterialTheme.typography.bodyMedium)
                     }
@@ -456,6 +464,20 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
                 call("sync_pair_approve", JSONObject().put("code", code)) { deviceAdded() }
             }, enabled = !busy) { Text(stringResource(R.string.pair_approve)) } },
             dismissButton = { TextButton({ approvingLink = null }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
+    }
+    if (dialog == "household" && household) key(signedIn, unlocked) {
+        HouseholdDialog(signedIn, unlocked, invitation, close = { code, message ->
+            invitation = code
+            notice = message
+            dialog = ""
+        }) { syncNow ->
+            overviewRevision++
+            if (syncNow) {
+                val report = withContext(Dispatchers.IO) { NativeServices.answer("sync_now", JSONObject()).value as JSONObject }
+                withContext(Dispatchers.IO) { vm.refreshAfterSync(report) }
+            }
+            reloadStatus()
+        }
     }
     if (dialog == "addDevice") AddDeviceDialog({ dialog = "" }) { dialog = ""; deviceAdded() }
     // What was scanned goes to the engine as it is: it says what the code is, and what's wrong with one that isn't UrBudget's.

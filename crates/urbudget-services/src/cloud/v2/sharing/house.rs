@@ -214,8 +214,9 @@ async fn membership(transport: &Transport<'_>, b: &Value, body: &Value) -> Resul
 /// `{action, uid, grant?, role?}`, or `{action: "accept", invitation}`.
 pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
     let action = string(c, "action")?;
-    if action == "accept" {
-        return accept(cloud, library, c).await;
+    panel::check_account(cloud, c)?;
+    if matches!(action.as_str(), "accept" | "preview" | "decline") {
+        return answer_invitation(cloud, library, c, &action).await;
     }
     let (account, transport, mut b) = connect(cloud, library).await?;
     let key = held_key(cloud, &account, &b).ok_or_else(|| t!("Unlock sync on this device first."))?;
@@ -223,13 +224,31 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
     let uid = string(c, "uid")?;
     let list = query(&transport, &b, "/sharing/resources").await?;
     let mine = list["resources"].as_array().into_iter().flatten().find(|r| r["uid"] == *uid).ok_or("That budget no longer exists.")?;
+    // A confirmation made before a role change, rejoin or transfer is no longer valid.
+    if c.get("roster").is_some_and(|n| n != &mine["roster"]) ||
+        c.get("mine").is_some_and(|id| id != &mine["grantId"]) {
+        return Err(panel::changed());
+    }
+    if action == "invite" && !matches!(c["role"].as_str(), Some("viewer" | "editor")) {
+        return Err(panel::changed());
+    }
+    if action == "consent" {
+        // Accept sponsorship only from a device which can actually read this grant and epoch.
+        let head = head_for(library, &account, &string(mine, "budgetId")?)?.ok_or_else(panel::changed)?;
+        let access = head.access.as_ref().ok_or_else(panel::changed)?;
+        if head.budget_uid.as_deref() != Some(&uid) || mine["grantId"] != access.grant ||
+            mine["epoch"] != access.epoch || mine["offered"] != 1 {
+            return Err(panel::changed());
+        }
+        content(&key, &b, &head)?;
+    }
     let mut grant = match c["grant"].as_str() { Some(grant) => grant.to_owned(), None => string(mine, "grantId")? };
     let mut answer = json!({});
     if action == "promote" {
         let remote = string(c, "budgetId")?;
         let head = head_for(library, &account, &remote)?.ok_or(BAD_KEY)?;
         if mine["budgetId"] != remote || mine["role"] != "owner" || mine["grantId"] != grant
-            || head.budget_uid.as_deref() != Some(&uid) || head.access.is_some() || head.state != "active" {
+            || !effects_stream(&head) || head.budget_uid.as_deref() != Some(&uid) || head.access.is_some() || head.state != "active" {
             return Err(BAD_KEY.into());
         }
         let me = Keys::open(&key, &b)?.contact();
@@ -237,14 +256,19 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
             Some(record) if record.owner && record.bound(&remote, &grant) => record,
             _ => Record::owned(&remote, &grant, me.clone(), 1, BTreeMap::new()),
         }, ()))).await?;
-    } else if !matches!(action.as_str(), "leave" | "consent") {
+    } else if !matches!(action.as_str(), "leave" | "consent") && !(action == "cancel" && mine["role"] != "owner") {
         let head = head_for(library, &account, &string(mine, "budgetId")?)?.ok_or("That budget no longer exists.")?;
         let owner = owned(&transport, library, &b, &key, &head).await?;
         if head.budget_uid.as_deref() != Some(&uid) || !owner.bound(&head.budget_id, &string(mine, "grantId")?) {
             return Err(BAD_KEY.into());
         }
         let secret = BASE64.encode(crypto::random::<32>()?);
-        if action == "invite" { grant = budgets::new_id(); }
+        if action == "invite" {
+            if c["email"].as_str().is_none_or(|s| s.trim().is_empty() || s.len() > 1024) {
+                return Err("invalid_email: Enter a valid email address.".into());
+            }
+            grant = budgets::new_id();
+        }
         let now = chrono::Utc::now();
         let (record, ()) = trust::change(&transport, library, &b, &key, &uid, |current| {
             let mut record = current.filter(|r| r.owner && r.share == owner.share).ok_or(BAD_KEY)?;
@@ -265,7 +289,7 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
                     record.offers.remove(&grant);
                     record.successor = None;
                 }
-                "role" => record.successor = None,
+                "role" | "cancel" => record.successor = None,
                 _ => return Err(format!("Unknown sharing action: {action}")),
             }
             Ok((record, ()))
@@ -276,7 +300,10 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
             answer["invitation"] = json!(BASE64.encode(serde_json::to_vec(&invitation).map_err(|e| e.to_string())?));
         }
     }
-    let done = membership(&transport, &b, &json!({"uid":uid,"action":action,"grant":grant,"roster":mine["roster"],"role":c["role"]})).await?;
+    let done = membership(&transport, &b, &json!({"uid":uid,"action":action,"grant":grant,"roster":mine["roster"],"role":c["role"],"email":c["email"]})).await?;
+    if action == "invite" {
+        answer["notice"] = t!("Send this code privately. It expires in 7 days.").into();
+    }
     answer["grant"] = done["grant"].clone();
     super::super::super::live::signal(cloud);
     Ok(answer)
@@ -284,15 +311,31 @@ pub(in super::super) async fn command(cloud: &Cloud, library: &Library, c: &Valu
 
 /// Joins a budget with the invitation its owner passed on. An account that doesn't sync yet
 /// claims it first, which is what lets it set sync up, and answers `{needsSync: true}`.
-async fn accept(cloud: &Cloud, library: &Library, c: &Value) -> Result<Value> {
+async fn answer_invitation(cloud: &Cloud, library: &Library, c: &Value, action: &str) -> Result<Value> {
     let invalid = || t!("This invitation isn't complete. Ask for it again.");
-    let invitation: Invitation = BASE64.decode(string(c, "invitation")?.trim()).ok()
+    let code = c["invitation"].as_str().filter(|s| s.len() <= 2048).ok_or_else(invalid)?;
+    let invitation: Invitation = BASE64.decode(code.trim()).ok()
         .and_then(|raw| serde_json::from_slice(&raw).ok()).ok_or_else(invalid)?;
     let (uid, grant) = (&invitation.uid, &invitation.grant);
+    if BASE64.decode(&invitation.secret).map_or(true, |s| s.len() != 32) {
+        return Err(invalid());
+    }
+    // Only the grant goes over the wire. The owner contact must match the private invitation.
+    let transport = Transport::new(cloud, String::new())?;
+    let preview = transport.json(Method::POST, "/sharing/preview", Some(json!({"grant":grant}))).await?;
+    if preview["uid"] != *uid || preview["keyId"] != invitation.owner.key_id ||
+        preview["publicKey"] != invitation.owner.public_key {
+        return Err(invalid());
+    }
+    match action {
+        "preview" => return panel::preview(&preview),
+        "decline" => return transport.json(Method::POST, "/sharing/decline", Some(json!({"grant":grant}))).await,
+        _ => {}
+    }
     let mut last = String::new();
     for _ in 0..3 {
-        let claimed = Transport::new(cloud, String::new())?.json(Method::POST, "/sharing/claim", Some(json!({"grant":grant}))).await?;
-        if claimed["uid"] != *uid { return Err(invalid()); }
+        let claimed = transport.json(Method::POST, "/sharing/claim", Some(json!({"grant":grant}))).await?;
+        if claimed["uid"] != *uid || claimed["role"] != preview["role"] { return Err(invalid()); }
         let (account, b) = probe_bootstrap(cloud, library).await?.ok_or("OFFLINE: Sync will retry when a connection is available.")?;
         let Some(key) = held_key(cloud, &account, &b).filter(|_| b["protocol"] == 2) else { return Ok(json!({"needsSync":true})) };
         let (account, transport, mut b) = connect_bootstrap(cloud, library, account, b).await?;

@@ -5,6 +5,7 @@ import { errorText, formatDate } from "./format";
 import { Modal } from "./forms";
 import { BusyLabel, BusySpinner, Reveal, SlowSpinner, usePageData, useToast } from "./ui";
 import { localDate, localDateTime, msg, t, tc, tn } from "./i18n";
+import { Household } from "./Household";
 import "./cloud.css";
 
 /** "just now", "5 minutes ago", "3 hours ago", or the date. */
@@ -819,7 +820,7 @@ export function SyncSettings({
   );
 
   /** What sync does and which secret opens the budgets: said before sync is on, and kept under More after. */
-  const about =
+  const about = overview?.sync.household ? t("Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.") :
     status.sync.secret === "passphrase"
       ? t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your sync passphrase can open them. $3/month, cancel anytime.")
       : t("Keeps your budgets the same on all your devices. End-to-end encrypted: they're encrypted on your computer before upload, and only your devices and your recovery code can open them. $3/month, cancel anytime.");
@@ -881,6 +882,13 @@ export function SyncSettings({
           </>
         )}
       </section>
+
+      {email && overview?.sync.household && overview.user.email === email && (
+        <Household key={email} email={email} unlocked={!!status.sync.unlocked} changed={async (sync) => {
+          loadOverview();
+          if (sync) await state.syncNow();
+        }} />
+      )}
 
       {/* The plan takes room only when there's something to do or to know about it. */}
       {phase === "plan" ? (

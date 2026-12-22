@@ -5268,4 +5268,6 @@
     <string name="your_month_costs_cost_you_have_have">تكلفة شهرك \u2068%1$s\u2069. لديك \u2068%2$s\u2069.</string>
     <string name="change">تغيير</string>
     <string name="cloud_close_shared">سيؤدي هذا أيضًا إلى إغلاق كل الميزانيات المشتركة التي تملكها. سيفقد الجميع إمكانية الوصول إليها. انقل الملكية أولًا لإبقاء الميزانية مشتركة.</string>
+    <string name="cloud_household">الميزانيات المشتركة</string>
+    <string name="cloud_household_detail">تُشفّر الميزانيات المشتركة لأعضائها. يدفع المالك تكلفة المزامنة. حدّث كل الأجهزة قبل التعديل. قد تتوقف التطبيقات القديمة عن مزامنة الميزانية بعد تعديلها.</string>
 </resources>

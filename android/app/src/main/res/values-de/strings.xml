@@ -4213,4 +4213,6 @@
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
     <string name="cloud_close_shared">Dadurch werden auch alle deine gemeinsamen Budgets geschlossen. Alle verlieren den Zugriff. Übertrage zuerst die Inhaberschaft, um ein Budget weiter zu teilen.</string>
+    <string name="cloud_household">Geteilte Budgets</string>
+    <string name="cloud_household_detail">Geteilte Budgets sind für die Mitglieder verschlüsselt. Der Eigentümer zahlt für die Synchronisierung. Aktualisiere vor Änderungen alle Geräte. Ältere Apps synchronisieren bearbeitete Budgets eventuell nicht mehr.</string>
 </resources>

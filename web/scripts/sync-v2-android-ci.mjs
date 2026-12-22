@@ -37,7 +37,7 @@ async function command(executable, args, { tolerateFailure = false, quiet = fals
 const device = (args, options) => command(adb, ["-s", serial, ...args], options);
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, async () => { active?.kill(); await local?.stop(); process.exit(1); });
 try {
-  local = await startLocal({ port, stamp: `android-${Date.now()}` });
+  local = await startLocal({ port, sharing: true, stamp: `android-${Date.now()}` });
   await local.execute(`INSERT INTO users(id,email,created_at) VALUES ('usr_android_sync_v2_qa','${email}','2026-01-01');
 INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:android-sync-v2-qa','usr_android_sync_v2_qa','synthetic','active','2026-01-01','2026-01-01');`);
   if (checkOnly) {

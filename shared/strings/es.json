@@ -1177,6 +1177,8 @@
   "cloud_email": "Correo electrónico",
   "cloud_encrypted_sync_detail": "Los presupuestos se cifran antes de subirse. Solo tus dispositivos pueden abrirlos.",
   "cloud_hide_typed": "Ocultar lo escrito",
+  "cloud_household": "Presupuestos compartidos",
+  "cloud_household_detail": "Los presupuestos compartidos se cifran para sus miembros. El propietario paga la sincronización. Actualiza todos los dispositivos antes de editar. Las aplicaciones antiguas podrían dejar de sincronizar el presupuesto modificado.",
   "cloud_intro": "Tus presupuestos se quedan en este dispositivo. La sincronización es opcional.",
   "cloud_line_attention": "Un presupuesto te necesita. Consulta Presupuestos abajo.",
   "cloud_line_failed": "La última sincronización no terminó.",

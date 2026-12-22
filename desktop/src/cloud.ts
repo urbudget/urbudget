@@ -52,7 +52,7 @@ export type CloudStatus = {
 export type Overview = {
   user: { id: string; email: string; createdAt: string };
   subscription: { status: string; renewsAt: string | null; endsAt: string | null } | null;
-  sync: { active: boolean; available?: boolean; sharing?: number; ownedShares?: string; budgets: number; bytes: number };
+  sync: { active: boolean; available?: boolean; household?: boolean; sharing?: number; ownedShares?: string; budgets: number; bytes: number };
 };
 
 export const cloud = {

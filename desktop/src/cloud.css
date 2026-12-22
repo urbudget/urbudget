@@ -307,3 +307,19 @@
   text-transform: none;
   white-space: normal;
 }
+
+.household h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.household .setting-row { flex-wrap: wrap; overflow-wrap: anywhere; }
+.household-group {
+  margin-block: 10px;
+  padding-inline: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.household .household-person { padding-inline-start: 16px; }
+.household input { margin-inline-start: 10px; }

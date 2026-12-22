@@ -32,6 +32,8 @@ pub(super) fn told(error: String) -> String {
         Some("RECOVERY_REQUIRED") => t!("This budget was changed or reset in your account. This device's copy is kept: recover it from the budget library if it has anything you need."),
         Some("PAYLOAD_TOO_LARGE" | "too_large") => t!("This budget is too large to sync. The limit is 50 MB. Your changes are saved on this device."),
         Some("rate_limited" | "publication_paused" | "storage_unavailable") => t!("Sync is busy right now. Your changes are saved on this device and will sync soon."),
+        Some("invitation_unavailable") => t!("Check the account and invitation. It may have expired or been withdrawn."),
+        Some("access_changed" | "activation_disabled") => t!("Access changed. Refresh and try again."),
         Some("SHARING_KEY" | "SHARING_HOLD") => t!("This shared budget is waiting for its owner's device. It syncs again once they open UrBudget."),
         Some("sync_key_changed") => t!("Sync was reset on another device. Unlock sync on this device again."),
         _ => {

@@ -1177,6 +1177,8 @@
   "cloud_email": "Indirizzo email",
   "cloud_encrypted_sync_detail": "I budget vengono crittografati prima del caricamento. Solo i tuoi dispositivi possono aprirli.",
   "cloud_hide_typed": "Nascondi testo inserito",
+  "cloud_household": "Budget condivisi",
+  "cloud_household_detail": "I budget condivisi sono cifrati per i membri. Il proprietario paga la sincronizzazione. Aggiorna tutti i dispositivi prima di apportare modifiche. Le vecchie app potrebbero non sincronizzare più il budget modificato.",
   "cloud_intro": "I tuoi budget restano su questo dispositivo. La sincronizzazione è facoltativa.",
   "cloud_line_attention": "Un budget richiede la tua attenzione. Vedi Budget qui sotto.",
   "cloud_line_failed": "L'ultima sincronizzazione non è stata completata.",

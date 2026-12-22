@@ -1177,6 +1177,8 @@
   "cloud_email": "E-Mail-Adresse",
   "cloud_encrypted_sync_detail": "Budgets werden vor dem Hochladen verschlüsselt. Nur deine Geräte können sie öffnen.",
   "cloud_hide_typed": "Eingabe verbergen",
+  "cloud_household": "Geteilte Budgets",
+  "cloud_household_detail": "Geteilte Budgets sind für die Mitglieder verschlüsselt. Der Eigentümer zahlt für die Synchronisierung. Aktualisiere vor Änderungen alle Geräte. Ältere Apps synchronisieren bearbeitete Budgets eventuell nicht mehr.",
   "cloud_intro": "Deine Budgets bleiben auf diesem Gerät. Synchronisierung ist optional.",
   "cloud_line_attention": "Ein Budget braucht deine Aufmerksamkeit. Siehe „Budgets“ unten.",
   "cloud_line_failed": "Die letzte Synchronisierung wurde nicht abgeschlossen.",

@@ -21,7 +21,7 @@ The [Stage 4.5 integration review](stage-4.5-integration.md) records the local t
 
 **2. Personal records.** Each account seals its own record in `sync_personal`. Up to 32 cells hold personal fields and one holds trust decisions. A write names the version it replaces. The head carries the latest stamp, so a device checks both the shared version and the personal stamp. A writer saves personal changes before publishing the corresponding shared page.
 
-**3. Approval and invitations.** An unlocked owner promotes an active private head by its local `budgetId` and `uid`. The [owner record](../../../crates/urbudget-services/src/cloud/v2/sharing/trust.rs) binds the approved alias and grant to the account and UID. Only the owner’s devices can open that account’s record. A recipient needs the invitation text, which includes the pinned owner contact and a secret delivered outside the Worker. To join, the recipient proves possession for this budget, grant, account and key. The owner checks the proof, expiry, roster and contact before issuing an envelope. Enrollment can continue on a second owner device. A handover requires the previous owner’s introduction. Protect the invitation like a bearer credential.
+**3. Approval and invitations.** An unlocked owner promotes an active private head by its local `budgetId` and `uid`. The [owner record](../../../crates/urbudget-services/src/cloud/v2/sharing/trust.rs) binds the approved alias and grant to the account and UID. Only the owner’s devices can open that account’s record. A recipient needs the invitation text, which includes the pinned owner contact and a secret delivered outside the Worker. To join, the recipient proves possession for this budget, grant, account and key. The owner checks the proof, expiry, roster and contact before issuing an envelope. Enrollment can continue on a second owner device. A handover requires the previous owner’s introduction. An owner names the intended account email. The Worker matches that address at preview, claim and acceptance. The preview shows the sender and role. Rust checks the owner contact against the privately delivered code. An unlocked recipient must also open the current envelope before taking ownership. Protect the invitation like a bearer credential. See [Stage 5](stage-5.md).
 
 **4. Reading shared data.** Every shared file, including the owner’s, needs a signed-in account with a usable credential and the current verified key. The [file gate](../../../crates/urbudget-core/src/gate.rs) also checks prepared searches and registers when reused. A removed file stays closed. Private budgets remain available offline. A host without a gate cannot read shared content.
 
@@ -44,7 +44,7 @@ keys, against a local Worker. Direct database fixtures run separately from concu
 
     node web/scripts/sync-v2-instances.mjs --sharing
 
-`SYNC_QA_RELEASED` names a client built from the released app, for the check that it keeps syncing.
+`SYNC_QA_TAGGED` names the shipped December snapshot client at `6353eee2`. The older test variable `SYNC_QA_RELEASED` names the intervening effects-capable build at `58125b25`. Supply both to check each upgrade boundary.
 Use `SYNC_QA_ONLY="timed saves"` and `--measure-shared --sharing-size 50000 --accounts 3 --samples 20` to measure when both peers apply a save.
 
 ## Limitations

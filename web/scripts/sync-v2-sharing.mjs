@@ -1,6 +1,7 @@
 // Shared budgets between real service processes: `sync-v2-instances.mjs --sharing` runs these.
 // Each check has accounts and devices of its own, so they run side by side on one local Worker.
-// SYNC_QA_RELEASED names a sync_qa built from the last release, for the check with an old app in it.
+// SYNC_QA_TAGGED is the shipped snapshot client (6353eee2). SYNC_QA_RELEASED is the
+// later pre-sharing build (58125b25) that can already read effects. These are different gates.
 import assert from "node:assert/strict";
 import { readdir, readFile, rename, rm } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -9,7 +10,7 @@ const secret = "correct horse battery staple";
 const month = { month: "2026-10", asOfMonth: "2026-10" };
 
 export async function sharingChecks(kit) {
-  const { local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause, size, live, only, binary, released } = kit;
+  const { local, device, test, wake, snapshot, entry, open, edit, signIn, initial, transaction, pause, size, live, only, binary, released, tagged } = kit;
   const checks = [], fixtures = [], people = [];
   /** An account, with a plan if it owns something. */
   const account = (name, plan = false) => {
@@ -78,7 +79,7 @@ export async function sharingChecks(kit) {
     return uid;
   }
   async function invite(a, uid, d, role) {
-    const { invitation, grant } = await member(a, uid, "invite", { role });
+    const { invitation, grant } = await member(a, uid, "invite", { role, email: d.who.email });
     await d.call("sync_membership", { action: "accept", invitation });
     await settled(a, d);
     const r = await resource(d, uid);
@@ -490,6 +491,108 @@ export async function sharingChecks(kit) {
       for (const d of [a, a2, b]) assert.equal((await only1(d)).pending, false, d.name);
     });
   }
+  {
+    const [o,e,v] = [account("panel_owner",true),account("panel_viewer"),account("panel_other")];
+    check("household screen follows account, role and confirmation changes", async () => {
+      const a = await join(o,"panel-owner"), b = await join(e,"panel-guest",{setup:false}), c = await join(v,"panel-other",{setup:false});
+      const panel = d => d.call("sync_household",{forEmail:d.who.email});
+      const run = (d,request,params={}) => d.call("sync_membership",{...request,...params,forEmail:d.who.email});
+      const pick = (r,name,role) => {
+        const action = r.actions.find(x=>x.request.action===name && (!role || x.request.role===role));
+        assert.ok(action, "missing "+name+" in "+JSON.stringify(r));
+        return action.request;
+      };
+      const id = await a.call("create_budget",{budget:starting()});
+      await a.call("library_open",{id});
+      await settled(a);
+      const first = (await panel(a)).rows[0];
+      const promote = pick(first,"promote");
+      await assert.rejects(a.call("sync_membership",{...promote,forEmail:e.email}));
+      await run(a,promote);
+      await settled(a);
+      const invite = pick((await panel(a)).rows[0],"invite","viewer");
+      const {invitation} = await run(a,invite,{email:e.email});
+      await assert.rejects(run(c,{action:"preview",invitation}));
+      await assert.rejects(run(a,invite,{email:v.email}),/Access changed/);
+      const inspect = async code => (await run(b,{action:"preview",invitation:code})).preview;
+      const preview = await inspect(invitation);
+      assert.equal(preview.title,o.email);
+      await run(b,pick(preview,"decline"),{invitation});
+      await assert.rejects(inspect(invitation));
+      const again = await run(a,pick((await panel(a)).rows[0],"invite","editor"),{email:e.email});
+      const accept = pick(await inspect(again.invitation),"accept");
+      const code = {invitation:again.invitation};
+      assert.equal((await run(b,accept,code)).needsSync,true);
+      assert.equal((await b.call("account_overview")).sync.available,true);
+      await b.call("sync_setup",{passphrase:secret});
+      await run(b,accept,code);
+      assert.ok(pick((await panel(b)).rows[0],"leave"));
+      await settled(a,b);
+      const people = async () => (await panel(a)).rows[0].people;
+      assert.equal((await people())[0].title,e.email);
+      assert.deepEqual((await panel(b)).rows[0].people,[]);
+      const demote = pick((await people())[0],"role","viewer");
+      await run(a,pick((await people())[0],"offer"));
+      await assert.rejects(run(a,demote),/Access changed/);
+      await run(b,pick((await panel(b)).rows[0],"cancel"));
+      await run(a,pick((await people())[0],"role","viewer"));
+      await settled(a,b);
+      assert.equal((await only1(b)).access.roleLabel, "Viewer");
+      assert.equal((await panel(b)).rows[0].info,"Viewer");
+      await run(b,pick((await panel(b)).rows[0],"leave"));
+      await settled(a,b);
+      assert.deepEqual(await people(),[]);
+      await a.call("sync_lock");
+      assert.deepEqual((await panel(a)).rows,[]);
+    });
+  }
+  if (tagged) {
+    const o = account("tag_owner", true);
+    check("tagged client creates both files before upgrade", async () => {
+      const was = await join(o,"tagged-first",{program:tagged});
+      const ids={};
+      for(const name of ["private", "changing"]) {
+        const id = await was.call("create_budget",{budget:{...starting(),name}});
+        await was.call("library_open",{id});
+        await settled(was);
+        ids[name]=(await snapshot(was)).entries.find(x=>x.id===id).remoteId;
+        assert.ok(ids[name]);
+      }
+      const a = await join(o,"new-reader");
+      await settled(a,was);
+      await open(a, ids.changing);
+      assert.ok(ids.changing);
+      was.fault.offline=true;
+      await clear(was,"existing-1");
+      await clear(a,"existing-2");
+      await settled(a);
+      const {uid}= (await a.call("sync_resources")).resources.find(r=>r.budgetId===ids.changing);
+      await member(a,uid,"promote",{budgetId:ids.changing});
+      await settled(a);
+      assert.equal((await resource(a,uid)).epoch,1);
+      was.fault.offline=false;
+      const report = await wake(was);
+      assert.equal(report.state,"attention");
+      assert.equal(report.budgets.find(r=>r.name==="changing").state,"error");
+      assert.equal(report.budgets.find(r=>r.name==="private").state,"synced");
+      await open(was,ids.private);
+      await clear(was,"existing-3");
+      await settled(was,a);
+      await open(a,ids.private);
+      assert.equal((await row(a,"existing-3")).status,"cleared");
+      // A new-format private budget alone also requires an upgrade on the shipped client.
+      const fresh = await a.call("create_budget",{budget:{...starting(),name:"fresh"}});
+      await settled(a,was);
+      const remote = (await snapshot(a)).entries.find(r=>r.id===fresh).remoteId;
+      await assert.rejects(open(was,remote),/UPDATE_REQUIRED/);
+      await was.halt();
+      was.start(binary);
+      await settled(was,a);
+      await open(a,ids.changing);
+      assert.equal((await row(a,"existing-1")).status,"cleared");
+      assert.equal((await row(a,"existing-2")).status,"cleared");
+    });
+  }
   if (released) {
     const [o, e] = [account("old_app_owner", true), account("old_app_editor", true)];
     check("an app from before shared budgets keeps syncing the others, and loses nothing", async () => {
@@ -533,7 +636,7 @@ export async function sharingChecks(kit) {
       await open(a, ids.shared);
       assert.equal((await row(a, "existing-1")).status, "cleared");
       // Someone on an old app is invited: theirs goes on too.
-      const { invitation } = await member(a, uid, "invite", { role: "editor" });
+      const { invitation } = await member(a, uid, "invite", { role: "editor", email: e.email });
       const theirs = await join(e, "current-editor");
       await theirs.call("sync_membership", { action: "accept", invitation });
       await settled(a, theirs, guest);
@@ -594,7 +697,7 @@ export async function sharingChecks(kit) {
       // Another change of key before the third person is back.
       const d = await join(v, "hand-viewer-2");
       await settled(d);
-      const other = await member(b, uid, "invite", { role: "viewer" });
+      const other = await member(b, uid, "invite", { role: "viewer", email: "another@example.test" });
       assert.ok(other.invitation);
       c.fault.offline = false;
       await settled(b, c);
@@ -619,7 +722,7 @@ export async function sharingChecks(kit) {
       const a = await join(o, "first-owner");
       const uid = await share(a);
       const b = await join(e, "first-editor", { setup: false });
-      const { invitation } = await member(a, uid, "invite", { role: "editor" });
+      const { invitation } = await member(a, uid, "invite", { role: "editor", email: e.email });
       assert.deepEqual(await b.call("sync_membership", { action: "accept", invitation }), { needsSync: true });
       await b.call("sync_setup", { passphrase: secret });
       await b.call("sync_membership", { action: "accept", invitation });

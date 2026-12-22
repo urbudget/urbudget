@@ -1177,6 +1177,8 @@
   "cloud_email": "Adresse e-mail",
   "cloud_encrypted_sync_detail": "Les budgets sont chiffrés avant d'être envoyés. Seuls vos appareils peuvent les ouvrir.",
   "cloud_hide_typed": "Masquer la saisie",
+  "cloud_household": "Budgets partagés",
+  "cloud_household_detail": "Les budgets partagés sont chiffrés pour leurs membres. Le propriétaire paie la synchronisation. Mettez à jour tous les appareils avant toute modification. Les anciennes applications risquent de ne plus synchroniser le budget modifié.",
   "cloud_intro": "Vos budgets restent sur cet appareil. La synchronisation est facultative.",
   "cloud_line_attention": "Un budget requiert votre attention. Voir Budgets ci-dessous.",
   "cloud_line_failed": "La dernière synchronisation ne s'est pas terminée.",

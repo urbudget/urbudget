@@ -3984,4 +3984,6 @@
     <string name="your_month_costs_cost_you_have_have">您每月的開銷為 %1$s，目前手邊有 %2$s。</string>
     <string name="change">變更</string>
     <string name="cloud_close_shared">這也會關閉你擁有的所有共享預算。所有人都會失去存取權限。若要繼續共享預算，請先轉移擁有權。</string>
+    <string name="cloud_household">共享預算</string>
+    <string name="cloud_household_detail">共享預算會為成員加密。擁有者支付同步費用。編輯前請更新所有裝置。舊版 App 可能停止同步已編輯的預算。</string>
 </resources>

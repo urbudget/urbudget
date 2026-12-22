@@ -4259,4 +4259,6 @@
     <string name="your_month_costs_cost_you_have_have">Il tuo mese costa %1$s. Hai %2$s.</string>
     <string name="change">Cambia</string>
     <string name="cloud_close_shared">Verranno chiusi anche tutti i budget condivisi di tua proprietà. Tutti perderanno l’accesso. Per mantenere la condivisione di un budget, trasferiscine prima la proprietà.</string>
+    <string name="cloud_household">Budget condivisi</string>
+    <string name="cloud_household_detail">I budget condivisi sono cifrati per i membri. Il proprietario paga la sincronizzazione. Aggiorna tutti i dispositivi prima di apportare modifiche. Le vecchie app potrebbero non sincronizzare più il budget modificato.</string>
 </resources>

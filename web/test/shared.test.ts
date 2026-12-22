@@ -106,7 +106,7 @@ async function publish(user: string, seq: number, uid: string, version: number, 
 const proof = "p".repeat(43);
 /** Invites someone and has them join, as the two apps do. The owner names the grant. */
 async function join(uid: string, roster: number, guest: string, role = "editor", grant = "grant-for-" + guest) {
-  await owner("/sharing/membership", { uid, roster, grant, action: "invite", role });
+  await owner("/sharing/membership", { uid, roster, grant, action: "invite", role, email: guest+"@example.test" });
   expect(await client(guest)("/sharing/claim", { grant })).toEqual({ uid, role, roster: roster + 1 });
   await client(guest)("/sharing/membership", { uid, roster: roster + 1, grant, action: "accept", proof });
   return grant;
@@ -264,7 +264,7 @@ const confirmOwned = async () => {
 };
 it("an owner without the key ends sharing by resetting", async () => {
   const { uid } = await household();
-  await owner("/sharing/membership", { uid, roster: 5, grant: "someone-else", action: "invite", role: "viewer" });
+  await owner("/sharing/membership", { uid, roster: 5, grant: "someone-else", action: "invite", role: "viewer", email: "viewer@example.test" });
   await guest("/sharing/personal", { uid, after: 0, cells: { trust: "b".repeat(80) } });
   const before = (await guest("/bootstrap")).highwater;
   const { digest } = await owner("/mutations/3/prepare", { ...reset("owner"), closeOwned: await confirmOwned() });
@@ -342,6 +342,10 @@ it("migrates a populated 0026 database including proof positions and retained tr
         .all();
     const before = rows();
     db.exec(readFileSync(new URL("0027_shared_resources.sql", dir), "utf8"));
+    db.exec(`INSERT INTO sync_invitations(grant_id,budget_uid,role,expires_at)
+      SELECT 'preview',budget_uid,'viewer','2099-01-01' FROM sync_budget_identities LIMIT 1`);
+    db.exec(readFileSync(new URL("0028_invitation_recipient.sql", dir), "utf8"));
+    expect(db.prepare("SELECT COUNT(*) AS n FROM sync_invitations").get()?.n).toBe(0);
     expect(rows()).toMatchObject(before);
     expect(
       db
@@ -400,7 +404,7 @@ it("gives a key only to the people the owner's device names, up to eight", async
     await join(uid, roster, target, "viewer");
     roster += 2;
   }
-  await owner("/sharing/membership", { uid, grant: "ninth", roster, action: "invite", role: "viewer" }, 409);
+  await owner("/sharing/membership", { uid, grant: "ninth", roster, action: "invite", role: "viewer", email: "viewer@example.test" }, 409);
   // Left out by the owner's device, someone the server lists stays without a key.
   const all = (grant: string) => grant !== "grant-for-viewer";
   expect((await (await publish("owner", 2, uid, 2, true, { only: (g) => g.startsWith("grant-for") }))()).code).toBe("invalid_envelopes");
@@ -426,13 +430,19 @@ it("allows leave and mandatory rotation after sponsorship expires", async () => 
 it("an invitation is good for one account, for a week", async () => {
   const { uid } = (await owner("/sharing/resources")).resources[0];
   await (await publish("owner", 1, uid, 1, true))();
-  const invite = { uid, action: "invite", role: "viewer" };
+  const invite = { uid, action: "invite", role: "viewer", email: "Guest@Example.test" };
   await owner("/sharing/membership", { ...invite, roster: 2, grant: "first" });
   await env.DB.prepare("UPDATE sync_invitations SET expires_at='2020' WHERE grant_id='first'").run();
   await guest("/sharing/claim", { grant: "first" }, 404);
   await owner("/sharing/membership", { ...invite, roster: 3, grant: "second" });
   const accept = { uid, roster: 4, grant: "second", action: "accept", proof };
   await guest("/sharing/membership", accept, 409);
+  await client("viewer")("/sharing/claim", { grant: "second" }, 404);
+  await client("viewer")("/sharing/decline", { grant: "second" }, 404);
+  await owner("/sharing/membership", { ...invite, roster: 4, grant: "duplicate" }, 409);
+  expect((await owner("/sharing/resources?manage=1")).resources[0].people).toMatchObject([
+    {status:"invited",email:"guest@example.test",grant:"second"}
+  ]);
   await owner("/sharing/claim", { grant: "second" }, 404);
   await guest("/sharing/claim", { grant: "second" });
   expect(await guest("/sharing/claim", { grant: "second" })).toEqual({ uid, role: "viewer", roster: 4 });
@@ -460,7 +470,7 @@ it("says whether an account can sync in one place", async () => {
   expect(await me("guest")).toMatchObject({ active: false, available: false });
   const { uid } = (await owner("/sharing/resources")).resources[0];
   await (await publish("owner", 1, uid, 1, true))();
-  await owner("/sharing/membership", { uid, roster: 2, grant: "g", action: "invite", role: "viewer" });
+  await owner("/sharing/membership", { uid, roster: 2, grant: "g", action: "invite", role: "viewer", email: "guest@example.test" });
   await guest("/sharing/claim", { grant: "g" });
   expect(await me("guest")).toMatchObject({ active: false, available: true });
   expect((await guest("/bootstrap")).entitlement).toEqual({ active: false, available: true });
@@ -566,4 +576,56 @@ it("deletes the owner's account only after confirming the exact set, leaving gue
   expect(deleted.ok, await deleted.text()).toBe(true);
   expect(await env.DB.prepare("SELECT count(*) AS n FROM users WHERE id='owner'").first("n")).toBe(0);
   expect((await guest("/catalog/snapshot")).budgets.map((r: any) => r.budgetId)).toEqual(["same_id"]);
+});
+
+it("shows people only to the owner and cancels a transfer against the displayed roster", async () => {
+  const { uid, grant } = await household();
+  const view = "/sharing/resources?manage=1";
+  const people = (await owner(view)).resources[0].people;
+  expect(people).toMatchObject([{ grant, email: "guest@example.test", role: "editor" }]);
+  expect(JSON.stringify(await guest(view))).not.toContain("@example.test");
+  expect(JSON.stringify(await owner("/sharing/resources"))).not.toContain("@example.test");
+  await owner("/sharing/membership", { uid, roster: 5, action: "offer", grant });
+  await guest("/sharing/membership", { uid, roster: 5, action: "cancel", grant }, 409);
+  await client("viewer")("/sharing/membership", { uid, roster: 6, action: "cancel", grant }, 409);
+  await guest("/sharing/membership", { uid, roster: 6, action: "cancel", grant });
+  expect((await owner(view)).resources[0].people[0].offered).toBeFalsy();
+  await guest("/sharing/membership", { uid, roster: 7, action: "consent", grant }, 409);
+  await owner("/sharing/membership", { uid, roster: 7, action: "offer", grant });
+  await owner("/sharing/membership", { uid, roster: 8, action: "cancel", grant });
+});
+
+it("rechecks pauses and sponsorship after a claim and lets the intended account decline", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  await (await publish("owner", 1, uid, 1, true))();
+  const invitation = { uid, roster: 2, action:"invite", grant:"pending", role:"viewer" };
+  await owner("/sharing/membership", invitation, 400);
+  await owner("/sharing/membership", { ...invitation, email:"guest@example.test" });
+  await client("viewer")("/sharing/preview", {grant:"pending"},404);
+  expect(await guest("/sharing/preview", {grant:"pending"})).toMatchObject({email:"owner@example.test",role:"viewer"});
+  expect((await me("guest")).available).toBe(false);
+  await guest("/sharing/claim", {grant:"pending"});
+  const accept = {uid, roster:3, action:"accept", proof, grant:"pending"};
+  env.SYNC_ADMISSIONS_ENABLED = "0";
+  await guest("/sharing/membership",accept,409);
+  env.SYNC_ADMISSIONS_ENABLED = "1";
+  await env.DB.prepare("UPDATE subscriptions SET status='expired' WHERE user_id='owner'").run();
+  await guest("/sharing/membership",accept,409);
+  await guest("/sharing/decline",{grant:"pending"});
+  expect((await me("guest")).available).toBe(false);
+  expect((await shares(uid)).sync_members).toBe(0);
+});
+
+it("removes a claimed invitation when the invited account is deleted", async () => {
+  const { uid } = (await owner("/sharing/resources")).resources[0];
+  await (await publish("owner", 1, uid, 1, true))();
+  await owner("/sharing/membership", {uid, roster:2, grant:"pending", role:"editor", action:"invite", email:"guest@example.test"});
+  await guest("/sharing/claim",{grant:"pending"});
+  const deleted = await app.request("/api/v1/me", {
+    method:"DELETE", headers:{Authorization:"Bearer guest","Content-Type":"application/json"},
+    body:JSON.stringify({confirm:"guest@example.test"}),
+  },env);
+  expect(deleted.ok,await deleted.text()).toBe(true);
+  expect((await shares(uid)).sync_invitations).toBe(0);
+  expect((await owner("/sharing/resources")).resources[0].uid).toBe(uid);
 });

@@ -1177,6 +1177,8 @@
   "cloud_email": "メールアドレス",
   "cloud_encrypted_sync_detail": "予算はアップロード前に暗号化されます。開けるのはあなたのデバイスだけです。",
   "cloud_hide_typed": "入力内容を隠す",
+  "cloud_household": "共有予算",
+  "cloud_household_detail": "共有予算はメンバー向けに暗号化されます。同期料金は所有者が支払います。編集前に全端末を更新してください。旧アプリでは編集後の予算を同期できなくなる場合があります。",
   "cloud_intro": "予算はこのデバイスにとどまります。同期は任意です。",
   "cloud_line_attention": "確認が必要な予算があります。下の「予算」を確認してください。",
   "cloud_line_failed": "前回の同期が完了しませんでした。",

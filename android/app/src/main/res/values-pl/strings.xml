@@ -4671,4 +4671,6 @@
     <string name="your_month_costs_cost_you_have_have">Twój miesiąc kosztuje %1$s. Masz %2$s.</string>
     <string name="change">Zmień</string>
     <string name="cloud_close_shared">Zamkniesz też wszystkie udostępnione budżety, które należą do Ciebie. Wszyscy utracą dostęp. Aby nadal udostępniać budżet, najpierw przenieś jego własność.</string>
+    <string name="cloud_household">Udostępnione budżety</string>
+    <string name="cloud_household_detail">Udostępnione budżety są szyfrowane dla członków. Właściciel płaci za synchronizację. Przed edycją zaktualizuj wszystkie urządzenia. Starsze aplikacje mogą przestać synchronizować zmieniony budżet.</string>
 </resources>

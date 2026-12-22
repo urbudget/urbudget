@@ -208,6 +208,11 @@ pub(crate) fn close_unreadable(db: &Database, library: &Library) -> Result<bool>
     Ok(true)
 }
 
+pub async fn household(cloud: &Cloud, library: &Library, params: &Value) -> Result<Value> {
+    let _operation = cloud.sync.operation().await?;
+    sharing::panel::load(cloud, library, params).await
+}
+
 /// The shared budgets this account is in, or something it does to one (`sharing::command`).
 pub async fn resources(cloud: &Cloud, library: &Library, command: Option<&Value>) -> Result<Value> {
     let _operation = cloud.sync.operation().await?;

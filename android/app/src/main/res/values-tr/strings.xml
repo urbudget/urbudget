@@ -4213,4 +4213,6 @@
     <string name="your_month_costs_cost_you_have_have">Bir ayınız %1$s tutuyor. Elinizde %2$s var.</string>
     <string name="change">Değiştir</string>
     <string name="cloud_close_shared">Sahibi olduğunuz tüm paylaşılan bütçeler de kapatılır. Herkes erişimini kaybeder. Bütçeyi paylaşmaya devam etmek için önce sahipliği devredin.</string>
+    <string name="cloud_household">Paylaşılan bütçeler</string>
+    <string name="cloud_household_detail">Paylaşılan bütçeler üyeler için şifrelenir. Senkronizasyon ücretini bütçe sahibi öder. Düzenlemeden önce tüm cihazları güncelleyin. Eski uygulamalar düzenlenen bütçeyi senkronize etmeyi bırakabilir.</string>
 </resources>

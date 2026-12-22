@@ -1177,6 +1177,8 @@
   "cloud_email": "电子邮件地址",
   "cloud_encrypted_sync_detail": "预算在上传前即会加密，只有您的设备能解密打开。",
   "cloud_hide_typed": "隐藏输入内容",
+  "cloud_household": "共享预算",
+  "cloud_household_detail": "共享预算会为成员加密。所有者支付同步费用。编辑前请更新所有设备。旧版应用可能停止同步已编辑的预算。",
   "cloud_intro": "您的预算保留在此设备上。同步为可选功能。",
   "cloud_line_attention": "有预算需要您处理。请查看下方的“预算”。",
   "cloud_line_failed": "上次同步未完成。",

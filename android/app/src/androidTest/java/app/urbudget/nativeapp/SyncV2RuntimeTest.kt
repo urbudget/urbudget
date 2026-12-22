@@ -137,6 +137,26 @@ class SyncV2RuntimeTest {
         assertEquals("uncleared", restoredSms.getString("status"))
         val restoredSources = restoredBudget.getJSONArray("smsImportedMessageIds")
         assertTrue("SMS duplicate protection must survive a cloud-only restore", (0 until restoredSources.length()).any { restoredSources.getString(it) == sms.id })
+        // Use the same displayed actions and scope as the account screen, through JNI.
+        fun household() = NativeServices.call("sync_household", JSONObject().put("forEmail", email)) as JSONObject
+        fun firstRow() = household().getJSONArray("rows").getJSONObject(0)
+        fun act(row: JSONObject, name: String): JSONObject {
+            val actions = row.getJSONArray("actions")
+            val request = (0 until actions.length()).map { actions.getJSONObject(it).getJSONObject("request") }
+                .first { it.getString("action") == name }
+            val params = app.urbudget.nativeapp.ui.householdRequest(request, email, "guest@example.test", "")
+            return NativeServices.call("sync_membership", params) as JSONObject
+        }
+        assertTrue((NativeServices.call("account_overview") as JSONObject).getJSONObject("sync").getBoolean("household"))
+        act(firstRow(), "promote")
+        repeat(3) { NativeServices.call("sync_now") }
+        assertTrue(act(firstRow(), "invite").getString("invitation").isNotBlank())
+        val person = firstRow().getJSONArray("people").getJSONObject(0)
+        assertEquals("guest@example.test", person.getString("title"))
+        act(person, "remove")
+        assertEquals(0, firstRow().getJSONArray("people").length())
+        NativeServices.call("sync_lock")
+        assertEquals(0, household().getJSONArray("rows").length())
         NativeServices.call("account_sign_out")
         val privateId = NativeServices.call("create_budget", JSONObject().put("budget", fixture)) as String
         val rows = (NativeServices.call("library_snapshot") as JSONObject).getJSONArray("entries")

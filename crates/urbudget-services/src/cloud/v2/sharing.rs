@@ -17,6 +17,7 @@ use urbudget_sync_transport::Access;
 use zeroize::Zeroizing;
 mod access;
 mod house;
+pub(super) mod panel;
 mod keys;
 pub(super) mod personal;
 mod trust;

@@ -1177,6 +1177,8 @@
   "cloud_email": "이메일 주소",
   "cloud_encrypted_sync_detail": "예산은 업로드 전에 암호화돼요. 내 기기에서만 열 수 있어요.",
   "cloud_hide_typed": "입력 내용 숨기기",
+  "cloud_household": "공유 예산",
+  "cloud_household_detail": "공유 예산은 구성원을 위해 암호화됩니다. 소유자가 동기화 요금을 지불합니다. 편집하기 전에 모든 기기를 업데이트하세요. 이전 앱에서는 편집한 예산의 동기화가 중단될 수 있습니다.",
   "cloud_intro": "예산은 이 기기에 보관돼요. 동기화는 선택 사항이에요.",
   "cloud_line_attention": "확인이 필요한 예산이 있어요. 아래 예산을 확인하세요.",
   "cloud_line_failed": "마지막 동기화가 완료되지 않았어요.",

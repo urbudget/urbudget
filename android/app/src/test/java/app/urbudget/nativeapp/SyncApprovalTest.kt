@@ -6,6 +6,20 @@ import org.junit.Test
 import java.time.Instant
 
 class SyncApprovalTest {
+    @Test fun householdActionsKeepTheirScopeAndOnlySendTheCodeWhenJoining() {
+        val action = JSONObject("""{"action":"remove","grant":"g","roster":3,"mine":"owner"}""")
+        val remove = app.urbudget.nativeapp.ui.householdRequest(action, "me", "them", "code")
+        assertEquals("me", remove.getString("forEmail"))
+        assertEquals(3, remove.getInt("roster"))
+        assertEquals("g", remove.getString("grant"))
+        assertFalse(remove.has("invitation"))
+        assertFalse(remove.has("email"))
+        assertFalse(action.has("forEmail"))
+        val accept = app.urbudget.nativeapp.ui.householdRequest(action.put("action","accept"), "me", "them", " code ")
+        assertEquals("code", accept.getString("invitation"))
+        assertFalse(accept.has("email"))
+    }
+
     @Test fun successfulMergeNoticesStayVisible() {
         val result = syncBudgets(synced("""{"state":"ok","budgets":[{"state":"synced","notes":["Check February"]},{"state":"merged","notes":[]}]}"""))
         assertEquals(BudgetNeed.Notice, result.rows.single().need)

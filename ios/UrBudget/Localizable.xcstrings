@@ -335142,6 +335142,170 @@
           }
         }
       }
+    },
+    "Shared budgets": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الميزانيات المشتركة"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geteilte Budgets"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Presupuestos compartidos"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Budgets partagés"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Budget condivisi"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有予算"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 예산"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnione budżety"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Orçamentos compartilhados"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Общие бюджеты"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaşılan bütçeler"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享预算"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享預算"
+          }
+        }
+      }
+    },
+    "Shared budgets are encrypted for their members. The owner pays for sync. Update all devices before editing. Older apps may stop syncing an edited budget.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُشفّر الميزانيات المشتركة لأعضائها. يدفع المالك تكلفة المزامنة. حدّث كل الأجهزة قبل التعديل. قد تتوقف التطبيقات القديمة عن مزامنة الميزانية بعد تعديلها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Geteilte Budgets sind für die Mitglieder verschlüsselt. Der Eigentümer zahlt für die Synchronisierung. Aktualisiere vor Änderungen alle Geräte. Ältere Apps synchronisieren bearbeitete Budgets eventuell nicht mehr."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Los presupuestos compartidos se cifran para sus miembros. El propietario paga la sincronización. Actualiza todos los dispositivos antes de editar. Las aplicaciones antiguas podrían dejar de sincronizar el presupuesto modificado."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les budgets partagés sont chiffrés pour leurs membres. Le propriétaire paie la synchronisation. Mettez à jour tous les appareils avant toute modification. Les anciennes applications risquent de ne plus synchroniser le budget modifié."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I budget condivisi sono cifrati per i membri. Il proprietario paga la sincronizzazione. Aggiorna tutti i dispositivi prima di apportare modifiche. Le vecchie app potrebbero non sincronizzare più il budget modificato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有予算はメンバー向けに暗号化されます。同期料金は所有者が支払います。編集前に全端末を更新してください。旧アプリでは編集後の予算を同期できなくなる場合があります。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "공유 예산은 구성원을 위해 암호화됩니다. 소유자가 동기화 요금을 지불합니다. 편집하기 전에 모든 기기를 업데이트하세요. 이전 앱에서는 편집한 예산의 동기화가 중단될 수 있습니다."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Udostępnione budżety są szyfrowane dla członków. Właściciel płaci za synchronizację. Przed edycją zaktualizuj wszystkie urządzenia. Starsze aplikacje mogą przestać synchronizować zmieniony budżet."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Os orçamentos compartilhados são criptografados para os membros. O proprietário paga pela sincronização. Atualize todos os dispositivos antes de editar. Apps antigos podem parar de sincronizar o orçamento editado."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Общие бюджеты зашифрованы для участников. Синхронизацию оплачивает владелец. Обновите все устройства перед редактированием. Старые приложения могут перестать синхронизировать изменённый бюджет."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paylaşılan bütçeler üyeler için şifrelenir. Senkronizasyon ücretini bütçe sahibi öder. Düzenlemeden önce tüm cihazları güncelleyin. Eski uygulamalar düzenlenen bütçeyi senkronize etmeyi bırakabilir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享预算会为成员加密。所有者支付同步费用。编辑前请更新所有设备。旧版应用可能停止同步已编辑的预算。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享預算會為成員加密。擁有者支付同步費用。編輯前請更新所有裝置。舊版 App 可能停止同步已編輯的預算。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

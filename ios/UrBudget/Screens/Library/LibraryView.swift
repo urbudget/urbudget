@@ -264,6 +264,9 @@ struct LibraryView: View {
         return Button { if readable && !trashed && !recovery { open(entry) } } label: {
             VStack(alignment: .leading) {
                 LibraryBudgetLabel(entry: entry)
+                if readable && !entry["access"].text("roleLabel").isEmpty {
+                    Text(entry["access"].text("roleLabel")).font(.caption).foregroundStyle(Color.secondary)
+                }
                 // A copy kept after sync was reset or its account copy went away: a tap doesn't open
                 // it, so the row says how it comes back.
                 // Brief 01: made by a newer UrBudget, it stays closed here; every other budget still opens.

@@ -53,6 +53,7 @@ api.get("/me", requireUser, async (c) => {
     syncUsage(c.env.DB, user.id), closure(c.env.DB,user.id),
   ]);
   const active = await syncActive(c.env.DB, user.id);
+  const guest = await shareable(c.env.DB,user.id);
   return c.json({
     user: { id: user.id, email: user.email, createdAt: user.created_at },
     subscription: subscription && {
@@ -66,7 +67,8 @@ api.get("/me", requireUser, async (c) => {
       active,
       // What the apps ask before offering sync. It takes no plan to sync a budget someone shares.
       ...(owned ? { ownedShares: owned } : {}),
-      available: active || await shareable(c.env.DB, user.id),
+      ...((owned || c.env.SYNC_ADMISSIONS_ENABLED === "1" || guest) ? { household: true } : {}),
+      available: active || guest,
       // Budgets that stop being shared if this account is deleted or its sync is reset.
       sharing: await c.env.DB.prepare("SELECT COUNT(*) AS n FROM sync_budget_identities WHERE user_id=?1 AND key_epoch>0").bind(user.id).first<number>("n") ?? 0,
       budgets: synced?.budgets ?? 0,

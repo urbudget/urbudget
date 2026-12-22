@@ -6,6 +6,14 @@ import XCTest
 /// (docs/plans/2026-11-24-sync-device-approval.md): the status fields, which rows the screen
 /// shows, a recovery code to show, where a shown device code stands, and the QR code's squares.
 final class SyncKeyTests: XCTestCase {
+    func testHouseholdConfirmationPreservesScopeAndSendsOnlyTheRequiredInput() {
+        let remove: JSON = ["action":"remove", "grant":"g", "roster":3, "mine":"owner"]
+        let request = householdRequest(remove, account: "me", recipient: "them", code: "code")
+        XCTAssertEqual(request, ["action":"remove", "grant":"g", "roster":3, "mine":"owner", "forEmail":"me"])
+        XCTAssertEqual(householdRequest(["action":"accept"], account: "me", recipient: "them", code: " code "),
+                       ["action":"accept", "forEmail":"me", "invitation":"code"])
+    }
+
     @MainActor func testAutomaticSyncRespectsBatchingAndShowsQueuedRetriesWithoutAReview() async throws {
         let store = BudgetStore()
         let coordinator = SyncCoordinator()

@@ -22,6 +22,7 @@
 		0CA32ED2978E6B05A84F8F4E /* WideLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82BDEA4D608E735DA51CE8C2 /* WideLayoutTests.swift */; };
 		0D9EA9A732041B56306F5BD9 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57202CAEE0F4B1005880269E /* SettingsView.swift */; };
 		0ED7F7DDC4792231B8AC43D1 /* AccountSyncView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A686E95293DE07AC64D133A /* AccountSyncView.swift */; };
+		1BE48FA78751432A94DAB93A /* HouseholdSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1BE48FA78751432A94DAB93B /* HouseholdSheet.swift */; };
 		0F1124315058DA3EF9B62949 /* BudgetForms.swift in Sources */ = {isa = PBXBuildFile; fileRef = 392AD846D80626C36AA6507F /* BudgetForms.swift */; };
 		122ED513D02EA59036F2C328 /* CurrencyText.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4E211269D62E11E4E7CAB32 /* CurrencyText.swift */; };
 		12A2974B0E98133AEE59F257 /* Dates.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC23CE105498672BB7B6AA01 /* Dates.swift */; };
@@ -277,6 +278,7 @@
 		2948BAC86CF00A05191F5463 /* JSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JSON.swift; sourceTree = "<group>"; };
 		29DAF6E70F311DC8894EBCC0 /* search-destinations.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "search-destinations.json"; sourceTree = "<group>"; };
 		2A686E95293DE07AC64D133A /* AccountSyncView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountSyncView.swift; sourceTree = "<group>"; };
+		1BE48FA78751432A94DAB93B /* HouseholdSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HouseholdSheet.swift; sourceTree = "<group>"; };
 		2CB9B1BDE588951B465EC3B4 /* SavedViewsSchemaTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedViewsSchemaTests.swift; sourceTree = "<group>"; };
 		2CC0739B25418A2337965E5D /* DebugSyncQA.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugSyncQA.swift; sourceTree = "<group>"; };
 		2ED4404FF2DB2790E903783B /* BankReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BankReview.swift; sourceTree = "<group>"; };
@@ -525,6 +527,7 @@
 			isa = PBXGroup;
 			children = (
 				2A686E95293DE07AC64D133A /* AccountSyncView.swift */,
+				1BE48FA78751432A94DAB93B /* HouseholdSheet.swift */,
 				DF41621D1ADB585589992D5C /* CodeScanner.swift */,
 				3A9D2C1C3BA251F0E13E2F38 /* SyncKey.swift */,
 				265503C6F6C8D04F45F20F89 /* SyncKeySheets.swift */,
@@ -1108,6 +1111,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0ED7F7DDC4792231B8AC43D1 /* AccountSyncView.swift in Sources */,
+				1BE48FA78751432A94DAB93A /* HouseholdSheet.swift in Sources */,
 				B77086CA620B069A36F8C53F /* AccountTypes.swift in Sources */,
 				4BF85E03BF62E33F9A850FCD /* AccountsView.swift in Sources */,
 				6B4BD0746FF232AF327CD7E5 /* AmountPad.swift in Sources */,

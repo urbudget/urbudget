@@ -56,11 +56,24 @@ pub struct Listing {
 #[serde(rename_all = "camelCase")]
 pub struct Capabilities {
     pub role:String,
+    #[serde(default)]
+    pub role_label: String,
     pub access_revision:String,
     pub can_read:bool,
     pub can_write:bool,
     pub can_manage:bool,
 }
+
+/// The same role name in the library and in the sharing controls. Never use it to decide access.
+pub fn role_label(role: &str) -> Result<String> {
+    match role {
+        "owner" => Ok(crate::t!("Owner")),
+        "editor" => Ok(crate::t!("Editor")),
+        "viewer" => Ok(crate::t!("Viewer")),
+        _ => Err("Invalid access role".into()),
+    }
+}
+
 #[derive(Clone,Debug,PartialEq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct CatalogHead {
@@ -3068,7 +3081,7 @@ impl Budgets {
                 let a:Value=serde_json::from_str(raw).map_err(error)?;
                 let role=a["role"].as_str().ok_or("Invalid access role")?;
                 let can_read=lifecycle=="active" && !closed;
-                Ok(Capabilities{role:role.into(),access_revision:format!("{}:{}:{}",a["roster"],a["epoch"],a["writeRevision"]),
+                Ok(Capabilities{role:role.into(),role_label:role_label(role)?,access_revision:format!("{}:{}:{}",a["roster"],a["epoch"],a["writeRevision"]),
                     can_read,can_write:can_read && matches!(role,"owner"|"editor"),can_manage:role=="owner"})
             }).transpose();
             let path = folder_path(&self.data_dir, &folder)?.join("budget.sqlite3");
