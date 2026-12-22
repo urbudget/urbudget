@@ -251,10 +251,13 @@ enum Candidate {
 }
 
 mod incoming;
+mod register;
+pub use register::RegisterParent;
 use incoming::{access_stamp, Incoming};
 
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
+    register: Option<register::Base>,
     received: Incoming,
     totals: Option<EditTotals>,
     token: String,
@@ -803,6 +806,7 @@ fn write_locked(
                 Rows::Changes { before, .. } => *before,
                 Rows::Whole(_) => { loaded = read_rows(&tx, file_schema)?; &loaded }
             };
+            crate::sync_storage::suffix::compact(&tx)?;
             crate::ordered_edits::bootstrap(&tx, current.revision, prior)?;
         }
     }
@@ -1368,6 +1372,7 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
+            register: None,
             received: Incoming::new(access_stamp(&self.connection)?),
             totals: None,
             token,
@@ -1702,6 +1707,7 @@ impl Store {
             Record::Local(entry),
         )?;
         cache.received.clear();
+        cache.register = None;
         if patch.is_empty() {
             cache.token = status.token.clone();
             return Ok(status);
@@ -2497,6 +2503,7 @@ impl Store {
             },
             record,
         )?;
+        cache.register = None;
         cache.schema = schema;
         cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
         cache.totals = None;

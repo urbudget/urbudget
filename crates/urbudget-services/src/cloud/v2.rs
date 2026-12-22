@@ -2722,7 +2722,7 @@ async fn process_budget(
         return Err(t!("This budget's file is missing from this device. Download its copy from your account."));
     }
     if entry.missing || entry.availability == "remote" {
-        let received = transport.receive(bootstrap, key, account, &head, None, OwnRecord::default(), library, entry).await?;
+        let received = transport.receive(bootstrap, key, account, &head, None, OwnRecord::default(), library, entry, read::Downloaded::new()).await?;
         let (path, root) = {
             let catalog = library.lock();
             (catalog.database(&entry.id)?, catalog.data_dir().to_owned())
@@ -2781,6 +2781,26 @@ async fn process_budget(
         }
         return Ok(report_entry(entry, "synced", None));
     }
+    // A contiguous range of resolved effects can commit in one revision.
+    // Any lost precondition sends the same bytes through normal replay.
+    let mut downloaded = read::Downloaded::new();
+    if entry.current && open_clean && entry.lifecycle == "active" && !entry.pending
+        && entry.incarnation.as_deref() == Some(&head.incarnation)
+        && head.payload.as_ref().is_some_and(|p| p.context["writer"] == "effects-1")
+        && !library.lock().update_required(&entry.id)?
+    {
+        let applied = transport.receive_register(
+            bootstrap, key, account, &head, db, library, entry, &desired, &mut downloaded,
+        ).await;
+        if applied.as_ref().is_err_and(|e| crate::format::is_update_required(e)) {
+            library.lock().set_update_required(&entry.id, true)?;
+        }
+        if applied? {
+            forget_newer_cloud_copy(library, &entry.id)?;
+            report.open_changed |= db.store().is_ok_and(|s| s.id() == entry.id);
+            return Ok(report_entry(entry, "downloaded", None));
+        }
+    }
     // `drafts`: anything unsaved kept in this file, which another incarnation must not replace.
     // `unsafe_editor`: what incoming changes to the same budget wait for, which leaves out a
     // checkpoint whose process has died. That one is a draft to recover, not an open form, and
@@ -2826,6 +2846,9 @@ async fn process_budget(
         // The cloud's copy is the one this device last synced, so it is no newer than this build.
         forget_newer_cloud_copy(library, &entry.id)?;
         if dirty {
+            // Publication reloads its own authoritative parent under lock.
+            drop(binding);
+            drop(own);
             let mut result = report_entry(entry, "uploaded", None);
             send_saved(transport, db, library, account, bootstrap, key, entry, Some(&head), &mut result).await?;
             return Ok(result);
@@ -2839,7 +2862,7 @@ async fn process_budget(
             Some(t!("Save or discard what you're editing in this budget, so changes from your other devices can come in.")),
         ));
     }
-    let received = transport.receive(bootstrap, key, account, &head, (!incarnation_changed).then_some(&binding), own, library, entry).await?;
+    let received = transport.receive(bootstrap, key, account, &head, (!incarnation_changed).then_some(&binding), own, library, entry, downloaded).await?;
     let remote = received.budget;
     let (mut delivered,checked_tail) = if dirty && !incarnation_changed && bootstrap["editProofs"] == 1 {
         let pending=library_api::with_store(db,library,&entry.id,|s|s.ordered_publication())?;

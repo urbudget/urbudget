@@ -1,6 +1,7 @@
 //! Durable, account-bound sync state. Network delivery belongs to services; these methods
 //! deliberately never advance a library delivery sequence or claim a cross-file transaction.
 pub(crate) mod frozen;
+pub(crate) mod suffix;
 pub use crate::ordered_edits::Publication;
 use crate::{domain::Budget, store::Store};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -21,6 +22,7 @@ pub struct RemoteIdentity {
 
 #[cfg(test)]
 mod tests {
+    mod register;
     use super::*;
     use crate::{
         budgets::{Budgets, LifecycleJob},
@@ -1102,6 +1104,7 @@ pub(crate) fn install_schema(connection: &Connection) -> Result<()> {
         INSERT OR IGNORE INTO sync_local_state(id) VALUES(1);
         CREATE TABLE IF NOT EXISTS editor_checkpoints(editor_id TEXT PRIMARY KEY, epoch TEXT NOT NULL, data TEXT NOT NULL CHECK(json_valid(data)));
     ").map_err(|e| e.to_string())?;
+    suffix::install(connection)?;
     // Preserve the index name for older readers using INDEXED BY. Either
     // projection also works with the other index via a singleton table read.
     if !connection.is_autocommit() && legacy_header(connection)? {
@@ -1268,6 +1271,9 @@ pub(crate) fn ensure_action_writer(db: &Connection) -> Result<()> {
 
 // Read only the authenticated writer index, without decoding a second ledger.
 pub(crate) fn checkpoint_writers(connection: &Connection) -> Result<Writers> {
+    if suffix::tip(connection)?.is_some() {
+        return Ok(read_binding(connection)?.ok_or("Missing sync checkpoint.")?.writers.confirmed);
+    }
     let raw: Option<String> = connection.query_row(
         "SELECT coalesce(json_extract(data,'$.writers.gap'), json_extract(data,'$.writers.confirmed'), '{}')
          FROM sync_binding_v2 WHERE id=1", [], |r| r.get(0)
@@ -1284,10 +1290,22 @@ pub(crate) fn json_column<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>)
     serde_json::from_str(text).map_err(|e| e.to_string())
 }
 
+fn matches_binding(db: &Connection, expected: &Binding) -> Result<bool> {
+    if suffix::tip(db)?.is_some() {
+        return Ok(read_binding(db)?.as_ref() == Some(expected));
+    }
+    db.query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [], |r| {
+        Ok(frozen::matches(db, "sync_binding_v2", r, expected).and_then(|same| {
+            if same { return Ok(true); }
+            frozen::read::<Binding>(db, "sync_binding_v2", r).map(|current| &current == expected)
+        }))
+    }).optional().map_err(|e| e.to_string())?.unwrap_or(Ok(false))
+}
+
 pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
     connection
         .query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [],
-            |r| Ok(frozen::read(connection, "sync_binding_v2", r)))
+            |r| Ok(frozen::read(connection, "sync_binding_v2", r).and_then(|b| suffix::replay(connection,b))))
         .optional().map_err(|e| e.to_string())?
         .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))
 }
@@ -1456,6 +1474,15 @@ const HEADER: &str = "SELECT json_extract(data,'$.identity','$.remoteVersion','$
     FROM sync_binding_v2 INDEXED BY sync_binding_header";
 
 pub(crate) fn binding_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
+    let checkpoint = checkpoint_header(db)?;
+    match (checkpoint, suffix::tip(db)?) {
+        (Some((identity,_,_)), Some((version,revision))) => Ok(Some((identity,version,revision))),
+        (None, Some(_)) => Err("Missing sync checkpoint.".into()),
+        (header, None) => Ok(header),
+    }
+}
+
+fn checkpoint_header(db: &Connection) -> Result<Option<(RemoteIdentity, String, i64)>> {
     // A read-only probe can precede the first writable open after upgrading.
     // Use the installed expression so idle probes never parse an entire ledger.
     if legacy_header(db)? {
@@ -1477,8 +1504,8 @@ pub(crate) fn binding_header(db: &Connection) -> Result<Option<(RemoteIdentity, 
 pub(crate) fn has_local_work(db: &Connection) -> Result<bool> {
     db.query_row(
         "SELECT dirty OR EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared')
-            OR EXISTS(SELECT 1 FROM sync_catchup) OR EXISTS(SELECT 1 FROM sync_authored)
-         FROM sync_local_state WHERE id=1", [], |r| r.get(0),
+            OR (NOT ?1 AND EXISTS(SELECT 1 FROM sync_catchup)) OR EXISTS(SELECT 1 FROM sync_authored)
+         FROM sync_local_state WHERE id=1", [suffix::tip(db)?.is_some()], |r| r.get(0),
     ).map_err(|e| e.to_string())
 }
 
@@ -1500,10 +1527,10 @@ impl Store {
             crate::store::check_versions(tx)?;
             let (prepared, changed, revision): (bool, bool, i64) = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM sync_upload_v2 WHERE state='prepared'),
-                        dirty OR blocked OR retired OR EXISTS(SELECT 1 FROM sync_catchup)
+                        dirty OR blocked OR retired OR (NOT ?1 AND EXISTS(SELECT 1 FROM sync_catchup))
                         OR EXISTS(SELECT 1 FROM sync_authored) OR EXISTS(SELECT 1 FROM sync_notices_v2),
                         (SELECT revision FROM metadata WHERE id=1)
-                 FROM sync_local_state WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                 FROM sync_local_state WHERE id=1", [suffix::tip(tx)?.is_some()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
             ).map_err(|e| e.to_string())?;
             if prepared {
                 return Ok(SyncProbe::Prepared);
@@ -1543,13 +1570,7 @@ impl Store {
     /// Compare the entire verified parent across a download, including writers
     /// and base. Only older or differently formatted rows need a second decode.
     pub fn matches_sync_binding(&self, expected: &Binding) -> Result<bool> {
-        let db = &self.connection;
-        db.query_row(&format!("SELECT {} FROM sync_binding_v2 WHERE id=1", frozen::SOURCE), [], |r| {
-            Ok(frozen::matches(db, "sync_binding_v2", r, expected).and_then(|same| {
-                if same { return Ok(true); }
-                frozen::read::<Binding>(db, "sync_binding_v2", r).map(|current| &current == expected)
-            }))
-        }).optional().map_err(|e| e.to_string())?.unwrap_or(Ok(false))
+        matches_binding(&self.connection, expected)
     }
 
     /// Establishes verified ancestry. Callers must never infer this from budget names.
@@ -1811,13 +1832,26 @@ impl Store {
         {
             return Err("SYNC_GAP: Fetch earlier edits before publishing again.".into());
         }
-        if let Some(binding) = read_binding(&tx)? {
+        // A newly sealed publication already borrows its exact parent.
+        // Compare it to the persisted record inside this write transaction
+        // without decoding a second ledger. Older uploads lack that proof.
+        let loaded;
+        let parent = match publication.as_ref().and_then(|e| e.parent()) {
+            Some(expected) if matches_binding(&tx, expected)? => Some(expected),
+            // Keep the original verification and conflict classification
+            // for stale inputs and callers without borrowed evidence.
+            _ => {
+                loaded = read_binding(&tx)?;
+                loaded.as_ref()
+            }
+        };
+        if let Some(binding) = parent {
             if binding.identity != intent.identity
                 || binding.remote_version != intent.expected_version
             {
                 return Err("The upload does not match this budget's verified ancestry.".into());
             }
-            crate::ordered_edits::verify_frozen(&tx, &binding, intent, partial, publication)?;
+            crate::ordered_edits::verify_frozen(&tx, binding, intent, partial, publication)?;
         } else if intent.expected_version != "0" || partial {
             return Err("An existing remote budget requires verified ancestry.".into());
         }

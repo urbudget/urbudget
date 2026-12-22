@@ -5,7 +5,7 @@ use crate::audience::View;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Save {
+pub(crate) struct Save {
     pub(super) id: String,
     pub(super) groups: Vec<Group>,
 }
@@ -347,7 +347,13 @@ impl Store {
         let (next, frozen, page) =
             Self::record_page(&binding.base, &binding.writers.confirmed, &queue, effects, view)?;
         Ok(Publication {
-            shared: view.map(|view| (view.shared(&next).into_owned(), view.shared_writers(&frozen.writers))),
+            shared: view.map(|view| {
+                let filtered = match view.shared(&next) {
+                    std::borrow::Cow::Owned(b) => Some(b),
+                    std::borrow::Cow::Borrowed(_) => None,
+                };
+                (filtered, view.shared_writers(&frozen.writers))
+            }),
             candidate: next,
             page,
             evidence: Evidence { binding: Some(binding), queue, frozen },
@@ -407,22 +413,35 @@ impl Store {
         mut writers: Writers,
     ) -> Result<(Budget, Writers)> {
         let saves: Vec<Save> = serde_json::from_value(page).map_err(error)?;
-        if !(1..=512).contains(&saves.len()) {
-            return Err("Invalid effect page length".into());
-        }
-        let mut seen = BTreeSet::new();
-        let mut index = Index::default();
-        for save in saves {
-            if save.id.is_empty() || !seen.insert(save.id.clone()) || save.groups.is_empty() {
-                return Err("Invalid effect identity".into());
-            }
-            for group in save.groups {
-                group.install(&mut base, &mut writers, &save.id, &mut index)?;
-            }
-            crate::format::check_schema(base.schema_version)?;
-            crate::domain::validate(&base)?;
-            crate::format::check_checkpoint(&base, 10)?;
-        }
+        install_saves(&mut base, saves, &mut writers, Default::default())?;
         Ok((base, writers))
     }
 }
+
+fn install_saves(
+    base: &mut Budget,
+    saves: Vec<Save>,
+    writers: &mut Writers,
+    rest: crate::domain::Usage,
+) -> Result<()> {
+    if !(1..=512).contains(&saves.len()) {
+        return Err("Invalid effect page length".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut index = Index::default();
+    for save in saves {
+        if save.id.is_empty() || !seen.insert(save.id.clone()) || save.groups.is_empty() {
+            return Err("Invalid effect identity".into());
+        }
+        for group in save.groups {
+            group.install(base, writers, &save.id, &mut index)?;
+        }
+        crate::format::check_schema(base.schema_version)?;
+        crate::domain::validate_part(base, rest)?;
+        crate::format::check_checkpoint(base, 10)?;
+    }
+    Ok(())
+}
+
+mod register;
+pub(crate) use register::{RegisterPage, WriterChanges};
