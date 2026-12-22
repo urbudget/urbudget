@@ -130,7 +130,7 @@
     <string name="repeat_twice_a_year">مرتين في السنة</string>
     <string name="repeat_yearly">سنويًا</string>
     <string name="repeat_every_other_year">كل سنتين</string>
-    <string name="category_split">تقسيم</string>
+    <string name="category_split">مقسَّمة</string>
     <string name="category_unassigned">غير المخصَّص</string>
     <string name="transfer_to_account">تحويل: \u2068%1$s\u2069</string>
     <string name="common_delete">حذف</string>
@@ -376,8 +376,8 @@
     <string name="register_empty_title">لا معاملات هنا</string>
     <string name="register_empty_detail">أضف مشتريات أو دخلًا أو تحويلًا لترى حركة أموالك.</string>
     <string name="register_pane_title">لا توجد معاملة مفتوحة</string>
-    <string name="register_pane_detail">انقر على معاملة في القائمة لعرضها أو تعديلها هنا.</string>
-    <string name="sheet_pane">الورقة</string>
+    <string name="register_pane_detail">اضغط على معاملة في القائمة لعرضها أو تعديلها هنا.</string>
+    <string name="sheet_pane">لوحة</string>
     <string name="fold_side_title">هذا الجانب لما تفتحه</string>
     <string name="fold_side_detail">تُفتح هنا الفئة أو المساعد أو المعاملة الجديدة، بعيدًا عن الطيّة.</string>
     <string name="transaction_unsaved_title">هل تريد تجاهل تغييراتك؟</string>
@@ -469,8 +469,8 @@
     <string name="ordinal_ends_2">\u2068%1$s\u2069</string>
     <string name="ordinal_ends_3">\u2068%1$s\u2069</string>
     <string name="ordinal_other">\u2068%1$s\u2069</string>
-    <string name="deadline_month_first">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
-    <string name="deadline_day_first">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
+    <string name="deadline_month_first">\u2068%1$s\u2069 \u2068%2$s\u2069</string>
+    <string name="deadline_day_first">\u2068%1$s\u2069 \u2068%2$s\u2069</string>
     <string name="category_overspent_card">تجاوز الإنفاق ببطاقة ائتمان</string>
     <string name="category_overspent">تجاوز الإنفاق</string>
     <string name="category_snoozed">مؤجَّلة</string>
@@ -515,7 +515,7 @@
     <string name="arrange_title">ترتيب الفئات</string>
     <string name="arrange_tab_categories">الفئات</string>
     <string name="arrange_tab_groups">المجموعات</string>
-    <string name="arrange_categories_hint">اسحب ≡ لنقل فئة، ولو إلى مجموعة أخرى. انقر الفئات لنقل عدة فئات معًا.</string>
+    <string name="arrange_categories_hint">اسحب ≡ لنقل فئة، ولو إلى مجموعة أخرى. اضغط على الفئات لنقل عدة فئات معًا.</string>
     <string name="arrange_groups_hint">اسحب ≡ لترتيب المجموعات. تنتقل فئاتها معها.</string>
     <string name="arrange_group_empty">لا فئات فيها بعد. اسحب فئة إلى هنا.</string>
     <string name="arrange_no_categories">لا فئات</string>
@@ -686,7 +686,7 @@
     <string name="assign_needed">المطلوب \u2068%1$s\u2069</string>
     <string name="assign_cover">تغطية \u2068%1$s\u2069</string>
     <!-- A keypad shortcut: what it is (%1$s) and the amount it sets (%2$s). -->
-    <string name="assign_suggestion">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
+    <string name="assign_suggestion">\u2068%1$s\u2069 \u2068%2$s\u2069</string>
     <string name="assign_spent_last_month">المُنفَق في الشهر الماضي</string>
     <string name="assign_average_assigned">متوسط المخصَّص</string>
     <string name="assign_average_spent">متوسط المُنفَق</string>
@@ -769,7 +769,6 @@
     <string name="quick_assigns">يخصِّص</string>
     <!-- An amount before (%1$s) and after (%2$s); Arabic points its arrow the way it reads. -->
     <string name="change_from_to">\u200f\u2068%1$s\u2069 ← \u2068%2$s\u2069</string>
-    <string name="quick_categories_change">عدد الفئات التي تتغير: \u2068%1$s\u2069 من \u2068%2$s\u2069.</string>
     <string name="quick_over_assigns">يخصِّص هذا أكثر مما لديك: سيصبح غير المخصَّص \u2068%1$s\u2069.</string>
     <string name="quick_nothing_to_change">لا شيء لتغييره في \u2068%1$s\u2069.</string>
     <string name="quick_row_detail">\u2068%1$s\u2069 ← \u2068%2$s\u2069 · المتاح \u2068%3$s\u2069</string>
@@ -907,7 +906,7 @@
     <string name="report_accounts_closed">مغلقة</string>
     <string name="report_total">الإجمالي</string>
     <!-- A chart's average line: its name (%1$s) and the amount (%2$s). -->
-    <string name="report_average_line">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
+    <string name="report_average_line">\u2068%1$s\u2069 \u2068%2$s\u2069</string>
     <string name="report_other">أخرى</string>
     <string name="report_spent_in">المُنفَق في \u2068%1$s\u2069</string>
     <string name="report_spending">الإنفاق</string>
@@ -1031,7 +1030,7 @@
     <string name="report_highest_month">أعلى شهر</string>
     <string name="report_lowest_month">أدنى شهر</string>
     <!-- A day in a heading: its weekday (%1$s) and date (%2$s). -->
-    <string name="report_day_title">\u2068%1$s\u2069 و\u2068%2$s\u2069</string>
+    <string name="report_day_title">\u2068%1$s\u2069 \u2068%2$s\u2069</string>
     <string name="report_average_a_day">المتوسط اليومي</string>
     <string name="report_no_spend_days">أيام بلا إنفاق</string>
     <plurals name="report_of_days">
@@ -1168,30 +1167,30 @@
     <string name="report_forecast_typed">كتبته أنت، ويُحفظ مع الميزانية.</string>
     <string name="report_forecast_from_targets">من أهدافك الشهرية، موزَّعًا بالتساوي على الأيام. والفواتير التي لها يوم استحقاق تأتي في يومها.</string>
     <plurals name="report_forecast_from_both">
-        <item quantity="zero">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهرًا (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="zero">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
         <item quantity="one">من أهدافك الشهرية وإنفاق الشهر الماضي (\u2068%2$s\u2069). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
         <item quantity="two">من أهدافك الشهرية وإنفاق آخر شهرين (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
         <item quantity="few">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 أشهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
         <item quantity="many">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهرًا (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
-        <item quantity="other">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهرًا (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
+        <item quantity="other">من أهدافك الشهرية وإنفاق آخر \u2068%1$s\u2069 شهر (\u2068%2$s\u2069 شهريًا). كل شهر تسجّله يزيد وزنه، حتى ثلاثة أشهر.</item>
     </plurals>
     <plurals name="report_forecast_from_history">
-        <item quantity="zero">بلغ متوسط آخر \u2068%1$s\u2069 شهرًا \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="zero">بلغ متوسط آخر \u2068%1$s\u2069 شهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
         <item quantity="one">بلغ إنفاق الشهر الماضي \u2068%2$s\u2069. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
         <item quantity="two">بلغ متوسط آخر شهرين \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
         <item quantity="few">بلغ متوسط آخر \u2068%1$s\u2069 أشهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
         <item quantity="many">بلغ متوسط آخر \u2068%1$s\u2069 شهرًا \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
-        <item quantity="other">بلغ متوسط آخر \u2068%1$s\u2069 شهرًا \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
+        <item quantity="other">بلغ متوسط آخر \u2068%1$s\u2069 شهر \u2068%2$s\u2069 شهريًا. ويغطي الإنفاق المجدول وفواتير الأهداف نحو \u2068%3$s\u2069 منه، فيبقى \u2068%4$s\u2069.</item>
     </plurals>
     <string name="report_forecast_from_nothing">اكتب ما تنفقه عادةً في الشهر، أو حدِّد أهدافًا شهرية، لترى إلى أين يتجه مالك.</string>
     <string name="report_income_expected">دخلك المتوقع، مطروحًا منه ما هو مجدول.</string>
     <plurals name="report_income_history">
-        <item quantity="zero">ما دخل في آخر \u2068%1$s\u2069 شهرًا، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="zero">ما دخل في آخر \u2068%1$s\u2069 شهر، مطروحًا منه ما هو مجدول.</item>
         <item quantity="one">ما دخل في الشهر الماضي، مطروحًا منه ما هو مجدول.</item>
         <item quantity="two">ما دخل في آخر شهرين، مطروحًا منه ما هو مجدول.</item>
         <item quantity="few">ما دخل في آخر \u2068%1$s\u2069 أشهر، مطروحًا منه ما هو مجدول.</item>
         <item quantity="many">ما دخل في آخر \u2068%1$s\u2069 شهرًا، مطروحًا منه ما هو مجدول.</item>
-        <item quantity="other">ما دخل في آخر \u2068%1$s\u2069 شهرًا، مطروحًا منه ما هو مجدول.</item>
+        <item quantity="other">ما دخل في آخر \u2068%1$s\u2069 شهر، مطروحًا منه ما هو مجدول.</item>
     </plurals>
     <string name="report_income_none">أضف الدخل الذي تتوقعه كل شهر.</string>
     <string name="report_income_scheduled">يغطيه دخلك المجدول.</string>
@@ -1256,7 +1255,7 @@
     <!-- A day of the heat calendar: the day (%1$s) and its spending (%2$s). -->
     <string name="reports_heat_spent">\u2068%1$s\u2069 · أُنفق \u2068%2$s\u2069</string>
     <string name="reports_heat_nothing">\u2068%1$s\u2069 · \u2068%2$s\u2069، لا إنفاق</string>
-    <string name="reports_heat_help">انقر يومًا لعرض إنفاقه، ومرة أخرى لعرض معاملاته.</string>
+    <string name="reports_heat_help">اضغط على يوم لعرض إنفاقه، ومرة أخرى لعرض معاملاته.</string>
     <string name="reports_spending_by_day">الإنفاق حسب اليوم</string>
     <string name="reports_not_started">لم تبدأ هذه الأشهر بعد.</string>
     <string name="reports_by_weekday">حسب يوم الأسبوع</string>
@@ -1563,10 +1562,10 @@
     <string name="library_file_missing">الملف مفقود</string>
     <string name="library_on_device">على هذا الجهاز</string>
     <string name="library_kept_copy">نسخة محفوظة. اضغط مطولًا لاستعادتها.</string>
-    <string name="library_open_chip">فتح</string>
+    <string name="library_open_chip">مفتوحة</string>
     <string name="common_open">فتح</string>
     <string name="library_new_budget">ميزانية جديدة</string>
-    <string name="library_help">انقر الميزانية المفتوحة لتعديل اسمها وعملتها وتنسيقاتها، واضغط مطولًا على أخرى لحذفها.</string>
+    <string name="library_help">اضغط على الميزانية المفتوحة لتعديل اسمها وعملتها وتنسيقاتها، واضغط مطولًا على أخرى لحذفها.</string>
     <string name="library_start_new">ابدأ خطة جديدة</string>
     <string name="library_fresh_start">بداية جديدة</string>
     <string name="library_fresh_start_detail">انقل الأرصدة والفئات والأهداف إلى ميزانية جديدة، وتبقى هذه في المكتبة</string>
@@ -1681,7 +1680,7 @@
         <item quantity="two">آخر مزامنة قبل يومين</item>
         <item quantity="few">آخر مزامنة قبل \u2068%1$s\u2069 أيام</item>
         <item quantity="many">آخر مزامنة قبل \u2068%1$s\u2069 يومًا</item>
-        <item quantity="other">آخر مزامنة قبل \u2068%1$s\u2069 يومًا</item>
+        <item quantity="other">آخر مزامنة قبل \u2068%1$s\u2069 يوم</item>
     </plurals>
     <string name="cloud_devices">الأجهزة</string>
     <string name="sync_device_this">هذا الهاتف</string>
@@ -2095,7 +2094,6 @@
     <!-- Put in the assistant's message box, for the person to send or change. -->
     <string name="bank_fix_import_prompt">صحّح أسطر هذا الاستيراد التي بحاجة إلى انتباه. لا تعتمد إلا على ما يدعمه الملف نفسه، واسألني عن أي شيء غير واضح.</string>
     <!-- The assistant's fixes: how many applied, of how many. -->
-    <string name="bank_fixes_applied_of">التصحيحات المطبَّقة: \u2068%1$s\u2069 من أصل \u2068%2$s\u2069.</string>
     <!-- Fixes that no longer fit the file, then why the first doesn't. -->
     <plurals name="bank_fixes_refused">
         <item quantity="zero">لا يوجد تصحيح لم يعد ينطبق: \u2068%2$s\u2069</item>
@@ -2534,7 +2532,7 @@
         <item quantity="many">\u2068%1$s\u2069 رسالة بانتظار المراجعة</item>
         <item quantity="other">\u2068%1$s\u2069 رسالة بانتظار المراجعة</item>
     </plurals>
-    <string name="sms_from">ابتداءً من \u2068%1$s\u2069</string>
+    <string name="sms_from">من \u2068%1$s\u2069</string>
     <plurals name="sms_reading_progress">
         <item quantity="zero">قُرئت ⁨%2$s⁩ من ⁨%1$s⁩</item>
         <item quantity="one">قُرئت ⁨%2$s⁩ من ⁨%1$s⁩</item>
@@ -3189,7 +3187,7 @@
     <string name="assistant_with_message">مع هذه الرسالة</string>
     <string name="assistant_with_import">الملف الجاري استيراده</string>
     <plurals name="assistant_only_first">
-        <item quantity="zero">أُرفقت أول 200 معاملة فقط من أصل \u2068%1$s\u2069 معاملات محددة.</item>
+        <item quantity="zero">أُرفقت أول 200 معاملة فقط من أصل \u2068%1$s\u2069 معاملة محددة.</item>
         <item quantity="one">أُرفقت أول 200 معاملة فقط من أصل ⁨%1$s⁩ معاملة محددة.</item>
         <item quantity="two">أُرفقت أول 200 معاملة فقط من أصل \u2068%1$s\u2069 معاملتين محددتين.</item>
         <item quantity="few">أُرفقت أول 200 معاملة فقط من أصل ⁨%1$s⁩ معاملات محددة.</item>
@@ -3485,7 +3483,7 @@
     <string name="holdings_ask_assistant">اطلب من المساعد قراءته</string>
     <string name="holdings_cost">التكلفة \u2068%1$s\u2069</string>
     <string name="holdings_cost_label">التكلفة</string>
-    <string name="holdings_share_label">مشاركة</string>
+    <string name="holdings_share_label">الحصة</string>
     <string name="holdings_prices_from">الأسعار بتاريخ</string>
     <string name="holdings_balance_help">يصبح رصيد الحساب هذه القيمة. ومن الآن فصاعدًا يُسجَّل ما يتغيّر به غير المال الذي تودعه أو تسحبه باسم Market change.</string>
     <string name="holdings_save">حفظ الحيازات</string>
@@ -3865,7 +3863,7 @@
     <string name="widget_net_worth_amount">صافي الثروة \u2068%1$s\u2069</string>
     <string name="widget_recent_none">لا معاملات بعد.</string>
     <string name="widget_to_account">إلى \u2068%1$s\u2069</string>
-    <string name="widget_from_account">ابتداءً من \u2068%1$s\u2069</string>
+    <string name="widget_from_account">من \u2068%1$s\u2069</string>
     <string name="widget_no_category">بلا فئة</string>
     <string name="widget_payday">يوم الراتب</string>
     <string name="widget_payday_none">جدوِل راتبك ليبدأ العدّ التنازلي له.</string>
@@ -4611,12 +4609,12 @@
         <item quantity="other">⁨%2$s⁩ · ⁨%1$s⁩ متوقفة مؤقتًا</item>
     </plurals>
     <plurals name="guide_tasks_done_count">
-        <item quantity="zero">أُنجز ⁨%2$s⁩ من ⁨%1$s⁩ مهام</item>
-        <item quantity="one">أُنجز ⁨%2$s⁩ من ⁨%1$s⁩ مهمة</item>
-        <item quantity="two">أُنجز ⁨%2$s⁩ من ⁨%1$s⁩ مهمتين</item>
-        <item quantity="few">أُنجزت ⁨%2$s⁩ من ⁨%1$s⁩ مهام</item>
-        <item quantity="many">أُنجزت ⁨%2$s⁩ من ⁨%1$s⁩ مهمة</item>
-        <item quantity="other">أُنجزت ⁨%2$s⁩ من ⁨%1$s⁩ مهمة</item>
+        <item quantity="zero">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
+        <item quantity="one">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
+        <item quantity="two">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
+        <item quantity="few">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
+        <item quantity="many">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
+        <item quantity="other">المهام المُنجزة: \u2068%2$s\u2069 من \u2068%1$s\u2069</item>
     </plurals>
     <plurals name="funding_overspent">
         <item quantity="zero">يشمل ⁨%2$s⁩ من الإنفاق الزائد.</item>
@@ -5319,4 +5317,22 @@
     <string name="household_you">أنت</string>
     <string name="sign_out_of_urbudget">تسجيل الخروج من UrBudget؟</string>
     <string name="sync_stops_on_this_device_and_it_forgets_the">تتوقف المزامنة على هذا الجهاز وينسى مفتاح المزامنة، وتبقى ميزانياتك هنا كما هي.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="zero">التصحيحات المطبَّقة: \u2068%2$s\u2069 من أصل \u2068%1$s\u2069.</item>
+        <item quantity="one">طُبّق \u2068%2$s\u2069 من أصل تصحيح واحد.</item>
+        <item quantity="two">طُبّق \u2068%2$s\u2069 من أصل تصحيحين.</item>
+        <item quantity="few">طُبّق \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 تصحيحات.</item>
+        <item quantity="many">طُبّق \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 تصحيحًا.</item>
+        <item quantity="other">طُبّق \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 تصحيح.</item>
+    </plurals>
+    <string name="date_to">إلى</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="zero">تتغير \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 فئة.</item>
+        <item quantity="one">تتغير \u2068%2$s\u2069 من أصل فئة واحدة.</item>
+        <item quantity="two">تتغير \u2068%2$s\u2069 من أصل فئتين.</item>
+        <item quantity="few">تتغير \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 فئات.</item>
+        <item quantity="many">تتغير \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 فئة.</item>
+        <item quantity="other">تتغير \u2068%2$s\u2069 من أصل \u2068%1$s\u2069 فئة.</item>
+    </plurals>
+    <string name="report_age_change">التغير \u2068%1$s\u2069</string>
 </resources>

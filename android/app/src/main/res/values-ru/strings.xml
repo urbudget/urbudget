@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Дважды в год</string>
     <string name="repeat_yearly">Ежегодно</string>
     <string name="repeat_every_other_year">Раз в два года</string>
-    <string name="category_split">Разделить</string>
+    <string name="category_split">Разделение</string>
     <string name="category_unassigned">Не распределено</string>
     <string name="transfer_to_account">Перевод: %1$s</string>
     <string name="common_delete">Удалить</string>
@@ -304,7 +304,7 @@
     <string name="filters_amount_help">Суммы подходят как для расходов, так и для приходов.</string>
     <string name="dates_title">Даты</string>
     <string name="date_any">Любая дата</string>
-    <string name="date_from">Откуда</string>
+    <string name="date_from">С</string>
     <string name="date_through">По</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">С %1$s</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Без детализации</string>
     <string name="move_money">Переместить средства</string>
     <string name="move_swap">Поменять местами</string>
-    <string name="move_to_label">По</string>
+    <string name="move_to_label">Куда</string>
     <string name="move_action">Переместить</string>
     <string name="move_choose_both">Выберите, откуда и куда перевести средства.</string>
     <string name="move_choose_different">Выберите два разных источника.</string>
@@ -650,7 +650,6 @@
     <string name="quick_returns">Возвращает</string>
     <string name="quick_assigns">Распределяет</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">Изменится категорий: %1$s из %2$s.</string>
     <string name="quick_over_assigns">Это распределяет больше, чем у вас есть: в «Не распределено» будет %1$s.</string>
     <string name="quick_nothing_to_change">Для «%1$s» нечего менять.</string>
     <string name="quick_row_detail">%1$s → %2$s · Доступно %3$s</string>
@@ -1128,7 +1127,7 @@
     <string name="library_file_missing">Файл отсутствует</string>
     <string name="library_on_device">На этом устройстве</string>
     <string name="library_kept_copy">Сохранённая копия. Нажмите и удерживайте для восстановления.</string>
-    <string name="library_open_chip">Открыть</string>
+    <string name="library_open_chip">Открыт</string>
     <string name="common_open">Открыть</string>
     <string name="library_new_budget">Новый бюджет</string>
     <string name="library_help">Коснитесь открытого бюджета, чтобы изменить название, валюту и форматы. Нажмите и удерживайте другой, чтобы удалить его.</string>
@@ -1394,7 +1393,7 @@
     <string name="bank_not_imported">%1$s, не импортировано.</string>
     <string name="bank_check_file">Проверить файл</string>
     <string name="bank_checking_lines">Сверка строк с вашим бюджетом…</string>
-    <string name="bank_sheet">Панель</string>
+    <string name="bank_sheet">Лист</string>
     <string name="bank_account_in_file">Счёт в файле</string>
     <string name="bank_purchases_in_file">Покупки в файле</string>
     <string name="bank_purchases_negative">Отрицательные, как на банковских счетах</string>
@@ -1451,7 +1450,6 @@
     <string name="bank_fix_date">Дата (YYYY-MM-DD)</string>
     <string name="bank_fix_amount">Сумма (со знаком минус для списаний)</string>
     <string name="bank_fix_import_prompt">Исправьте строки этого импорта, требующие внимания. Используйте только то, что подтверждается самим файлом, и спросите меня обо всём неясном.</string>
-    <string name="bank_fixes_applied_of">Применено исправлений: %1$s из %2$s.</string>
     <string name="bank_fix_line_changed">строка изменилась</string>
     <string name="ynab_method">Способ импорта</string>
     <string name="ynab_method_account">Аккаунт YNAB</string>
@@ -1576,7 +1574,7 @@
     <string name="assistant_export_report_tables">Экспорт таблиц отчёта в Excel</string>
     <string name="assistant_save_text">Сохранить текст</string>
     <string name="assistant_share_report">Поделиться отчётом</string>
-    <string name="assistant_share">Доля</string>
+    <string name="assistant_share">Поделиться</string>
     <string name="assistant_print">Печать / PDF</string>
     <string name="assistant_report_a_reply">Пожаловаться на ответ</string>
     <string name="assistant_send_report">Отправить отчёт</string>
@@ -1720,7 +1718,7 @@
     <string name="sms_no_senders">На этом телефоне SMS не найдены.</string>
     <string name="sms_banks">Банки и сервисы</string>
     <string name="sms_hide_numbers">Скрыть номера телефонов</string>
-    <string name="sms_from">С %1$s</string>
+    <string name="sms_from">От %1$s</string>
     <string name="sms_reading_keep">Если остановиться, уже прочитанное останется на проверке, а остальные сообщения будут ждать.</string>
     <string name="sms_stop_reading">Остановить</string>
     <string name="sms_review_open">Проверка</string>
@@ -2486,7 +2484,7 @@
     <string name="widget_net_worth_amount">Чистый капитал %1$s</string>
     <string name="widget_recent_none">Транзакций пока нет.</string>
     <string name="widget_to_account">До %1$s</string>
-    <string name="widget_from_account">С %1$s</string>
+    <string name="widget_from_account">Из %1$s</string>
     <string name="widget_no_category">Без категории</string>
     <string name="widget_payday">День зарплаты</string>
     <string name="widget_payday_none">Запланируйте получение дохода, чтобы вести обратный отсчёт.</string>
@@ -2581,7 +2579,7 @@
         <item quantity="other">Категории с перерасходом</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Каждый %1$s месяц</item>
+        <item quantity="one">Раз в %1$s месяц</item>
         <item quantity="few">Каждые %1$s месяца</item>
         <item quantity="many">Каждые %1$s месяцев</item>
         <item quantity="other">Каждые %1$s месяца</item>
@@ -3953,7 +3951,7 @@
     <string name="payoff_charge_amount">Сумма начисления (%1$s)</string>
     <string name="payoff_payment_category_hint">Категория платежа</string>
     <string name="payoff_charge_category">Категория начисления</string>
-    <string name="payoff_reshape_replaces">Расчётные начисления, которые заменяют эти строки</string>
+    <string name="payoff_reshape_replaces">Расчётные начисления, заменяемые этими строками</string>
     <string name="payoff_estimated_on">%1$s расчётно на %2$s</string>
     <string name="payoff_reshape_owed">Долг сейчас: %1$s; после этого изменения: %2$s.</string>
     <string name="payoff_reshaped_split">Проценты и комиссии выделены из платежа.</string>
@@ -4723,4 +4721,18 @@
     <string name="household_you">Вы</string>
     <string name="sign_out_of_urbudget">Выйти из UrBudget?</string>
     <string name="sync_stops_on_this_device_and_it_forgets_the">Синхронизация остановится на этом устройстве, и ключ синхронизации будет забыт. Ваши бюджеты здесь останутся без изменений.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">Применено %2$s из %1$s исправления.</item>
+        <item quantity="few">Применено %2$s из %1$s исправлений.</item>
+        <item quantity="many">Применено %2$s из %1$s исправлений.</item>
+        <item quantity="other">Применено %2$s из %1$s исправления.</item>
+    </plurals>
+    <string name="date_to">По</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">Изменения затронут %2$s из %1$s категории.</item>
+        <item quantity="few">Изменения затронут %2$s из %1$s категорий.</item>
+        <item quantity="many">Изменения затронут %2$s из %1$s категорий.</item>
+        <item quantity="other">Изменения затронут %2$s из %1$s категории.</item>
+    </plurals>
+    <string name="report_age_change">Изменение %1$s</string>
 </resources>

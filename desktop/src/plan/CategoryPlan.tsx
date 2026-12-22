@@ -6,7 +6,7 @@ import { CalendarDays, MoonStar, Pencil, PiggyBank, Repeat, Sparkles } from "luc
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ColumnChart, Legend } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, monthName, plusMoney, shiftMonth } from "../format";
-import { getDirection, t } from "../i18n";
+import { getDirection, t, tc } from "../i18n";
 import { api } from "../bridge";
 import type { ForecastTreatment, TreatmentChoice } from "../forecastTreatment";
 import { TreatmentField } from "../TargetEditor";
@@ -669,7 +669,7 @@ function PlanTools({
     { id: "save", icon: <PiggyBank size={15} aria-hidden />, label: t("Save up for something"), hidden: !saves },
   ];
   const amountLabel = tool === "change" ? t("New target") : tool === "oneOff" ? t("Extra in that month") : t("What it costs");
-  const monthLabel = tool === "change" ? t("From") : tool === "oneOff" ? t("Month") : t("Needed by");
+  const monthLabel = tool === "change" ? tc("target change", "From") : tool === "oneOff" ? t("Month") : t("Needed by");
   // What it does to the target, in the words of the month editor's choices.
   const lead =
     tool === "save" ? (

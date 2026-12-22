@@ -1662,7 +1662,7 @@ private struct CategoryLine: View, Equatable {
         case "met": reason = String(localized: "Funded")
         default: reason = nil
         }
-        let percent = row.progress.map { String(localized: "Target \($0)% funded") }
+        let percent = row.progress.map { String(localized: "Target \($0)% funded", locale: .app) }
         return AmountPrivacy.spoken([reason, row.detail, percent].compactMap { $0 }.joined(separator: ", "))
     }
 

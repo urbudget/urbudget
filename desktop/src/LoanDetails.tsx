@@ -4,7 +4,7 @@ import { CategoryPicker, MonthInput } from "./ui";
 import { editableAmount, evaluateAmount, monthName } from "./format";
 import { parseRate, parseRateChange, rateText } from "./Planning";
 import { today, type Budget, type LoanTerms } from "./types";
-import { t } from "./i18n";
+import { t, tc } from "./i18n";
 import "./loans.css";
 import { PrivateAmountInput } from "./ui/privacy";
 
@@ -87,7 +87,7 @@ export function RateChanges({ value, onChange }: { value: Rates; onChange: (rate
             rateField.current?.focus();
           }}
         >
-          {t("From")}
+          {tc("target change", "From")}
           <MonthInput label={t("Rate change month")} value={month} onChange={setMonth} />
         </label>
         <label>
@@ -118,7 +118,7 @@ export function RateChanges({ value, onChange }: { value: Rates; onChange: (rate
         <table className="data-table">
           <thead>
             <tr>
-              <th>{t("From")}</th>
+              <th>{tc("target change", "From")}</th>
               <th className="num">{t("Annual rate")}</th>
               <th aria-label={t("Actions")} />
             </tr>

@@ -826,7 +826,7 @@ struct ComingUpView: View {
         case "short": Text(c.t("\(c.money(bill.short)) short")).foregroundStyle(Color.wgWarning).privacySensitive(c.prefs.hideWhileLocked)
         case "funded": Text(c.t("Money set aside")).foregroundStyle(Color.wgPositive)
         case "later": Text(c.t("Next month")).foregroundStyle(Color.wgMuted)
-        default: Text(bill.categoryName ?? c.t("Split")).foregroundStyle(Color.wgMuted)
+        default: Text(bill.categoryName ?? c.t("category.split")).foregroundStyle(Color.wgMuted)
         }
     }
 }

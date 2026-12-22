@@ -10,7 +10,7 @@
 import { HIDDEN_GROUP } from "../categories";
 import type { BudgetAction } from "../Guide";
 import { openCheckin, openExplain, openLearn, openPageHelp, startTour, type PageTour } from "../guideState";
-import { msg, t } from "../i18n";
+import { msg, msgc, t } from "../i18n";
 import type { RegisterFilter } from "../Register";
 import type { AttentionGroup } from "../needsCategory";
 import { openRegisterHandoff, type HandoffChip } from "../registerHandoff";
@@ -382,7 +382,7 @@ export const HANDLERS: Record<string, Handler> = {
   "account.recovery": { title: msg("Recovery"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "recovery") },
   "account.moveSync": { title: msg("Move to the new sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "moveSync") },
   "account.sync": { title: msg("Sync"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "sync") },
-  "account.billing": { title: msg("Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
+  "account.billing": { title: msgc("subscription", "Plan"), breadcrumb: [SETTINGS, SYNC], capability: "billing", needsBudget: false, open: settings("sync", "billing") },
   "account.delete": { title: msg("Delete account"), breadcrumb: [SETTINGS, SYNC], capability: "cloudAccount", needsBudget: false, open: settings("sync", "deleteAccount") },
 
   // The library.

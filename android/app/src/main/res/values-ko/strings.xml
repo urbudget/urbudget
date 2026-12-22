@@ -304,8 +304,8 @@
     <string name="filters_amount_help">금액은 출금과 입금 모두에서 검색돼요.</string>
     <string name="dates_title">날짜</string>
     <string name="date_any">전체 날짜</string>
-    <string name="date_from">출금 계좌</string>
-    <string name="date_through">종료일</string>
+    <string name="date_from">시작</string>
+    <string name="date_through">종료</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">%1$s부터</string>
     <string name="date_range_through">%1$s까지</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">세부 항목 없음</string>
     <string name="move_money">자금 이동</string>
     <string name="move_swap">바꾸기</string>
-    <string name="move_to_label">종료</string>
+    <string name="move_to_label">받는 곳</string>
     <string name="move_action">이동</string>
     <string name="move_choose_both">자금을 보낼 곳과 받을 곳을 선택하세요.</string>
     <string name="move_choose_different">서로 다른 두 곳을 선택하세요.</string>
@@ -650,7 +650,6 @@
     <string name="quick_returns">반환</string>
     <string name="quick_assigns">배정</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%2$s개 중 %1$s개 카테고리가 변경돼요.</string>
     <string name="quick_over_assigns">보유한 자금보다 더 많이 배정돼요. 미배정 금액이 %1$s이(가) 돼요.</string>
     <string name="quick_nothing_to_change">%1$s에 변경할 내용이 없어요.</string>
     <string name="quick_row_detail">%1$s → %2$s · 사용 가능 %3$s</string>
@@ -1128,7 +1127,7 @@
     <string name="library_file_missing">파일 없음</string>
     <string name="library_on_device">이 기기</string>
     <string name="library_kept_copy">보관된 사본이에요. 길게 눌러 복구할 수 있어요.</string>
-    <string name="library_open_chip">열기</string>
+    <string name="library_open_chip">열림</string>
     <string name="common_open">열기</string>
     <string name="library_new_budget">새 예산</string>
     <string name="library_help">열려 있는 예산을 탭해 이름, 통화 및 형식을 수정하세요. 다른 예산을 삭제하려면 길게 누르세요.</string>
@@ -1451,7 +1450,6 @@
     <string name="bank_fix_date">날짜(YYYY-MM-DD)</string>
     <string name="bank_fix_amount">금액(유출은 음수)</string>
     <string name="bank_fix_import_prompt">이 가져오기에서 확인이 필요한 행을 수정해 줘요. 파일 자체에 근거한 내용만 사용하고, 불명확한 부분은 질문해 줘요.</string>
-    <string name="bank_fixes_applied_of">%2$s개 중 %1$s개의 수정 사항을 적용했어요.</string>
     <string name="bank_fix_line_changed">행이 변경됨</string>
     <string name="ynab_method">가져오기 방법</string>
     <string name="ynab_method_account">YNAB 계정</string>
@@ -1576,7 +1574,7 @@
     <string name="assistant_export_report_tables">보고서 표를 Excel로 내보내기</string>
     <string name="assistant_save_text">텍스트 저장</string>
     <string name="assistant_share_report">보고서 공유</string>
-    <string name="assistant_share">비중</string>
+    <string name="assistant_share">공유</string>
     <string name="assistant_print">인쇄 / PDF</string>
     <string name="assistant_report_a_reply">응답 신고하기</string>
     <string name="assistant_send_report">신고 전송</string>
@@ -1720,7 +1718,7 @@
     <string name="sms_no_senders">이 휴대폰에서 문자를 찾지 못했어요.</string>
     <string name="sms_banks">은행 및 서비스</string>
     <string name="sms_hide_numbers">전화번호 숨기기</string>
-    <string name="sms_from">%1$s부터</string>
+    <string name="sms_from">%1$s에서</string>
     <string name="sms_reading_keep">중지하면 이미 읽은 항목은 검토에 남고 나머지는 대기해요.</string>
     <string name="sms_stop_reading">중지</string>
     <string name="sms_review_open">검토</string>
@@ -2274,7 +2272,7 @@
     <string name="reimburse_money_in">유입 금액</string>
     <string name="reimburse_new_deposit">새 입금</string>
     <string name="reimburse_already_recorded">이미 기록됨</string>
-    <string name="reimburse_from">출금 계좌</string>
+    <string name="reimburse_from">보내는 곳</string>
     <string name="reimburse_from_hint">정산해 준 사람</string>
     <string name="reimburse_optional">선택 사항</string>
     <string name="reimburse_match">일치</string>
@@ -2486,7 +2484,7 @@
     <string name="widget_net_worth_amount">순자산 %1$s</string>
     <string name="widget_recent_none">아직 거래가 없어요.</string>
     <string name="widget_to_account">%1$s까지</string>
-    <string name="widget_from_account">%1$s부터</string>
+    <string name="widget_from_account">%1$s에서</string>
     <string name="widget_no_category">카테고리 없음</string>
     <string name="widget_payday">급여일</string>
     <string name="widget_payday_none">급여를 예약하면 남은 일수를 카운트다운할 수 있어요.</string>
@@ -4035,4 +4033,12 @@
     <string name="household_you">나</string>
     <string name="sign_out_of_urbudget">UrBudget에서 로그아웃할까요?</string>
     <string name="sync_stops_on_this_device_and_it_forgets_the">이 기기에서 동기화가 중지되고 동기화 키가 삭제돼요. 여기에 저장된 예산은 그대로 유지돼요.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="other">%1$s개 중 %2$s개의 수정 사항을 적용했어요.</item>
+    </plurals>
+    <string name="date_to">종료</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="other">%1$s개 중 %2$s개 카테고리가 변경돼요.</item>
+    </plurals>
+    <string name="report_age_change">변화 %1$s</string>
 </resources>

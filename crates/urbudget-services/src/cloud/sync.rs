@@ -230,7 +230,7 @@ pub(super) fn encode_with_writers(
     // A new incarnation has no common parent. A bulk edit at the size limit
     // also uses a checkpoint. Peers can derive its net changes from their base.
     encode(urbudget_core::sync_changes::describe(None, budget), None)?
-        .ok_or_else(|| "This synced budget is too large to open.".to_string())
+        .ok_or_else(|| t!("This synced budget is too large to open."))
 }
 
 /// The one cloud operation at a time, the last pass's report, and what protocol 1 left here.

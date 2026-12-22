@@ -806,7 +806,6 @@
     <string name="quick_assigns">Assigns</string>
     <!-- An amount before (%1$s) and after (%2$s); Arabic points its arrow the way it reads. -->
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%1$s of %2$s categories change.</string>
     <string name="quick_over_assigns">This assigns more than you have: Unassigned would be %1$s.</string>
     <string name="quick_nothing_to_change">Nothing to change for %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Available %3$s</string>
@@ -994,7 +993,7 @@
     <string name="report_trend">Trend</string>
     <!-- The trend tile's note: the later half of the months (%1$s of them) against the earlier half. -->
     <plurals name="report_trend_note">
-        <item quantity="one">last %1$s months against the %1$s before</item>
+        <item quantity="one">last month against the one before</item>
         <item quantity="other">last %1$s months against the %1$s before</item>
     </plurals>
     <string name="report_trend_needs_two">needs two months or more</string>
@@ -1921,7 +1920,6 @@
     <!-- Put in the assistant's message box, for the person to send or change. -->
     <string name="bank_fix_import_prompt">Fix the lines of this import that need attention. Use only what the file itself supports, and ask me about anything that isn\'t clear.</string>
     <!-- The assistant's fixes: how many applied, of how many. -->
-    <string name="bank_fixes_applied_of">Applied %1$s of %2$s fixes.</string>
     <!-- Fixes that no longer fit the file, then why the first doesn't. -->
     <plurals name="bank_fixes_refused">
         <item quantity="one">One no longer fits: %2$s</item>
@@ -4319,7 +4317,7 @@
     <string name="search_answer_balance_of">%1$s: %2$s</string>
     <string name="search_answer_payee_default">Today %1$s gets %2$s (its saved default).</string>
     <string name="search_answer_payee_history">Today %1$s gets %2$s (from its history).</string>
-    <string name="search_answer_payee_none">%1$s has no category it gets yet.</string>
+    <string name="search_answer_payee_none">%1$s has no category yet.</string>
     <string name="search_answer_payee_saved_in">Its receipts were saved in %1$s.</string>
     <plurals name="search_answer_refunds">
         <item quantity="one">%1$s refund</item>
@@ -4736,4 +4734,14 @@
     <string name="household_you">You</string>
     <string name="sign_out_of_urbudget">Sign out of UrBudget?</string>
     <string name="sync_stops_on_this_device_and_it_forgets_the">Sync stops on this device and it forgets the sync key. Your budgets here stay as they are.</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">Applied %2$s of %1$s fix.</item>
+        <item quantity="other">Applied %2$s of %1$s fixes.</item>
+    </plurals>
+    <string name="date_to">To</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s of %1$s category will change.</item>
+        <item quantity="other">%2$s of %1$s categories will change.</item>
+    </plurals>
+    <string name="report_age_change">Change %1$s</string>
 </resources>

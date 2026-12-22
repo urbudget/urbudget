@@ -304,8 +304,8 @@
     <string name="filters_amount_help">金額は出金・入金の両方に一致します。</string>
     <string name="dates_title">日付</string>
     <string name="date_any">すべての期間</string>
-    <string name="date_from">支払い元</string>
-    <string name="date_through">終了日</string>
+    <string name="date_from">開始</string>
+    <string name="date_through">終了</string>
     <string name="date_range">%1$s〜%2$s</string>
     <string name="date_range_from">%1$sから</string>
     <string name="date_range_through">%1$sまで</string>
@@ -411,8 +411,8 @@
     <string name="ordinal_ends_2">%1$s日</string>
     <string name="ordinal_ends_3">%1$s日</string>
     <string name="ordinal_other">%1$s日</string>
-    <string name="deadline_month_first">%1$s%2$s</string>
-    <string name="deadline_day_first">%1$s%2$s</string>
+    <string name="deadline_month_first">%1$s %2$s</string>
+    <string name="deadline_day_first">%1$s %2$s</string>
     <string name="category_overspent_card">カードでの予算超過</string>
     <string name="category_overspent">予算超過</string>
     <string name="category_snoozed">スヌーズ中</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">内訳なし</string>
     <string name="move_money">資金を移動</string>
     <string name="move_swap">入れ替え</string>
-    <string name="move_to_label">終了</string>
+    <string name="move_to_label">移動先</string>
     <string name="move_action">移動</string>
     <string name="move_choose_both">移動元と移動先を選択してください。</string>
     <string name="move_choose_different">異なる2つの項目を選択してください。</string>
@@ -577,7 +577,7 @@
     <string name="show_all_count">全%1$s件を表示</string>
     <string name="assign_needed">必要額 %1$s</string>
     <string name="assign_cover">%1$s を補填</string>
-    <string name="assign_suggestion">%1$s%2$s</string>
+    <string name="assign_suggestion">%1$s %2$s</string>
     <string name="assign_spent_last_month">先月の支出済み</string>
     <string name="assign_average_assigned">平均割り当て</string>
     <string name="assign_average_spent">平均支出</string>
@@ -650,7 +650,6 @@
     <string name="quick_returns">戻入額</string>
     <string name="quick_assigns">割り当て額</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%2$s件中%1$s件のカテゴリが変更されます。</string>
     <string name="quick_over_assigns">保有資金を超える割り当てです。未割り当てが%1$sになります。</string>
     <string name="quick_nothing_to_change">%1$sに変更はありません。</string>
     <string name="quick_row_detail">%1$s → %2$s · 残高 %3$s</string>
@@ -732,7 +731,7 @@
     <string name="report_accounts_tracking">追跡</string>
     <string name="report_accounts_closed">閉鎖済み</string>
     <string name="report_total">合計</string>
-    <string name="report_average_line">%1$s%2$s</string>
+    <string name="report_average_line">%1$s %2$s</string>
     <string name="report_other">その他</string>
     <string name="report_spent_in">%1$sの支出</string>
     <string name="report_spending">支出</string>
@@ -771,7 +770,7 @@
     <string name="report_average">平均</string>
     <string name="report_highest_month">最高月</string>
     <string name="report_lowest_month">最低月</string>
-    <string name="report_day_title">%1$s%2$s</string>
+    <string name="report_day_title">%1$s %2$s</string>
     <string name="report_average_a_day">1日平均</string>
     <string name="report_no_spend_days">無支出の日</string>
     <string name="report_biggest_day">最大支出日</string>
@@ -1128,7 +1127,7 @@
     <string name="library_file_missing">ファイルが見つかりません</string>
     <string name="library_on_device">このデバイス内</string>
     <string name="library_kept_copy">保持されたコピーです。長押しして復元できます。</string>
-    <string name="library_open_chip">開く</string>
+    <string name="library_open_chip">利用中</string>
     <string name="common_open">開く</string>
     <string name="library_new_budget">新しい予算</string>
     <string name="library_help">開いている予算をタップすると名前・通貨・書式を変更できます。他の予算を長押しすると削除できます。</string>
@@ -1451,7 +1450,6 @@
     <string name="bank_fix_date">日付（YYYY-MM-DD）</string>
     <string name="bank_fix_amount">金額（出金はマイナス）</string>
     <string name="bank_fix_import_prompt">このインポートで要確認となっている行を修正してください。ファイル自体に記載のある情報のみを使い、不明な点があれば私に質問してください。</string>
-    <string name="bank_fixes_applied_of">%2$s件中%1$s件の修正を適用しました。</string>
     <string name="bank_fix_line_changed">行が変更されました</string>
     <string name="ynab_method">インポート方法</string>
     <string name="ynab_method_account">YNAB アカウント</string>
@@ -1576,7 +1574,7 @@
     <string name="assistant_export_report_tables">レポートの表を Excel にエクスポート</string>
     <string name="assistant_save_text">テキストを保存</string>
     <string name="assistant_share_report">レポートを共有</string>
-    <string name="assistant_share">割合</string>
+    <string name="assistant_share">共有</string>
     <string name="assistant_print">印刷 / PDF</string>
     <string name="assistant_report_a_reply">返信を報告</string>
     <string name="assistant_send_report">レポートを送信</string>
@@ -2274,7 +2272,7 @@
     <string name="reimburse_money_in">入金額</string>
     <string name="reimburse_new_deposit">新しい入金</string>
     <string name="reimburse_already_recorded">記録済み</string>
-    <string name="reimburse_from">支払い元</string>
+    <string name="reimburse_from">移動元</string>
     <string name="reimburse_from_hint">返金元</string>
     <string name="reimburse_optional">任意</string>
     <string name="reimburse_match">一致</string>
@@ -4035,4 +4033,12 @@
     <string name="household_you">あなた</string>
     <string name="sign_out_of_urbudget">UrBudgetからサインアウトしますか？</string>
     <string name="sync_stops_on_this_device_and_it_forgets_the">このデバイスでの同期を停止し、同期キーを削除します。ここにある予算はそのまま残ります。</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="other">%1$s件中%2$s件の修正を適用しました。</item>
+    </plurals>
+    <string name="date_to">終了</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="other">%1$s件中%2$s件のカテゴリが変更されます。</item>
+    </plurals>
+    <string name="report_age_change">変化 %1$s</string>
 </resources>

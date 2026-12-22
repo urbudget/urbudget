@@ -2264,7 +2264,7 @@ pub fn build_import(
     }).count();
     let mut problems = vec![];
     if let Some(n) = expected.count.filter(|n| *n != file.rows.len()) {
-        problems.push(t!("{expected} rows expected, {found} found", expected = n, found = file.rows.len()));
+        problems.push(t!("{expected|# row|# rows} expected, {found} found", expected = n, found = file.rows.len()));
     }
     if let Some(x) = expected.outflow.filter(|x| *x != outflow) {
         problems.push(t!("money out {expected} expected, {found} found", expected = money(x), found = money(outflow)));

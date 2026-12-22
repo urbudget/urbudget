@@ -317,7 +317,7 @@ private struct PlanToolEditor: View {
             PlanAmountField(label: edit.kind == .change ? String(localized: "New target") : edit.kind == .oneOff ? String(localized: "Extra in that month") : String(localized: "What it costs"),
                             amount: edit, base: edit.kind == .change ? edit.target : 0)
             if edit.kind == .change { QuickAmounts(amount: edit, choices: PlanMonthEdit.tenPercent(edit.target)) }
-            MonthRow(title: edit.kind == .change ? String(localized: "From") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
+            MonthRow(title: edit.kind == .change ? String(localized: "target.change.fromLabel", defaultValue: "From", comment: "Month a target change starts.") : edit.kind == .oneOff ? String(localized: "Month") : String(localized: "Needed by"),
                      month: $edit.month, limits: MonthLimits(earliest: edit.next))
             FormErrorView(message: edit.problem ?? (edit.value ?? 0 > 0 ? edit.refusal : nil))
             PlanOutcome(planner: planner, category: edit.category, before: edit.before) { lead }

@@ -133,11 +133,16 @@ enum BankStatementText {
         let year = y.count == 2 ? 2000 + written : written
         let calendar = Calendar(identifier: .gregorian)
         let named = DateFormatter()
-        named.locale = AppLanguage.isRightToLeft ? Locale.app : Locale(identifier: "en_GB")
+        named.locale = AppLanguage.code != "en" ? Locale.app : Locale(identifier: "en_GB")
         named.calendar = calendar
         named.timeZone = TimeZone(identifier: "UTC")
-        // Arabic: the day, month name and year in the order of the person's Arabic region, with Western digits.
-        if AppLanguage.isRightToLeft { named.setLocalizedDateFormatFromTemplate("dMMMMy") } else { named.dateFormat = "d MMMM yyyy" }
+        // Non-English languages: day, full month name and year in the language's order, with Western digits.
+        if AppLanguage.code != "en" {
+            named.setLocalizedDateFormatFromTemplate("dMMMMy")
+            named.dateFormat = named.dateFormat.replacingOccurrences(of: " G", with: "").replacingOccurrences(of: "G", with: "")
+        } else {
+            named.dateFormat = "d MMMM yyyy"
+        }
         func read(_ day: Int, _ month: Int) -> String? {
             let parts = DateComponents(calendar: calendar, timeZone: named.timeZone, year: year, month: month, day: day)
             guard parts.isValidDate, let date = parts.date else { return nil }

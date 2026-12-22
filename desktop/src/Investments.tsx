@@ -33,7 +33,7 @@ import type { Saved, Transform } from "./useBudget";
 import { workflow } from "./steps";
 import { BusyLabel, BusySpinner, Placeholder, SlowSpinner, Tabs, useKeptRoom, usePageData, useToast } from "./ui";
 import { daysAgo } from "./BankSync";
-import { monthNames, t, tn } from "./i18n";
+import { monthNames, t, tc, tn } from "./i18n";
 import "./import.css";
 import "./reports.css";
 import "./investments.css";
@@ -1218,7 +1218,7 @@ export function HoldingsHeader({
         {actions &&
           (status?.connected ? (
             <button className="secondary" disabled={busy} onClick={() => void syncNow()}>
-              <BusySpinner busy={busy} icon={RefreshCw} /> <BusyLabel busy={busy} idle={t("Sync")} working={t("Syncing…")} />
+              <BusySpinner busy={busy} icon={RefreshCw} /> <BusyLabel busy={busy} idle={tc("command", "Sync")} working={t("Syncing…")} />
             </button>
           ) : (
             status && (

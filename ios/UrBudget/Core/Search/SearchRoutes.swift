@@ -201,7 +201,7 @@ enum SearchRoutes {
             a("account.recovery", "recovery", String(localized: "Recovery")),
             a("account.moveSync", "moveSync", String(localized: "Move to the new sync")),
             a("account.sync", "sync", String(localized: "Sync")),
-            a("account.billing", "billing", String(localized: "Plan")),
+            a("account.billing", "billing", String(localized: "subscription.plan", defaultValue: "Plan")),
             a("account.delete", "delete", String(localized: "Delete account")),
             // Library and data
             SearchHandler(key: "library.open", target: .page(.library, anchor: nil), title: library, breadcrumb: [more]),

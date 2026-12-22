@@ -69,6 +69,7 @@ import app.urbudget.nativeapp.PageHelp
 import app.urbudget.nativeapp.WeeklyReminder
 import app.urbudget.nativeapp.isPracticeBudget
 import app.urbudget.nativeapp.Words
+import app.urbudget.nativeapp.subcategoryPath
 import androidx.compose.ui.res.stringResource
 import app.urbudget.nativeapp.fixImportText
 import app.urbudget.nativeapp.widgets.AppLink
@@ -717,7 +718,7 @@ private fun BudgetContent(vm: BudgetViewModel, state: BudgetUiState, setup: Setu
         state.budget?.let { b ->
             val own = (b.rows("accounts") + b.rows("categories")).associate { it.text("id") to it.text("name") }
             // A child by its parent's id and its own (SearchViews.subjectName): "Groceries › Fruit".
-            own + b.rows("subcategories").associate { "${it.text("categoryId")}/${it.text("id")}" to "${own[it.text("categoryId")].orEmpty()} › ${it.text("name")}" }
+            own + b.rows("subcategories").associate { "${it.text("categoryId")}/${it.text("id")}" to subcategoryPath(own[it.text("categoryId")].orEmpty(), it.text("name")) }
         }.orEmpty()
     }
     // Every destination's title in the app's language (SearchTitles), read again when it changes.

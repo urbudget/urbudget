@@ -405,7 +405,7 @@ struct ReimburseSheet: View {
                     Label("Date", systemImage: "calendar")
                 }
                 NavigationLink(value: ReimburseRoute.payee) {
-                    PlanningPickerRow(icon: "person", label: String(localized: "From"), value: from.isEmpty ? nil : from,
+                    PlanningPickerRow(icon: "person", label: String(localized: "from.source", defaultValue: "From"), value: from.isEmpty ? nil : from,
                                       placeholder: String(localized: "Who paid you back"))
                 }
                 LabeledContent {

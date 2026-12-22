@@ -522,7 +522,7 @@ export function OverTime({ scope }: { scope: Scope }) {
             label: t("Trend"),
             value: change === null ? "—" : rateText(change, 0, true),
             note: trend
-              ? tn(trend.months, "last {count} months against the {count} before", "last {count} months against the {count} before")
+              ? tn(trend.months, "last month against the one before", "last {count} months against the {count} before")
               : t("needs two months or more"),
             tone: trend && change !== null ? (trend.direction === "up" ? "negative" : "positive") : undefined,
           },

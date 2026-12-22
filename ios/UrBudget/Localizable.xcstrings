@@ -359,7 +359,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Suivi pour la première fois sur cette période, la valeur de ce jour compte donc comme argent ajouté : %@."
+            "value": "Suivi pour la première fois sur cette période, la valeur de ce jour compte donc comme argent ajouté : %@."
           }
         },
         "it": {
@@ -1982,7 +1982,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسحب ≡ لنقل فئة، ولو إلى مجموعة أخرى. انقر الفئات لنقل عدة فئات معًا."
+            "value": "اسحب ≡ لنقل فئة، ولو إلى مجموعة أخرى. اضغط على الفئات لنقل عدة فئات معًا."
           }
         },
         "de": {
@@ -9778,13 +9778,13 @@
                   "many": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg تصحيحًا لم تعد تنطبق"
+                      "value": "%arg تصحيحًا لم يعد ينطبق"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg تصحيح لم تعد تنطبق"
+                      "value": "%arg تصحيح لم يعد ينطبق"
                     }
                   }
                 }
@@ -20798,7 +20798,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld of %2$#@total@ change."
+            "value": "%1$lld of %2$#@total@ will change."
           },
           "substitutions": {
             "total": {
@@ -20809,7 +20809,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg categories"
+                      "value": "%arg category"
                     }
                   },
                   "other": {
@@ -21101,7 +21101,7 @@
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg 个类别"
+                      "value": "%arg 个分类"
                     }
                   }
                 }
@@ -21156,13 +21156,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg مستفيد"
+                      "value": "مستفيد واحد"
                     }
                   },
                   "two": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg مستفيدَين"
+                      "value": "مستفيدَين"
                     }
                   },
                   "few": {
@@ -21570,7 +21570,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 طلبات"
+                      "value": "0 طلب"
                     }
                   },
                   "one": {
@@ -27569,7 +27569,7 @@
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg 已暂停"
+                      "value": "%arg 项已暂停"
                     }
                   }
                 }
@@ -35967,7 +35967,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "All %1$#@visible@ in %2$@."
+            "value": "%1$#@visible@ in %2$@."
           },
           "substitutions": {
             "visible": {
@@ -35978,13 +35978,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg visible categories"
+                      "value": "The %arg visible category"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg visible categories"
+                      "value": "All %arg visible categories"
                     }
                   }
                 }
@@ -36270,7 +36270,7 @@
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg 个可见类别"
+                      "value": "%arg 个可见分类"
                     }
                   }
                 }
@@ -57484,7 +57484,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已与 YNAB 计画核对 %1$lld 个类别月份：%2$#@found@。"
+            "value": "已与 YNAB 计划核对 %1$lld 个分类月份：%2$#@found@。"
           },
           "substitutions": {
             "found": {
@@ -66822,7 +66822,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "目前计画与变更后对比"
+            "value": "目前计划与变更后对比"
           }
         },
         "zh-Hant": {
@@ -76469,7 +76469,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Alle %lld fälligen buchen"
+                  "value": "%lld fällige buchen"
                 }
               },
               "other": {
@@ -76487,7 +76487,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Enter all %lld due"
+                  "value": "Enter the %lld due"
                 }
               },
               "other": {
@@ -76505,7 +76505,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Registrar la %lld pendiente"
+                  "value": "Registrar la pendiente"
                 }
               },
               "other": {
@@ -77897,7 +77897,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Die %lld fällige geplante Buchung wurde gebucht."
+                  "value": "Die fällige geplante Buchung wurde gebucht."
                 }
               },
               "other": {
@@ -77933,7 +77933,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Se registró la %lld programación pendiente."
+                  "value": "Se registró la programación pendiente."
                 }
               },
               "other": {
@@ -77969,7 +77969,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Registrata la %lld pianificazione in scadenza."
+                  "value": "Registrata la pianificazione in scadenza."
                 }
               },
               "other": {
@@ -78541,7 +78541,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Cada %lld mes"
+                  "value": "Cada mes"
                 }
               },
               "other": {
@@ -78559,7 +78559,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Tous les %lld mois"
+                  "value": "Par période de %lld mois"
                 }
               },
               "other": {
@@ -78577,7 +78577,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Ogni %lld mese"
+                  "value": "Ogni mese"
                 }
               },
               "other": {
@@ -78619,7 +78619,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Co %lld miesiąc"
+                  "value": "Co miesiąc"
                 }
               },
               "few": {
@@ -78667,7 +78667,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Каждый %lld месяц"
+                  "value": "Раз в %lld месяц"
                 }
               },
               "few": {
@@ -78697,7 +78697,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "%lld ayda bir"
+                  "value": "Her ay"
                 }
               },
               "other": {
@@ -78839,7 +78839,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Chaque semaine (%lld)"
+                  "value": "Par période de %lld semaine"
                 }
               },
               "other": {
@@ -78947,7 +78947,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Каждую %lld неделю"
+                  "value": "Раз в %lld неделю"
                 }
               },
               "few": {
@@ -79119,7 +79119,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Chaque année (%lld)"
+                  "value": "Par période de %lld an"
                 }
               },
               "other": {
@@ -79227,7 +79227,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Каждый %lld год"
+                  "value": "Раз в %lld год"
                 }
               },
               "few": {
@@ -81171,7 +81171,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "预期收入用于协助比较目标与计画，不会增加“未分配”中的资金。"
+            "value": "预期收入用于协助比较目标与计划，不会增加“未分配”中的资金。"
           }
         },
         "zh-Hant": {
@@ -84598,7 +84598,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Saldoprognose der Budgetkonten für den nächsten %lld Monat"
+                  "value": "Saldoprognose der Budgetkonten für den nächsten Monat"
                 }
               },
               "other": {
@@ -84634,7 +84634,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Saldo proyectado de las cuentas del presupuesto para el próximo %lld mes"
+                  "value": "Saldo proyectado de las cuentas del presupuesto para el próximo mes"
                 }
               },
               "other": {
@@ -84670,7 +84670,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Saldo previsto dei conti di budget per il prossimo %lld mese"
+                  "value": "Saldo previsto dei conti di budget per il prossimo mese"
                 }
               },
               "other": {
@@ -84742,7 +84742,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Previsão de saldo das contas do orçamento para o próximo %lld mês"
+                  "value": "Previsão de saldo das contas do orçamento para %lld mês à frente"
                 }
               },
               "other": {
@@ -85109,19 +85109,19 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "支払い元"
+            "value": "開始"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "출금 계좌"
+            "value": "시작"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Z"
+            "value": "Od"
           }
         },
         "pt-BR": {
@@ -85133,25 +85133,25 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Откуда"
+            "value": "С"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kaynak"
+            "value": "Başlangıç"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "来源账户"
+            "value": "起始"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "來源帳戶"
+            "value": "起始"
           }
         }
       }
@@ -89922,7 +89922,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Imported %1$#@count@ into %2$@. They're waiting for your approval."
+            "value": "Imported %1$#@count@ into %2$@, waiting for your approval."
           },
           "substitutions": {
             "count": {
@@ -90325,7 +90325,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Imported %lld transaction. They're waiting for your approval."
+                  "value": "Imported %lld transaction. It's waiting for your approval."
                 }
               },
               "other": {
@@ -92516,7 +92516,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在网页版 YNAB 开启您的计画菜单并导出。选择下载的 .zip 文件，或其内的 Register 与 Plan 文件。"
+            "value": "在网页版 YNAB 开启您的计划菜单并导出。选择下载的 .zip 文件，或其内的 Register 与 Plan 文件。"
           }
         },
         "zh-Hant": {
@@ -102644,7 +102644,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "制定还款计画"
+            "value": "制定还款计划"
           }
         },
         "zh-Hant": {
@@ -108283,7 +108283,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Ihre %lld Kategorie verschieben nach"
+                  "value": "Ihre Kategorie verschieben nach"
                 }
               },
               "other": {
@@ -108319,7 +108319,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Mover su %lld categoría a"
+                  "value": "Mover su categoría a"
                 }
               },
               "other": {
@@ -108355,7 +108355,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Sposta la sua %lld categoria in"
+                  "value": "Sposta la sua categoria in"
                 }
               },
               "other": {
@@ -108427,7 +108427,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Mover sua %lld categoria para"
+                  "value": "Mover %lld categoria para"
                 }
               },
               "other": {
@@ -117612,7 +117612,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "尚未保存任何内容。UrBudget 已根据 YNAB 的交易重建您的计画，但下列项目与 YNAB 显示不同。"
+            "value": "尚未保存任何内容。UrBudget 已根据 YNAB 的交易重建您的计划，但下列项目与 YNAB 显示不同。"
           }
         },
         "zh-Hant": {
@@ -117776,7 +117776,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已无欠款，或计画仍在计算中。"
+            "value": "已无欠款，或计划仍在计算中。"
           }
         },
         "zh-Hant": {
@@ -119627,7 +119627,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "今すぐ一括返済"
+            "value": "今すぐの一時支払い"
           }
         },
         "ko": {
@@ -127887,7 +127887,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Possible refund · %1$#@purchases@ from %2$@ match"
+            "value": "Possible refund · %1$#@purchases@ from %2$@"
           },
           "substitutions": {
             "purchases": {
@@ -127898,13 +127898,13 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg purchases"
+                      "value": "%arg matching purchase"
                     }
                   },
                   "other": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg purchases"
+                      "value": "%arg matching purchases"
                     }
                   }
                 }
@@ -148411,73 +148411,73 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Anteil"
+            "value": "Teilen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Porcentaje"
+            "value": "Compartir"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Part"
+            "value": "Partager"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quota"
+            "value": "Condividi"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "割合"
+            "value": "共有"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "비중"
+            "value": "공유"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Udział"
+            "value": "Udostępnij"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Participação"
+            "value": "Compartilhar"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Доля"
+            "value": "Поделиться"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pay"
+            "value": "Paylaş"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "占比"
+            "value": "分享"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "占比"
+            "value": "分享"
           }
         }
       }
@@ -148658,25 +148658,25 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ansicht"
+            "value": "Tabellenblatt"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Panel"
+            "value": "Hoja"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Panneau"
+            "value": "Feuille"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scheda"
+            "value": "Foglio"
           }
         },
         "ja": {
@@ -148700,13 +148700,13 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Painel"
+            "value": "Planilha"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Панель"
+            "value": "Лист"
           }
         },
         "tr": {
@@ -148718,13 +148718,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "表单"
+            "value": "工作表"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "表單"
+            "value": "工作表"
           }
         }
       }
@@ -154940,7 +154940,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开始新计画"
+            "value": "开始新计划"
           }
         },
         "zh-Hant": {
@@ -155350,7 +155350,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "开始您的计画"
+            "value": "开始您的计划"
           }
         },
         "zh-Hant": {
@@ -158711,7 +158711,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "Die %arg Kategorie"
+                      "value": "Die Kategorie"
                     }
                   },
                   "other": {
@@ -158767,7 +158767,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "La %arg categoría"
+                      "value": "La categoría"
                     }
                   },
                   "other": {
@@ -163020,7 +163020,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Esta Cuenta de Apple no tiene ninguna suscripción activa a Sync."
+            "value": "Esta Cuenta de Apple no tiene ninguna suscripción activa a la sincronización."
           }
         },
         "fr": {
@@ -163032,7 +163032,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Questo Apple Account non ha un abbonamento Sync attivo."
+            "value": "Questo Apple Account non ha un abbonamento di sincronizzazione attivo."
           }
         },
         "ja": {
@@ -165404,25 +165404,25 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Jusqu'au"
+            "value": "Jusqu'à"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fino al"
+            "value": "Fino a"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "終了日"
+            "value": "終了"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "종료일"
+            "value": "종료"
           }
         },
         "pl": {
@@ -165452,13 +165452,13 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "结束日期"
+            "value": "结束"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "結束日期"
+            "value": "結束"
           }
         }
       }
@@ -165562,7 +165562,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 طلبات"
+                      "value": "0 طلب"
                     }
                   },
                   "one": {
@@ -166481,13 +166481,13 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vers"
+            "value": "Jusqu'à"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "A"
+            "value": "Fino a"
           }
         },
         "ja": {
@@ -166511,7 +166511,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Para"
+            "value": "Até"
           }
         },
         "ru": {
@@ -166523,19 +166523,19 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Hedef"
+            "value": "Bitiş"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "至"
+            "value": "结束"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "至"
+            "value": "結束"
           }
         }
       }
@@ -178113,7 +178113,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se restauró tu suscripción del App Store a Sync."
+            "value": "Se restauró tu suscripción del App Store a la sincronización."
           }
         },
         "fr": {
@@ -178125,7 +178125,7 @@
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Il tuo abbonamento App Store a Sync è stato ripristinato."
+            "value": "Il tuo abbonamento App Store alla sincronizzazione è stato ripristinato."
           }
         },
         "ja": {
@@ -180688,13 +180688,13 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تفصيل"
+            "value": "مقسَّمة"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Aufteilen"
+            "value": "Aufgeteilt"
           }
         },
         "en": {
@@ -180706,19 +180706,19 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dividir"
+            "value": "Dividida"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Diviser"
+            "value": "Divisée"
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dividi"
+            "value": "Divisa"
           }
         },
         "ja": {
@@ -180736,25 +180736,25 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Podziel"
+            "value": "Podział"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dividir"
+            "value": "Dividida"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разделить"
+            "value": "Разделение"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Böl"
+            "value": "Bölünmüş"
           }
         },
         "zh-Hans": {
@@ -182184,7 +182184,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "letzter %arg Monat"
+                      "value": "letzter Monat"
                     }
                   },
                   "other": {
@@ -182204,7 +182204,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "den %arg davor"
+                      "value": "den davor"
                     }
                   },
                   "other": {
@@ -182232,7 +182232,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg months"
+                      "value": "month"
                     }
                   },
                   "other": {
@@ -182252,7 +182252,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg before"
+                      "value": "one before"
                     }
                   },
                   "other": {
@@ -182280,7 +182280,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "último %arg mes"
+                      "value": "último mes"
                     }
                   },
                   "other": {
@@ -182300,7 +182300,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "al %arg anterior"
+                      "value": "al anterior"
                     }
                   },
                   "other": {
@@ -182348,7 +182348,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "au %arg précédent"
+                      "value": "au précédent (%arg)"
                     }
                   },
                   "other": {
@@ -182376,7 +182376,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "ultimo %arg mese"
+                      "value": "ultimo mese"
                     }
                   },
                   "other": {
@@ -182396,7 +182396,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "%arg precedente"
+                      "value": "quello precedente"
                     }
                   },
                   "other": {
@@ -182496,7 +182496,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "ostatni %arg miesiąc"
+                      "value": "ostatni miesiąc"
                     }
                   },
                   "few": {
@@ -182528,7 +182528,7 @@
                   "one": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "poprzedniego (%arg)"
+                      "value": "poprzedniego"
                     }
                   },
                   "few": {
@@ -188802,7 +188802,7 @@
               "zero": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "أُرفقت أول 200 معاملة فقط من أصل %lld معاملات محددة."
+                  "value": "أُرفقت أول 200 معاملة فقط من أصل %lld معاملة محددة."
                 }
               },
               "one": {
@@ -194235,7 +194235,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "انقر يومًا لعرض إنفاقه، ومرة أخرى لعرض معاملاته."
+            "value": "اضغط على يوم لعرض إنفاقه، ومرة أخرى لعرض معاملاته."
           }
         },
         "de": {
@@ -194317,7 +194317,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "انقر مستفيدًا لعرض أرقامه، ومرة أخرى لعرض معاملاته. تعرض المربعات المستفيدين ذوي الإنفاق الصافي، بلون المجموعة التي ذهب إليها معظمه؛ ويشمل الإجمالي والجدول المبالغ المستردة."
+            "value": "اضغط على مستفيد لعرض أرقامه، ومرة أخرى لعرض معاملاته. تعرض المربعات المستفيدين ذوي الإنفاق الصافي، بلون المجموعة التي ذهب إليها معظمه؛ ويشمل الإجمالي والجدول المبالغ المستردة."
           }
         },
         "de": {
@@ -194645,7 +194645,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "انقر على معاملة في القائمة لعرضها أو تعديلها هنا."
+            "value": "اضغط على معاملة في القائمة لعرضها أو تعديلها هنا."
           }
         },
         "de": {
@@ -195559,7 +195559,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "UrBudget es gratis. Sync es una suscripción opcional. El App Store muestra su precio y gestiona el pago."
+            "value": "UrBudget es gratis. La sincronización es una suscripción opcional. El App Store muestra su precio y gestiona el pago."
           }
         },
         "fr": {
@@ -195729,7 +195729,7 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Les icônes d’état restent visibles dans « Disponible »."
+            "value": "Les icônes d’état restent visibles dans « Disponible »."
           }
         },
         "it": {
@@ -243958,7 +243958,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 مهام"
+                      "value": "0 مهمة"
                     }
                   },
                   "one": {
@@ -256276,7 +256276,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Überweisungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern."
+            "value": "Umbuchungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern."
           }
         },
         "fr": {
@@ -256312,13 +256312,13 @@
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Yatırım hesaplarına aktarımlar bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir."
+            "value": "Yatırım hesaplarına yapılan transferler bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przelewy na rachunki inwestycyjne nie zmieniają nadwyżki budżetowej. Skategoryzowane spłaty kredytów mogą ją zmniejszyć."
+            "value": "Przelewy na rachunki inwestycyjne nie zmieniają nadwyżki budżetowej. Skategoryzowane spłaty pożyczek mogą ją zmniejszyć."
           }
         },
         "ru": {
@@ -262899,7 +262899,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Zaplanowany rachunek z terminem w ciągu najbliższego %lld dnia, na który w kategorii brakuje jeszcze środków"
+                  "value": "Zaplanowany rachunek z terminem w ciągu najbliższego dnia, na który w kategorii brakuje jeszcze środków"
                 }
               },
               "few": {
@@ -263658,7 +263658,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Die geschätzten Gebühren wurden hinzugefügt."
+            "value": "Die geschätzten Belastungen wurden hinzugefügt."
           }
         },
         "fr": {
@@ -269019,7 +269019,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Termin w ciągu najbliższego %lld dnia."
+                  "value": "Termin w ciągu najbliższego dnia."
                 }
               },
               "few": {
@@ -269854,7 +269854,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Geschätzte Gebühren, die diese Zeilen ersetzen"
+            "value": "Geschätzte Belastungen, die durch diese Zeilen ersetzt werden"
           }
         },
         "fr": {
@@ -269902,7 +269902,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расчётные начисления, которые заменяют эти строки"
+            "value": "Расчётные начисления, заменяемые этими строками"
           }
         },
         "zh-Hant": {
@@ -271974,7 +271974,7 @@
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uma cobrança no empréstimo reúne %1$#@lines@ (%2$@), mantida como registro do extrato; o pagamento vira uma transferência."
+            "value": "Uma cobrança no empréstimo registra %1$#@lines@ (%2$@), mantida como registro do extrato; o pagamento vira uma transferência."
           },
           "substitutions": {
             "lines": {
@@ -272142,7 +272142,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Это объединит %1$#@lines@ (%2$@) в одно начисление по кредиту как запись выписки; платёж станет одним переводом."
+            "value": "Это преобразует %1$#@lines@ (%2$@) в одно начисление по кредиту как запись выписки; платёж станет одним переводом."
           },
           "substitutions": {
             "lines": {
@@ -275975,7 +275975,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Brak przekroczeń, a rachunki z terminem w ciągu najbliższego %lld dnia są pokryte."
+                  "value": "Brak przekroczeń, a rachunki z terminem w ciągu najbliższego dnia są pokryte."
                 }
               },
               "few": {
@@ -277669,7 +277669,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 دفعات"
+                      "value": "0 دفعة"
                     }
                   },
                   "one": {
@@ -285202,7 +285202,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Für die Rate vom %@ wurden Gebühren mehrfach erfasst."
+            "value": "Für die Rate vom %@ wurden Belastungen mehrfach erfasst."
           }
         },
         "fr": {
@@ -290396,7 +290396,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 معاملات"
+                      "value": "0 معاملة"
                     }
                   },
                   "one": {
@@ -298548,13 +298548,13 @@
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Comment cette catégorie s’additionne"
+            "value": "Comment se calcule cette catégorie"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Como esta categoria soma"
+            "value": "Como esta categoria é calculada"
           }
         },
         "ja": {
@@ -301442,7 +301442,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 دفعات"
+                      "value": "0 دفعة"
                     }
                   },
                   "one": {
@@ -313328,7 +313328,7 @@
               "one": {
                 "stringUnit": {
                   "state": "translated",
-                  "value": "Rachunki z terminem w ciągu najbliższego %lld dnia są pokryte."
+                  "value": "Rachunki z terminem w ciągu najbliższego dnia są pokryte."
                 }
               },
               "few": {
@@ -315474,7 +315474,7 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cómo se suma Disponible"
+            "value": "Cómo se calcula Disponible"
           }
         },
         "de": {
@@ -315589,7 +315589,7 @@
                   "zero": {
                     "stringUnit": {
                       "state": "translated",
-                      "value": "0 فئات"
+                      "value": "0 فئة"
                     }
                   },
                   "one": {
@@ -316892,7 +316892,7 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Geschätzte Gebühren, die diese Teilbeträge ersetzen"
+            "value": "Geschätzte Belastungen, die durch diese Teilbeträge ersetzt werden"
           }
         },
         "es": {
@@ -316940,7 +316940,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Расчётные начисления, которые заменяют эти части"
+            "value": "Расчётные начисления, заменяемые этими частями"
           }
         },
         "tr": {
@@ -338495,6 +338495,270 @@
           "stringUnit": {
             "state": "translated",
             "value": "開啟您 UrBudget 帳號中的預算，或加入您受邀的預算"
+          }
+        }
+      }
+    },
+    "from.source": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "From"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "من"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Von"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Da"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動元"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "보내는 곳"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Z"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "De"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Откуда"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kaynak"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来源"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "來源"
+          }
+        }
+      }
+    },
+    "move.to": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "إلى"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nach"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vers"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移動先"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "받는 곳"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Do"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Para"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Куда"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hedef"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目標"
+          }
+        }
+      }
+    },
+    "subscription.plan": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الاشتراك"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Abo"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forfait"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Piano"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プラン"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "요금제"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plano"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Тариф"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plan"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方案"
           }
         }
       }

@@ -2183,7 +2183,7 @@ fun ageView(data: ReportData): AgeView {
             val prior = values.getOrNull(i - 1)
             val delta = if (prior != null) values[i]?.minus(prior) else null
             FigureRow(m, reportMonthName(m, short = true), values[i]?.toString() ?: "—",
-                delta?.let { Words[R.string.report_change] + " " + (if (it > 0) "+" else "") + it })
+                delta?.let { Words[R.string.report_age_change, Money.ltr("${if (it > 0) "+" else ""}$it")] })
         })
 }
 
@@ -3186,7 +3186,7 @@ private fun subcategoryId(row: JSONObject): String? = row.str("subcategoryId").t
 private fun subcategoryName(row: JSONObject): String {
     if (subcategoryId(row) == null) return Words[R.string.reports_no_subcategory]
     val ordinal = row.optInt("ordinal", 0)
-    return if (ordinal > 1) "${row.str("name")} ($ordinal)" else row.str("name")
+    return if (ordinal > 1) Words[R.string.subcategory_numbered, row.str("name"), Money.count(ordinal.toLong())] else row.str("name")
 }
 
 /** A row of a category's breakdown: a child, or its spending with none ([id] null). */

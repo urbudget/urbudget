@@ -1000,7 +1000,7 @@ internal fun MoveMoneySheet(request: MoveRequest, budget: JSONObject, summary: J
                 }
             }
             ListCard(Modifier.border(1.dp, ur.border, RoundedCornerShape(18.dp))) {
-                MoveEnd(stringResource(R.string.date_from), from, ::name, ::available, currency) { picking = "from" }
+                MoveEnd(stringResource(R.string.reimburse_from), from, ::name, ::available, currency) { picking = "from" }
                 Box(Modifier.fillMaxWidth()) {
                     Hairline(Modifier.align(Alignment.Center))
                     Box(Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(ur.surface).border(1.dp, ur.border, CircleShape)
@@ -1357,7 +1357,7 @@ internal fun QuickAssignDialog(budget: JSONObject, summary: JSONObject, month: S
                             color = if (after.optLong("unassignedAfter") < 0) ur.negative else ur.text)
                         AmountRevealButton(reveal)
                     }
-                    Text(stringResource(R.string.quick_categories_change, "${list.size}", "$visible"), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    Text(countText(R.plurals.quick_categories_change_count, visible, Money.count(list.size.toLong())), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
                 }
                 if (after.optLong("unassignedAfter") < 0) item(key = "over") {
                     Notice(stringResource(R.string.quick_over_assigns, amount(after.optLong("unassignedAfter"))), tone = "negative", icon = Icons.Outlined.WarningAmber)

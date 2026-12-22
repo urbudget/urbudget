@@ -1437,7 +1437,7 @@ struct ReportMiniBars: View {
     private var spoken: String {
         let labels = model.series.map(\.label)
         if labels.count == 2 { return String(localized: "\(labels[0]) and \(labels[1]) by month") }
-        let joined = labels.joined(separator: " and ")
+        let joined = AppLanguage.list(labels)
         return String(localized: "\(joined) by month")
     }
 
