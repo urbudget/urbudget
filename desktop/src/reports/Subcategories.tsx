@@ -8,8 +8,8 @@ import { PointControls, usePoint } from "./Inspection";
 import { ChangesPanel } from "./Changes";
 import { OTHER, Panel, SERIES, Tiles, firstDay, fmt, groupLabel, lastDay, share, type ReportData, type Scope, type SubcategoryFigures } from "./shared";
 
-/** No subcategory's colour: quieter than Other's, which can be beside it. */
-const NONE = "color-mix(in srgb, var(--series-other) 65%, var(--surface))";
+/** No subcategory's colour: a grey of its own, as Other's can be beside it. */
+const NONE = "var(--series-plain)";
 type Row = SubcategoryFigures["rows"][number];
 /** A row's key in the charts: its id, or `__none` for No subcategory. */
 const keyOf = (row: Row) => row.subcategoryId ?? "__none";

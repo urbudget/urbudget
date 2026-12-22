@@ -18,7 +18,8 @@ enum ReportPalette {
 
     static let series: [Color] = zip(light, dark).map { Color(light: $0, dark: $1) }
     static let other = Color(light: 0xA3A8B0, dark: 0x5D636C)
-    static let plain = Color(light: blend(surfaceLight, 0xA3A8B0, 0.6), dark: blend(surfaceDark, 0x5D636C, 0.6))
+    /// Spending with no subcategory: the other grey, clear of Other's on either background.
+    static let plain = Color(light: 0x7C828C, dark: 0x8E949E)
     /// How strongly the month still under way is drawn.
     static let soFar = 0.45
     /// Heat levels 0 (nothing spent) to 5, Android's own scale: one blue, darker for more on
@@ -1002,15 +1003,27 @@ struct ReportBarRowView: View {
 struct ReportDivergingRowView: View {
     var row: ReportDivRow
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         let color = ReportPalette.color(row.color)
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Text(row.label).lineLimit(1)
-                Spacer(minLength: 8)
-                Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit().lineLimit(1)
-                Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit().lineLimit(1)
+            Group {
+                if typeSize.isAccessibilitySize {
+                    // Large text: the name, the change and the average each take their own line.
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.label)
+                        change
+                        average
+                    }
+                } else {
+                    HStack(spacing: 8) {
+                        Text(row.label).lineLimit(1)
+                        Spacer(minLength: 8)
+                        change.lineLimit(1)
+                        average.lineLimit(1)
+                    }
+                }
             }
             .font(.subheadline)
             // Hidden amounts (AmountPrivacy): the bars' lengths compare the changes, so they're left out.
@@ -1021,6 +1034,9 @@ struct ReportDivergingRowView: View {
         .accessibilityLabel(row.label)
         .accessibilityValue("\(AmountPrivacy.spoken(row.valueText)), \(AmountPrivacy.spoken(row.detail))")
     }
+
+    private var change: Text { Text(amounts: row.valueText).fontWeight(.semibold).monospacedDigit() }
+    private var average: Text { Text(amounts: row.detail).font(.footnote).foregroundStyle(Color.secondary).monospacedDigit() }
 
     /// Placed by offsets from the left edge, so it's laid out left to right and mirrored by hand in Arabic.
     private func bar(_ color: Color) -> some View {
