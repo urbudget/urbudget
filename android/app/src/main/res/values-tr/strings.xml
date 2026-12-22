@@ -4217,4 +4217,5 @@
     <string name="report_subcategories_help_refunds">İadeler harcamayı düşürür, bu yüzden bir alt kategori negatif olabilir. Halka yalnızca net harcaması olanları gösterir; toplam ve liste iadeleri de içerir.</string>
     <string name="report_subcategories_with_spending">Harcama yapılan alt kategoriler</string>
     <string name="report_categories_help_detail">Alt kategorilerini görmek için bir kategori seçin; alt kategorisi yoksa işlemleri gösterilir.</string>
+    <string name="chart_see_subcategories">Alt kategorileri gör</string>
 </resources>

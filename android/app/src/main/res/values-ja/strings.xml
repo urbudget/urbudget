@@ -3988,4 +3988,5 @@
     <string name="report_subcategories_help_refunds">返金は支出から差し引かれるため、サブカテゴリがマイナスになることがあります。ドーナツグラフは純支出があるもののみを表示し、合計と一覧には返金が含まれます。</string>
     <string name="report_subcategories_with_spending">支出のあるサブカテゴリ</string>
     <string name="report_categories_help_detail">カテゴリを選択するとサブカテゴリが、サブカテゴリがない場合は取引が表示されます。</string>
+    <string name="chart_see_subcategories">サブカテゴリを見る</string>
 </resources>

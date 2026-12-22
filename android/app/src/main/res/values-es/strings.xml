@@ -4263,4 +4263,5 @@
     <string name="report_subcategories_help_refunds">Las devoluciones reducen el gasto, por lo que una subcategoría puede ser negativa. El anillo muestra solo las que tienen gasto neto; el total y la lista incluyen devoluciones.</string>
     <string name="report_subcategories_with_spending">Subcategorías con gasto</string>
     <string name="report_categories_help_detail">Selecciona una categoría para ver sus subcategorías, o sus transacciones si no tiene.</string>
+    <string name="chart_see_subcategories">Ver subcategorías</string>
 </resources>

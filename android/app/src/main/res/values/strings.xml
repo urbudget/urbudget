@@ -4689,4 +4689,5 @@
     <string name="report_subcategories_help_refunds">Refunds reduce spending, so a subcategory can be negative. The ring shows only those with net spending; the total and list include refunds.</string>
     <string name="report_subcategories_with_spending">Subcategories with spending</string>
     <string name="report_categories_help_detail">Select a category to see its subcategories, or its transactions when it has none.</string>
+    <string name="chart_see_subcategories">See subcategories</string>
 </resources>

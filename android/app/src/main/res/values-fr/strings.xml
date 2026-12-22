@@ -4264,4 +4264,5 @@
     <string name="report_subcategories_help_refunds">Les remboursements réduisent les dépenses, une sous-catégorie peut donc être négative. L\'anneau n\'affiche que celles ayant des dépenses nettes ; le total et la liste incluent les remboursements.</string>
     <string name="report_subcategories_with_spending">Sous-catégories avec dépenses</string>
     <string name="report_categories_help_detail">Sélectionnez une catégorie pour voir ses sous-catégories, ou ses transactions si elle n\'en a pas.</string>
+    <string name="chart_see_subcategories">Voir les sous-catégories</string>
 </resources>

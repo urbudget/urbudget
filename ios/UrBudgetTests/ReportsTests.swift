@@ -371,6 +371,62 @@ final class ReportsTests: XCTestCase {
         XCTAssertNil(ReportMath.changesView(data([month("2026-10")]), ctx, group: nil, todayMonth: "2026-10"))
     }
 
+    /// A category opened: its rows, colours, average, change and months are the engine's
+    /// (`subcategories`, figures.rs), and each row opens that subcategory's transactions.
+    func testACategoryOpensOnItsSubcategories() throws {
+        let ctx = ReportMath.parseBudget(budget([("c1", "Groceries", "Food"), ("c2", "Takeaway", "Food")]), today: today)
+        let subcategories = ReportSubcategories(try JSON.parse(#"""
+        {"rows":[{"subcategoryId":"s-fresh","name":"Fresh food","slot":1,"amount":500,"months":[200,300],"average":250,"change":{"change":100,"average":200}},
+          {"subcategoryId":"s-old","name":"Baby","archived":true,"slot":0,"amount":200,"months":[200,0],"average":100,"change":{"change":-200,"average":200}},
+          {"subcategoryId":"s-many","name":"Snacks","ordinal":2,"slot":null,"amount":100,"months":[0,100],"average":50},
+          {"subcategoryId":"s-back","name":"Household","slot":2,"amount":-50,"months":[0,-50],"average":-25},
+          {"subcategoryId":null,"slot":null,"amount":50,"months":[0,50],"average":25}],
+         "averagePerDay":13,"other":{"keys":["s-many"],"amount":100,"months":[0,100],"average":50}}
+        """#))
+        let months = [month("2026-09", spending: 400, categories: ["c1": 400]), month("2026-10", spending: 1_400, categories: ["c1": 400, "c2": 1_000])]
+        let figures = ReportFigures(groups: ReportAmounts(["Food": 1_800]), averages: ReportAverages(categories: ReportAmounts(["c1": 400, "c2": 500])),
+                                    changes: ReportChangesFigures(month: "2026-10", months: 1, groups: [:], categories: [:]),
+                                    folds: ReportFolds(groups: ReportPartFold(parts: [part("Food", 0, [400, 1_400])])), subcategories: ["c1": subcategories])
+        let report = data(months, figures: figures)
+        // The group's list says which of its categories go deeper, and how they do.
+        let food = ReportMath.categoryView(report, ctx, group: "Food", today: today)
+        XCTAssertEqual(food.deeper, ["c1"])
+        XCTAssertEqual(food.rows.map(\.note), [nil, "4 subcategories"])
+        XCTAssertTrue(food.help.hasPrefix("Select a category to see its subcategories, or its transactions when it has none."))
+        XCTAssertEqual(ReportMath.flatCategoryView(report, ctx, today: today).rows.map(\.note), ["Food", "Food · 4 subcategories"])
+
+        let scope = ReportScope(from: "2026-09", to: "2026-10", accounts: [], someCategories: false, today: today, weekStart: 1)
+        guard case .categories(let view)? = ReportMath.reportView("categories", report, ctx, scope, ReportOptions(group: "Food", category: "c1")) else {
+            return XCTFail("the category's page")
+        }
+        XCTAssertEqual(view.category, "c1")
+        XCTAssertEqual(view.tiles.map(\.label), ["Spent in Groceries", "Monthly average", "Biggest subcategory", "Subcategories with spending"])
+        XCTAssertEqual(view.tiles.map(\.value), ["8.00", "4.00", "Fresh food", "3"])
+        XCTAssertEqual(view.tiles[0].note, "44.4% of all spending")
+        // The list ranks them, No subcategory last; the ring keeps their own order, a refund's net left out.
+        XCTAssertEqual(view.rows.map(\.label), ["Fresh food", "Baby", "Snacks (2)", "Household", "No subcategory"])
+        XCTAssertEqual(view.rows.map(\.note), [nil, "Archived", nil, nil, nil])
+        XCTAssertEqual(view.rows.map(\.color), [1, 0, ReportColors.other, 2, ReportColors.plain])
+        XCTAssertEqual(view.slices.map(\.label), ["Baby", "Fresh food", "Other", "No subcategory"])
+        XCTAssertEqual(view.changes?.rows.map(\.label), ["Baby", "Fresh food"])
+        // The months stack them in the ring's order; a pinned one lists its own, each opening that month's lines.
+        let chart = try XCTUnwrap(view.months)
+        XCTAssertEqual(chart.chart.series.map(\.label), ["Baby", "Fresh food", "Household", "Other", "No subcategory"])
+        let october = try XCTUnwrap(chart.picked["2026-10"])
+        XCTAssertEqual(october.map(\.title), ["Fresh food", "Snacks (2)", "No subcategory", "Household"])
+        XCTAssertNil(october[0].subtitle, "No shares beside a refund")
+        XCTAssertEqual(chart.picked["2026-09"]?.map(\.subtitle), ["50.0%", "50.0%"])
+        XCTAssertEqual(october[0].drill, ReportDrillTarget(title: "Groceries", dimension: "category", key: "c1", from: "2026-10-01", to: "2026-10-31",
+                                                          subcategory: .child("s-fresh")))
+        XCTAssertEqual(october[2].drill?.subcategory, .plain)
+        // One month has an average a day, and no months to stack.
+        let one = ReportMath.subcategoryView(data([months[1]], figures: figures), ctx, category: "c1", group: nil, today: today)
+        XCTAssertEqual(one.tiles[1].value, "0.13")
+        XCTAssertNil(one.months)
+        // The strip is the category's own spending.
+        XCTAssertEqual(ReportMath.stripModel(months, ctx, from: "2026-10", to: "2026-10", today: "2026-11", group: "Food", category: "c1").values, [400, 400])
+    }
+
     /// The groups' colours and Other are the engine's (`folds`, figures.rs): the ring and the
     /// columns show the groups with a colour, then Other with what's folded into it.
     func testGroupsPastTheSeventhShareTheOtherColour() {

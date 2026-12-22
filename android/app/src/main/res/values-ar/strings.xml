@@ -5272,4 +5272,5 @@
     <string name="report_subcategories_help_refunds">تُنقص المبالغ المستردة الإنفاق، لذا قد تكون الفئة الفرعية سالبة. لا تعرض الحلقة إلا الفئات الفرعية ذات صافي الإنفاق؛ أما الإجمالي والقائمة فيشملان المبالغ المستردة.</string>
     <string name="report_subcategories_with_spending">فئات فرعية فيها إنفاق</string>
     <string name="report_categories_help_detail">اختر فئة لعرض فئاتها الفرعية، أو معاملاتها إن لم تكن لها فئات فرعية.</string>
+    <string name="chart_see_subcategories">عرض الفئات الفرعية</string>
 </resources>

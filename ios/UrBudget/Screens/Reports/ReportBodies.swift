@@ -235,7 +235,7 @@ private struct ReportCategoryBody: View {
         ReportTilesSection(tiles: model.tiles)
         Section {
             // The groups, or every category on the one ring; a group opened from here shows its own.
-            if model.group == nil {
+            if model.group == nil && model.category == nil {
                 Picker("Spending by", selection: $byCategory) {
                     Text("Group").tag(false)
                     Text("Category").tag(true)
@@ -253,16 +253,22 @@ private struct ReportCategoryBody: View {
                                 pick = nil
                                 if let value = link(key) { actions.navigate(value) }
                             },
-                            openLabel: model.group != nil || model.flat ? String(localized: "See transactions") : String(localized: "See categories"))
+                            openLabel: openLabel(picked))
                 .padding(.vertical, 8)
                 ReportFold(rows: model.rows) { row in
                     ReportLinkRow(value: link(row.key)) {
                         ReportBarRowView(row: row, picked: picked.map { $0 == row.key || ($0 == "__other" && others.contains(row.key)) })
                     }
                 }
+                // Every transaction of the category that's open, whatever its subcategory.
+                if let category = model.category {
+                    NavigationLink(value: actions.drill(ReportDrillTarget(title: model.centerLabel, dimension: "category", key: category))) {
+                        Label("See transactions", systemImage: "list.bullet.rectangle")
+                    }
+                }
             }
         } header: {
-            ReportSectionHeader(title: model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group")))
+            ReportSectionHeader(title: title)
         } footer: {
             Text(model.help).hiddenWhileUnseen()
         }
@@ -279,14 +285,53 @@ private struct ReportCategoryBody: View {
                 if !changes.rows.isEmpty { ReportLegendView(items: changes.legend).padding(.top, 2).hiddenWhileUnseen() }
             }
         }
+        if let months = model.months { ReportSubcategoryMonthsSection(model: months, actions: actions) }
     }
 
-    /// A group opens its categories; a category opens its transactions.
+    private var title: String {
+        if model.category != nil { return String(localized: "Spending by subcategory") }
+        return model.group.map(ReportMath.groupLabel) ?? (model.flat ? String(localized: "Spending by category") : String(localized: "Spending by group"))
+    }
+
+    /// What the picked slice opens.
+    private func openLabel(_ picked: String?) -> String {
+        guard model.group != nil || model.flat || model.category != nil else { return String(localized: "See categories") }
+        return picked.map(model.deeper.contains) == true ? String(localized: "See subcategories") : String(localized: "See transactions")
+    }
+
+    /// A group opens its categories; a category opens its subcategories when some of its spending
+    /// is under one, else its transactions; a subcategory opens its transactions.
     private func link(_ key: String) -> ReportNav? {
         guard key != "__other" else { return nil }
+        if let category = model.category {
+            return actions.drill(ReportDrillTarget(title: model.centerLabel, dimension: "category", key: category, subcategory: SubcategoryChoice(key: key)))
+        }
         guard model.group != nil || model.flat else { return .report("categories", group: key) }
+        if model.deeper.contains(key) { return .report("categories", group: model.group, category: key) }
         let label = model.rows.first { $0.key == key }?.label ?? key
         return actions.drill(ReportDrillTarget(title: label, dimension: "category", key: key))
+    }
+}
+
+/// An open category month by month, stacked by subcategory; a month picked lists what it was spent on.
+private struct ReportSubcategoryMonthsSection: View {
+    var model: ReportSubcategoryMonths
+    var actions: ReportActions
+    @State private var pin: String?
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 10) {
+                ReportColumnChart(model: model.chart, legend: model.legend, pin: $pin)
+                PointStepper(keys: model.chart.keys, titles: model.chart.titles, pin: $pin)
+            }
+            .padding(.vertical, 6)
+            if let pin, let rows = model.picked[pin], !rows.isEmpty {
+                ReportFigureList(rows: rows, link: { $0.drill.map(actions.drill) })
+            }
+        } header: {
+            ReportSectionHeader(title: String(localized: "Spending by month"))
+        }
     }
 }
 

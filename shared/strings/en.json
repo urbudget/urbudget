@@ -1068,6 +1068,7 @@
   "chart_no_spending": {"en":"No spending","desktop":"No spending","android":"chart_no_spending","ios":"No spending"},
   "chart_nothing": {"en":"Nothing","android":"chart_nothing","ios":"Nothing"},
   "chart_see_categories": {"en":"See categories","android":"chart_see_categories","ios":"See categories"},
+  "chart_see_subcategories": {"en":"See subcategories","android":"chart_see_subcategories","ios":"See subcategories"},
   "chart_see_transactions": {"en":"See transactions","desktop":"See transactions","android":"chart_see_transactions","ios":"See transactions"},
   "chart_spending_by_payee": {"en":"Spending by payee","desktop":"Spending by payee","android":"chart_spending_by_payee","ios":"Spending by payee"},
   "chatgpt": {"en":"ChatGPT","ios":"ChatGPT"},

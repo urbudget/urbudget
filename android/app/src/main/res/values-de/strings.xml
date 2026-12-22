@@ -4217,4 +4217,5 @@
     <string name="report_subcategories_help_refunds">Rückerstattungen verringern Ausgaben, daher kann eine Unterkategorie negativ sein. Der Ring zeigt nur Unterkategorien mit Nettoausgaben; Summe und Liste enthalten Rückerstattungen.</string>
     <string name="report_subcategories_with_spending">Unterkategorien mit Ausgaben</string>
     <string name="report_categories_help_detail">Wähle eine Kategorie, um ihre Unterkategorien zu sehen, oder ihre Buchungen, wenn sie keine hat.</string>
+    <string name="chart_see_subcategories">Unterkategorien ansehen</string>
 </resources>

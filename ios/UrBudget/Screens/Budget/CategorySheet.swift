@@ -1853,8 +1853,8 @@ private struct ActivitySpendingSection: View {
         }
         .heldStill(spending.held)
         .loadPage("category.spending", scope: "\(categoryId)|\(month)", version: store.version, attempt: attempt, into: $spending) {
-            let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: categoryId, month: month))
-            return ReportMath.activitySpending(json)
+            let read = ReportMath.activitySpending(try await store.query("subcategoryActivity", ["month": .string(month)]))
+            return read[categoryId] ?? ActivitySpending(total: 0, rows: [], excluded: 0, own: 0)
         }
     }
 

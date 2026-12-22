@@ -3988,4 +3988,5 @@
     <string name="report_subcategories_help_refunds">환불은 지출을 줄이므로 하위 카테고리가 음수가 될 수 있어요. 링 차트에는 순지출이 있는 하위 카테고리만 표시되며, 합계와 목록에는 환불이 포함돼요.</string>
     <string name="report_subcategories_with_spending">지출이 있는 하위 카테고리</string>
     <string name="report_categories_help_detail">하위 카테고리를 보려면 카테고리를 선택하세요. 하위 카테고리가 없으면 거래가 표시돼요.</string>
+    <string name="chart_see_subcategories">하위 카테고리 보기</string>
 </resources>

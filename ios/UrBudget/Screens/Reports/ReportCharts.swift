@@ -18,6 +18,7 @@ enum ReportPalette {
 
     static let series: [Color] = zip(light, dark).map { Color(light: $0, dark: $1) }
     static let other = Color(light: 0xA3A8B0, dark: 0x5D636C)
+    static let plain = Color(light: blend(surfaceLight, 0xA3A8B0, 0.6), dark: blend(surfaceDark, 0x5D636C, 0.6))
     /// How strongly the month still under way is drawn.
     static let soFar = 0.45
     /// Heat levels 0 (nothing spent) to 5, Android's own scale: one blue, darker for more on
@@ -46,6 +47,7 @@ enum ReportPalette {
         case ReportColors.negative: return .urNegative
         case ReportColors.positiveAhead: return .urPositive.opacity(soFar)
         case ReportColors.negativeAhead: return .urNegative.opacity(soFar)
+        case ReportColors.plain: return plain
         default: return other
         }
     }

@@ -463,7 +463,7 @@ private struct ChoiceChips<Value: Hashable>: View {
 }
 
 /// Chips on one line, which slides sideways where they don't fit; at accessibility sizes, on as many as they take.
-private struct ChipRow<Chips: View>: View {
+struct ChipRow<Chips: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// The one to keep in view: a choice's selected chip.
     var shows: AnyHashable?
@@ -491,14 +491,20 @@ private struct ChipRow<Chips: View>: View {
     }
 }
 
-private struct ChoiceChip: View {
+struct ChoiceChip: View {
     var label: String
+    /// What the choice comes to, after its name.
+    var figure: String? = nil
     var on: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(label).font(.subheadline.weight(on ? .semibold : .medium)).lineLimit(1)
+            HStack(spacing: 6) {
+                Text(label).font(.subheadline.weight(on ? .semibold : .medium))
+                if let figure { Text(amounts: figure).font(.subheadline.weight(.semibold)).monospacedDigit() }
+            }
+                .lineLimit(1)
                 .foregroundStyle(on ? Color.urAccent : Color.primary)
                 .padding(.horizontal, 12).frame(minHeight: 34)
                 .background(on ? Color.urAccent.opacity(0.14) : Color.cardBackground, in: Capsule())

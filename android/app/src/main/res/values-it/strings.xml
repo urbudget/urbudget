@@ -4263,4 +4263,5 @@
     <string name="report_subcategories_help_refunds">I rimborsi riducono la spesa, quindi una sottocategoria può essere negativa. L\'anello mostra solo quelle con spesa netta; il totale e l\'elenco includono i rimborsi.</string>
     <string name="report_subcategories_with_spending">Sottocategorie con spese</string>
     <string name="report_categories_help_detail">Seleziona una categoria per vedere le sue sottocategorie, o le sue transazioni se non ne ha.</string>
+    <string name="chart_see_subcategories">Vedi sottocategorie</string>
 </resources>

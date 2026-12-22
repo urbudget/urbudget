@@ -86,6 +86,8 @@ struct ReportDrillTarget: Hashable, Sendable {
     var key: String
     var from: String? = nil
     var to: String? = nil
+    /// The lines of a category it opens on; its page can choose others.
+    var subcategory: SubcategoryChoice = .all
 }
 
 /// How a row of a report's list is set; `note` is a sentence under the figures, at its full length.
@@ -127,6 +129,10 @@ struct ReportChanges: Hashable, Sendable {
 
 struct ReportCategoryModel: Hashable, Sendable {
     var group: String?
+    /// The category opened on its subcategories, which the rows and slices then are.
+    var category: String? = nil
+    /// The categories among the rows that open on their subcategories; the others open their transactions.
+    var deeper: Set<String> = []
     /// Every category on one ring, in place of the groups.
     var flat = false
     var tiles: [ReportTile]
@@ -136,6 +142,16 @@ struct ReportCategoryModel: Hashable, Sendable {
     var rows: [ReportBarRow]
     var help: String
     var changes: ReportChanges?
+    /// An open category's months by subcategory, over a range of several.
+    var months: ReportSubcategoryMonths? = nil
+}
+
+/// An open category's spending month by month, stacked by subcategory; a pinned month lists what
+/// it was spent on, each row opening its transactions that month.
+struct ReportSubcategoryMonths: Hashable, Sendable {
+    var chart: ReportColumnModel
+    var legend: [ReportLegendItem]
+    var picked: [String: [ReportFigureRow]]
 }
 
 struct ReportPayeeRow: Identifiable, Hashable, Sendable {
@@ -530,10 +546,12 @@ struct ReportScope: Hashable, Sendable {
     var weekStart: Int
 }
 
-/// A report's own choices: the group drilled into, every category on one ring, by group or total,
+/// A report's own choices: the group or category drilled into, every category on one ring, by group or total,
 /// the accounts on the chart.
 struct ReportOptions: Hashable, Sendable {
     var group: String? = nil
+    /// The category opened on its subcategories.
+    var category: String? = nil
     var flat = false
     var byGroup = true
     var chartAccounts: [String: Int]? = nil
@@ -864,14 +882,18 @@ enum SubcategoryChoice: Hashable, Sendable {
     static func has(_ index: SubcategoryIndex, parent: String) -> Bool { index.canHaveChildren(parent) && !index.children(parent).isEmpty }
 }
 
-/// A row of a category's breakdown: a child, or its spending with none (`id` nil).
+/// A category's breakdown over its transactions: the whole category's spending, and a row per
+/// child, then its spending with none (`subcategoryId` nil).
+struct ReportSubcategoryRows: Hashable, Sendable {
+    var total: String
+    var rows: [ReportSubcategoryRow]
+}
+
 struct ReportSubcategoryRow: Identifiable, Hashable, Sendable {
     var subcategoryId: String?
     var name: String
     var archived: Bool
     var amount: String
-    var count: Int
-    var negative: Bool
     var id: String { subcategoryId ?? SubcategoryChoice.plainKey }
     var choice: SubcategoryChoice { subcategoryId.map(SubcategoryChoice.child) ?? .plain }
 }
@@ -988,19 +1010,19 @@ extension ReportMath {
                        note: top.map { "\(ctx.money($0.value)) · \(share($0.value, total))" }),
             ReportTile(label: String(localized: "Categories with spending"), value: "\(f.categoriesWithSpending)"),
         ]
-        let help = String(localized: "Select a category to see its transactions.") + " "
-            + String(localized: "Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")
+        let deeper = opening(rows.map(\.key), f)
         return ReportCategoryModel(
-            group: nil, flat: true, tiles: tiles,
+            group: nil, deeper: deeper, flat: true, tiles: tiles,
             slices: ringed.filter { $0.value > 0 }.map {
                 ReportSlice(key: $0.key, label: $0.label, value: $0.value, valueText: ctx.money($0.value), color: $0.color, tint: $0.tint)
             },
             centerValue: ctx.money(total), centerLabel: String(localized: "Spent"),
             rows: rows.map {
                 ReportBarRow(key: $0.key, label: $0.label, valueText: ctx.money($0.value), detail: share($0.value, total), color: $0.color,
-                             fraction: Double(Swift.max(0, $0.value)) / Double(most), drill: true, note: groupLabel($0.group), tint: $0.tint)
+                             fraction: Double(Swift.max(0, $0.value)) / Double(most), drill: true,
+                             note: [groupLabel($0.group), subcategoryCount($0.key, f)].compactMap { $0 }.joined(separator: " · "), tint: $0.tint)
             },
-            help: help,
+            help: categoriesHelp(deeper),
             changes: changesView(data, ctx, group: nil, flat: true, todayMonth: String(today.prefix(7))))
     }
 
@@ -1076,12 +1098,111 @@ extension ReportMath {
         ]
         var colors: [String: Int] = [:]
         for row in rows { colors[row.key] = row.color }
-        let select = group != nil ? String(localized: "Select a category to see its transactions.") : String(localized: "Select a group to see its categories.")
-        let help = select + " " + String(localized: "Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")
+        let deeper = group != nil ? opening(rows.map(\.key), f) : []
+        var bars = barRows(rows.map { ($0.key, $0.label, $0.value) }, colors: { colors[$0] }, total: total, ctx, drill: true)
+        if group != nil { for i in bars.indices { bars[i].note = subcategoryCount(bars[i].key, f) } }
         return ReportCategoryModel(
-            group: group, tiles: tiles, slices: slices, centerValue: ctx.money(total), centerLabel: groupName ?? String(localized: "Spent"),
-            rows: barRows(rows.map { ($0.key, $0.label, $0.value) }, colors: { colors[$0] }, total: total, ctx, drill: true), help: help,
+            group: group, deeper: deeper, tiles: tiles, slices: slices, centerValue: ctx.money(total), centerLabel: groupName ?? String(localized: "Spent"),
+            rows: bars, help: categoriesHelp(group != nil ? deeper : nil),
             changes: changesView(data, ctx, group: group, todayMonth: String(today.prefix(7))))
+    }
+
+    /// The categories that open on their subcategories: some of their spending in the range is
+    /// under one. Any other opens its transactions.
+    static func opening(_ categories: [String], _ f: ReportFigures) -> Set<String> {
+        Set(categories.filter { f.subcategories[$0]?.children.isEmpty == false })
+    }
+
+    /// How many subcategories a category's spending is under ("3 subcategories"); nil with none.
+    static func subcategoryCount(_ category: String, _ f: ReportFigures) -> String? {
+        let count = f.subcategories[category]?.children.count ?? 0
+        return count > 0 ? String(localized: "\(count) subcategories", locale: .app) : nil
+    }
+
+    /// What a row of the list opens, `deeper` being the categories with subcategories (nil for groups), and how refunds count.
+    private static func categoriesHelp(_ deeper: Set<String>?) -> String {
+        let select = switch deeper {
+        case nil: String(localized: "Select a group to see its categories.")
+        case let deeper? where deeper.isEmpty: String(localized: "Select a category to see its transactions.")
+        default: String(localized: "Select a category to see its subcategories, or its transactions when it has none.")
+        }
+        return select + " " + String(localized: "Refunds reduce spending, so a category can be negative. The ring shows only groups or categories with net spending; the total and list include refunds.")
+    }
+
+    /// A category opened: where its spending went by subcategory, as a group shows its categories.
+    /// The rows, their months, averages and change are the report's own (`ReportSubcategories`).
+    static func subcategoryView(_ data: ReportData, _ ctx: ReportBudget, category: String, group: String?, today: String) -> ReportCategoryModel {
+        let f = data.figures
+        let name = ctx.nameOf[category] ?? category
+        let figures = f.subcategories[category] ?? ReportSubcategories()
+        let total = data.categories[category] ?? 0
+        let children = figures.children
+        let plain = figures.rows.first { $0.id == nil }
+        // The ring keeps the category's own order, so a slice stays in its place from one period to
+        // the next: the coloured ones, Other, and No subcategory last. The list ranks them.
+        let coloured = children.filter { $0.slot != nil }.sorted { ($0.slot ?? 0) < ($1.slot ?? 0) }
+        var slices = coloured.map { ReportSlice(key: $0.key, label: $0.name, value: $0.amount, valueText: ctx.money($0.amount), color: $0.color) }
+        if let other = figures.other {
+            slices.append(ReportSlice(key: "__other", label: String(localized: "Other"), value: other.amount, valueText: ctx.money(other.amount), color: ReportColors.other))
+        }
+        if let plain { slices.append(ReportSlice(key: plain.key, label: plain.name, value: plain.amount, valueText: ctx.money(plain.amount), color: plain.color)) }
+        let top = children.first { $0.amount > 0 }
+        let allShare = share(total, data.spending)
+        let average = data.months.count == 1
+            ? ReportTile(label: String(localized: "Average a day"), value: figures.averagePerDay.map { ctx.money($0) } ?? "—")
+            : ReportTile(label: String(localized: "Monthly average"), value: ctx.money(f.averages.categories[category] ?? 0))
+        var bars = barRows(figures.rows.map { ($0.key, $0.name, $0.amount) },
+                           colors: { key in figures.rows.first { $0.key == key }?.color }, total: total, ctx, drill: true)
+        for (i, row) in figures.rows.enumerated() where row.archived { bars[i].note = String(localized: "Archived") }
+        return ReportCategoryModel(
+            group: group, category: category,
+            tiles: [
+                ReportTile(label: String(localized: "Spent in \(name)"), value: ctx.money(total), note: String(localized: "\(allShare) of all spending")),
+                average,
+                ReportTile(label: String(localized: "Biggest subcategory"), value: top?.name ?? "—",
+                           note: top.map { "\(ctx.money($0.amount)) · \(share($0.amount, total))" }),
+                ReportTile(label: String(localized: "Subcategories with spending"), value: "\(children.count { $0.amount > 0 })"),
+            ],
+            slices: slices.filter { $0.value > 0 }, centerValue: ctx.money(total), centerLabel: name, rows: bars,
+            help: String(localized: "Select a subcategory to see its transactions.") + " "
+                + String(localized: "Refunds reduce spending, so a subcategory can be negative. The ring shows only those with net spending; the total and list include refunds."),
+            changes: f.changes.map { changes in
+                changesModel(changes, figures.rows.compactMap { row in row.change.map { (row.key, row.name, $0) } }, ctx, todayMonth: String(today.prefix(7)))
+            },
+            months: data.months.count > 1 && !figures.rows.isEmpty ? subcategoryMonths(data, ctx, category: category, name: name, figures, coloured: coloured) : nil)
+    }
+
+    private static func subcategoryMonths(_ data: ReportData, _ ctx: ReportBudget, category: String, name: String, _ figures: ReportSubcategories,
+                                          coloured: [ReportSubcategories.Row]) -> ReportSubcategoryMonths {
+        let keys = data.months.map(\.month)
+        func values(_ months: [Int64]) -> [Double] { keys.indices.map { Double($0 < months.count ? months[$0] : 0) } }
+        // As the ring orders them, so a colour is in the same place on both.
+        var series = coloured.map { ReportColumnSeries(key: $0.key, label: $0.name, color: $0.color, values: values($0.months)) }
+        if let other = figures.other {
+            series.append(ReportColumnSeries(key: "__other", label: String(localized: "Other"), color: ReportColors.other, values: values(other.months)))
+        }
+        if let plain = figures.rows.first(where: { $0.id == nil }) {
+            series.append(ReportColumnSeries(key: plain.key, label: plain.name, color: plain.color, values: values(plain.months)))
+        }
+        series = series.filter { $0.values.contains { $0 != 0 } }
+        let average = data.figures.averages.categories[category] ?? 0
+        let chart = columnModel(label: String(localized: "Spending by month"), keys: keys, series: series,
+                                format: { ctx.money(rounding: $0) }, axis: moneyAxis, unit: ctx.axisUnit,
+                                average: (String(localized: "Average"), Double(average)))
+        var picked: [String: [ReportFigureRow]] = [:]
+        for (i, month) in data.months.enumerated() {
+            let spent = figures.rows.map { (row: $0, value: i < $0.months.count ? $0.months[i] : 0) }.filter { $0.value != 0 }.reportSorted(descending: { $0.value })
+            // No shares once a refund makes the month's figures signed, as Over time's.
+            let signed = spent.contains { $0.value < 0 }
+            let total = month.categories[category] ?? 0
+            picked[month.month] = spent.map { row, value in
+                ReportFigureRow(key: row.key, title: row.name, value: ctx.money(value), subtitle: signed ? nil : share(value, total),
+                                tone: value < 0 ? .positive : .none,
+                                drill: ReportDrillTarget(title: name, dimension: "category", key: category, from: firstDay(month.month), to: lastDay(month.month),
+                                                         subcategory: row.choice))
+            }
+        }
+        return ReportSubcategoryMonths(chart: chart, legend: series.map { ReportLegendItem(label: $0.label, color: $0.color) }, picked: picked)
     }
 
     /// The last month of the range against the average of the months before it, as the engine
@@ -1091,11 +1212,19 @@ extension ReportMath {
         let picked: [(key: String, value: ReportChange)] = group == nil && !flat
             ? changes.groups.map { ($0.key, $0.value) }
             : changes.categories.filter { group == nil || ctx.groupOf[$0.key] == group }.map { ($0.key, $0.value) }
+        let named = picked.sorted { $0.key < $1.key }.map { key, row in
+            (key, group != nil || flat ? (ctx.nameOf[key] ?? key) : groupLabel(key), row)
+        }
+        return changesModel(changes, named, ctx, todayMonth: todayMonth)
+    }
+
+    /// The ten rows that changed the most, of groups, categories or a category's subcategories.
+    private static func changesModel(_ changes: ReportChangesFigures, _ named: [(key: String, label: String, value: ReportChange)], _ ctx: ReportBudget,
+                                     todayMonth: String) -> ReportChanges {
         struct Row { var key: String; var label: String; var value: Int64; var detail: String }
-        let rows = picked.sorted { $0.key < $1.key }.map { key, row -> Row in
+        let rows = named.map { key, label, row -> Row in
             let averageText = ctx.money(row.average)
-            return Row(key: key, label: group != nil || flat ? (ctx.nameOf[key] ?? key) : groupLabel(key), value: row.change,
-                       detail: String(localized: "avg \(averageText)"))
+            return Row(key: key, label: label, value: row.change, detail: String(localized: "avg \(averageText)"))
         }.reportSorted(descending: { $0.value.magnitude }).prefix(10)
         let most = Swift.max(1, rows.map { Int64(clamping: $0.value.magnitude) }.max() ?? 1)
         let partial = changes.month == todayMonth
@@ -2469,6 +2598,9 @@ extension ReportMath {
         guard !data.months.isEmpty else { return nil }
         switch id {
         case "categories":
+            if let category = options.category {
+                return .categories(subcategoryView(data, ctx, category: category, group: options.group, today: scope.today))
+            }
             return .categories(options.flat && options.group == nil ? flatCategoryView(data, ctx, today: scope.today)
                                : categoryView(data, ctx, group: options.group, today: scope.today))
         case "payees": return .payees(payeeView(data, ctx))
@@ -2801,33 +2933,32 @@ extension ReportMath {
         return request
     }
 
+    /// A row's name as every read of the engine's rows says it: the child's, numbered when another
+    /// has the same one, or No subcategory.
+    static func subcategoryName(_ row: JSON) -> String {
+        guard !row["subcategoryId"].isNull, !row.text("subcategoryId").isEmpty else { return String(localized: "No subcategory") }
+        let ordinal = row.long("ordinal")
+        return ordinal > 1 ? "\(row.text("name")) (\(ordinal))" : row.text("name")
+    }
+
     /// The rows of a `subcategoryBreakdown` answer, as the engine orders them (plain last); a shared name is numbered.
-    static func subcategoryRows(_ json: JSON, _ ctx: ReportBudget) -> [ReportSubcategoryRow] {
-        json["rows"].array.map { row in
-            let id = row["subcategoryId"].isNull ? nil : row.text("subcategoryId")
-            let ordinal = row.long("ordinal")
-            let name = id == nil ? String(localized: "No subcategory") : ordinal > 1 ? "\(row.text("name")) (\(ordinal))" : row.text("name")
-            return ReportSubcategoryRow(subcategoryId: id, name: name, archived: row.flag("archived"), amount: ctx.money(row.long("amount")),
-                                        count: Int(row.long("transactionCount")), negative: row.long("amount") < 0)
-        }
+    static func subcategoryRows(_ json: JSON, _ ctx: ReportBudget) -> ReportSubcategoryRows {
+        ReportSubcategoryRows(total: ctx.money(json.long("total")), rows: json["rows"].array.map { row in
+            ReportSubcategoryRow(subcategoryId: row["subcategoryId"].isNull ? nil : row.text("subcategoryId"), name: subcategoryName(row),
+                                 archived: row.flag("archived"), amount: ctx.money(row.long("amount")))
+        })
     }
 
-    /// The breakdown request for `parent`'s Activity in `month` ("YYYY-MM"): every account, every category.
-    static func activitySpendingRequest(parent: String, month: String) -> JSON {
-        subcategoryRequest(from: month, to: month, accounts: [], categories: [], parent: parent)
-    }
-
-    /// `json` (`subcategoryBreakdown` with no account or category filter, which carries the
-    /// category's Activity beside its Spending: `excluded` and `own`).
-    static func activitySpending(_ json: JSON) -> ActivitySpending {
-        let total = json.long("total")
-        let rows = json["rows"].array.map { row in
-            let id = row["subcategoryId"].isNull || row.text("subcategoryId").isEmpty ? nil : row.text("subcategoryId")
-            let ordinal = row.long("ordinal")
-            let name = id == nil ? String(localized: "No subcategory") : ordinal > 1 ? "\(row.text("name")) (\(ordinal))" : row.text("name")
-            return ActivitySpending.Row(choice: id.map(SubcategoryChoice.child) ?? .plain, name: name, archived: row.flag("archived"), amount: row.long("amount"))
+    /// The engine's `subcategoryActivity` for a budget month: every category with subcategories, by
+    /// its id, its Activity beside its Spending, over every account.
+    static func activitySpending(_ json: JSON) -> [String: ActivitySpending] {
+        json["categories"].object.mapValues { category in
+            ActivitySpending(total: category.long("total"), rows: category["rows"].array.map { row in
+                let id = row["subcategoryId"].isNull ? "" : row.text("subcategoryId")
+                return ActivitySpending.Row(choice: id.isEmpty ? .plain : .child(id), name: subcategoryName(row), archived: row.flag("archived"),
+                                            amount: row.long("amount"))
+            }, excluded: category.long("excluded"), own: category.long("own"))
         }
-        return ActivitySpending(total: total, rows: rows, excluded: json.long("excluded"), own: json.long("own"))
     }
 
     /// The request a category drill's breakdown and its export are made from: the report's months, accounts and categories.

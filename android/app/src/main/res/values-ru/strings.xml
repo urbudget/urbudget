@@ -4676,4 +4676,5 @@
     <string name="report_subcategories_help_refunds">Возвраты уменьшают расходы, поэтому подкатегория может быть отрицательной. Кольцо показывает только подкатегории с чистыми расходами; итог и список включают возвраты.</string>
     <string name="report_subcategories_with_spending">Подкатегории с расходами</string>
     <string name="report_categories_help_detail">Выберите категорию, чтобы увидеть её подкатегории, а если их нет — её транзакции.</string>
+    <string name="chart_see_subcategories">Посмотреть подкатегории</string>
 </resources>

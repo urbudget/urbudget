@@ -4675,4 +4675,5 @@
     <string name="report_subcategories_help_refunds">Zwroty zmniejszają wydatki, więc podkategoria może być ujemna. Pierścień pokazuje tylko te z wydatkami netto; suma i lista uwzględniają zwroty.</string>
     <string name="report_subcategories_with_spending">Podkategorie z wydatkami</string>
     <string name="report_categories_help_detail">Wybierz kategorię, aby zobaczyć jej podkategorie, a jeśli ich nie ma, jej transakcje.</string>
+    <string name="chart_see_subcategories">Zobacz podkategorie</string>
 </resources>

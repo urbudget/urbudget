@@ -19,6 +19,8 @@ enum ReportColors {
     /// The same, paler: later months, which are planned.
     static let positiveAhead = -5
     static let negativeAhead = -6
+    /// A category's spending with no subcategory: quieter than Other, which can be beside it.
+    static let plain = -7
     static let divergingPositive = 0
     static let divergingNegative = 7
 }
@@ -443,7 +445,8 @@ enum ReportMath {
                                                              categories: changes(changed["categories"])) : nil,
             cashAge: ReportCashAge(change: optionalAmount(age, "change"), highest: optionalAmount(age, "highest"), lowest: optionalAmount(age, "lowest")),
             incomeLead: ReportIncomeLead(rawValue: json.text("incomeLead")) ?? .nothing,
-            folds: ReportFolds(groups: ReportPartFold(json["folds"]["groups"]), incomeSources: ReportPartFold(json["folds"]["incomeSources"])))
+            folds: ReportFolds(groups: ReportPartFold(json["folds"]["groups"]), incomeSources: ReportPartFold(json["folds"]["incomeSources"])),
+            subcategories: json["subcategories"].object.mapValues { ReportSubcategories($0) })
     }
 
     // MARK: The engine's investments report
@@ -816,12 +819,13 @@ enum ReportMath {
         return start >= end - 11 ? (month(at: end - 11), month(at: end)) : (month(at: last - 11), month(at: last))
     }
 
-    /// The strip over a report: each month's spending (or, while a group is open, that group's),
+    /// The strip over a report: each month's spending (or, while a group or category is open, its own),
     /// the report's own months marked, and for a single month how it compares with the one before.
     static func stripModel(_ months: [ReportMonth], _ ctx: ReportBudget, from: String, to: String, today: String,
-                           group: String? = nil) -> ReportStripModel {
+                           group: String? = nil, category: String? = nil) -> ReportStripModel {
         let keys = months.map(\.month)
         let values = months.map { month in
+            if let category { return month.categories[category] ?? 0 }
             guard let group else { return month.spending }
             return month.groups[group] ?? 0
         }
@@ -1231,6 +1235,56 @@ struct ReportFigures: Sendable {
     var cashAge = ReportCashAge()
     var incomeLead = ReportIncomeLead.nothing
     var folds = ReportFolds()
+    /// Each category that has subcategories, by its id: what they spent over the range.
+    var subcategories: [String: ReportSubcategories] = [:]
+}
+
+/// A category's spending over the range by subcategory (figures.rs `Subcategories`): a row per
+/// child with any, most first, then No subcategory. They add up to the category's spending.
+struct ReportSubcategories: Equatable, Sendable {
+    struct Row: Equatable, Sendable {
+        /// The child, or nil for No subcategory.
+        var id: String?
+        var name: String
+        var archived: Bool
+        /// Its colour, 0 to 6; nil when it's folded into Other, and for No subcategory.
+        var slot: Int?
+        var amount: Int64
+        /// In the report's months' order.
+        var months: [Int64]
+        var average: Int64
+        /// The last month against the average before it; nil when nothing changed.
+        var change: ReportChange?
+
+        var choice: SubcategoryChoice { id.map(SubcategoryChoice.child) ?? .plain }
+        /// Its key in the charts and lists.
+        var key: String { choice.key }
+        var color: Int { id == nil ? ReportColors.plain : slot ?? ReportColors.other }
+    }
+    var rows: [Row] = []
+    var averagePerDay: Int64?
+    /// The children past the seventh together, as `folds` folds groups; nil when nothing is folded.
+    var other: ReportPartFold.Part?
+
+    /// The children with activity in the range (not No subcategory).
+    var children: [Row] { rows.filter { $0.id != nil } }
+
+    init(rows: [Row] = [], averagePerDay: Int64? = nil, other: ReportPartFold.Part? = nil) {
+        (self.rows, self.averagePerDay, self.other) = (rows, averagePerDay, other)
+    }
+    init(_ json: JSON) {
+        rows = json["rows"].array.map { row in
+            let id = row["subcategoryId"].isNull ? nil : row.text("subcategoryId")
+            let change = row["change"]
+            return Row(id: id, name: ReportMath.subcategoryName(row), archived: row.flag("archived"), slot: row["slot"].isNull ? nil : Int(row.long("slot")),
+                       amount: row.long("amount"), months: row["months"].array.map(\.int), average: row.long("average"),
+                       change: change.isObject ? ReportChange(change: change.long("change"), average: change.long("average")) : nil)
+        }
+        averagePerDay = json["averagePerDay"].isNull ? nil : json.long("averagePerDay")
+        let folded = json["other"]
+        other = folded.isObject ? ReportPartFold.Part(key: "__other", slot: nil, amount: folded.long("amount"), months: folded["months"].array.map(\.int),
+                                                      average: folded.long("average")) : nil
+    }
 }
 
 /// The engine's colours for the spending groups and the income sources (reports `folds`): the

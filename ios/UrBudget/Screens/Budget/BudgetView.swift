@@ -139,7 +139,6 @@ struct BudgetView: View {
     @State private var subFolds: Set<String> = []
     /// This month's spending by subcategory for the categories that show it, and the reads it's made of.
     @State private var subSpending = Loaded<SubcategorySpending>()
-    @State private var subReads = SubcategorySpendingReads()
     /// A subcategory row's Rename….
     @State private var renamingSub: Subcategory?
     @State private var sheet: BudgetSheet?
@@ -446,26 +445,26 @@ struct BudgetView: View {
         subFolds = SubcategoryFolds.closed(key)
     }
 
-    /// The month's spending by subcategory for the categories that show it (Request 35), read
-    /// beside the list: one read per category, month and revision, reused until the revision
-    /// changes. Only categories with subcategories that are open are read (and those whose chevron
-    /// waits on it); hidden ones only while Hidden shows, and none in a folded group: unfolded,
-    /// its categories are read then.
+    /// The month's spending by subcategory (Request 35), read beside the list: one read for the
+    /// month and revision, whichever categories are open, and none while no category shown has any
+    /// (hidden ones count only while Hidden shows, and those of a folded group don't).
     private var subcategoryReads: some View {
         let index = store.subcategories
         let unseen: Set<String> = index.list.isEmpty ? []
             : SubcategoryRows.unseen(store.budget?.rows("categories") ?? [], showHidden: showHidden, folded: collapsed)
-        let wanted = SubcategoryRows.wanted(index, closed: subFolds, skip: unseen.contains)
+        let wanted = SubcategoryRows.wanted(index, skip: unseen.contains)
         let month = store.month
-        let stamp = SubcategoryReadStamp(owner: store.pageOwner, month: month, version: store.pageVersion)
-        let reads = subReads
+        let version = SubcategoryReadVersion(owner: store.pageOwner, version: store.pageVersion, wanted: wanted)
         return Color.clear
-            .loadPage("budget.subcategories", scope: month, version: SubcategoryReadVersion(stamp: stamp, wanted: wanted), into: $subSpending) {
-                // The engine's read carries each category's Activity, as the category sheet reads
-                // it: what Activity counts beyond Spending is then the category's own.
-                try await reads.spending(wanted, stamp: stamp) { id in
-                    let json = try await store.query("subcategoryBreakdown", ReportMath.activitySpendingRequest(parent: id, month: month))
-                    return ReportMath.activitySpending(json)
+            .loadPage("budget.subcategories", scope: month, version: version, into: $subSpending) {
+                guard wanted else { return SubcategorySpending() }
+                do {
+                    let json = try await store.query("subcategoryActivity", ["month": .string(month)])
+                    return SubcategorySpending(byCategory: ReportMath.activitySpending(json))
+                } catch {
+                    // A read that fails shows no rows, never guessed ones.
+                    if error is CancellationError || Task.isCancelled { throw CancellationError() }
+                    return SubcategorySpending(byCategory: [:])
                 }
             }
             .onChange(of: subFolds) { _, closed in
@@ -1327,17 +1326,12 @@ enum BudgetItem: Identifiable {
     }
 }
 
-/// The snapshot a month's subcategory reads are for: the budget, its month and revision (and day).
-struct SubcategoryReadStamp: Hashable {
-    var owner: String?
-    var month: String
-    var version: DayVersion
-}
-
-/// What the reads are asked for: the snapshot, and which categories show them.
+/// What the month's read of subcategories is for: the snapshot (its budget, revision and day), and
+/// whether anything shows it.
 private struct SubcategoryReadVersion: Hashable {
-    var stamp: SubcategoryReadStamp
-    var wanted: [String]
+    var owner: String?
+    var version: DayVersion
+    var wanted: Bool
 }
 
 /// Subcategories as the list is drawn: which categories open, and the rows under the open ones,

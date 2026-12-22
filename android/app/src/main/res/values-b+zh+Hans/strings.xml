@@ -3988,4 +3988,5 @@
     <string name="report_subcategories_help_refunds">退款会抵减支出，因此子分类可能显示为负数。环形图仅展示有净支出的子分类；总计和列表则包含退款。</string>
     <string name="report_subcategories_with_spending">有支出的子分类</string>
     <string name="report_categories_help_detail">选择一个分类以查看其子分类；没有子分类时显示其交易。</string>
+    <string name="chart_see_subcategories">查看子分类</string>
 </resources>
