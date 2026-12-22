@@ -1429,12 +1429,8 @@ fn read_json<T: serde::de::DeserializeOwned>(
     sql: &str,
     key: &str,
 ) -> Result<Option<T>> {
-    let raw: Option<String> = c
-        .query_row(sql, [key], |r| r.get(0))
-        .optional()
-        .map_err(error)?;
-    raw.map(|s| serde_json::from_str(&s).map_err(error))
-        .transpose()
+    c.query_row(sql, [key], |r| Ok(crate::sync_storage::json_column(r)))
+        .optional().map_err(error)?.transpose()
 }
 impl Budgets {
     fn claim_local_lease(&self, id: &str) -> Result<Option<std::fs::File>> {

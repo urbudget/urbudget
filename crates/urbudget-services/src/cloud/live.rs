@@ -15,6 +15,8 @@ use tokio_tungstenite::{
 
 const WAIT: Duration = Duration::from_secs(8);
 const LEASE: Duration = Duration::from_secs(25);
+// Give concurrent publishers one short, fixed window to share a feed read.
+const INCOMING: Duration = Duration::from_millis(35);
 const SECOND: Duration = Duration::from_secs(1);
 
 #[derive(Clone, PartialEq, Eq)]
@@ -69,7 +71,7 @@ struct Schedule {
     // catalog-only changes from the host and has no power to flush a file.
     batches: std::collections::HashMap<PathBuf, Batch>,
     immediate: bool,
-    hint: bool,
+    hint: Option<Instant>,
     offered: Option<Instant>,
     running: usize,
     fast: bool,
@@ -89,16 +91,20 @@ impl Schedule {
             self.immediate = true;
         }
     }
+    fn incoming(&mut self, now: Instant) {
+        self.hint.get_or_insert(now + INCOMING);
+    }
     fn due(&self, now: Instant) -> Option<Instant> {
         if self.running != 0 {
             return None;
         }
-        let at = if self.immediate || self.hint {
+        let at = if self.immediate {
             now
         } else {
             self.batches
                 .values()
                 .filter_map(|batch| batch.saved.map(|s| s.1))
+                .chain(self.hint)
                 .min()?
         };
         Some(self.offered.map_or(at, |offer| at.max(offer + SECOND)))
@@ -122,7 +128,7 @@ impl Schedule {
             batch.saved.is_some() || !batch.idle(now)
         });
         self.immediate = false;
-        self.hint = false;
+        self.hint = None;
         self.offered = None;
     }
 }
@@ -147,6 +153,7 @@ impl State {
         self.serial = self.serial.wrapping_add(1);
         self.observed = 0;
         self.hinted = 0;
+        self.schedule.hint = None;
     }
     fn frame(&mut self, serial: u64, msg: &Value) -> bool {
         if serial != self.serial || msg["v"] != 1 {
@@ -167,7 +174,7 @@ impl State {
                         return false;
                     }
                     self.hinted = seq;
-                    self.schedule.hint = true;
+                    self.schedule.incoming(Instant::now());
                     return true;
                 }
             }
@@ -287,13 +294,13 @@ impl Coordinator {
         {
             if single && cursor > s.observed.saturating_add(1) {
                 s.hinted = s.hinted.max(cursor);
-                s.schedule.hint = true;
+                s.schedule.hint = Some(Instant::now());
                 self.0.signal.notify_one();
                 return;
             }
             s.observed = s.observed.max(cursor);
             if s.hinted <= s.observed {
-                s.schedule.hint = false;
+                s.schedule.hint = None;
             }
         }
     }
@@ -573,6 +580,28 @@ mod tests {
     }
 
     #[test]
+    fn incoming_bursts_share_a_read_without_starving_saves_or_immediate_work() {
+        let t = Instant::now();
+        let mut s = Schedule::default();
+        s.save(t, Path::new("a"));
+        for i in 0..100 {
+            s.incoming(t + Duration::from_millis(i));
+            assert_eq!(s.due(t), Some(t + INCOMING));
+        }
+        s.start(t + INCOMING, false);
+        s.incoming(t + SECOND);
+        assert_eq!(s.due(t), None);
+        s.running -= 1;
+        assert_eq!(s.due(t), Some(t + SECOND + INCOMING));
+        s.start(t + SECOND + INCOMING, false);
+        s.running -= 1;
+        s.incoming(t + 2 * SECOND);
+        assert_eq!(s.due(t), Some(t + 2 * SECOND));
+        s.wake(t, false);
+        assert_eq!(s.due(t), Some(t));
+    }
+
+    #[test]
     fn early_reads_never_claim_a_later_file_or_reset_sustained_throttling() {
         for fast in [false, true] {
             let mut s = Schedule {
@@ -584,7 +613,7 @@ mod tests {
             let quiet = Duration::from_millis(if fast { 450 } else { 2000 });
             s.save(start, a);
             s.save(start + SECOND / 4, b);
-            s.hint = true;
+            s.incoming(start);
             s.start(start + SECOND / 3, false);
             assert!(s.pending(a) && s.pending(b));
             s.running -= 1;
@@ -637,18 +666,19 @@ mod tests {
         assert!(c.0.lock().frame(0, &hint(6)));
         c.published("other", "one", 6);
         c.published("account", "other", 6);
-        assert!(c.0.lock().schedule.hint);
+        assert!(c.0.lock().schedule.hint.is_some());
         c.0.lock().schedule.wake(now, true);
         c.published("account", "one", 6);
         assert_eq!(c.0.lock().schedule.due(now), Some(now + 2 * SECOND));
         assert!(!c.0.lock().frame(0, &hint(6)));
         c.published("account", "one", 8);
         assert_eq!(c.0.lock().observed, 6);
-        assert_eq!(c.0.lock().schedule.due(now), Some(now));
+        let at = Instant::now();
+        assert!(c.0.lock().schedule.due(at).unwrap() <= at);
         c.observed("account", "one", 8);
         assert!(c.0.lock().frame(0, &hint(10)));
         c.published("account", "one", 9);
-        assert!(c.0.lock().schedule.hint);
+        assert!(c.0.lock().schedule.hint.is_some());
         c.0.lock().schedule.wake(now, false);
         c.observed("account", "one", 10);
         assert_eq!(c.0.lock().schedule.due(now), Some(now));

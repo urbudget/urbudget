@@ -30,6 +30,17 @@ const saved = <T extends object>(reply: T) => {
   return reply as Exclude<T, { review: unknown }>;
 };
 
+it("applies a burst from a skipped revision, including a reinsert at the end", async () => {
+  const { api } = await import("./bridge");
+  invoke.mockResolvedValueOnce({ budget: { ...budget, transactions: [{ id: "a" }, { id: "b" }, { id: "c" }] } });
+  const { budget: base } = await api.load();
+  const patch = { transactions: { delete: ["a", "c"], upsert: [{ id: "d" }, { id: "a" }] } };
+  invoke.mockResolvedValueOnce({ ...edited(patch, "a:6:1"), editResult: { version: 1, kind: "patch", baseToken: "a:1:1" } });
+  const result = await api.load({ from: "a:1:1", to: "a:6:1", base });
+  expect(result.budget?.transactions.map(t => t.id)).toEqual(["b", "d", "a"]);
+  expect(base?.transactions.map(t => t.id)).toEqual(["a", "b", "c"]);
+});
+
 it("replays a receive on its saved revision and retains unchanged row identity", async () => {
   const { api } = await import("./bridge");
   const { budget: base } = await api.load();

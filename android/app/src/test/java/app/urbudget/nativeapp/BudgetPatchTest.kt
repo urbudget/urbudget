@@ -6,6 +6,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BudgetPatchTest {
+    @Test fun receiveAcrossSkippedRevisionsPreservesReinsertionOrder() {
+        val base = JSONObject("""{"transactions":[{"id":"a"},{"id":"b"},{"id":"c"}]}""")
+        val reply = JSONObject("""{"token":"a:6:1","editResult":{"version":1,"kind":"patch","baseToken":"a:1:1"},
+            "patch":{"transactions":{"upsert":[{"id":"d"},{"id":"a"}],"delete":["a","c"]}}}""")
+        val edit = requireNotNull(BudgetEdit.receive(reply, "a:1:1", "a:6:1"))
+        fun ids(value: JSONObject) = value.getJSONArray("transactions").let { rows ->
+            (0 until rows.length()).map { rows.getJSONObject(it).getString("id") }
+        }
+        assertEquals(listOf("b", "d", "a"), ids(edit.applyTo(base)))
+        assertEquals(listOf("a", "b", "c"), ids(base))
+    }
+
     @Test fun receivedRowsRequireMatchingIdentityAndRevisions() {
         val library = JSONObject("""{"activeId":"a"}""")
         val report = JSONObject("""{"changedBudgets":[{"id":"a","revision":"a:2:1"}]}""")

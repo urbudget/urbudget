@@ -250,17 +250,12 @@ enum Candidate {
     Posting { field: PostingField, index: usize, changed: Box<Transaction>, inverse: Box<Patch> },
 }
 
-// Only the last committed transaction change can be replayed to an open window.
-// Never reconstruct this across a reopen, revision gap, adoption or schema change.
-struct WindowChange {
-    from: String,
-    to: String,
-    patch: Patch,
-}
+mod incoming;
+use incoming::{access_stamp, Incoming};
 
 /// The saved budget, without heavy extras. Every edit is made on a copy and committed at once.
 struct Cache {
-    received: Option<Box<WindowChange>>,
+    received: Incoming,
     totals: Option<EditTotals>,
     token: String,
     persisted: Budget,
@@ -1303,15 +1298,27 @@ impl Store {
         Ok((&self.cache.as_ref().expect("revision loaded").persisted, status))
     }
 
-    pub fn received_window_patch(&self, from: &str) -> Result<Option<(Status, &Patch)>> {
+    /// Serialize an already-current light register by reference. The cached
+    /// register keeps import originals, so only a filtered copy may expose
+    /// those rows. saved_light checks access and the SQLite revision first.
+    pub fn saved_window(&mut self) -> Result<(std::borrow::Cow<'_, Budget>, Status)> {
+        let (saved, status) = self.saved_light()?;
+        let view = if saved.transactions.iter().any(|t| has_hidden(t) || t.extra.contains_key("hasImportSource")) {
+            std::borrow::Cow::Owned(for_window(saved))
+        } else {
+            std::borrow::Cow::Borrowed(saved)
+        };
+        Ok((view, status))
+    }
+
+    pub fn received_window_patch(&self, from: &str) -> Result<Option<(Status, Patch)>> {
         self.check_resource(false)?;
         let Some(cache) = &self.cache else { return Ok(None) };
-        let Some(change) = &cache.received else { return Ok(None) };
-        if from != change.from || cache.token != change.to {
+        let status = self.status()?;
+        if status.token != cache.token || cache.received.access != access_stamp(&self.connection)? {
             return Ok(None);
         }
-        let status = self.status()?;
-        Ok((status.token == change.to).then_some((status, &change.patch)))
+        Ok(cache.received.since(from, &status.token).map(|patch| (status, patch)))
     }
 
     /// Settle the end of write access under the same lock as local edits. A removed
@@ -1362,7 +1369,7 @@ impl Store {
         let mut hidden = HashMap::new();
         keep_hidden(&mut hidden, &light.transactions);
         Ok(self.cache.insert(Cache {
-            received: None,
+            received: Incoming::new(access_stamp(&self.connection)?),
             totals: None,
             token,
             schema: light.schema_version,
@@ -1695,6 +1702,7 @@ impl Store {
             },
             Record::Local(entry),
         )?;
+        cache.received.clear();
         if patch.is_empty() {
             cache.token = status.token.clone();
             return Ok(status);
@@ -2353,13 +2361,13 @@ impl Store {
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Download, &[], false, &[], None)
     }
 
     pub fn save_merge_with_notices(&mut self, budget: &Budget, expected_token: &str,
         binding: &crate::sync_storage::Binding, intent: Option<&crate::sync_storage::UploadIntent>,
         notices: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, intent, ReceiveMode::Merge, notices, false, &[], None)
     }
 
     /// A clean old incarnation may follow an explicit remote restore automatically. Unknown
@@ -2370,7 +2378,7 @@ impl Store {
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
     ) -> Result<Status> {
-        self.save_sync_v2_inner(budget, expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), expected_token, binding, None, ReceiveMode::Adopt, &[], false, &[], None)
     }
 
     /// Install the writer fence, cursor, projection and queue in one transaction.
@@ -2388,22 +2396,22 @@ impl Store {
         } else {
             ReceiveMode::Merge
         };
-        self.save_sync_v2_inner(budget, token, binding, None, mode, notices, true, &[], None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, mode, notices, true, &[], None)
     }
 
     pub fn receive_verified(&mut self, budget: &Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, delivered: &[String]) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
+        self.save_sync_v2_inner(std::borrow::Cow::Borrowed(budget), token, binding, None, ReceiveMode::Merge, notices, stream, delivered, None)
     }
 
-    pub fn receive_after_lookup(&mut self, budget: &Budget, token: &str,
+    pub fn receive_after_lookup(&mut self, budget: Budget, token: &str,
         binding: &crate::sync_storage::Binding, notices: &[String], stream: bool, retired: &[String], withdrawn: Option<&str>) -> Result<Status> {
-        self.save_sync_v2_inner(budget, token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
+        self.save_sync_v2_inner(std::borrow::Cow::Owned(budget), token, binding, None, ReceiveMode::Merge, notices, stream, retired, withdrawn)
     }
 
     fn save_sync_v2_inner(
         &mut self,
-        budget: &Budget,
+        budget: std::borrow::Cow<'_, Budget>,
         expected_token: &str,
         binding: &crate::sync_storage::Binding,
         intent: Option<&crate::sync_storage::UploadIntent>,
@@ -2433,9 +2441,9 @@ impl Store {
                 "Resolve this budget's recovery before adopting another incarnation.".into(),
             );
         }
-        validate(budget)?;
+        validate(&budget)?;
         crate::sync_storage::valid_identity(&binding.identity)?;
-        let (budget, _) = split(budget.clone());
+        let (budget, _) = split(budget.into_owned());
         if let Some(intent) = intent {
             if intent.identity != binding.identity
                 || intent.expected_version != binding.remote_version
@@ -2472,7 +2480,8 @@ impl Store {
         budget.schema_version = schema;
         let Store { connection, path, id, cache, update_hold, .. } = self;
         let cache = cache.as_mut().expect("cache loaded");
-        let mut patch = Patch::diff(&cache.persisted, &budget);
+        let patch = Patch::diff(&cache.persisted, &budget);
+        let access = access_stamp(connection)?;
         let eligible = matches!(&record, Record::V2 { actions: true, adopting: false, dirty: false, .. })
             && cache.schema == schema;
         let status = write_locked(
@@ -2492,25 +2501,13 @@ impl Store {
         cache.schema = schema;
         cache.content = std::mem::take(&mut cache.content).union(&format::required_by_patch(&patch));
         cache.totals = None;
-        cache.received = None;
-        if let Some(rows) = patch.transactions.take() {
+        if let Some(rows) = &patch.transactions {
             for id in rows.delete.iter().chain(rows.upsert.iter().map(|t| &t.id)) {
                 cache.hidden.remove(id);
             }
             keep_hidden(&mut cache.hidden, &rows.upsert);
-            // Reorders carry every id. Mixed or large changes use the full snapshot.
-            if eligible && expected_token != status.token && patch.is_empty()
-                && rows.order.is_none() && rows.upsert.len() + rows.delete.len() <= 256
-            {
-                patch.transactions = Some(rows);
-                for_window_patch(&mut patch);
-                cache.received = Some(Box::new(WindowChange {
-                    from: expected_token.to_owned(),
-                    to: status.token.clone(),
-                    patch,
-                }));
-            }
         }
+        cache.received.record(access, expected_token, &status.token, eligible, patch);
         cache.persisted = budget;
         cache.token = status.token.clone();
         Ok(status)

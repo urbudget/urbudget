@@ -99,7 +99,7 @@ impl Histories {
         self.snapshot_of(&mut *db.store()?, light)
     }
 
-    /// A light window may already have exactly the revision the last receive replaced.
+    /// A light window may still have a revision from the last burst of receives.
     pub fn refresh(&self, db: &Database, from: &str) -> Result<Value, String> {
         if !db.is_open() { return Ok(crate::library_api::empty_snapshot()); }
         let mut store = db.store()?;
@@ -114,9 +114,10 @@ impl Histories {
     }
 
     fn snapshot_of(&self, store: &mut Store, light: bool) -> Result<Value, String> {
-        let mut snapshot = if light { store.load_light()? } else { store.load()? };
-        // for_window, because `opened` bypasses Snapshot's light serializer.
-        if light { snapshot.budget = crate::store::for_window(&snapshot.budget); }
+        if light {
+            return window_reply(store, Some(self));
+        }
+        let snapshot = store.load()?;
         let (undo, redo) = self.available(store.id(), &snapshot.token);
         Ok(opened(&snapshot, undo, redo))
     }
@@ -410,6 +411,16 @@ fn edit_result(mut reply:Value, request:&Value) -> Value {
 pub fn ack(saved: &Status, undo: bool, redo: bool) -> Value {
     json!({"token":saved.token,"savedAt":saved.saved_at,"databasePath":saved.database_path,
         "isNew":saved.saved_at.is_empty(),"undoAvailable":undo,"redoAvailable":redo})
+}
+
+/// Library open and sync fallback must expose exactly the same fields.
+pub(crate) fn window_reply(store: &mut Store, histories: Option<&Histories>) -> Result<Value, String> {
+    let id = store.id().to_owned();
+    let (budget, status) = store.saved_window()?;
+    let (undo, redo) = histories.map(|h| h.available(&id, &status.token)).unwrap_or_default();
+    let mut reply = ack(&status, undo, redo);
+    reply["budget"] = value(budget.as_ref())?;
+    Ok(reply)
 }
 
 /// A budget as an app opens it: `ack`'s fields with the budget in the form `snapshot` holds.

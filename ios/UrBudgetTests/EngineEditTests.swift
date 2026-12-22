@@ -194,6 +194,15 @@ extension BudgetPatch {
 }
 
 final class BudgetPatchTests: XCTestCase {
+    func testReceiveAcrossSkippedRevisionsPreservesReinsertionOrder() throws {
+        let base: JSON = ["transactions":[["id":"a"],["id":"b"],["id":"c"]]]
+        let reply: JSON = ["token":"a:6:1","editResult":["version":1,"kind":"patch","baseToken":"a:1:1"],
+                           "patch":["transactions":["upsert":[["id":"d"],["id":"a"]],"delete":["a","c"]]]]
+        let change = try XCTUnwrap(BudgetRepository.receive(reply, from: "a:1:1", to: "a:6:1"))
+        XCTAssertEqual(change.apply(to: base).rows("transactions").map { $0.text("id") }, ["b","d","a"])
+        XCTAssertEqual(base.rows("transactions").map { $0.text("id") }, ["a","b","c"])
+    }
+
     func testReceivedRowsRequireMatchingIdentityAndRevisions() throws {
         let library: JSON = ["activeId":"a"]
         var report: JSON = ["changedBudgets":[["id":"a","revision":"a:2:1"]]]

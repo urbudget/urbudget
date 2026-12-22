@@ -54,7 +54,11 @@ pub fn invoke_json(input: &str) -> String {
 /// A call's answer as both apps read it: `{ok, value}` or `{ok, error}`.
 pub fn reply(result: Result<Value, String>) -> String {
     match result {
-        Ok(value) => json!({"ok":true,"value":value}),
+        Ok(value) => {
+            let mut reply = json!({"ok": true});
+            reply["value"] = value;
+            reply
+        }
         Err(error) => json!({"ok":false,"error":error}),
     }
     .to_string()

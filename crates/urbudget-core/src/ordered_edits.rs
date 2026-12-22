@@ -1011,7 +1011,7 @@ pub(crate) fn acknowledged(
     intent: &crate::sync_storage::UploadIntent,
     receipt: &Value,
     version: &str,
-    mut writers: Writers,
+    prior: Option<&crate::sync_storage::Binding>,
 ) -> Result<Writers> {
     let Some(ids) = intent.manifest.get("editIds") else {
         return Ok(Writers::new());
@@ -1026,7 +1026,8 @@ pub(crate) fn acknowledged(
             return Err("Edit receipt does not match the frozen journal.".into());
         }
     }
-    if let Some(binding) = crate::sync_storage::read_binding(c)? {
+    let mut writers = Writers::new();
+    if let Some(binding) = prior {
         use rusqlite::OptionalExtension;
         let saved: Option<Vec<u8>> = c
             .query_row(
@@ -1103,7 +1104,7 @@ pub(crate) fn acknowledged(
         c.execute("DELETE FROM sync_edit_log WHERE recovery IS NULL AND rowid NOT IN (SELECT rowid FROM sync_edit_log ORDER BY rowid DESC LIMIT 256)",[]).map_err(error)?;
         // Only this device ran these saves from its own journal, and a receipt settles once: the
         // person who made the change is told, one time.
-        crate::sync_storage::write_notices(c, &binding, &lost)?;
+        crate::sync_storage::write_notices(c, binding, &lost)?;
     }
     Ok(writers)
 }

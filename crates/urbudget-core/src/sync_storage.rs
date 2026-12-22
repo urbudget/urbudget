@@ -66,7 +66,7 @@ mod tests {
         held
     }
     #[test]
-    fn window_change_requires_the_precise_committed_pair_and_current_access() {
+    fn window_change_requires_a_contiguous_committed_suffix_and_current_access() {
         let dir = tempfile::tempdir().unwrap();
         let held = signed_in(dir.path(), "guest");
         let path = dir.path().join("budget.db");
@@ -95,7 +95,10 @@ mod tests {
         binding.base.transactions.clear();
         binding.remote_version = "3".into();
         store.receive_actions(&binding.base, &first.token, &binding, &[], false).unwrap();
-        assert!(store.received_window_patch(&before.token).unwrap().is_none());
+        let (_, batch) = store.received_window_patch(&before.token).unwrap().unwrap();
+        let mut initial = crate::store::for_window(&before.budget);
+        batch.apply(&mut initial);
+        assert_eq!(initial, binding.base);
         let (_, patch) = store.received_window_patch(&first.token).unwrap().unwrap();
         patch.clone().apply(&mut replay);
         assert_eq!(replay, binding.base);
@@ -1120,15 +1123,19 @@ pub(crate) fn checkpoint_writers(connection: &Connection) -> Result<Writers> {
         .transpose().map(Option::unwrap_or_default)
 }
 
+// SQLite already holds the text until the row callback returns. Frozen
+// uploads include a byte array in the legacy JSON representation, so an
+// additional String can be several times the size of the encrypted image.
+pub(crate) fn json_column<T: serde::de::DeserializeOwned>(r: &rusqlite::Row<'_>) -> Result<T> {
+    let text = r.get_ref(0).map_err(|e| e.to_string())?.as_str().map_err(|e| e.to_string())?;
+    serde_json::from_str(text).map_err(|e| e.to_string())
+}
+
 pub(crate) fn read_binding(connection: &Connection) -> Result<Option<Binding>> {
-    let raw: Option<String> = connection
-        .query_row("SELECT data FROM sync_binding_v2 WHERE id=1", [], |r| {
-            r.get(0)
-        })
-        .optional()
-        .map_err(|e| e.to_string())?;
-    raw.map(|s| serde_json::from_str(&s).map_err(|e| format!("Unreadable sync ancestry: {e}")))
-        .transpose()
+    connection
+        .query_row("SELECT data FROM sync_binding_v2 WHERE id=1", [], |r| Ok(json_column(r)))
+        .optional().map_err(|e| e.to_string())?
+        .transpose().map_err(|e| format!("Unreadable sync ancestry: {e}"))
 }
 pub(crate) fn write_binding(connection: &Connection, binding: &Binding) -> Result<()> {
     valid_identity(&binding.identity)?;
@@ -1237,7 +1244,7 @@ pub fn position(version: &str, stamp: u64) -> String {
     if stamp == 0 { version.into() } else { format!("{version}+{stamp}") }
 }
 /// A file nobody opened since the update hasn't got the tables a shared budget needs.
-fn has_table(db: &Connection, name: &str) -> Result<bool> {
+pub(crate) fn has_table(db: &Connection, name: &str) -> Result<bool> {
     db.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?1)", [name], |r| r.get(0)).map_err(|e| e.to_string())
 }
 pub(crate) fn access_row(db: &Connection) -> Result<Option<(String, String)>> {
@@ -1549,15 +1556,9 @@ impl Store {
         Self::prepared_from(&self.connection)
     }
     pub(crate) fn prepared_from(connection: &Connection) -> Result<Option<UploadIntent>> {
-        let raw: Option<String> = connection
-            .query_row(
-                "SELECT data FROM sync_upload_v2 WHERE state='prepared'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        raw.map(|s| serde_json::from_str(&s).map_err(|e| e.to_string()))
+        connection
+            .query_row("SELECT data FROM sync_upload_v2 WHERE state='prepared'", [], |r| Ok(json_column(r)))
+            .optional().map_err(|e| e.to_string())?
             .transpose()
     }
     pub fn prepare_upload(&mut self, intent: &UploadIntent, expected_token: &str) -> Result<()> {
@@ -1651,17 +1652,19 @@ impl Store {
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| e.to_string())?;
-        let row: Option<(String, String, Option<String>)> = tx
+        let (intent, state, previous) = tx
             .query_row(
                 "SELECT data,state,receipt FROM sync_upload_v2 WHERE operation_id=?1",
                 [operation_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((json_column::<UploadIntent>(r), r.get::<_,String>(1)?, r.get::<_,Option<String>>(2)?)),
             )
             .optional()
-            .map_err(|e| e.to_string())?;
-        let (raw, state, previous) =
-            row.ok_or("The sync operation is missing; preserve this budget for recovery.")?;
-        let intent: UploadIntent = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .ok_or("The sync operation is missing; preserve this budget for recovery.")?;
+        let mut intent = intent?;
+        // The request and receipt were verified before entering this transaction.
+        // Keep the frozen candidate and proof, release the ciphertext.
+        intent.payload = Vec::new();
         if intent.digest != digest {
             return Err("The receipt does not match the immutable request.".into());
         }
@@ -1686,10 +1689,7 @@ impl Store {
                     &intent,
                     receipt,
                     version,
-                    prior
-                        .as_ref()
-                        .map(|b| b.writers.confirmed.clone())
-                        .unwrap_or_default(),
+                    prior.as_ref(),
                 )?;
                 crate::ordered_edits::retire(&tx, intent.local_revision)?;
                 if matches!(transition, Resolution::FetchThrough(_)) {
