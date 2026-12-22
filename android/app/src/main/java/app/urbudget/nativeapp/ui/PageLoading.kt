@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.isSpecified
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandHorizontally
@@ -384,7 +389,7 @@ internal fun KeepAtTop(list: LazyListState, leading: Any?) {
 @Composable
 internal fun SlidingLabel(
     text: String, order: String, modifier: Modifier = Modifier, style: TextStyle = MaterialTheme.typography.titleLarge,
-    color: Color = ur.text, millis: Int = 240,
+    color: Color = ur.text, millis: Int = 240, smallest: TextUnit = TextUnit.Unspecified,
 ) {
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val last = remember { arrayOf(order) }
@@ -393,7 +398,11 @@ internal fun SlidingLabel(
     val shift = remember(order) { Animatable(from) }
     LaunchedEffect(order) { shift.animateTo(0f, tween(millis, easing = FastOutSlowInEasing)) }
     // A short way, within the padding round it, so no letter is cut by the button's rounded edge.
-    Text(text, modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val sliding = modifier.graphicsLayer { translationX = shift.value * SlideDistance.toPx() }
+    // With a [smallest] size, a name too long for its place steps down to it before it's cut.
+    if (smallest.isSpecified) BasicText(text, sliding, style = style.copy(color = color), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = style.fontSize, stepSize = 1.sp))
+    else Text(text, sliding, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 /** How far a heading's new name slides in from. */

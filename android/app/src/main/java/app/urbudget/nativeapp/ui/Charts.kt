@@ -1,5 +1,7 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.animation.core.animate
@@ -260,20 +262,25 @@ internal fun ChartLegend(items: List<LegendItem>, modifier: Modifier = Modifier,
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ChartReadout(title: String, rows: List<Readout>, modifier: Modifier = Modifier, unit: String? = null) {
-    val palette = reportPalette()
     Column(modifier.fillMaxWidth().heightIn(min = 40.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             unit?.let { Text(it, Modifier.padding(start = 8.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (rows.isEmpty()) Text(stringResource(R.string.chart_nothing), color = ur.muted, style = MaterialTheme.typography.bodyMedium)
-            rows.forEach { row ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (row.color != null) { LegendKey(palette.color(row.color), row.line, row.dashed); Spacer(Modifier.width(6.dp)) }
-                    Text(row.value, Modifier.spokenAmounts(row.value), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    Text(" ${row.label}", color = ur.text2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+        if (rows.isEmpty()) Text(stringResource(R.string.chart_nothing), color = ur.muted, style = MaterialTheme.typography.bodyMedium) else ReadoutFlow(rows)
+    }
+}
+
+/** Figures after their colours and before their names, as many to a line as fit. */
+@Composable
+internal fun ReadoutFlow(rows: List<Readout>, modifier: Modifier = Modifier) {
+    val palette = reportPalette()
+    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        rows.forEach { row ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (row.color != null) { LegendKey(palette.color(row.color), row.line, row.dashed); Spacer(Modifier.width(6.dp)) }
+                Text(row.value, Modifier.spokenAmounts(row.value), color = ur.text, style = MaterialTheme.typography.bodyMedium.merge(Tabular), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(" ${row.label}", color = ur.text2, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -854,15 +861,19 @@ private fun LinesChartView(model: LinesModel, legend: List<LegendItem>, modifier
                         }
                         picked >= 0 -> m.series.forEachIndexed { k, s -> valueBetween(at) { morph.value(k, it) }?.let { endDot(Offset(px, frame.y(it)), palette.color(s.color), palette.colors.surface, 5.dp) } }
                         else -> {
-                            // The line's own figure by its end, nudged down where two would touch.
+                            // The line's own figure by its end, clear of the line that runs up to it, and nudged down where two would touch.
                             var floor = Float.NEGATIVE_INFINITY
                             val ends = if (settled) lasts else m.series.indices.map { k -> (n - 1 downTo 0).firstOrNull { morph.value(k, it) != null } ?: -1 }
                             m.series.indices.filter { ends[it] >= 0 }.map { k -> k to frame.y(morph.value(k, ends[k]) ?: 0.0) }.sortedBy { it.second }.forEach { (k, py) ->
                                 endDot(Offset(along(ends[k]), py), palette.color(m.series[k].color), palette.colors.surface)
                                 endLayouts.getOrNull(k)?.let { layout ->
-                                    val top = max(py - 10.dp.toPx(), floor + 14.dp.toPx())
+                                    val from = along(ends[k]) - 8.dp.toPx() - layout.size.width
+                                    val half = layout.size.height / 2f
+                                    val near = (ends[k] downTo 0).takeWhile { it == ends[k] || along(it + 1) >= from }.mapNotNull { morph.value(k, it)?.let(frame::y) }
+                                    val over = near.min() - half - 2.dp.toPx()
+                                    val top = max(if (over >= frame.top) over else near.max() + half + 2.dp.toPx(), floor + 14.dp.toPx())
                                     floor = top
-                                    haloText(layout, Offset(along(ends[k]) - 8.dp.toPx() - layout.size.width, top - layout.size.height / 2f), palette.colors.surface)
+                                    haloText(layout, Offset(from, top - half), palette.colors.surface)
                                 }
                             }
                         }
@@ -1358,26 +1369,33 @@ internal fun MonthStrip(model: StripModel, modifier: Modifier = Modifier, onPick
     val flat = AmountPrivacy.hidden
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // Months run left to right in either language, as on the reports' other charts.
-        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // As many columns named as leave the names apart: at large text, every second or third.
+            val measurer = rememberTextMeasurer()
+            val room = with(LocalDensity.current) { (maxWidth + 2.dp).toPx() } / max(1, model.months.size)
+            val step = remember(model, room, measurer) {
+                val widest = model.labels.maxOfOrNull { measurer.measure(it, TextStyle(fontSize = 11.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, softWrap = false).size.width } ?: 0
+                (model.labelStep..max(model.labelStep, model.months.size)).firstOrNull { widest <= room * it } ?: model.labelStep
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.Bottom) {
                 model.months.forEachIndexed { i, month ->
                     val on = model.selected?.contains(i) == true
                     val spoken = model.texts.getOrElse(i) { "" }
                     val height by animateDpAsState(if (flat) 6.dp else maxOf(2.dp, 44.dp * (max(0L, model.values.getOrElse(i) { 0L }).toFloat() / top)), tween(420, easing = FastOutSlowInEasing), label = "column")
                     val fill by animateColorAsState(if (on) palette.series[0] else palette.other.copy(alpha = .5f), tween(220), label = "column colour")
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
+                    Column(Modifier.weight(1f).then(if (step == 1) Modifier.clip(RoundedCornerShape(8.dp)) else Modifier)
                         .then(if (onPick != null) Modifier.clickable(onClickLabel = hint, role = Role.Button) { onPick(month) } else Modifier)
                         .semantics { contentDescription = spokenAmounts(spoken); selected = on }
                         .padding(top = 4.dp, bottom = 2.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Box(Modifier.height(44.dp).padding(horizontal = 5.dp).widthIn(max = 22.dp).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
                             Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp)).background(fill))
                         }
-                        Text(if (model.labelled(i)) model.labels.getOrElse(i) { "" } else " ", color = if (on) ur.text else ur.muted, fontSize = 11.sp,
+                        Text(if (model.labelled(i, step)) model.labels.getOrElse(i) { "" } else " ", Modifier.wrapContentWidth(Alignment.CenterHorizontally, unbounded = true), color = if (on) ur.text else ur.muted, fontSize = 11.sp,
                             fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, softWrap = false, overflow = TextOverflow.Visible)
                     }
                 }
             }
-        }
+        } }
         // The comparison under it fades from one month's to the next. Over a single month the line keeps
         // its height when there's none (the first month of the strip), so stepping doesn't move the page.
         if (model.note != null || model.selected?.let { it.first == it.last } == true) Crossfade(model.note, animationSpec = tween(220), label = "strip note") { note ->
@@ -1694,7 +1712,7 @@ internal fun TileCard(tile: Tile, modifier: Modifier = Modifier, lead: Boolean =
     val shape = RoundedCornerShape(16.dp)
     Column(modifier.clip(shape).background(ur.surface).then(if (ur.dark) Modifier.border(1.dp, ur.border, shape) else Modifier)
         .padding(horizontal = if (lead) 16.dp else 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(tile.label, color = ur.muted, fontSize = if (lead) 14.sp else 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(tile.label, color = ur.muted, fontSize = if (lead) 14.sp else 12.sp, lineHeight = if (lead) 18.sp else 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         // A new figure fades in over the last one.
         Crossfade(tile.value to tile.tone, animationSpec = tween(220), label = "tile") { (value, tone) ->
             val size = if (lead) 26.sp else 18.sp
@@ -1706,12 +1724,11 @@ internal fun TileCard(tile: Tile, modifier: Modifier = Modifier, lead: Boolean =
     }
 }
 
-/** Two tiles side by side, as tall as the taller. */
+/** Two tiles side by side, as tall as the taller; an odd one out takes the row. */
 @Composable
 internal fun TilePair(tiles: List<Tile>, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         tiles.forEach { TileCard(it, Modifier.weight(1f).fillMaxHeight()) }
-        if (tiles.size == 1) Spacer(Modifier.weight(1f))
     }
 }
 

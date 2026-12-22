@@ -33,6 +33,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -255,7 +256,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // banner, its rows, taking no taps), until the new month's model is ready, and then all of it
     // changes in one frame: never a month's name over an empty page, nor over another month's rows.
     // Totals that couldn't be had leave the month's last good model on screen, said to be so.
-    val page = rememberPage(vm, BudgetPage, month to languageKey(), *budgetKeys(budget, summary), steps = ::sameLanguage) {
+    val page = rememberPage(vm, BudgetPage, month to languageKey(), *budgetKeys(vm, budget, summary), steps = ::sameLanguage) {
         val needs = vm.needsCategory()
         traced("ui.budgetModel") { buildBudgetModel(budget, summary ?: error(Words[R.string.budget_unavailable_detail]), month, needs) }
     }
@@ -293,10 +294,10 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
     // Columns as wide as the widest figure: with tabular digits only the longest strings matter.
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val widths = remember(model?.widestAssigned, model?.widestAvailable, density) {
+    val widths = remember(model?.widestAssigned, model?.widestAvailable, model?.widestAvailableTotal, density) {
         val style = TextStyle(fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFeatureSettings = "tnum")
         fun widest(values: List<String>?) = values.orEmpty().maxOfOrNull { measurer.measure(it, style).size.width } ?: 0
-        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 12.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 48.dp) }
+        with(density) { maxOf(84.dp, widest(model?.widestAssigned).toDp() + 12.dp) to maxOf(96.dp, widest(model?.widestAvailable).toDp() + 48.dp, widest(model?.widestAvailableTotal).toDp() + 4.dp) }
     }
     // A month with longer figures widens the columns gently, rather than at a jump.
     val assignedWidth by animateDpAsState(widths.first, tween(300), label = "assigned column")
@@ -797,11 +798,12 @@ private const val SubcategoryReadsPage = "budget:subcategories"
 
 /**
  * What the Budget page's model is worked out from: the snapshot (the month's totals are worked out with
- * it, so it stands for them too), whether there are totals at all, and the month they're as of. The
+ * it, so it stands for them too), the language those totals were last worded in (they're read again when it
+ * changes), whether there are totals at all, and the month they're as of. The
  * same for a month worked out ahead as for the page, so a month worked out ahead opens as it is.
  */
-private fun budgetKeys(budget: JSONObject, summary: JSONObject?): Array<Any?> =
-    arrayOf(budget, Fresh.of(summary != null), Fresh.of(YearMonth.now().toString()))
+private fun budgetKeys(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?): Array<Any?> =
+    arrayOf(budget, Fresh.of(vm.state.value.wording), Fresh.of(summary != null), Fresh.of(YearMonth.now().toString()))
 
 /**
  * Works out the budget for the months either side of [month], and [month] itself while the Budget page
@@ -810,13 +812,13 @@ private fun budgetKeys(budget: JSONObject, summary: JSONObject?): Array<Any?> =
  */
 internal fun warmBudgetMonths(vm: BudgetViewModel, budget: JSONObject, summary: JSONObject?, month: String, language: Any?, open: Boolean) {
     val shown = runCatching { YearMonth.parse(month) }.getOrNull() ?: return
-    if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:this") {
+    if (!open && summary != null) vm.warm(BudgetPage, month to language, budgetKeys(vm, budget, summary).toList(), lane = "$BudgetPage:this") {
         val needs = vm.needsCategory()
         traced("ui.budgetModel") { buildBudgetModel(budget, summary, month, needs) }
     }
     for ((lane, next) in listOf("before" to shown.minusMonths(1), "after" to shown.plusMonths(1))) {
         val other = next.toString()
-        vm.warm(BudgetPage, other to language, budgetKeys(budget, summary).toList(), lane = "$BudgetPage:$lane") {
+        vm.warm(BudgetPage, other to language, budgetKeys(vm, budget, summary).toList(), lane = "$BudgetPage:$lane") {
             val today = java.time.LocalDate.now().toString()
             val totals = vm.await("calculate", JSONObject().put("month", other).put("asOfMonth", today.take(7)).put("asOfDate", today)).getOrThrow()
             val needs = vm.needsCategory(today)
@@ -899,7 +901,9 @@ private fun UnassignedBanner(amount: Long, month: String, currency: String, modi
 private fun OverspentCard(count: Int, modifier: Modifier = Modifier, cover: (() -> Unit)? = null, show: () -> Unit) {
     Column(modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(ur.surface).clickable(onClick = show).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(28.dp).clip(CircleShape).background(ur.negative), contentAlignment = Alignment.Center) {
+            // It grows with its number, at large text.
+            val size = maxOf(28.dp, with(LocalDensity.current) { 22.sp.toDp() })
+            Box(Modifier.defaultMinSize(size, size).clip(CircleShape).background(ur.negative).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
                 Text("$count", color = if (ur.dark) ur.bg else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
             Text(pluralStringResource(R.plurals.overspent_categories, count), Modifier.weight(1f).padding(start = 12.dp), color = ur.text,
@@ -1017,7 +1021,12 @@ private fun ViewsMenu(open: Boolean, close: () -> Unit, filter: String, setFilte
 
 /** Preserve a readable name when larger text, long amounts or split view crowd the row.
  * Measure the actual pane, including during a resize. The same layout serves headers and
- * rows so a group's labels always line up with its amounts. */
+ * rows so a group's labels always line up with its amounts.
+ *
+ * The cells are the name, Assigned and Available, and for a row what goes under the name: its note,
+ * then its meter. On a phone's width the note runs beneath the figures too, the row's whole width, so
+ * "6,500.00 SAR needed by the 31st" keeps to one line; a wide pane has room for it beside them. The
+ * meter keeps the name's column, so it doesn't read as a second line between the rows. */
 @Composable
 private fun BudgetColumns(modifier: Modifier, assignedWidth: Dp, availableWidth: Dp, content: @Composable () -> Unit) {
     Layout(content = content, modifier = modifier) { cells, constraints ->
@@ -1026,17 +1035,35 @@ private fun BudgetColumns(modifier: Modifier, assignedWidth: Dp, availableWidth:
         val stacked = width - amounts < maxOf(108.dp.roundToPx(), 96.sp.roundToPx())
         val separate = amounts > width
         val gap = 5.dp.roundToPx()
-        val title = cells[0].measure(Constraints.fixedWidth(if (stacked) width else width - amounts))
+        val room = width - amounts
+        val beside = !stacked && room >= maxOf(240.dp.roundToPx(), 220.sp.roundToPx())
+        val title = cells[0].measure(Constraints.fixedWidth(if (stacked) width else room))
+        val column = if (stacked) width else room - 8.dp.roundToPx()
+        val note = cells.getOrNull(3)?.measure(Constraints.fixedWidth(if (beside) column else width))
+        val meter = cells.getOrNull(4)?.measure(Constraints.fixedWidth(column))
+        val noteHeight = note?.height ?: 0
+        val lift = if (noteHeight == 0) 0 else if (beside || stacked) 3.dp.roundToPx() else 1.dp.roundToPx()
+        val meterHeight = meter?.height ?: 0
+        val meterLift = if (meterHeight == 0) 0 else 6.dp.roundToPx()
+        val underHeight = lift + noteHeight + meterLift + meterHeight
         val assigned = cells[1].measure(Constraints.fixedWidth(minOf(width, assignedWidth.roundToPx())))
         val available = cells[2].measure(Constraints.fixedWidth(minOf(width, availableWidth.roundToPx())))
         val figuresHeight = if (separate) assigned.height + available.height else maxOf(assigned.height, available.height)
-        val height = maxOf(constraints.minHeight, if (stacked) title.height + gap + figuresHeight else maxOf(title.height, figuresHeight))
+        val named = title.height + underHeight
+        val first = maxOf(title.height, figuresHeight)
+        val height = maxOf(constraints.minHeight, if (stacked) named + gap + figuresHeight else if (beside) maxOf(named, figuresHeight) else first + underHeight)
         layout(width, height) {
-            title.placeRelative(0, if (stacked) 0 else (height - title.height) / 2)
-            val top = if (stacked) height - figuresHeight else 0
-            val rowHeight = height - top
+            // Stacked: the name and what's under it, then the figures. Beside: the figures level with the
+            // middle of both. Otherwise the figures level with the name, and what's under it beneath them.
+            val start = if (stacked) 0 else if (beside) (height - named) / 2 else (height - first - underHeight) / 2
+            title.placeRelative(0, if (stacked || beside) start else start + (first - title.height) / 2)
+            val below = start + if (stacked || beside) title.height else first
+            note?.placeRelative(0, below + lift)
+            meter?.placeRelative(0, below + lift + noteHeight + meterLift)
+            val top = if (stacked) height - figuresHeight else if (beside) 0 else start
+            val rowHeight = if (stacked || beside) height - top else first
             assigned.placeRelative(if (stacked) 0 else title.width, if (separate) top else top + (rowHeight - assigned.height) / 2)
-            available.placeRelative(width - available.width, if (separate) height - available.height else top + (rowHeight - available.height) / 2)
+            available.placeRelative(width - available.width, if (separate) top + rowHeight - available.height else top + (rowHeight - available.height) / 2)
         }
     }
 }
@@ -1116,8 +1143,7 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             .combinedClickable(onClickLabel = stringResource(R.string.common_open_named, row.name), onClick = open,
                 onLongClickLabel = stringResource(R.string.common_actions_for, row.name), onLongClick = { menu = true })
             .heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 9.dp), assignedWidth, availableWidth) {
-            // What it needs comes and goes from month to month: the row eases to its new height.
-            Column(Modifier.padding(end = 8.dp).animateContentSize(tween(220)), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Box(Modifier.padding(end = 8.dp)) {
                 val name = Money.own(row.name)
                 if (fold == null) Text(name, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 // The chevron follows the name, so the name starts where its siblings' do (Request 67).
@@ -1128,13 +1154,6 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
                     if (!fold.open) Text(" · " + Money.own(Money.count(fold.count.toLong())), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = ur.text, maxLines = 1, softWrap = false)
                     SubcategoryChevron(fold.open, row.name, fold.count, toggleFold)
                 }
-                if (detail != null) {
-                    Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
-                        color = when (tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
-                }
-                if (row.progress != null && LocalPreferences.current.showTargetBars) {
-                    TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp), row.optionalBalance)
-                }
             }
             Row(Modifier.tourTarget(TourStops.assigned(row.id)).clip(RoundedCornerShape(8.dp)).testTag("assign:${row.id}").clickable(role = Role.Button, onClickLabel = stringResource(R.string.category_assign_to, row.name), onClick = assign).padding(vertical = 8.dp),
                 horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
@@ -1144,6 +1163,15 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
             Box(contentAlignment = Alignment.CenterEnd) {
                 PillText(row, move, Modifier.tourTarget(TourStops.available(row.id)))
             }
+            // What it needs comes and goes from month to month: the row eases to its new height.
+            Box(Modifier.animateContentSize(tween(220))) {
+                if (detail != null) {
+                    Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
+                        style = LocalTextStyle.current.copy(lineBreak = LineBreak.Heading),
+                        color = when (tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
+                }
+            }
+            if (row.progress != null && LocalPreferences.current.showTargetBars) TargetBar(row.progress, row.status, Modifier.fillMaxWidth(), row.optionalBalance)
         }
         CategoryActionsMenu(menu, { menu = false }, row, canHaveChildren, act)
         }
@@ -1265,15 +1293,13 @@ private fun UncategorizedLine(activity: Long, credit: Boolean, currency: String,
     Column(Modifier.background(ur.surface)) {
         Hairline()
         BudgetColumns(Modifier.fillMaxWidth().clickable(onClick = review).heightIn(min = 58.dp).padding(horizontal = Gutter, vertical = 8.dp), assignedWidth, availableWidth) {
-            Column {
-                Text(stringResource(R.string.category_uncategorized), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
-                Text(stringResource(R.string.category_needed), style = MaterialTheme.typography.bodySmall, color = ur.negative, fontWeight = FontWeight.SemiBold)
-            }
+            Text(stringResource(R.string.category_uncategorized), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, color = ur.text)
             val zero = money(0, currency)
             Text(zero, Modifier.spokenAmounts(zero), textAlign = TextAlign.End, color = ur.muted, fontSize = 15.sp, style = Tabular)
             Box(contentAlignment = Alignment.CenterEnd) {
                 AvailablePill(activity, currency, status, onClick = review, label = stringResource(R.string.uncategorized_show))
             }
+            Text(stringResource(R.string.category_needed), style = MaterialTheme.typography.bodySmall, color = ur.negative, fontWeight = FontWeight.SemiBold)
         }
         Hairline()
     }

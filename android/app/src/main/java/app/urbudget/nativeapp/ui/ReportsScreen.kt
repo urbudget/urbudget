@@ -633,7 +633,7 @@ private fun PeriodBar(label: String, at: String, steps: Boolean, back: (() -> Un
             Row(Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = stringResource(R.string.period_choose), role = Role.Button, onClick = onChoose)
                 .padding(start = 4.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 // The new period's name is the one drawn from the first frame, sliding in from the side it comes from.
-                SlidingLabel(label, at, Modifier.weight(1f, fill = false))
+                SlidingLabel(label, at, Modifier.weight(1f, fill = false), smallest = 11.sp)
                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.padding(start = 2.dp), tint = ur.text)
             }
         }

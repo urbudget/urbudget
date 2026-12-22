@@ -61,7 +61,8 @@ internal data class BudgetModel(
     val monthNote: String?,
     /** The longest figures each column must fit, for measuring its width once. */
     val widestAssigned: List<String>,
-    val widestAvailable: List<String>,
+    /** The widest figures in the Available pills, and in the groups' totals over them, which have no pill round them. */
+    val widestAvailable: List<String>, val widestAvailableTotal: List<String>,
 )
 
 /** The budget's groups in budget order, empty ones included (desktop's groupNames with empty). */
@@ -167,7 +168,8 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
         futureAssigned = summary.optLong("futureAssigned"), futureReadyToAssign = summary.optLong("futureReadyToAssign"),
         monthNote = note,
         widestAssigned = widest(rows.map { it.assignedText } + groupTotals.map { it.first } + money(0, currency)),
-        widestAvailable = widest(rows.map { it.availableText } + groupTotals.map { it.second } + money(summary.optLong("uncategorized"), currency)),
+        widestAvailable = widest(rows.map { it.availableText } + money(summary.optLong("uncategorized"), currency)),
+        widestAvailableTotal = widest(groupTotals.map { it.second }),
     )
 }
 

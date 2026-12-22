@@ -800,7 +800,9 @@ data class StripModel(
     /** How a single month compares with the one before it. */
     val note: String? = null,
 ) {
-    fun labelled(index: Int): Boolean = (months.lastIndex - index) % max(1, labelStep) == 0
+    /** Whether a column is named, at [step] columns to a name: more than [labelStep] where large text leaves less room, and then counted from the month shown. */
+    fun labelled(index: Int, step: Int = labelStep): Boolean =
+        ((if (step > labelStep) selected?.last ?: months.lastIndex else months.lastIndex) - index) % max(1, step) == 0
 }
 
 /**
@@ -892,9 +894,11 @@ data class ColumnModel(
     val partial: Int = -1,
     /** How the axis writes a value, to relabel it when series are hidden. */
     val axis: ((Double) -> String)? = null,
+    /** The column to open on where the latest says nothing: a week opens on its busiest day. */
+    val opensOn: Int? = null,
 ) {
     /** The column a chart opens on: the latest, unless it's the month still under way. */
-    val opening: Int get() = if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
+    val opening: Int get() = opensOn ?: if (partial == keys.lastIndex && keys.size > 1) keys.lastIndex - 1 else keys.lastIndex
 }
 
 @Immutable data class LineSeries(val key: String, val label: String, val color: Int, val values: List<Double?>, val dashed: Boolean = false)
@@ -924,24 +928,25 @@ fun columnModel(
     label: String, keys: List<String>, series: List<ColumnSeries>, format: (Double) -> String, axis: (Double) -> String, unit: String?,
     grouped: Boolean = false, line: LineOverlay? = null, average: Pair<String, Double>? = null,
     xTick: (String, Int) -> XTick? = { k, _ -> monthXTick(k) }, title: (String) -> String = ::monthTitle,
-    current: String? = YearMonth.now().toString(),
+    current: String? = YearMonth.now().toString(), opensOn: Int? = null,
 ): ColumnModel {
     fun at(s: ColumnSeries, i: Int) = s.values.getOrElse(i) { 0.0 }
     val ticks = columnTicks(keys.size, series, grouped, line, average?.second)
     val partial = partialIndex(keys, current)
     val readouts = keys.indices.map { i ->
         buildList {
-            series.filter { at(it, i) != 0.0 }.forEach { add(Readout(it.label, format(at(it, i)), it.color)) }
+            val drawn = series.filter { at(it, i) != 0.0 }
+            drawn.forEach { add(Readout(it.label, format(at(it, i)), it.color)) }
             val total = series.sumOf { at(it, i) }
             val overlay = line?.values?.getOrNull(i)
-            // A line that is the stack's total (net worth) is its total already.
-            if (series.size > 1 && !grouped && (overlay == null || kotlin.math.abs(overlay - total) >= 0.005)) add(Readout(Words[R.string.report_total], format(total), null))
+            // A line that is the stack's total (net worth) is its total already, and so is a part on its own.
+            if (drawn.size != 1 && series.size > 1 && !grouped && (overlay == null || kotlin.math.abs(overlay - total) >= 0.005)) add(Readout(Words[R.string.report_total], format(total), null))
             overlay?.let { add(Readout(line.label, format(it), line.color, line = true)) }
         }
     }
     return ColumnModel(label, keys, series, grouped, line, average?.second, average?.let { Words[R.string.report_average_line, it.first, format(it.second)] }, ticks,
         ticks.map(axis), unit, keys.mapIndexed { i, k -> xTick(k, i) }, keys.mapIndexed { i, k -> if (i == partial) soFar(title(k)) else title(k) }, readouts,
-        partial, axis)
+        partial, axis, opensOn)
 }
 
 /** A column chart's scale: its stacks (or tallest bars, grouped) and line, with zero. */
@@ -1150,10 +1155,19 @@ data class PayeeView(
     val legend: List<LegendItem> = emptyList(),
 ) : ReportView { override val id get() = "payees" }
 
+/**
+ * What a month's spending was made of, as its row under the chart draws it: [parts] in the chart's
+ * colours along a bar [fraction] of the longest month's, [spoken] what the bar says, and [figures]
+ * the parts written out, for the month picked.
+ */
+@Immutable data class SpendingSplit(val parts: List<Pair<Int, Float>>, val fraction: Float, val spoken: String, val figures: List<Readout>)
+
 @Immutable
 data class OverTimeView(val byGroup: Boolean, val tiles: List<Tile>, val chart: ColumnModel, val legend: List<LegendItem>, val rows: List<FigureRow>,
     /** A pinned month's categories, largest first, each opening its transactions that month (as the desktop's Over time). */
-    val monthCategories: Map<String, List<FigureRow>> = emptyMap()) : ReportView { override val id get() = "trends" }
+    val monthCategories: Map<String, List<FigureRow>> = emptyMap(),
+    /** Each row's bar, by the row's key: the months', and their average's. */
+    val splits: Map<String, SpendingSplit> = emptyMap()) : ReportView { override val id get() = "trends" }
 
 @Immutable data class HeatMonth(val index: Int, val text: String)
 
@@ -1553,19 +1567,27 @@ fun overTimeView(data: ReportData, ctx: ReportBudget, byGroup: Boolean): OverTim
     val chart = columnModel(Words[if (byGroup) R.string.report_chart_spending_by_group else R.string.report_chart_spending_by_month], keys,
         if (byGroup) shown else listOf(ColumnSeries("total", Words[R.string.report_spending], 0, totals.map { it.toDouble() })), fmt, moneyAxis, ctx.axisUnit,
         average = Words[R.string.report_average] to average.toDouble())
-    val rows = data.months.mapIndexed { i, m ->
-        FigureRow(m.month, reportMonthName(m.month, short = true), ctx.money(m.spending),
-            if (byGroup) shown.filter { it.values[i] != 0.0 }.joinToString(" · ") { "${Money.own(it.label)} ${ctx.money(it.values[i])}" }.ifEmpty { null } else null)
-    } + FigureRow("__average", Words[R.string.report_average], ctx.money(average),
-        if (byGroup) shown.joinToString(" · ") { s -> "${Money.own(s.label)} ${ctx.money(averages[s.key] ?: 0L)}" }.ifEmpty { null } else null,
-        style = RowStyle.Total)
+    val rows = data.months.map { FigureRow(it.month, reportMonthName(it.month, short = true), ctx.money(it.spending)) } +
+        FigureRow("__average", Words[R.string.report_average], ctx.money(average), style = RowStyle.Total)
+    // Each month as a bar in the chart's colours, as long as its spending beside the longest month's:
+    // the groups' figures in words made a paragraph of every row.
+    fun parts(value: (ColumnSeries) -> Double) = chart.series.map { it to value(it) }.filter { it.second != 0.0 }
+    val rowParts = data.months.mapIndexed { i, m -> m.month to parts { it.values[i] } } +
+        ("__average" to parts { (averages[it.key] ?: average).toDouble() })
+    fun length(parts: List<Pair<ColumnSeries, Double>>) = parts.sumOf { max(0.0, it.second) }
+    val longest = rowParts.maxOf { length(it.second) }
+    val splits = rowParts.filter { length(it.second) > 0 }.associate { (key, parts) ->
+        key to SpendingSplit(parts.filter { it.second > 0 }.map { (s, v) -> s.color to v.toFloat() }, (length(parts) / longest).toFloat(),
+            if (byGroup) parts.joinToString(" · ") { (s, v) -> "${Money.own(s.label)} ${ctx.money(v)}" } else "",
+            if (byGroup) parts.map { (s, v) -> Readout(s.label, ctx.money(v), s.color) } else emptyList())
+    }
     val monthCategories = data.months.associate { m -> m.month to overTimeMonthCategories(m, ctx) }
     return OverTimeView(byGroup, listOf(
         Tile(Words[R.string.report_monthly_average], ctx.money(average)),
         Tile(Words[R.string.report_highest_month], highest?.let { ctx.money(it.spending) } ?: "—", highest?.let { reportMonthName(it.month) }),
         Tile(Words[R.string.report_lowest_month], lowest?.let { ctx.money(it.spending) } ?: "—", lowest?.let { reportMonthName(it.month) }),
         trendTile(data.figures.trend),
-    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows, monthCategories)
+    ), chart, if (byGroup) shown.map { LegendItem(it.label, it.color) } else emptyList(), rows, monthCategories, splits)
 }
 
 /**
@@ -1624,7 +1646,7 @@ fun calendarView(data: ReportData, ctx: ReportBudget, scope: ReportScope): Calen
     }
     val weekdayChart = columnModel(Words[R.string.report_chart_weekdays], weekdays.map { it.toString() },
         listOf(ColumnSeries("avg", Words[R.string.report_average], 0, byWeekday.map { it.toDouble() })), { ctx.money(it) }, moneyAxis, ctx.axisUnit,
-        xTick = { k, _ -> plainTick(weekdayName(k.toInt(), short = true)) }, title = { weekdayName(it.toInt()) })
+        xTick = { k, _ -> plainTick(weekdayName(k.toInt(), short = true)) }, title = { weekdayName(it.toInt()) }, opensOn = top.takeIf { spent })
     return CalendarView(tiles, heat, weekdayChart, c.biggestDays.map { (d, amount) ->
         FigureRow(d, Money.date(d), ctx.money(amount), weekdayName(jsWeekday(LocalDate.parse(d)), short = true),
             drill = DrillTarget(dayTitle(d), "day", d, d, d))
@@ -2840,7 +2862,7 @@ fun overviewModel(data: ReportData, ctx: ReportBudget, portfolio: Portfolio? = n
             Money.joined(listOf(reportMonthName(last.month), "${Words[R.string.report_monthly_average]} ${ctx.money(f.spendingPerMonth)}")),
             bars(Words[R.string.report_spending], spending)),
         OverviewCard("income", ctx.signed(kept), if (kept < 0) Tone.Negative else Tone.None, incomeLead(f.incomeLead),
-            MiniBarsModel(labels, listOf(MiniSeries(Words[R.string.report_income], ReportColors.POSITIVE, months.map { it.income }), MiniSeries(Words[R.string.report_spending], 0, spending)),
+            MiniBarsModel(labels, listOf(MiniSeries(Words[R.string.report_income], 0, months.map { it.income }), MiniSeries(Words[R.string.report_spending], 1, spending)),
                 titles, listOf(money(months.map { it.income }), money(spending)), emptyList(), partial)),
         OverviewCard("networth", ctx.money(last.netWorth), if (last.netWorth < 0) Tone.Negative else Tone.None, Words[R.string.report_in_this_period, ctx.signed(change)],
             bars(Words[R.string.net_worth], months.map { it.netWorth })),

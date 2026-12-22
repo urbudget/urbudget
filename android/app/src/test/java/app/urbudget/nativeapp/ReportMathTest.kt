@@ -178,6 +178,9 @@ class ReportMathTest {
         // Long month names are written under every second column, the last among them.
         val wide = october.copy(labelStep = 2)
         assertEquals(listOf(1, 3), wide.months.indices.filter(wide::labelled))
+        // Large text leaves room for fewer: counted from the month shown, so it keeps its name.
+        assertEquals(listOf(october.selected!!.last % 3, october.selected!!.last % 3 + 3).filter { it < october.months.size },
+            october.months.indices.filter { october.labelled(it, 3) })
     }
 
     /** Every category on one ring: the ring keeps each group's categories together, in tints of the group's colour; the list ranks them all, each with its group. */
@@ -382,6 +385,27 @@ class ReportMathTest {
         // A category opened from the report's own list reads the report's months.
         assertNull(drillMonths(DrillTarget("Rent", "category", "c3")))
         assertNull(drillMonths(DrillTarget("1 Sep", "day", "2026-09-01", "2026-09-01", "2026-09-01")))
+    }
+
+    @Test fun overTimesMonthsAreBarsInTheChartsColours() {
+        val ctx = parseReportBudget(budget(listOf(Triple("c1", "Groceries", "Food"), Triple("c3", "Rent", "Bills")), groupOrder = listOf("Bills", "Food")), today)
+        val months = listOf(month("2026-09", spending = 1500, categories = mapOf("c1" to 500L, "c3" to 1000L), groups = mapOf("Food" to 500L, "Bills" to 1000L)),
+            month("2026-10", spending = 300, categories = mapOf("c1" to 300L), groups = mapOf("Food" to 300L)), month("2026-11"))
+        val trends = overTimeView(data(months, folds = groupFold(months, listOf("Bills", "Food"))), ctx, byGroup = true)
+        // The rows say the month and what it came to; what it was made of is its bar.
+        assertTrue(trends.rows.all { it.subtitle == null })
+        val colours = trends.chart.series.associate { it.label to it.color }
+        val september = trends.splits.getValue("2026-09")
+        assertEquals(listOf(colours["Bills"] to 1000f, colours["Food"] to 500f), september.parts)
+        assertEquals(1f, september.fraction)
+        assertEquals(listOf("Bills" to "10.00", "Food" to "5.00"), september.figures.map { it.label to it.value })
+        // A shorter month is a shorter bar, of its own groups alone; one with no spending has none.
+        val october = trends.splits.getValue("2026-10")
+        assertEquals(.2f, october.fraction)
+        assertEquals(listOf("Food"), october.figures.map { it.label })
+        assertNull(trends.splits["2026-11"])
+        // In total there's one part, which the row's own figure says.
+        assertEquals(emptyList<Readout>(), overTimeView(data(months), ctx, byGroup = false).splits.getValue("2026-09").figures)
     }
 
     @Test fun overTimesHighestAndLowestMonthsAreTheEngines() {
@@ -623,6 +647,15 @@ class ReportMathTest {
         // A finished range opens on its last month; a plan ahead has none under way.
         assertEquals(2, columnModel("Chart", keys, series, { "" }, { "" }, null, current = "2026-11").opening)
         assertEquals(-1, linesModel("Plan", keys, listOf(LineSeries("a", "A", 0, listOf(1.0, 2.0, 3.0))), { "" }, { "" }, null, current = null).partial)
+    }
+
+    @Test fun aPartOnItsOwnIsItsOwnTotalAndAChartCanOpenElsewhere() {
+        val keys = listOf("2026-09", "2026-10")
+        val series = listOf(ColumnSeries("a", "Bills", 0, listOf(100.0, 50.0)), ColumnSeries("b", "Food", 1, listOf(20.0, 0.0)))
+        val chart = columnModel("Chart", keys, series, { it.toLong().toString() }, { it.toLong().toString() }, null, current = null, opensOn = 0)
+        assertEquals(listOf("100", "20", "120"), chart.readouts[0].map { it.value })
+        assertEquals(listOf("Bills"), chart.readouts[1].map { it.label })
+        assertEquals(0, chart.opening)
     }
 
     @Test fun hidingASeriesRescalesTheRestAndDropsTheTotal() {

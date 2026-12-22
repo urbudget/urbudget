@@ -421,7 +421,7 @@ internal fun TitleWithHelp(side: Dp, modifier: Modifier = Modifier, title: @Comp
  */
 @Composable
 internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, startLines: Int? = 2, underAtEnd: Boolean = false,
-                           fits: ((room: Int) -> Boolean)? = null, start: @Composable () -> Unit, end: @Composable () -> Unit) {
+                           fits: ((room: Int) -> Boolean)? = null, whole: Boolean = false, start: @Composable () -> Unit, end: @Composable () -> Unit) {
     androidx.compose.ui.layout.Layout(contents = listOf(start, end), modifier = modifier) { (starts, ends), constraints ->
         val first = starts.firstOrNull()
         val second = ends.firstOrNull()
@@ -429,7 +429,7 @@ internal fun BesideOrUnder(modifier: Modifier = Modifier, gap: Dp = 10.dp, start
             (first?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + (second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0) + gap.roundToPx()
         val endWidth = minOf(second?.maxIntrinsicWidth(Int.MAX_VALUE) ?: 0, width)
         val room = width - endWidth - (if (second != null) gap.roundToPx() else 0)
-        val beside = first == null || second == null || room > 0 && (fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
+        val beside = first == null || second == null || room > 0 && (if (whole) first.maxIntrinsicWidth(Int.MAX_VALUE) <= room else fits?.invoke(room) ?: (first.minIntrinsicWidth(Int.MAX_VALUE) <= room && (startLines == null || run {
             val oneLine = first.minIntrinsicHeight(first.maxIntrinsicWidth(Int.MAX_VALUE).coerceAtLeast(1))
             first.minIntrinsicHeight(room) <= oneLine * startLines + oneLine / 2
         })))
@@ -762,10 +762,12 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
         val style = LocalTextStyle.current
         val measurer = rememberTextMeasurer()
         val room = with(LocalDensity.current) { (each - 8.dp).toPx() }
-        val size = remember(options, room, style, measurer) {
-            (30 downTo 22).firstOrNull { half -> options.all { (_, label) ->
+        // At large text the names go no larger than fits, though never smaller than they'd be drawn at the default size.
+        val least = minOf(22, with(LocalDensity.current) { 12.5.dp.toSp().value * 2 }.toInt())
+        val size = remember(options, room, style, measurer, least) {
+            (30 downTo least).firstOrNull { half -> options.all { (_, label) ->
                 measurer.measure(label, style.merge(TextStyle(fontSize = (half / 2f).sp, fontWeight = FontWeight.Bold)), softWrap = false, maxLines = 1).size.width <= room
-            } } ?: 22
+            } } ?: least
         } / 2f
         if (index >= 0) Box(Modifier.offset { androidx.compose.ui.unit.IntOffset((each.toPx() * at).roundToInt(), 0) }.width(each).height(36.dp)
             .clip(RoundedCornerShape(9.dp)).background(if (ur.dark) Color(0xFF2A2F47) else Color.White))
@@ -868,9 +870,19 @@ internal fun FlagDot(color: String, modifier: Modifier = Modifier, size: Dp = 12
 /** A label over a figure, for summary strips. */
 @Composable
 internal fun Figure(label: String, value: String, modifier: Modifier = Modifier, color: Color = ur.text, alignEnd: Boolean = false, lines: Int = 1) {
-    Column(modifier, horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start) {
+    val words: @Composable () -> Unit = {
         Text(Money.own(label), style = MaterialTheme.typography.bodySmall, color = ur.muted, maxLines = 1)
         Text(maskArrows(value), Modifier.spokenAmounts(value), style = MaterialTheme.typography.titleMedium.merge(Tabular), color = color, maxLines = lines)
+    }
+    if (!alignEnd) Column(modifier) { words() }
+    // To the end of a column of its own; on a line of its own ([EvenOrStacked] stacked) it starts where the others do.
+    else androidx.compose.ui.layout.Layout(words, modifier) { cells, constraints ->
+        val placed = cells.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val width = if (constraints.hasFixedWidth) constraints.maxWidth else placed.maxOf { it.width }
+        layout(width, placed.sumOf { it.height }) {
+            var y = 0
+            placed.forEach { it.placeRelative(if (constraints.hasFixedWidth) width - it.width else 0, y); y += it.height }
+        }
     }
 }
 

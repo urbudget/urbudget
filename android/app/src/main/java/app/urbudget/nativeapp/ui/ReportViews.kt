@@ -1,5 +1,10 @@
 package app.urbudget.nativeapp.ui
 
+import androidx.compose.ui.text.style.LineBreak
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.layout.fillMaxHeight
+import app.urbudget.nativeapp.AmountPrivacy
+import app.urbudget.nativeapp.SpendingSplit
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
@@ -545,9 +550,11 @@ internal fun tileRowCount(tiles: List<Tile>, lead: Boolean = false) = tileRowsOf
  * A row of a report's list: its title over a detail line, and its figure. A row that opens its own
  * rows ([FigureRow.expand]) has a chevron that turns as it does; one that opens something else, a
  * chevron to it; one that pins its month on the chart ([pinned]) is marked while it's the one pinned.
+ * With a [split] it draws what the figure was made of, and says it in figures while it's pinned.
  */
 @Composable
-internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null, pinned: Boolean? = null, bar: SheetBar? = null) {
+internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Boolean, expanded: Boolean = false, next: RowStyle? = null, pinned: Boolean? = null, bar: SheetBar? = null,
+                           split: SpendingSplit? = null) {
     val click = live(onClick)
     if (row.style == RowStyle.Section) {
         Text(row.title, Modifier.fillMaxWidth().background(ur.surface2).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -587,17 +594,22 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
                 Chevron(expanded, Modifier.size(20.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            FigureOverDetail(Modifier.weight(1f), wide = split != null, title = {
                 Text(Money.own(row.title), color = if (row.style == RowStyle.Muted) ur.muted else if (child) ur.text2 else ur.text,
                     style = if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge,
                     fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Normal else FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            }, figure = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
+                        color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
+                        style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
+                        fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
+                    if (onClick != null && row.expand == null && pinned == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
+                }
+            }) {
+                row.subtitle?.let { Text(it, Modifier.spokenAmounts(it), color = ur.muted, style = MaterialTheme.typography.bodySmall.merge(Tabular).copy(lineBreak = LineBreak.Heading), maxLines = 3, overflow = TextOverflow.Ellipsis) }
+                split?.let { SplitBar(it, open = pinned != false) }
             }
-            if (row.value.isNotEmpty()) Text(row.value, Modifier.padding(start = 10.dp).spokenAmounts(row.value),
-                color = when (row.tone) { Tone.Negative -> ur.negative; Tone.Positive -> ur.positive; Tone.None -> if (child) ur.text2 else ur.text },
-                style = (if (child) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodyLarge).merge(Tabular),
-                fontWeight = if (strong) FontWeight.Bold else if (child) FontWeight.Medium else FontWeight.SemiBold, maxLines = 1)
-            if (onClick != null && row.expand == null && pinned == null) Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(18.dp), tint = ur.muted)
         }
         if (bar != null) {
             val tint = if (bar.end < bar.zero) ur.negative else if (row.key.startsWith("s:Liabilities:")) reportPalette().color(1) else ur.accent
@@ -612,6 +624,51 @@ internal fun FigureRowView(row: FigureRow, onClick: (() -> Unit)?, divider: Bool
         }
         // A group and its own rows read as one block on their line: no rule between them, only after the last.
         if (divider && next != RowStyle.Child) Hairline(start = 16.dp)
+    }
+}
+
+/**
+ * A row's [title] and [figure] with its [detail] under the title: beside the figure while that's one
+ * line, else (or when it's [wide]) beneath both, the row's whole width, rather than wrapped into the title's column.
+ */
+@Composable
+private fun FigureOverDetail(modifier: Modifier, wide: Boolean, title: @Composable () -> Unit, figure: @Composable () -> Unit, detail: @Composable () -> Unit) {
+    androidx.compose.ui.layout.Layout(contents = listOf(title, figure, detail), modifier = modifier) { (titles, figures, details), constraints ->
+        val width = constraints.maxWidth
+        val loose = androidx.compose.ui.unit.Constraints(maxWidth = width)
+        val f = figures.first().measure(loose)
+        val room = (width - f.width).coerceAtLeast(0)
+        val t = titles.first().measure(androidx.compose.ui.unit.Constraints(maxWidth = room))
+        val beside = !wide && details.all { it.maxIntrinsicWidth(Int.MAX_VALUE) <= room }
+        val under = details.map { it.measure(if (beside) androidx.compose.ui.unit.Constraints(maxWidth = room) else loose) }
+        val gap = 2.dp.roundToPx()
+        val first = if (beside) t.height else maxOf(t.height, f.height)
+        val named = first + under.sumOf { it.height + gap }
+        val height = maxOf(named, f.height)
+        layout(width, height) {
+            var y = (height - named) / 2
+            t.placeRelative(0, y + (first - t.height) / 2)
+            f.placeRelative(width - f.width, if (beside) (height - f.height) / 2 else y + (first - f.height) / 2)
+            y += first
+            under.forEach { it.placeRelative(0, y + gap); y += it.height + gap }
+        }
+    }
+}
+
+/**
+ * What a month's figure was made of, as a bar in the chart's colours as long as the month beside
+ * the longest one; [open], its parts are written out under it. Hidden amounts (AmountPrivacy) leave
+ * the bar out, whose length would compare the months.
+ */
+@Composable
+private fun SplitBar(split: SpendingSplit, open: Boolean) {
+    val palette = reportPalette()
+    Column(Modifier.fillMaxWidth().animateContentSize(tween(220))) {
+        if (!AmountPrivacy.hidden) Row(Modifier.fillMaxWidth(split.fraction.coerceIn(.01f, 1f)).padding(top = 5.dp, bottom = 3.dp).height(8.dp).clip(RoundedCornerShape(3.dp))
+            .semantics { if (!open && split.spoken.isNotEmpty()) contentDescription = split.spoken }, horizontalArrangement = Arrangement.spacedBy(1.5.dp)) {
+            split.parts.forEach { (color, value) -> Box(Modifier.weight(value).fillMaxHeight().background(palette.color(color))) }
+        }
+        if (open && split.figures.isNotEmpty()) ReadoutFlow(split.figures, Modifier.padding(top = 4.dp, bottom = 2.dp))
     }
 }
 
@@ -811,13 +868,19 @@ private fun LazyListScope.payeeBody(v: PayeeView, a: ReportActions, query: Strin
 
 private fun LazyListScope.overTimeBody(v: OverTimeView, a: ReportActions, folds: Folds, pick: ChartPick) {
     tileRows("trends", v.tiles)
-    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = {
+    panel("trends:chart") {
         PanelTitle(stringResource(R.string.report_chart_spending_by_month))
         Segmented(listOf("groups" to stringResource(R.string.reports_by_group), "total" to stringResource(R.string.report_total)), if (v.byGroup) "groups" else "total", { a.setByGroup(it == "groups") })
         ColumnChart(v.chart, v.legend, pin = pick)
         PointStepper(v.chart.keys, v.chart.titles, pick)
-    }) { row, divider -> FigureRowView(row, null, divider) }
-    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop).
+    }
+    // A month's row pins it on the chart, as a tap on the chart does; again, it lets go.
+    card("trends:months", v.rows, { it.key }, "month", fold = folds.of("trends:months"), head = { PanelTitle(stringResource(R.string.ibkr_month_by_month)) }) { row, divider ->
+        val month = row.style != RowStyle.Total
+        FigureRowView(row, if (month) ({ pick.month = row.key.takeUnless { pick.month == it } }) else null, divider,
+            pinned = if (month) pick.month == row.key else null, split = v.splits[row.key])
+    }
+    // The pinned month's categories, largest first, each opening its transactions that month (as on the desktop). After the months, so a tap on one leaves it where it is.
     val month = pick.month?.takeIf { !v.monthCategories[it].isNullOrEmpty() }
     if (month != null) card("trends:categories", v.monthCategories[month].orEmpty(), { it.key }, "figure", fold = folds.of("trends:categories"), head = {
         PanelTitle(stringResource(R.string.reports_spending_by_category), pinnedTitle(v.chart.keys, v.chart.titles, month))
