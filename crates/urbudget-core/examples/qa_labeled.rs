@@ -228,7 +228,7 @@ fn facts(path: &Path) -> Result<Value, String> {
     let breakdown = if b.categories.iter().any(|c| c.id == FOOD) {
         let request = spending::Request::read(&json!({"from": MONTH, "to": MONTH, "parentCategoryId": FOOD}))?;
         let rows = spending::breakdown(&b, &request)?.rows;
-        json!(rows.iter().map(|r| (r.subcategory_id.clone().unwrap_or_else(|| "plain".into()), r.amount)).collect::<std::collections::BTreeMap<_, _>>())
+        json!(rows.iter().map(|r| (r.bucket.subcategory_id.clone().unwrap_or_else(|| "plain".into()), r.amount)).collect::<std::collections::BTreeMap<_, _>>())
     } else {
         Value::Null
     };

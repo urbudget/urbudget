@@ -261,7 +261,7 @@ fn without_children(rows: Result<Vec<reports::Contribution>, String>) -> Result<
 /// The figures a person reads off the budget, each by name with the SHA-256 of its JSON (or of
 /// its refusal): every month's summary (Ready to Assign, cash and credit overspending, card
 /// payment reserves, target progress, upcoming obligations, account balances), the whole history,
-/// the ordinary `Report` under each filter, category and payee detail rows, the Forecast,
+/// the ordinary `Report` under each filter (less its rows by subcategory), category and payee detail rows, the Forecast,
 /// occurrences, Quick assign's preview and each loan's read (without its preview key, which binds
 /// the saved input itself, labels included, and is no figure).
 pub fn figures(b: &Budget, scope: &Scope) -> BTreeMap<String, String> {
@@ -271,7 +271,11 @@ pub fn figures(b: &Budget, scope: &Scope) -> BTreeMap<String, String> {
     }
     out.insert("history".into(), digest(&engine::calculate_history(b, &scope.as_of)));
     for (i, filter) in scope.filters.iter().enumerate() {
-        out.insert(format!("report/{i}"), digest(&reports::calculate(b, filter)));
+        out.insert(format!("report/{i}"), digest(&reports::calculate(b, filter).map(|mut report| {
+            // Its rows by subcategory are the breakdown, optional and excluded as the detail rows' children are.
+            report.figures.subcategories.clear();
+            report
+        })));
     }
     if let Some(all) = scope.filters.first() {
         for c in &scope.categories {

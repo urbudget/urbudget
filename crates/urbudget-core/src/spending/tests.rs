@@ -281,16 +281,19 @@ fn assert_breakdowns_match(name: &str, b: &Budget, f: &Filter) {
         };
         let whole = crate::spending::breakdown(b, &request(Value::Null)).unwrap();
         let frozen = reports::details(b, f, "category", &category.id).unwrap();
-        let shape: Vec<Shape> = whole.lines.iter().map(|l| (l.transaction_id.clone(), l.date.clone(), l.account_id.clone(),
-            l.category_id.clone(), l.payee.clone(), l.memo.clone(), l.amount)).collect();
-        let details: Vec<Shape> = frozen.iter().map(|c| (c.transaction_id.clone(), c.date.clone(), c.account_id.clone(),
-            c.category_id.clone(), c.payee.clone(), c.memo.clone(), c.amount)).collect();
-        assert_eq!(shape, details, "{name} {} lines", category.id);
-        assert_eq!(whole.lines.iter().map(|l| l.subcategory_id.clone()).collect::<Vec<_>>(),
-            frozen.iter().map(|c| c.subcategory_id.clone()).collect::<Vec<_>>(), "{name} {} children", category.id);
+        for row in &whole.rows {
+            let under: Vec<_> = frozen.iter().filter(|c| c.subcategory_id == row.bucket.subcategory_id).collect();
+            assert_eq!((row.amount, row.line_count), (under.iter().map(|c| c.amount).sum(), under.len()), "{name} {} {:?}", category.id, row.bucket);
+        }
         assert_eq!(whole.total, then.categories.get(&category.id).copied().unwrap_or(0), "{name} {} total", category.id);
         assert_eq!(whole.rows.iter().map(|r| r.amount).sum::<i64>(), whole.total);
-        assert_eq!(whole.rows.iter().map(|r| r.line_count).sum::<usize>(), whole.lines.len());
+        assert_eq!((whole.rows.iter().map(|r| r.line_count).sum::<usize>(), whole.line_count), (frozen.len(), frozen.len()));
+        // The report's own rows are the same ones, in the same order.
+        if let Some(own) = then.figures.subcategories.get(&category.id) {
+            assert_eq!(own.rows.iter().map(|r| (&r.bucket, r.amount)).collect::<Vec<_>>(), whole.rows.iter().map(|r| (&r.bucket, r.amount)).collect::<Vec<_>>());
+        } else {
+            assert!(whole.rows.is_empty() || crate::subcategories::Index::new(b).children(&category.id).next().is_none(), "{name} {}", category.id);
+        }
         let saved: HashSet<&str> = frozen.iter().map(|c| c.transaction_id.as_str()).collect();
         assert_eq!(whole.transaction_count, saved.len());
         // The CSV's months add up to the frozen report's months.
@@ -309,14 +312,12 @@ fn assert_breakdowns_match(name: &str, b: &Budget, f: &Filter) {
                 "{name} {} {}", category.id, month.month);
         }
         // Plain and each child's selection partition the lines.
-        let plain = crate::spending::breakdown(b, &request(json!({"categoryId": category.id, "detail": "plain"}))).unwrap();
-        let mut parts = plain.lines.len();
+        let taken = |selector: Value| crate::spending::breakdown(b, &request(selector)).unwrap().selected.unwrap().line_count;
+        let mut parts = taken(json!({"categoryId": category.id, "detail": "plain"}));
         for child in crate::subcategories::Index::new(b).children(&category.id) {
-            let one = crate::spending::breakdown(b, &request(json!({"categoryId": category.id, "detail": "child", "subcategoryId": child.id}))).unwrap();
-            assert!(one.lines.iter().all(|l| l.subcategory_id.as_deref() == Some(child.id.as_str())));
-            parts += one.lines.len();
+            parts += taken(json!({"categoryId": category.id, "detail": "child", "subcategoryId": child.id}));
         }
-        assert_eq!(parts, whole.lines.len(), "{name} {}", category.id);
+        assert_eq!(parts, whole.line_count, "{name} {}", category.id);
     }
 }
 

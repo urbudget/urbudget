@@ -348,6 +348,8 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         )?),
         // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
         "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
+        // Every category's spending by subcategory in a budget month, beside its Activity.
+        "subcategoryActivity" => encode(crate::spending::activity(budget, &required::<String>(p, "month")?)?),
         "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
         // A category's moves in a month and the "Earlier changes" line (search/moves.rs).
         "categoryMoves" => encode(crate::search::moves::category_moves_read(budget, &required::<String>(p, "categoryId")?, &required::<String>(p, "month")?)?),
