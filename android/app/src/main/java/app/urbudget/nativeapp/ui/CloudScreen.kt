@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -91,6 +92,9 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
     var code by remember { mutableStateOf("") }
     var sent by remember { mutableStateOf(false) }
     var dialog by remember { mutableStateOf("") }
+    // The Shared budgets page over this one: open, or opened by just having joined one. Kept like the
+    // app's other pages when Android makes the screen again (a new text size, a return much later).
+    var sharedPage by rememberSaveable { mutableStateOf("") }
     var phrase by remember { mutableStateOf("") }
     var confirmation by remember { mutableStateOf("") }
     // What the account's sync key is, as the engine last answered `sync_key_info` while sync is locked here.
@@ -247,7 +251,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         } catch (cancel: CancellationException) { throw cancel }
         catch (failure: Exception) { PageRequests.heldInvitation.value = invitation.copy(failed = true); throw failure }
         PageRequests.heldInvitation.value = null
-        dialog = "joined"
+        sharedPage = "joined"
         syncForSharing(vm)
     }
     LaunchedEffect(held, unlocked, busy) { if (held != null && unlocked && !busy && !held.failed) finishJoining(held) }
@@ -295,7 +299,7 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
         if (signedIn.isNotBlank()) {
             if (household) item(key = "household") { Box(pageItem()) {
                 ListCard { ListRow(stringResource(R.string.cloud_household), subtitle = stringResource(R.string.household_row), icon = Icons.Outlined.Group, onClick = {
-                    if (!busy) dialog = "household"
+                    if (!busy) sharedPage = "open"
                 }) }
             } }
             // 2. The plan, only when there's something to do or to know. One in good standing is under More.
@@ -486,13 +490,13 @@ internal fun CloudScreen(vm: BudgetViewModel, openLibrary: () -> Unit) {
             dismissButton = { TextButton({ approvingLink = null }, enabled = !busy) { Text(stringResource(R.string.common_cancel)) } })
     }
     // From joining one, it's where the budget is and opens; but a recovery code is saved first.
-    if (dialog == "household" && household || dialog == "joined" && recoveryCode.isBlank()) key(signedIn, unlocked) {
-        SharedBudgetsScreen(vm, signedIn, unlocked, justJoined = dialog == "joined") { dialog = ""; work {} }
+    if (signedIn.isNotBlank() && (sharedPage == "open" && household || sharedPage == "joined" && recoveryCode.isBlank())) key(signedIn, unlocked) {
+        SharedBudgetsScreen(vm, signedIn, unlocked, justJoined = sharedPage == "joined") { sharedPage = ""; work {} }
     }
     if (joining.isNotEmpty()) key(joining) {
         JoinBudgetSheet(signedIn, joining, { joining = "" }) { held ->
             joining = ""
-            if (!held) dialog = "joined"
+            if (!held) sharedPage = "joined"
             work { if (!held) syncForSharing(vm) }
         }
     }
