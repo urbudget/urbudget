@@ -10,7 +10,12 @@ export const RETENTION_MS = 30 * 86_400_000;
 export const MAX_COUNTER = 9223372036854775806n;
 export type Kind = "convertLegacy" | "create" | "update" | "trash" | "restore" | "purge" | "keySetup" | "keyReset" | "migrateProtocol";
 export type Payload = { format: string; sha256: string | null; length: number; meta: string; context: Record<string, unknown> };
+export type Resource = {
+  uid: string; grant: string; writeRevision: number; roster: number; epoch: number;
+  wraps?: { grant: string; keyId: string; sealed: string }[];
+};
 export type Manifest = {
+  resource?: Resource;
   accountId: string; installationId: string; operationId: string; kind: Kind;
   keyGeneration: string | null; catalogEpoch: string | null;
   writer?: "ordered-1" | "actions-1" | "effects-1"; budgetId?: string; incarnation?: string; expectedVersion?: string; newIncarnation?: string;
@@ -79,7 +84,7 @@ export function parseCancellationManifest(value: Record<string, unknown>, accoun
   return value;
 }
 export function parseManifest(value: Record<string, unknown>, account: string, installation: string): Manifest {
-  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "writer", "editIds", "editProofs"]);
+  const allowed = new Set(["accountId", "installationId", "operationId", "kind", "keyGeneration", "catalogEpoch", "budgetId", "incarnation", "expectedVersion", "newIncarnation", "payload", "source", "expectedProtocol", "key", "writer", "editIds", "editProofs", "resource"]);
   if (Object.keys(value).some(k => !allowed.has(k))) invalid("The manifest contains an unsupported field.");
   if (value.accountId !== account || value.installationId !== installation) invalid("The manifest belongs to another account or installation.");
   if (!validId(value.operationId)) invalid("The operation ID is invalid.");
@@ -90,12 +95,25 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
   const m = value as Manifest;
   if (m.writer !== undefined && ((m.writer !== "ordered-1" && m.writer !== "actions-1" && m.writer !== "effects-1") || (m.kind !== "trash" && m.kind !== "purge"))) invalid("Invalid lifecycle writer.");
   const effects = isEffects(m.payload?.context?.writer);
-  if (effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
+  const r = m.resource;
+  if (r !== undefined) {
+    if (!fields(r, ["uid","grant","writeRevision","roster","epoch","wraps"]) || !r ||
+        !validId(r.uid) || !validId(r.grant) || ![r.roster,r.writeRevision,r.epoch].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        !["update","trash","purge","restore"].includes(m.kind) || !(effects || (!hasBlob(m.kind) && m.writer==="effects-1")))
+      invalid("Invalid resource scope.");
+    if (r.wraps !== undefined) {
+      if (m.payload?.context?.writer !== "effects-base-1" || !Array.isArray(r.wraps) || !r.wraps.length || r.wraps.length>8 ||
+          new Set(r.wraps.map(w=>w?.grant)).size!==r.wraps.length ||
+          !r.wraps.every(w=>fields(w,["grant","keyId","sealed"]) && validId(w.grant) && validId(w.keyId) && sealedKey(w.sealed) && w.sealed.length===107) ||
+          m.editIds !== undefined || m.editProofs !== undefined) invalid("A key change requires a clean checkpoint and one envelope per reader.");
+    } else if (m.kind==="restore" || !r.epoch) invalid("Missing key transition.");
+  }
+  if (!r?.wraps && effects && m.kind === "update" && !Array.isArray(m.editProofs)) invalid("Resolved writes require individual edit proofs.");
   const update = m.kind === "update" && ["actions-1", "actions-base-1", "effects-1", "effects-base-1"].includes(String(m.payload?.context?.writer));
   if (m.editProofs !== undefined && (!Array.isArray(m.editProofs) || m.editProofs.length !== m.editIds?.length ||
       !m.editProofs.every(p => typeof p === "string" && /^[A-Za-z0-9_-]{43}$/.test(p))))
     invalid("Each edit must have one content proof in delivery order.");
-  if (update || (m.kind === "update" && m.editIds !== undefined)) {
+  if ((!r?.wraps && update) || (m.kind === "update" && m.editIds !== undefined)) {
     if (!Array.isArray(m.editIds) || !m.editIds.length || m.editIds.length > 512 ||
         !m.editIds.every(validId) || new Set(m.editIds).size !== m.editIds.length)
       invalid("Each action update requires unique edit IDs in delivery order.");
@@ -123,7 +141,7 @@ export function parseManifest(value: Record<string, unknown>, account: string, i
         invalid("A legacy conversion requires a complete checkpoint.");
       if (writer !== undefined && writer !== "ordered-1" && writer !== "actions-base-1" &&
           writer !== "effects-base-1" && !((writer === "actions-1" || writer === "effects-1") && m.kind === "update")) invalid("Unsupported stream writer.");
-      const expected = { ...(writer === undefined ? {} : { writer }), format: "v2", accountId: account, keyGeneration: m.keyGeneration, budgetId: m.budgetId, incarnation: m.newIncarnation ?? m.incarnation, operationId: m.operationId, parentVersion: m.expectedVersion };
+      const expected = { ...(writer === undefined ? {} : { writer }), format: "v2", accountId: r ? "resource" : account, keyGeneration: r ? String(r.epoch + (r.wraps ? 1 : 0)) : m.keyGeneration, budgetId: r?.uid ?? m.budgetId, incarnation: m.newIncarnation ?? m.incarnation, operationId: m.operationId, parentVersion: m.expectedVersion };
       if (canonical(p!.context) !== canonical(expected)) invalid("The payload's authenticated context does not match the mutation.");
     } else if (m.payload !== undefined) invalid("This mutation cannot replace content.");
   }

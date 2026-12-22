@@ -40,15 +40,21 @@ export function subscribe(env: Env, lease: Omit<Lease, "expires">) {
 }
 
 // Only the conditional event INSERT returns these aliases. A receipt replay cannot publish.
-export function committed(results: D1Result[]): Change | undefined {
-  for (const result of results) {
-    const row = result.results?.[0] as Record<string, unknown> | undefined;
-    if (
-      typeof row?.live_epoch === "string" &&
-      typeof row.live_sequence === "string"
-    )
-      return { epoch: row.live_epoch, through: row.live_sequence };
+export function committed(results: D1Result[], fallback: string) {
+  const positions = new Map<string, Change & { recipient: string }>();
+  for (const result of results) for (const row of result.results ?? []) {
+    const { live_recipient: recipient = fallback, live_epoch: epoch, live_sequence: through } = row as Record<string,unknown>;
+    if (typeof recipient !== "string" || typeof epoch !== "string" || typeof through !== "string") continue;
+    const key = JSON.stringify([recipient,epoch]);
+    const last = positions.get(key);
+    if (!last || BigInt(last.through) < BigInt(through)) positions.set(key,{recipient,epoch,through});
   }
+  return [...positions.values()];
+}
+
+export async function dispatch(env: Env, results: D1Result[], actor: string) {
+  await Promise.allSettled(committed(results, actor).map(({recipient,epoch,through}) =>
+    notify(env,recipient,{epoch,through})));
 }
 
 // Without a change this just revalidates existing subscriptions after revocation.

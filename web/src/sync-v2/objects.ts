@@ -1,4 +1,5 @@
-import { committed, notify } from "./live";
+import { capture, fanout, release } from "./resources";
+import { dispatch } from "./live";
 import type { Env } from "../env";
 import { now, randomId } from "../util";
 import { finish, headJson, statement } from "./repository";
@@ -43,25 +44,30 @@ export async function maintainSyncV2(env: Env) {
   for (const s of pending.results) {
     try { await finish(env, s.user_id, s.installation_id, s.sequence, s.digest, "expire"); } catch { /* Retry each durable reservation independently. */ }
   }
-  const trash = await statement(env.DB, "SELECT user_id,budget_id,version FROM sync_heads_v2 WHERE state='trashed' AND retained_until<=$at LIMIT 100", { at }).all<{ user_id: string; budget_id: string; version: string }>();
+  const trash = await statement(env.DB, "SELECT user_id,budget_id,version,budget_uid,key_epoch FROM sync_heads_v2 JOIN sync_budget_identities USING(user_id,budget_id) WHERE state='trashed' AND retained_until<=$at LIMIT 100", { at }).all<{ user_id: string; budget_id: string; version: string; budget_uid:string; key_epoch:number }>();
   for (const h of trash.results) {
-    const p = { user: h.user_id, budget: h.budget_id, version: h.version, at, marker: randomId("retention"), maxCounter: MAX_COUNTER.toString() };
+    const claim=randomId("retention");
+    const p = { claim, uid:h.budget_uid,user: h.user_id, budget: h.budget_id, version: h.version, at, marker: claim, maxCounter: MAX_COUNTER.toString() };
     const applied = "EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget AND applied_by=$marker)";
     const results = await env.DB.batch([
+      ...(h.key_epoch ? [statement(env.DB,`UPDATE sync_budget_identities SET claim=$claim WHERE budget_uid=$uid
+        AND EXISTS(SELECT 1 FROM sync_heads_v2 WHERE user_id=$user AND budget_id=$budget AND version=$version AND state='trashed'
+        AND retained_until<=$at AND CAST(version AS INTEGER)<CAST($maxCounter AS INTEGER)
+        AND (SELECT CAST(catalog_sequence AS INTEGER) FROM sync_accounts_v2 WHERE user_id=$user)<CAST($maxCounter AS INTEGER))`,p),capture(env.DB,p)] : []),
       statement(env.DB, `UPDATE sync_heads_v2 SET state='purged',object_key=NULL,payload=NULL,size=0,retained_until=NULL,
         version=CAST(CAST(version AS INTEGER)+1 AS TEXT),updated_at=$at,applied_by=$marker
         WHERE user_id=$user AND budget_id=$budget AND version=$version AND state='trashed' AND retained_until<=$at
         AND CAST(version AS INTEGER)<CAST($maxCounter AS INTEGER)
         AND (SELECT CAST(catalog_sequence AS INTEGER) FROM sync_accounts_v2 WHERE user_id=$user)<CAST($maxCounter AS INTEGER)`, p),
-      statement(env.DB, `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT) WHERE user_id=$user AND ${applied}`, p),
+      ...(h.key_epoch ? [...release(env.DB,p),...fanout(env.DB,p)] : [statement(env.DB, `UPDATE sync_accounts_v2 SET catalog_sequence=CAST(CAST(catalog_sequence AS INTEGER)+1 AS TEXT) WHERE user_id=$user AND ${applied}`, p),
       statement(env.DB, `UPDATE sync_heads_v2 SET updated_sequence=(SELECT catalog_sequence FROM sync_accounts_v2 WHERE user_id=$user)
         WHERE user_id=$user AND budget_id=$budget AND applied_by=$marker`, p),
       statement(env.DB, `INSERT INTO sync_events_v2(user_id,sequence,epoch,event,created_at)
         SELECT $user,a.catalog_sequence,a.catalog_epoch,json_object('type','budget','head',json(${headJson()})),$at
         FROM sync_heads_v2 h JOIN sync_accounts_v2 a ON a.user_id=h.user_id WHERE h.user_id=$user AND h.budget_id=$budget AND h.applied_by=$marker RETURNING epoch AS live_epoch, sequence AS live_sequence`, p),
+      ]),
     ]);
-    const event = committed(results);
-    if (event) await notify(env, h.user_id, event);
+    await dispatch(env,results,h.user_id);
   }
   const before = new Date(Date.now() - RETENTION_MS).toISOString();
   await env.DB.batch([

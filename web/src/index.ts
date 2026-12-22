@@ -17,7 +17,8 @@ import { usage } from "./usage";
 import { fetchAppStore, fetchAppStoreRatings, fetchPlay, fetchPlayPageRating, fetchStore, snapshotGitHub } from "./channels";
 import { cleanupSyncObjects, syncActive, syncUsage } from "./sync";
 export { SyncLive } from "./sync-v2/live";
-import { notify } from "./sync-v2/live";
+import { leaveAll } from "./sync-v2/resources";
+import { dispatch as dispatchSync,notify } from "./sync-v2/live";
 import { syncV1 } from "./sync-v1";
 import { syncV2 } from "./sync-v2";
 import { maintainSyncV2, reclaimObjects } from "./sync-v2/objects";
@@ -83,6 +84,9 @@ api.delete("/me", requireUser, async (c) => {
     .bind(user.id, token, now(), new Date(Date.now() - 5 * 60_000).toISOString()).first();
   if (!claimed) throw new ApiError(409, "account_deleting", "Account deletion is already in progress. Try again shortly.");
   try {
+    if (await c.env.DB.prepare(`SELECT 1 FROM sync_readers r JOIN sync_budget_identities i USING(budget_uid)
+      WHERE r.user_id=?1 AND r.role='owner' AND i.key_epoch>0 LIMIT 1`).bind(user.id).first())
+      throw new ApiError(409, "shared_resources", "Leave, transfer or close shared budgets before deleting the account.");
     // If a payment provider cannot be reached, keep the account and cloud copies.
     await cancelSubscriptions(c.env, user.id);
     if (!await c.env.DB.prepare("SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?2").bind(user.id, token).first())
@@ -100,13 +104,15 @@ api.delete("/me", requireUser, async (c) => {
           AND id NOT LIKE 'comp:%'
           AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?3)`)
         .bind(user.id, now(), token),
+      ...leaveAll(c.env.DB,{user:user.id,claim:token,at:now()},"EXISTS(SELECT 1 FROM account_deletions WHERE user_id=$user AND token=$claim)"),
       c.env.DB.prepare(`DELETE FROM users WHERE id = ?1
         AND EXISTS (SELECT 1 FROM account_deletions WHERE user_id = ?1 AND token = ?2)`)
         .bind(user.id, token),
     ]);
-    if (results[1].meta.changes && c.env.SYNC_LIVE_ENABLED === "1") c.executionCtx.waitUntil(notify(c.env, user.id));
-    if (!results[1].meta.changes)
+    if (results.at(-1)!.meta.changes && c.env.SYNC_LIVE_ENABLED === "1") c.executionCtx.waitUntil(notify(c.env, user.id));
+    if (!results.at(-1)!.meta.changes)
       throw new ApiError(409, "account_deleting", "Another account deletion attempt is in progress. Try again shortly.");
+    await dispatchSync(c.env,results,user.id);
     // Deletion triggers queued every removed object durably; a cleanup outage
     // must not turn a committed account deletion into an apparent failure.
     try { await reclaimObjects(c.env, legacyObjects.results.map(row => row.object_key)); await cleanupSyncObjects(c.env, user.id); } catch { /* The scheduler retries the durable queue. */ }

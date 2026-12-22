@@ -35,6 +35,8 @@ export interface Env {
   SYNC_LIVE?: DurableObjectNamespace;
   SYNC_LIVE_ENABLED?: string;
   SYNC_ACTIONS_ENABLED?: string;
+  SYNC_SHARING_ENABLED?: string;
+  SYNC_ADMISSIONS_ENABLED?: string;
   SYNC_EFFECTS_ENABLED?: string;
   SYNC_LIVE_PERCENT?: string;
   SYNC_LIVE_SHADOW?: string;
