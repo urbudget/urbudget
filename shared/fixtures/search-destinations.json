@@ -1802,25 +1802,6 @@
       ]
     },
     {
-      "id": "imports.syncConflicts",
-      "group": "goTo",
-      "area": "imports",
-      "kind": "page",
-      "platforms": [
-        "desktop",
-        "ios",
-        "android"
-      ],
-      "capabilities": [],
-      "required": [],
-      "optional": [],
-      "title": "Sync conflicts",
-      "aliases": [
-        "sync conflicts",
-        "conflicts"
-      ]
-    },
-    {
       "id": "imports.bankMessages",
       "group": "goTo",
       "area": "imports",

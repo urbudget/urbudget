@@ -1,19 +1,1053 @@
 {
   "version": 1,
   "language": "tr",
-  "status": "pending",
-  "about": "Pending Gemini's localization pass (docs/plans/2026-12-17-search-review/inventory/engine.md). Same structure as en.json; budget names in examples stay as the fixture spells them. Until it is filled, requests in this language use the English phrases.",
-  "destinations": {},
-  "intents": {},
-  "periods": {},
-  "periodPrefixes": [],
-  "months": [],
-  "monthsShort": [],
-  "monthTemplates": [],
-  "fillers": [],
-  "slots": {},
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "raporlar",
+      "rapor",
+      "raporları",
+      "genel bakış",
+      "grafikler"
+    ],
+    "report.spending.categories": [
+      "param nereye gitti",
+      "harcama",
+      "harcama raporu",
+      "kategoriye göre harcama",
+      "kategori raporu"
+    ],
+    "report.spending.payees": [
+      "alıcıya göre harcama",
+      "en çok kime ödüyorum",
+      "en çok ödenen alıcılar"
+    ],
+    "report.spending.trends": [
+      "zaman içinde harcama",
+      "harcama eğilimi",
+      "aylık harcama"
+    ],
+    "report.spending.calendar": [
+      "harcama takvimi",
+      "günlük harcama"
+    ],
+    "report.income.incomeExpense": [
+      "gelir ve harcama",
+      "gelir gider",
+      "kazandığımdan az mı harcıyorum",
+      "gelir ve giderler"
+    ],
+    "report.income.sources": [
+      "gelir kaynakları",
+      "gelirim nereden geliyor"
+    ],
+    "report.income.cashflow": [
+      "giriş ve çıkış",
+      "nakit akışı",
+      "gelen ve giden"
+    ],
+    "report.networth.networth": [
+      "net varlık",
+      "zaman içinde net varlık",
+      "varlığım ne kadar"
+    ],
+    "report.networth.balances": [
+      "hesaba göre net varlık",
+      "hesaba göre bakiyeler",
+      "zaman içinde hesap bakiyeleri"
+    ],
+    "report.balance.balance": [
+      "bilanço",
+      "varlıklar ve yükümlülükler",
+      "sahip olduklarım ve borçlarım"
+    ],
+    "report.investments.performance": [
+      "yatırım performansı",
+      "yatırımlarım nasıl gidiyor",
+      "getiriler"
+    ],
+    "report.investments.allocation": [
+      "dağılım",
+      "varlık dağılımı"
+    ],
+    "report.investments.earnings": [
+      "temettüler",
+      "kazanılan faiz",
+      "yatırım geliri"
+    ],
+    "report.forecast.forecast": [
+      "tahmin",
+      "yaklaşanlar",
+      "gelecek bakiyeler"
+    ],
+    "report.forecast.age": [
+      "paranın yaşı",
+      "nakit yaşı"
+    ],
+    "budget.month": [
+      "bütçe",
+      "aya git"
+    ],
+    "budget.unassigned": [
+      "ayırmaya hazır",
+      "ayrılmamış",
+      "bütçelenecek"
+    ],
+    "budget.moves": [
+      "hareket geçmişi",
+      "para hareketleri",
+      "son değişiklikler"
+    ],
+    "budget.moveMoney": [
+      "para aktar",
+      "para taşı",
+      "aşımı kapat"
+    ],
+    "budget.undo": [
+      "geri al"
+    ],
+    "budget.redo": [
+      "yinele"
+    ],
+    "budget.quickAssign": [
+      "hızlı ayırma",
+      "otomatik ayır",
+      "hedefleri fonla"
+    ],
+    "budget.reduceOverfunding": [
+      "fazla fonlamayı azalt",
+      "fazla fonlanmış"
+    ],
+    "budget.onlyAvailable": [
+      "yalnızca kullanılabilir parayı kullan",
+      "sadece kullanılabilir para"
+    ],
+    "budget.snooze": [
+      "ertele",
+      "hedefi ertele"
+    ],
+    "budget.newGroup": [
+      "yeni grup",
+      "grup ekle"
+    ],
+    "budget.newCategory": [
+      "yeni kategori",
+      "kategori ekle"
+    ],
+    "budget.subcategories": [
+      "alt kategoriler",
+      "alt kategorileri yönet",
+      "alt kategori ekle"
+    ],
+    "budget.forecastTreatment": [
+      "tahmin sayım biçimi",
+      "tahminde nasıl sayılsın"
+    ],
+    "budget.hiddenGroup": [
+      "gizli kategoriler",
+      "gizli grup"
+    ],
+    "accounts.add": [
+      "hesap ekle",
+      "yeni hesap"
+    ],
+    "accounts.closeReopen": [
+      "hesabı kapat",
+      "hesabı yeniden aç",
+      "hesabı arşivle"
+    ],
+    "accounts.edit": [
+      "hesabı düzenle",
+      "hesabı yeniden adlandır"
+    ],
+    "accounts.reconciledConfirm": [
+      "mutabık kayıt değişikliklerini onayla",
+      "mutabık kayıtları koru"
+    ],
+    "accounts.cardPayment": [
+      "kart ödemesi",
+      "kredi kartı ödemesi"
+    ],
+    "accounts.payCard": [
+      "kartı öde",
+      "kredi kartı öde",
+      "kart borcunu öde"
+    ],
+    "accounts.reconcile": [
+      "mutabakat yap",
+      "bankayla karşılaştır",
+      "mutabakat"
+    ],
+    "transactions.add": [
+      "işlem ekle",
+      "harcama ekle",
+      "yeni işlem",
+      "alışveriş ekle",
+      "harcama kaydet"
+    ],
+    "transactions.addIncome": [
+      "gelir ekle",
+      "gelir kaydet",
+      "maaş"
+    ],
+    "transactions.transfer": [
+      "transfer",
+      "hesaplar arası transfer",
+      "hesaplar arası aktar"
+    ],
+    "transactions.all": [
+      "işlemler",
+      "işlem defteri",
+      "tüm işlemler"
+    ],
+    "transactions.needsCategory": [
+      "kategori gerekli",
+      "kategorisiz",
+      "kategorisi yok"
+    ],
+    "transactions.unapproved": [
+      "onaylanmamış",
+      "onay bekliyor"
+    ],
+    "transactions.flagged": [
+      "bayraklı",
+      "bayraklar"
+    ],
+    "transactions.splits": [
+      "bölünmüşler",
+      "bölünmüş işlemler"
+    ],
+    "transactions.inflow": [
+      "giriş",
+      "gelen para"
+    ],
+    "transactions.outflow": [
+      "çıkış",
+      "giden para"
+    ],
+    "transactions.transfers": [
+      "transferler"
+    ],
+    "schedules.list": [
+      "planlı",
+      "planlı işlemler",
+      "yinelenen",
+      "faturalar"
+    ],
+    "loans.setup": [
+      "ödeme planı oluştur",
+      "ödeme planı",
+      "kredi planı",
+      "plan"
+    ],
+    "loans.editPlan": [
+      "planı düzenle",
+      "ödeme planını değiştir"
+    ],
+    "loans.recordPayment": [
+      "ödeme kaydet",
+      "kredi ödemesi"
+    ],
+    "loans.changePayment": [
+      "aylık taksiti değiştir",
+      "aylık ödemeyi değiştir"
+    ],
+    "loans.scenario": [
+      "tek seferlik ödeme",
+      "daha fazla ödersem ne olur"
+    ],
+    "loans.compare": [
+      "kredileri karşılaştır",
+      "borçları karşılaştır",
+      "borç ödeme",
+      "çığ",
+      "kartopu"
+    ],
+    "payees.rules": [
+      "alıcılar",
+      "alıcı kuralları",
+      "kurallar",
+      "alıcılar ve kurallar"
+    ],
+    "payees.bankNames": [
+      "banka adları",
+      "banka açıklamaları",
+      "içe aktarılan alıcı"
+    ],
+    "settings.flagNames": [
+      "bayrak adları",
+      "bayrakları yeniden adlandır"
+    ],
+    "imports.bankFile": [
+      "banka dosyası içe aktar",
+      "hesap özeti içe aktar",
+      "csv içe aktar",
+      "ofx içe aktar",
+      "içe aktar"
+    ],
+    "imports.bankSync": [
+      "banka eşitleme",
+      "banka bağlantıları",
+      "banka bağla",
+      "bağlı hesaplar"
+    ],
+    "imports.simplefin": [
+      "simplefin"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "yatırımlar",
+      "aracı kurum"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "ynab içe aktar",
+      "ynabden içe aktar"
+    ],
+    "imports.bankMessages": [
+      "banka mesajları",
+      "banka smsleri",
+      "sms"
+    ],
+    "account.settings": [
+      "hesap",
+      "hesabım",
+      "oturum aç",
+      "oturumu kapat"
+    ],
+    "account.devices": [
+      "cihazlar",
+      "yeni telefon",
+      "cihaz ekle",
+      "cihaz eşleştir",
+      "birden fazla cihaz"
+    ],
+    "account.recovery": [
+      "kurtarma",
+      "kurtarma anahtarı",
+      "kayıp cihaz"
+    ],
+    "account.moveSync": [
+      "yeni eşitlemeye geç",
+      "yeni eşitleme"
+    ],
+    "account.sync": [
+      "eşitleme",
+      "eşitleniyor",
+      "eşitleme ayarları"
+    ],
+    "account.billing": [
+      "plan",
+      "hesabı yönet",
+      "aboneliği yönet",
+      "abonelik",
+      "faturalandırma"
+    ],
+    "account.delete": [
+      "hesabı sil",
+      "hesabımı kapat"
+    ],
+    "library.open": [
+      "bütçeler",
+      "bütçe değiştir",
+      "bütçe kitaplığı",
+      "bütçe aç"
+    ],
+    "library.create": [
+      "yeni bütçe",
+      "bütçe oluştur"
+    ],
+    "library.practice": [
+      "alıştırma",
+      "alıştırma bütçesi"
+    ],
+    "library.freshStart": [
+      "baştan başla",
+      "yeni başlangıç yap",
+      "yeni başlangıç"
+    ],
+    "library.trash": [
+      "çöp kutusu",
+      "bütçeyi geri yükle",
+      "silinen bütçeler"
+    ],
+    "data.backups": [
+      "yedeklemeler",
+      "yedekleme geçmişi",
+      "yedeği geri yükle"
+    ],
+    "data.backupRetention": [
+      "yedekleme saklama",
+      "yedekleri sakla",
+      "kaç yedek"
+    ],
+    "export.register": [
+      "işlemleri dışa aktar",
+      "csv dışa aktar",
+      "işlem defterini dışa aktar"
+    ],
+    "export.report": [
+      "raporu dışa aktar"
+    ],
+    "export.ynabPlan": [
+      "planı dışa aktar",
+      "plan csv",
+      "plan"
+    ],
+    "export.ynab": [
+      "ynab için dışa aktar",
+      "ynab dışa aktarma"
+    ],
+    "export.budget": [
+      "bütçeyi dışa aktar",
+      "tam yedekleme",
+      "yedek dosyası",
+      "her şeyi dışa aktar"
+    ],
+    "settings.theme": [
+      "tema",
+      "koyu mod",
+      "açık mod",
+      "görünüm"
+    ],
+    "settings.language": [
+      "dil",
+      "dili değiştir"
+    ],
+    "settings.currency": [
+      "para birimi",
+      "para birimini değiştir"
+    ],
+    "settings.numberFormat": [
+      "sayı biçimi",
+      "ondalık ayırıcı"
+    ],
+    "settings.dateFormat": [
+      "tarih biçimi"
+    ],
+    "settings.hideAmounts": [
+      "tutarları gizle",
+      "gizlilik",
+      "gizlilik ve veriler"
+    ],
+    "settings.feedback": [
+      "geri bildirim",
+      "geri bildirim gönder",
+      "destekle iletişime geç",
+      "sorun bildir"
+    ],
+    "settings.shortcuts": [
+      "klavye kısayolları",
+      "kısayollar",
+      "tuş kombinasyonları"
+    ],
+    "settings.resetLayout": [
+      "düzeni sıfırla"
+    ],
+    "settings.updates": [
+      "güncellemeler",
+      "güncellemeleri denetle"
+    ],
+    "settings.aiConnectors": [
+      "yapay zeka bağlayıcıları",
+      "mcp",
+      "bağlayıcılar"
+    ],
+    "settings.widgets": [
+      "araç takımları",
+      "ana ekran araç takımı",
+      "widget"
+    ],
+    "settings.dueWithin": [
+      "vadesi yaklaşan",
+      "fatura uyarıları",
+      "eksik fatura uyarıları"
+    ],
+    "assistant.open": [
+      "asistan",
+      "asistana sor",
+      "sohbet"
+    ],
+    "assistant.settings": [
+      "asistan ayarları",
+      "api anahtarı"
+    ],
+    "learn.home": [
+      "öğren",
+      "dersler",
+      "kılavuz"
+    ],
+    "learn.startHere": [
+      "buradan başla",
+      "başlarken",
+      "ilk adımlar"
+    ],
+    "learn.milestones": [
+      "ilk ay",
+      "kilometre taşları"
+    ],
+    "learn.checkin": [
+      "haftalık kontrol",
+      "kontrol",
+      "haftalık inceleme"
+    ],
+    "learn.checkinReminder": [
+      "kontrol hatırlatıcısı",
+      "haftalık hatırlatıcı"
+    ],
+    "help.contextual": [
+      "yardım",
+      "bu sayfa hakkında yardım"
+    ],
+    "attention.overview": [
+      "ne dikkat gerektiriyor",
+      "dikkat gerektiriyor",
+      "dikkat gerektirenler"
+    ],
+    "budget.overspent": [
+      "bütçe aşımı",
+      "aşılan kategoriler",
+      "aşım"
+    ],
+    "budget.underfunded": [
+      "eksik fonlanmış",
+      "eksik fonlanmış kategoriler"
+    ],
+    "schedules.missed": [
+      "kaçırılan ödemeler",
+      "gecikmiş faturalar",
+      "kaçırılan faturalar",
+      "gecikmiş"
+    ],
+    "loans.repairs": [
+      "incelenecek krediler",
+      "kredi onarımları",
+      "krediyi düzelt"
+    ],
+    "bills.funding": [
+      "fonlanacak faturalar",
+      "fonlanmamış faturalar"
+    ],
+    "reports.forecast": [
+      "tahmin boşlukları",
+      "eksik tahmin"
+    ],
+    "sync.review": [
+      "incelenecek eşitleme",
+      "eşitleme sorunları"
+    ],
+    "imports.review": [
+      "incelenecek içe aktarmalar",
+      "içe aktarma sorunları"
+    ],
+    "savedViews.repair": [
+      "onarılacak kayıtlı görünümler",
+      "bozuk kayıtlı görünümler"
+    ],
+    "bankMessages.pending": [
+      "incelenecek banka mesajları",
+      "bekleyen banka mesajları"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "{period} {subject} için ne kadar harcadım",
+        "{subject} için {period} ne kadar harcadım",
+        "{subject} için ne kadar harcadım",
+        "{period} ne kadar harcadım",
+        "{period} {subject} harcamam ne kadar",
+        "{subject} {period} ne kadar harcadım",
+        "{subject} ne kadar harcadım",
+        "{subject} harcaması {period}",
+        "{period} {subject} harcaması",
+        "{subject} harcamaları {period}",
+        "{period} {subject} harcamaları",
+        "{subject} için {period} harcama",
+        "{period} {subject} için harcama",
+        "{subject} {period} harcamam"
+      ],
+      "examples": {
+        "positive": [
+          "Geçen ay Groceries için ne kadar harcadım?",
+          "Aralık 2026 ayında Groceries için ne kadar harcadım?"
+        ],
+        "ambiguous": [
+          "Geçen ay Fuel için ne kadar harcadım?"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "{subject} için ne kadar kaldı",
+        "{subject} kategorisinde ne kadar kaldı",
+        "{subject} için ne kadar param kaldı",
+        "{subject} kategorisinde ne kadar param kaldı",
+        "{subject} için kullanılabilir tutar ne kadar",
+        "{subject} için ne kadar kullanılabilir",
+        "{subject} kategorisinde ne kadar kullanılabilir",
+        "{subject} için ne kadar harcayabilirim",
+        "{subject} kullanılabilir",
+        "{subject} kalan tutar",
+        "{subject} ne kadar kaldı",
+        "ne kadar kaldı {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries için ne kadar kaldı?",
+          "Groceries için ne kadar kullanılabilir?"
+        ],
+        "ambiguous": [
+          "Fuel için ne kadar kaldı?"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "{subject} nasıl hesaplanır",
+        "{subject} nasıl hesaplanıyor",
+        "{subject} açıkla",
+        "{subject} neden bütçe aşımında",
+        "{subject} neden eksiye düştü",
+        "{subject} neden negatif",
+        "{subject} nasıl {any} oldu"
+      ],
+      "examples": {
+        "positive": [
+          "Groceries nasıl hesaplanır?"
+        ],
+        "ambiguous": [
+          "Fuel nasıl hesaplanır?"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "{subject} ne demek",
+        "{subject} ne anlama gelir",
+        "{subject} ne anlama geliyor",
+        "{subject} nedir",
+        "{subject} tanımı",
+        "{subject} anlamı",
+        "tanımla {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Kullanılabilir ne demek?"
+        ],
+        "ambiguous": [
+          "Maple ne demek?"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "{subject} nasıl yapılır",
+        "{subject} nasıl yaparım",
+        "{subject} nasıl kullanırım",
+        "{subject} nasıl olur",
+        "nasıl {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Bölünmüş işlem nasıl yapılır?"
+        ],
+        "ambiguous": [
+          "xyzzy nasıl yapılır?"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "{subject} sayfasını aç",
+        "{subject} ekranını aç",
+        "{subject} bölümünü aç",
+        "{subject} aç",
+        "aç {subject}",
+        "{subject} git",
+        "git {subject}",
+        "{subject} göster",
+        "bana {subject} göster"
+      ],
+      "examples": {
+        "positive": [
+          "Raporlar sayfasını aç"
+        ],
+        "ambiguous": [
+          "Plan sayfasını aç"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "{subject} bugün hangi kategoriye gider ve neden",
+        "{subject} bugün hangi kategoriye gider",
+        "{subject} hangi kategoriye gider",
+        "{subject} bugün ne alır ve neden",
+        "{subject} bugün ne alır",
+        "{subject} neden {any} kategorisinde",
+        "{subject} neden {any} kategorisine konuldu",
+        "{subject} neden {any} kategorisine gitti"
+      ],
+      "examples": {
+        "positive": [
+          "Maple Market bugün hangi kategoriye gider ve neden?",
+          "Maple Market neden Groceries kategorisine konuldu?"
+        ],
+        "ambiguous": [
+          "Maple bugün hangi kategoriye gider?"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "o iade nereye gitti",
+        "iade nereye gitti",
+        "iadem nereye gitti",
+        "iadeler nereye gitti",
+        "iadelerim nereye gitti",
+        "geri ödeme nereye gitti"
+      ],
+      "examples": {
+        "positive": [
+          "O iade nereye gitti?"
+        ],
+        "ambiguous": [
+          "O para nereye gitti?"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "{subject} ödemem neden eksik",
+        "{subject} ödemesi neden eksik",
+        "{subject} ödeme neden eksik",
+        "{subject} ödemesi eksik",
+        "{subject} ödemem eksik"
+      ],
+      "examples": {
+        "positive": [
+          "Visa ödemem neden eksik?"
+        ],
+        "ambiguous": [
+          "Kart ödemem neden eksik?"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "{period} hangi faturalar var",
+        "{period} içinde hangi faturalar var",
+        "{period} hangi ödemeler var",
+        "{period} ne ödenecek",
+        "{period} içinde ne ödenecek",
+        "{period} vadesi gelen faturalar",
+        "{period} vadesi gelenler",
+        "{period} ödenecekler",
+        "{period} vadeli faturalar",
+        "vadesi gelen faturalar",
+        "yaklaşan faturalar",
+        "ne ödenecek"
+      ],
+      "examples": {
+        "positive": [
+          "Önümüzdeki 7 gün hangi faturalar var?",
+          "önümüzdeki 7 gün ödenecekler"
+        ],
+        "ambiguous": [
+          "03/04 tarihinde ne ödenecek?"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "hangi faturalar eksik",
+        "eksik faturalar",
+        "eksik fonlanmış faturalar",
+        "karşılayamadığım faturalar",
+        "hangi faturaları ödeyemiyorum",
+        "hangi faturalarda eksik var"
+      ],
+      "examples": {
+        "positive": [
+          "Hangi faturalar eksik?"
+        ],
+        "ambiguous": [
+          "eksik"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "{subject} ödedim mi",
+        "{subject} faturasını ödedim mi",
+        "{subject} ödendi mi",
+        "{subject} faturası ödendi mi"
+      ],
+      "examples": {
+        "positive": [
+          "Rent ödendi mi?"
+        ],
+        "ambiguous": [
+          "Insurance ödendi mi?"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "{subject} ne zaman biter",
+        "{subject} ne zaman bitecek",
+        "{subject} borcum ne zaman biter",
+        "{subject} ne zaman ödenir",
+        "{subject} bitiş tarihi",
+        "{subject} ne zaman kapanır"
+      ],
+      "examples": {
+        "positive": [
+          "Mortgage ne zaman biter?"
+        ],
+        "ambiguous": [
+          "Kredim ne zaman biter?"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "{period} ne kadar borcum var",
+        "{period} ne kadar borçluyum",
+        "{subject} için {period} ne kadar borcum var",
+        "{period} {subject} için ne kadar borcum var",
+        "{subject} için ne kadar borcum var",
+        "{subject} kalan borcum ne kadar",
+        "{subject} ne kadar borcum var"
+      ],
+      "examples": {
+        "positive": [
+          "Bu ay ne kadar borcum var?"
+        ],
+        "ambiguous": [
+          "Kredim için ne kadar borcum var?"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "{subject} için ek ödeme",
+        "{subject} için ek ödeme yap",
+        "{subject} ek ödeme",
+        "{subject} fazla ödeme yap",
+        "ek ödeme",
+        "ek ödeme yap"
+      ],
+      "examples": {
+        "positive": [
+          "Mortgage için ek ödeme"
+        ],
+        "ambiguous": [
+          "Kredim için ek ödeme"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "{subject} değeri ne kadar",
+        "{subject} değeri nedir",
+        "{subject} ne kadar ediyor",
+        "{subject} tutarı ne kadar",
+        "{subject} değeri"
+      ],
+      "examples": {
+        "positive": [
+          "AAPL değeri ne kadar?"
+        ],
+        "ambiguous": [
+          "VTI değeri ne kadar?"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "ne dikkat gerektiriyor",
+        "neler dikkat gerektiriyor",
+        "bugün ne dikkat gerektiriyor",
+        "incelenecek bir şey var mı",
+        "neleri incelemeliyim",
+        "dikkat gerektirenler"
+      ],
+      "examples": {
+        "positive": [
+          "Ne dikkat gerektiriyor?"
+        ],
+        "ambiguous": [
+          "dikkat"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "{subject} hesabında ne kadar var",
+        "{subject} bakiyesi ne kadar",
+        "{subject} bakiyesi nedir",
+        "{subject} bakiyesi",
+        "{subject} bakiye",
+        "{subject} ne kadar para var",
+        "{subject} içinde ne kadar var"
+      ],
+      "examples": {
+        "positive": [
+          "Checking hesabında ne kadar var?"
+        ],
+        "ambiguous": [
+          "Brokerage hesabında ne kadar var?"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "bugün"
+    ],
+    "yesterday": [
+      "dün"
+    ],
+    "thisWeek": [
+      "bu hafta"
+    ],
+    "lastWeek": [
+      "geçen hafta"
+    ],
+    "thisMonth": [
+      "bu ay"
+    ],
+    "lastMonth": [
+      "geçen ay"
+    ],
+    "next7Days": [
+      "önümüzdeki 7 gün",
+      "gelecek 7 gün",
+      "sonraki 7 gün",
+      "önümüzdeki yedi gün",
+      "gelecek hafta",
+      "önümüzdeki hafta"
+    ],
+    "next3Days": [
+      "önümüzdeki 3 gün",
+      "gelecek 3 gün",
+      "sonraki 3 gün",
+      "önümüzdeki üç gün"
+    ],
+    "next14Days": [
+      "önümüzdeki 14 gün",
+      "gelecek 14 gün",
+      "sonraki 14 gün",
+      "önümüzdeki iki hafta",
+      "gelecek iki hafta"
+    ],
+    "last30Days": [
+      "son 30 gün",
+      "geçen 30 gün",
+      "son otuz gün"
+    ],
+    "thisYear": [
+      "bu yıl",
+      "bu sene"
+    ],
+    "lastYear": [
+      "geçen yıl",
+      "geçen sene"
+    ]
+  },
+  "periodPrefixes": [
+    "bu",
+    "tüm",
+    "bütün",
+    "sadece",
+    "yalnızca",
+    "gelecek",
+    "önümüzdeki"
+  ],
+  "months": [
+    "ocak",
+    "şubat",
+    "mart",
+    "nisan",
+    "mayıs",
+    "haziran",
+    "temmuz",
+    "ağustos",
+    "eylül",
+    "ekim",
+    "kasım",
+    "aralık"
+  ],
+  "monthsShort": [
+    "oca",
+    "şub",
+    "mar",
+    "nis",
+    "may",
+    "haz",
+    "tem",
+    "ağu",
+    "eyl",
+    "eki",
+    "kas",
+    "ara"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{month} {year}",
+    "{year} {month}",
+    "{month} {year} ayında",
+    "{month} ayında"
+  ],
+  "fillers": [
+    "bir",
+    "bu",
+    "şu",
+    "o",
+    "benim",
+    "bizim",
+    "kendi",
+    "için",
+    "hakkında",
+    "adlı"
+  ],
+  "slots": {
+    "loan": [
+      "kredi",
+      "kredim",
+      "krediler",
+      "kredilerim",
+      "borç",
+      "borcum",
+      "borçlar"
+    ],
+    "card": [
+      "kart",
+      "kartım",
+      "kredi kartı",
+      "kredi kartım",
+      "kartlar",
+      "kredi kartları"
+    ]
+  },
   "cues": {
-    "learn": [],
-    "open": []
+    "learn": [
+      "nasıl",
+      "ne demek",
+      "nedir",
+      "anlamı",
+      "tanımı",
+      "açıkla"
+    ],
+    "open": [
+      "aç",
+      "git",
+      "göster",
+      "bana göster"
+    ]
   }
 }

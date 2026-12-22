@@ -209,6 +209,28 @@ pub struct Breakdown {
     pub lines: Vec<BreakdownLine>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub selected: Option<Selected>,
+    /// Only for a request with no account or category filter: the parent's budget Activity over
+    /// the months (spending negative), as Budget shows it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<i64>,
+    /// With `activity`: what Activity counts that Spending leaves out (money moved to or from
+    /// investments), signed as Activity: `activity + total`. Zero when there's none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub excluded: Option<i64>,
+    /// With `activity`: the parent's own row beside its subcategories on Budget, as spending
+    /// (positive spent): its Activity less what the subcategories spent, `−activity − Σ` the
+    /// subcategory rows. It is No subcategory's row less `excluded`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub own: Option<i64>,
+}
+
+/// `category`'s budget Activity over `from`..=`to` ("YYYY-MM").
+fn activity_over(b: &Budget, category: &str, from: &str, to: &str) -> Result<i64, String> {
+    let of = |s: &crate::domain::Summary| s.categories.iter().find(|c| c.id == category).map_or(0, |c| c.activity);
+    if from == to {
+        return Ok(of(&crate::engine::calculate(b, to)?));
+    }
+    Ok(crate::engine::calculate_history(b, to)?.iter().filter(|(m, _)| m.as_str() >= from).map(|(_, s)| of(s)).sum())
 }
 
 /// Checks the parent and the selector; the parent must be one of the budget's categories.
@@ -309,7 +331,14 @@ pub fn breakdown(b: &Budget, request: &Request) -> Result<Breakdown, String> {
         transaction_count: chosen.transactions.len(),
         line_count: chosen.lines,
     });
+    let activity = (request.account_ids.is_empty() && request.category_ids.is_empty()
+        && crate::domain::valid_month(&request.from) && crate::domain::valid_month(&request.to) && request.from <= request.to)
+        .then(|| activity_over(b, &request.parent_category_id, &request.from, &request.to)).transpose()?;
+    let children_spent: i64 = rows.iter().filter(|r| r.subcategory_id.is_some()).map(|r| r.amount).sum();
     Ok(Breakdown {
+        activity,
+        excluded: activity.map(|a| a + whole.amount),
+        own: activity.map(|a| -a - children_spent),
         parent_category_id: request.parent_category_id.clone(),
         from: request.from.clone(),
         to: request.to.clone(),
@@ -322,10 +351,6 @@ pub fn breakdown(b: &Budget, request: &Request) -> Result<Breakdown, String> {
     })
 }
 
-/// Money as a CSV keeps it whatever the currency: invariant, two decimals, minus first.
-fn decimal(n: i64) -> String {
-    format!("{}{}.{:02}", if n < 0 { "-" } else { "" }, (n / 100).unsigned_abs(), (n % 100).unsigned_abs())
-}
 /// Text a spreadsheet would read as a formula starts with an apostrophe instead.
 pub fn protect(text: &str) -> String {
     if text.starts_with(['=', '+', '-', '@', '\t', '\r', '\n']) {
@@ -365,7 +390,7 @@ pub fn csv(b: &Budget, request: &Request) -> Result<String, String> {
                 &protect(parent),
                 &protect(id.as_deref().unwrap_or_default()),
                 &protect(name),
-                &decimal(tally.amount),
+                &crate::domain::decimal(tally.amount),
             ]).map_err(failed)?;
         }
     }

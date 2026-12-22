@@ -5,7 +5,6 @@
 //! have none, payee, rule and template children, the Forecast, occurrences, Quick assign and
 //! loan reads, writes made on a labeled budget, reimbursements and replacement.
 use super::*;
-use crate::commands;
 use crate::domain::{validate, Budget};
 use crate::{engine, reimburse, workflows};
 use serde_json::{json, Value};
@@ -142,12 +141,12 @@ fn loan_writes_on_a_labeled_budget_give_the_same_figures() {
         let plain: Budget = serde_json::from_value(raw).unwrap();
         let (mut a, mut b) = (plain.clone(), label(&plain));
         for step in case["steps"].as_array().unwrap() {
-            let method = step["method"].as_str().unwrap();
-            let (x, y) = (commands::apply(a.clone(), method, &step["params"]), commands::apply(b.clone(), method, &step["params"]));
+            let method = step["method"].as_str().unwrap_or("a patch");
+            let (x, y) = (crate::test_support::run_step(a.clone(), step), crate::test_support::run_step(b.clone(), step));
             assert_eq!(x.is_ok(), y.is_ok(), "{name}: {method} on the labeled budget: {:?} / {:?}", x.as_ref().err(), y.as_ref().err());
             if let (Ok(x), Ok(y)) = (x, y) {
-                a = x.budget;
-                b = y.budget;
+                a = x;
+                b = y;
             }
         }
         let mut scope = Scope::of(&a);

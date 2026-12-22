@@ -138,10 +138,6 @@ pub fn digits(text: &str, format: &NumberFormat) -> String {
     out
 }
 
-/// Currencies the apps show without decimals (`investment_stats::NO_DECIMALS`, desktop
-/// `usesWholeUnits`). Amounts are still kept in hundredths.
-const WHOLE_UNITS: &[&str] = &["BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "VND", "VUV", "XAF", "XOF", "XPF"];
-
 /// The budget's number format, as the apps read typed amounts (desktop `evaluateAmount`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NumberFormat {
@@ -168,7 +164,7 @@ impl NumberFormat {
             Some(g) => g.chars().next().filter(|g| *g != decimal).or(if decimal == ',' { Some('.') } else { Some(',') }),
             None => Some(if decimal == ',' { '.' } else { ',' }),
         };
-        Self { decimal, group, whole_units: WHOLE_UNITS.contains(&b.currency.as_str()) }
+        Self { decimal, group, whole_units: crate::domain::whole_units(&b.currency) }
     }
 
     /// A typed amount as hundredths, sign kept: `72.40`, `1,234.50`, `-20`, `٧٢٫٤٠`, `７２．４０`,

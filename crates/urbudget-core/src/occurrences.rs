@@ -68,6 +68,10 @@ pub struct Item {
     /// The installment a linked occurrence pays, or the occurrence linked to an installment.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linked: Option<Key>,
+    /// A bill split over several categories (`category_id` none): each category and its part of
+    /// the whole amount, for reservations to take from each. Empty otherwise. Not on the wire.
+    #[serde(skip)]
+    pub shares: Vec<(String, i64)>,
 }
 
 /// Older unentered occurrences of one schedule, or open minimums of one loan.
@@ -92,6 +96,9 @@ pub struct Arrears {
     /// own due dates (the widgets). Not on the wire: `count`, `earliest` and `total` are.
     #[serde(skip)]
     pub missed: Vec<Missed>,
+    /// As an item's: a split bill's categories and their parts of one occurrence. Not on the wire.
+    #[serde(skip)]
+    pub shares: Vec<(String, i64)>,
 }
 
 /// One occurrence an arrears group holds: its original due date and what remains of it.
@@ -172,13 +179,24 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
     };
     // The entries a schedule posted, looked up once per read rather than per occurrence: a long
     // gap of missed dates in a large budget made this read take seconds.
-    let posted_ids: HashSet<&str> = b.transactions.iter().map(|t| t.id.as_str()).filter(|id| id.starts_with("scheduled:")).collect();
+    let posted: HashSet<_> = crate::schedules::posted_occurrences(b).collect();
     let mut total = 0usize;
     let mut arrears: BTreeMap<(String, bool), Arrears> = BTreeMap::new();
     for s in schedules.iter().filter(|s| !s.paused) {
         let template = &s.transaction;
-        let category = template.splits.iter().find_map(|p| p.category_id.clone());
         let loan = linked.get(&s.id).and_then(|l| timelines.get(l).map(|t| (l, t)));
+        // One category's bill, or a loan's (whose plan reads its own category). A bill split over
+        // several categories has no one category to hold its whole amount, as widgets read it:
+        // charging all of it to the first would mark that category's other bills short.
+        let mut named = template.splits.iter().filter_map(|p| p.category_id.as_deref());
+        let category = named.next().map(str::to_owned)
+            .filter(|first| loan.is_some() || named.all(|c| c == first.as_str()));
+        // Its parts then, each category's money out, for each category to hold its own.
+        let mut parts = BTreeMap::<String, i64>::new();
+        for p in template.splits.iter().filter(|_| category.is_none() && loan.is_none()) {
+            if let Some(c) = &p.category_id { *parts.entry(c.clone()).or_default() -= p.amount; }
+        }
+        let shares: Vec<(String, i64)> = parts.into_iter().filter(|(_, n)| *n > 0).collect();
         let mut due = s.next_date.clone();
         let mut count = 0usize;
         while let Some(date) = due.clone() {
@@ -201,21 +219,23 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                 let inst = t.installments.iter().find(|i| i.occurrence.as_ref().is_some_and(|o| o.scheduled_date == date))?;
                 Some((l, inst))
             });
-            let (covered, required, status, linked_key, overdue) = match pairing {
+            let (covered, remaining, required, status, linked_key, overdue) = match pairing {
                 Some((l, inst)) => {
                     let occ = inst.occurrence.as_ref().expect("paired");
-                    let remaining = (magnitude - occ.covered).max(0);
+                    let remaining = occ.remaining.min(magnitude);
                     let status = if remaining == 0 { Status::Covered } else if occ.covered > 0 { Status::Partial } else { Status::Open };
                     let status = if inst.status == Status::Review { Status::Review } else { status };
-                    (magnitude - remaining, remaining.min(inst.required_remaining()), status,
+                    (occ.covered.min(magnitude - remaining), remaining, remaining.min(inst.required_remaining()), status,
                         Some(Key::Loan { loan_account_id: l.clone(), due_date: inst.due_date.clone() }), inst.overdue)
                 }
                 None => {
-                    let posted = posted_ids.contains(format!("scheduled:{}:{date}", s.id).as_str());
-                    (if posted { magnitude } else { 0 }, 0, if posted { Status::Covered } else { Status::Open }, None, false)
+                    if posted.contains(&(s.id.as_str(), date.as_str())) {
+                        (magnitude, 0, 0, Status::Covered, None, false)
+                    } else {
+                        (0, magnitude, 0, Status::Open, None, false)
+                    }
                 }
             };
-            let remaining = magnitude - covered;
             if date < as_of {
                 if remaining > 0 {
                     let entry = arrears.entry((s.id.clone(), false)).or_insert_with(|| Arrears {
@@ -230,6 +250,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         inflow: template.amount > 0,
                         projection_date: tomorrow.clone(),
                         missed: vec![],
+                        shares: shares.clone(),
                     });
                     // A group with any date that pays an installment is the loan's too.
                     if let Some((l, _)) = pairing {
@@ -254,7 +275,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                     account_id: template.account_id.clone(),
                     transfer_account_id: template.transfer_account_id.clone(),
                     category_id: category.clone(),
-                    amount: template.amount,
+                    amount: template.amount.signum() * (covered + remaining),
                     covered,
                     remaining,
                     scheduled: remaining,
@@ -263,6 +284,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                     status,
                     overdue,
                     linked: linked_key,
+                    shares: shares.clone(),
                 });
             }
             due = match crate::schedules::next(&date, &s.anchor_date, &s.frequency) {
@@ -303,6 +325,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                         inflow: false,
                         projection_date: tomorrow.clone(),
                         missed: vec![],
+                        shares: vec![],
                     });
                     entry.count += 1;
                     entry.latest = inst.due_date.clone();
@@ -339,6 +362,7 @@ pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<O
                 status: inst.status,
                 overdue: inst.overdue,
                 linked: inst.occurrence.as_ref().map(|o| Key::Schedule { schedule_id: o.schedule_id.clone(), due_date: o.scheduled_date.clone() }),
+                shares: vec![],
             });
         }
     }
@@ -381,6 +405,7 @@ mod tests {
             count: 2, earliest: "2026-11-01".into(), latest: "2026-12-01".into(), total: 200000, inflow: false,
             projection_date: "2027-01-02".into(),
             missed: vec![Missed { due_date: "2026-11-01".into(), remaining: 100000, installment: None }, Missed { due_date: "2026-12-01".into(), remaining: 100000, installment: None }],
+            shares: vec![],
         }]);
         let dates: Vec<_> = o.items.iter().map(|i| (i.due_date.as_str(), i.projection_date.as_str(), i.status)).collect();
         assert_eq!(dates, [("2027-01-01", "2027-01-02", Status::Open), ("2027-02-01", "2027-02-01", Status::Open), ("2027-03-01", "2027-03-01", Status::Open)]);

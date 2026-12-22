@@ -1,7 +1,7 @@
 //! Statements in the layouts real banks export (made-up transactions), read as an import would:
 //! the date order and signs the file suggests, then every row. Each file's total matches the
 //! balances the bank printed in it, where it printed them, and one payee shows the right column.
-//! Each file's bytes become text as the apps have the engine do it (`bank_csv::read_statement`):
+//! Each file's bytes become text as the apps have the engine do it (`bank_csv::read_sheet`):
 //! some are in Shift_JIS, GBK or Windows-1251, as those banks write them, some are Excel workbooks
 //! or a ZIP of statements. Beside the CSVs, statements in the
 //! banks' exchange formats: CAMT.052/053, MT940, OFX and QIF.
@@ -9,7 +9,7 @@ mod common;
 
 use common::*;
 use urbudget_core::bank_csv;
-use urbudget_core::bank_import::{self, Row};
+use urbudget_core::bank_import::Row;
 
 /// A bank's CSV or workbook read as an import would: the date order and signs the file suggests.
 fn read_bank(file: &str, currency: &str, account: &str) -> Vec<Row> {
@@ -17,10 +17,10 @@ fn read_bank(file: &str, currency: &str, account: &str) -> Vec<Row> {
     let b = budget(currency);
     let layout = bank_csv::layout(&b, account, &csv, None).unwrap();
     let order = layout.date_format.unwrap_or_else(|| "ymd".into());
-    bank_import::preview(&b, account, &csv, "csv", &order, layout.flip_signs).unwrap_or_else(|e| panic!("{file}: {e}"))
+    bank_rows(&b, account, &csv, "csv", &order, layout.flip_signs).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 fn read_statement(file: &str, format: &str, order: &str, currency: &str) -> Vec<Row> {
-    bank_import::preview(&budget(currency), "main", &text(file), format, order, false).unwrap_or_else(|e| panic!("{file}: {e}"))
+    bank_rows(&budget(currency), "main", &text(file), format, order, false).unwrap_or_else(|e| panic!("{file}: {e}"))
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_banks_own_categories_give_no_category_and_no_subcategory() {
         let csv = text(&csv_name(file));
         let layout = bank_csv::layout(&b, "main", &csv, None).unwrap();
         let order = layout.date_format.unwrap_or_else(|| "ymd".into());
-        let rows = bank_import::preview(&b, "main", &csv, "csv", &order, layout.flip_signs).unwrap();
+        let rows = bank_rows(&b, "main", &csv, "csv", &order, layout.flip_signs).unwrap();
         assert!(rows.iter().all(|r| r.category_id.is_none()), "{file}: {:?}", rows.iter().map(|r| &r.category_id).collect::<Vec<_>>());
         let saved = apply(b.clone(), "main", rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect()).unwrap();
         let named: std::collections::HashSet<String> = b.categories.iter().map(|c| c.id.clone()).collect();

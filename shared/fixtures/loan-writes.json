@@ -1,5 +1,5 @@
 {
-  "about": "Brief 05 wave 2 (Request 36): typed loan writes run through the engine's changing methods. Synthetic data, money in hundredths. Each case starts from `budget`, merges `loan` into loans[0] and `plan` into its payoffPlan (a null value removes a key), sets `schedules` and adds `transactions`, then runs `steps` in order (`fails: true` means the step must be refused and change nothing). `expect` is read as of `asOfDate` from the loan timeline (loanSummary): `owed` is what saved rows leave owed, `estimatedCharges` the charges estimated but not saved, `charges` every saved charge component of the loan, `installments` and `transactions` the named fields of those records only. Read by crates/urbudget-core/src/loan_writes/tests.rs; clients and brief 06 can replay the same steps.",
+  "about": "Brief 05 wave 2 (Request 36): typed loan writes run through the engine's changing methods. Synthetic data, money in hundredths. Each case starts from `budget`, merges `loan` into loans[0] and `plan` into its payoffPlan (a null value removes a key), sets `schedules` and adds `transactions`, then runs `steps` in order, each an edit's step (`{method, params}` or `{patch}`) (`fails: true` means the step must be refused and change nothing). `expect` is read as of `asOfDate` from the loan timeline (loanSummary): `owed` is what saved rows leave owed, `estimatedCharges` the charges estimated but not saved, `charges` every saved charge component of the loan, `installments` and `transactions` the named fields of those records only. Read by crates/urbudget-core/src/loan_writes/tests.rs; clients and brief 06 can replay the same steps.",
   "budget": {
     "schemaVersion": 2,
     "name": "Loan writes",
@@ -221,7 +221,7 @@
         {"method": "loanRecordPayment", "params": {"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17"}},
         {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "delete",
           "transactionId": "loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"}, "fails": true},
-        {"method": "applyPatch", "params": {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}}},
+        {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}},
         {"method": "loanRecordPayment", "params": {"id": "p2", "loanAccountId": "car", "fromAccountId": "cash", "amount": 20000, "date": "2027-01-25", "asOfDate": "2027-01-25"}}
       ],
       "asOfDate": "2027-01-25",
@@ -232,7 +232,7 @@
       "name": "X21 Add estimate resolves the missing charge once",
       "steps": [
         {"method": "loanRecordPayment", "params": {"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17"}},
-        {"method": "applyPatch", "params": {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}}},
+        {"patch": {"transactions": {"delete": ["loan-charge:e215511a324c5a4bdc4f3854a6af483c7db29b33f6e418f0e5552977a46d882b"]}}},
         {"method": "loanRecordPayment", "params": {"id": "p2", "loanAccountId": "car", "fromAccountId": "cash", "amount": 20000, "date": "2027-01-25", "asOfDate": "2027-01-25"}},
         {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "addEstimate"}},
         {"method": "loanRepairCharge", "params": {"loanAccountId": "car", "dueDate": "2027-01-20", "action": "addEstimate"}}
@@ -323,11 +323,11 @@
       "steps": [
         {"method": "loanRecordPayment", "params": {"id": "partial-car-transfer", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000, "date": "2027-01-17", "asOfDate": "2027-01-17",
           "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}}},
-        {"method": "applyPatch", "params": {"patch": {"transactions": {"upsert": [
+        {"patch": {"transactions": {"upsert": [
           {"id": "scheduled:car-transfer:2027-01-18", "date": "2027-01-18", "accountId": "cash", "payee": "", "memo": "", "amount": -35000, "status": "uncleared",
             "splits": [{"categoryId": "auto", "amount": -35000}], "transferAccountId": "car", "transferStatus": "uncleared",
             "scheduleId": "car-transfer", "scheduledDate": "2027-01-18", "approved": false}
-        ]}}}}
+        ]}}}
       ],
       "asOfDate": "2027-01-18",
       "expect": {

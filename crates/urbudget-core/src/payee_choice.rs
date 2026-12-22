@@ -133,15 +133,30 @@ fn active_child(index: &Index, lines: &Lines, parent: &str, child: &str) -> Opti
 
 /// A saved payee the budget lists as its own: named, not deleted, and not one of YNAB's transfer
 /// payees ("Transfer : Savings"), which editors offer as real transfers instead.
-fn listed(p: &Value) -> Option<&str> {
+pub(crate) fn listed(p: &Value) -> Option<&str> {
     let name = p.get("name").and_then(Value::as_str).filter(|n| !n.trim().is_empty())?;
     let transfer = p.get("transfer_account_id").is_some_and(|v| !v.is_null() && v.as_str() != Some(""));
     let deleted = p.get("deleted").and_then(Value::as_bool).unwrap_or(false);
     (!transfer && !deleted && !name.starts_with("Transfer : ")).then_some(name)
 }
 
+/// The categories a payee's choice can be: neither a placeholder nor a card's payment category.
+pub(crate) fn ordinary(b: &Budget) -> HashSet<&str> {
+    b.categories
+        .iter()
+        .filter(|c| c.payment_account().is_none() && !c.placeholder())
+        .map(|c| c.id.as_str())
+        .collect()
+}
+
+/// A saved payee's default category, when it is one an editor would fill in: Unassigned, or one of
+/// `ordinary`. A placeholder, a payment category or one since deleted is no default.
+pub(crate) fn saved_default<'a>(p: &'a Value, ordinary: &HashSet<&str>) -> Option<&'a str> {
+    p.get("categoryId").and_then(Value::as_str).filter(|c| *c == UNASSIGNED || ordinary.contains(c))
+}
+
 /// Latest first: by date, then by when it was added, then later in the list first.
-fn latest_first(a: &(usize, &Transaction), b: &(usize, &Transaction)) -> std::cmp::Ordering {
+pub(crate) fn latest_first(a: &(usize, &Transaction), b: &(usize, &Transaction)) -> std::cmp::Ordering {
     b.1.date
         .cmp(&a.1.date)
         .then_with(|| b.1.created_at().unwrap_or("").cmp(a.1.created_at().unwrap_or("")))
@@ -164,12 +179,7 @@ fn pick<'t>(t: &'t Transaction, ordinary: &HashSet<&str>) -> Option<Pick<'t>> {
 
 /// Every editor's suggestions for this budget revision.
 pub fn projection(b: &Budget) -> Projection {
-    let ordinary: HashSet<&str> = b
-        .categories
-        .iter()
-        .filter(|c| c.payment_account().is_none() && !workflows::placeholder(b, &c.id))
-        .map(|c| c.id.as_str())
-        .collect();
+    let ordinary = ordinary(b);
     let on_budget: HashSet<&str> = b.accounts.iter().filter(|a| a.on_budget()).map(|a| a.id.as_str()).collect();
 
     // Each payee's compatible postings, latest first.
@@ -210,7 +220,7 @@ pub fn projection(b: &Budget) -> Projection {
     for p in b.extra.get("payees").and_then(Value::as_array).into_iter().flatten() {
         let Some(name) = listed(p) else { continue };
         let key = workflows::normalize_payee(name);
-        let Some(category) = p.get("categoryId").and_then(Value::as_str).filter(|c| !c.is_empty()) else { continue };
+        let Some(category) = saved_default(p, &ordinary) else { continue };
         if key.is_empty() {
             continue;
         }
@@ -218,13 +228,11 @@ pub fn projection(b: &Budget) -> Projection {
             // Unassigned as a default is for money in; spending left to it isn't filled in, as
             // `payee_rules::fill` never fills it either.
             (&[Direction::Inflow], None, false)
-        } else if ordinary.contains(category) {
+        } else {
             let wanted = p.get("subcategoryId").and_then(Value::as_str).filter(|c| !c.is_empty());
             let child = wanted.and_then(|c| active_child(&index, &lines, category, c));
             let unavailable = wanted.is_some() && child.is_none();
             (&[Direction::Outflow, Direction::Inflow], child, unavailable)
-        } else {
-            continue;
         };
         for &direction in directions {
             if !defaulted.insert((key.clone(), direction)) {

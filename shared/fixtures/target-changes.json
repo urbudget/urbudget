@@ -1,5 +1,5 @@
 {
-  "_about": "Request 59, target changes from a later month (docs/plans/2026-12-17-implementation/target-changes.md). Each case is a budget with one category carrying `targetChanges`, and per month its row as of 18 December 2026 (calculationAsOfMonth 2026-12, calculationAsOfDate 2026-12-18): `target` is the amount in effect, `from` the change it comes from (the row's `targetChange.from`, null for the base), `needed` and `funded` the row's `needed` and `targetFundingFunded`, `indicator` its `availableIndicator`. Amounts are USD cents. The engine (crates/urbudget-core/src/target_changes/tests.rs) replays every case; the apps' tests read it too.",
+  "_about": "Request 59, target changes from a later month (docs/plans/2026-12-17-implementation/target-changes.md). Each case is a budget with one category carrying `targetChanges`, and per month its row as of 18 December 2026 (calculationAsOfMonth 2026-12, calculationAsOfDate 2026-12-18): `target` is the amount in effect, `from` the change it comes from (the row's `targetChange.from`, null for the base), `needed` and `funded` the row's `needed` and `targetFundingFunded`, `indicator` its `availableIndicator`. `versions` is December's row's `targetVersions`: the changes as the engine reads them, which the apps' editors list instead of reading the stored ones. Amounts are USD cents. The engine (crates/urbudget-core/src/target_changes/tests.rs) replays every case; the apps' tests read it too.",
   "asOfMonth": "2026-12",
   "today": "2026-12-18",
   "cases": [
@@ -98,6 +98,19 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-01-01",
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 165000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 150000,
@@ -192,6 +205,24 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_creation_month": "2027-01-01",
+            "goal_type": "MF"
+          },
+          "target": 25000
+        },
+        {
+          "from": "2027-07",
+          "goal": {
+            "goal_creation_month": "2027-07-01",
+            "goal_type": "MF"
+          },
+          "target": 30000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 20000,
@@ -296,6 +327,19 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-01-01",
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 10000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 120000,
@@ -400,6 +444,20 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_cadence": 2,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-01-01",
+            "goal_day": 6,
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 6000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 5000,
@@ -498,6 +556,20 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-01-01",
+            "goal_needs_whole_amount": true,
+            "goal_snoozed_at": "2027-01-01",
+            "goal_type": "NEED"
+          },
+          "target": 45000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 40000,
@@ -578,6 +650,7 @@
         "transactions": [],
         "assignments": []
       },
+      "versions": [],
       "expected": {
         "2026-11": {
           "target": 0,
@@ -722,6 +795,30 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-01-01",
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 32000
+        },
+        {
+          "from": "2027-02",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-02-01",
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 34000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 30000,
@@ -807,6 +904,15 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-01",
+          "goal": {
+            "goal_creation_month": "2027-01-01"
+          },
+          "target": 25000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 20000,
@@ -910,6 +1016,19 @@
           }
         ]
       },
+      "versions": [
+        {
+          "from": "2027-02",
+          "goal": {
+            "goal_cadence": 1,
+            "goal_cadence_frequency": 1,
+            "goal_creation_month": "2027-02-01",
+            "goal_needs_whole_amount": true,
+            "goal_type": "NEED"
+          },
+          "target": 35000
+        }
+      ],
       "expected": {
         "2026-11": {
           "target": 30000,

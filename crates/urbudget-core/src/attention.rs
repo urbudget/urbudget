@@ -20,7 +20,7 @@ use crate::calendar::{self, CalculationContext};
 use crate::domain::{Budget, Transaction};
 use crate::funding::{self, Status};
 use crate::occurrences::{self, Incomplete, Key, Source};
-use crate::{engine, ledger, loan_records, loan_timeline, t, workflows};
+use crate::{engine, ledger, loan_records, loan_timeline, t};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -401,10 +401,6 @@ pub struct Attention {
     pub client_mismatch: bool,
 }
 
-fn hidden(c: &crate::domain::Category) -> bool {
-    c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false)
-}
-
 /// What needs the person on the context's day. The category groups are of the as-of month (not
 /// the viewed one); the bill windows run from the as-of day through `horizon_days` after it.
 /// `budget_id` is the open budget's identity, checked against a client summary's.
@@ -429,7 +425,7 @@ pub fn attention(
     // Categories: overspent and underfunded in the as-of month.
     match engine::calculate_in(b, &month, &now) {
         Ok(summary) => {
-            let shown = |id: &str| b.categories.iter().find(|c| c.id == id && !hidden(c) && !workflows::placeholder(b, &c.id));
+            let shown = |id: &str| b.categories.iter().find(|c| c.id == id && !c.hidden() && !c.placeholder());
             let mut over = Vec::new();
             let mut under = Vec::new();
             let mut partial = false;
@@ -464,8 +460,8 @@ pub fn attention(
     }
 
     // Bills: missed payments, funding, and whether the walk finished.
-    match occurrences::read(b, &now, &through) {
-        Ok(occ) => {
+    match funding::bills(b, &now, &through) {
+        Ok((occ, reservations)) => {
             let missed: Vec<Member> = occ.arrears.iter().filter(|a| !a.inflow).map(|a| Member::Arrears {
                 schedule_id: a.schedule_id.clone(),
                 loan_account_id: a.loan_account_id.clone(),
@@ -478,7 +474,7 @@ pub fn attention(
             }).collect();
             let walked = if occ.incomplete { Availability::Partial } else { Availability::Complete };
             groups.push(Group::of(Kind::OverdueBills, destination::OVERDUE_BILLS, missed, walked));
-            match funding::reserve(b, &now, &occ) {
+            match reservations {
                 Ok(funded) => groups.push(Group::of(Kind::FundingReview, destination::FUNDING_REVIEW, funding_members(b, &occ, &funded), walked)),
                 Err(_) => groups.push(Group::unavailable(Kind::FundingReview, destination::FUNDING_REVIEW)),
             }

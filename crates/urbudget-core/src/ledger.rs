@@ -3,6 +3,50 @@ use crate::domain::*;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::HashMap;
+
+/// Signed account postings of an expanded ledger entry. Clearing applies
+/// independently to each leg of a transfer.
+pub(crate) fn postings(t: &Transaction) -> impl Iterator<Item = (&str, i64, bool)> {
+    std::iter::once((t.account_id.as_str(), t.amount, t.status != Cleared::Uncleared))
+        .chain(t.transfer_account_id.as_deref().map(|id|
+            (id, -t.amount, t.transfer_status != Some(Cleared::Uncleared))))
+}
+
+// Reconciliation locks both sides independently. Include the receiving sides
+// of splits just as the account summary does, and ignore later cleared history.
+pub(crate) fn cleared_through(b: &Budget, dates: &HashMap<&str, &str>) -> HashMap<String, i64> {
+    let mut totals: HashMap<_, _> = b
+        .accounts
+        .iter()
+        .filter(|a| dates.contains_key(a.id.as_str()))
+        .map(|a| (a.id.clone(), a.opening_balance))
+        .collect();
+    for t in transactions(b) {
+        for (id, amount, cleared) in postings(&t) {
+            if cleared && dates.get(id).is_some_and(|cutoff| t.date.as_str() <= *cutoff) {
+                *totals.entry(id.to_owned()).or_default() += amount;
+            }
+        }
+    }
+    totals
+}
+
+/// Each account's reconciled balance: its opening balance and every posting reconciled on its
+/// side. A reconciliation marks these rows; they are the record of what a statement confirmed.
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn reconciled(b: &Budget) -> HashMap<String, i64> {
+    let mut totals: HashMap<_, _> = b.accounts.iter().map(|a| (a.id.clone(), a.opening_balance)).collect();
+    for t in transactions(b) {
+        if t.status == Cleared::Reconciled {
+            *totals.entry(t.account_id.clone()).or_default() += t.amount;
+        }
+        if let (Some(peer), Some(Cleared::Reconciled)) = (&t.transfer_account_id, t.transfer_status) {
+            *totals.entry(peer.clone()).or_default() -= t.amount;
+        }
+    }
+    totals
+}
+
 pub const UNCATEGORIZED_CATEGORY: &str = "__uncategorized";
 
 /// A split's budget-side role. Missing categorization is not a deliberate RTA adjustment.
@@ -77,6 +121,10 @@ pub fn needs_category(b: &Budget, t: &Transaction, s: &Split) -> bool {
 
 pub fn split_payee<'a>(t: &'a Transaction, s: &'a Split) -> &'a str {
     s.extra.get("payee").and_then(Value::as_str).filter(|p| !p.is_empty()).unwrap_or(&t.payee)
+}
+/// A line's memo: its own when it has one, even an empty one, else the transaction's.
+pub fn split_memo<'a>(t: &'a Transaction, s: &'a Split) -> &'a str {
+    s.extra.get("memo").and_then(Value::as_str).unwrap_or(&t.memo)
 }
 pub fn parent_id(t: &Transaction) -> &str {
     t.extra.get("parentId").and_then(Value::as_str).unwrap_or(&t.id)
@@ -161,7 +209,7 @@ fn expand<'a, T>(b: &'a Budget, entry: impl Fn(Cow<'a, Transaction>, usize) -> T
                 date: t.date.clone(),
                 account_id: t.account_id.clone(),
                 payee: split_payee(t, s).into(),
-                memo: s.extra.get("memo").and_then(Value::as_str).unwrap_or(&t.memo).into(),
+                memo: split_memo(t, s).into(),
                 amount: s.amount,
                 status: t.status,
                 splits,

@@ -52,10 +52,16 @@ pub fn optional<T: DeserializeOwned>(params: &Value, key: &str) -> Result<Option
         .transpose()
 }
 
-pub(crate) fn apply_workflow(
+#[cfg(test)]
+pub(crate) fn apply_workflow(budget: Budget, params: &Value, current_month: &str) -> Result<(Budget, String), String> {
+    record_workflow(budget, params, current_month, &mut CommandWrites::default())
+}
+
+fn record_workflow(
     mut budget: Budget,
     params: &Value,
     current_month: &str,
+    writes: &mut CommandWrites,
 ) -> Result<(Budget, String), String> {
     let action: Value = required(params, "action")?;
     let reference =
@@ -77,7 +83,7 @@ pub(crate) fn apply_workflow(
     let previous = budget
         .extra
         .insert("calculationAsOfMonth".into(), json!(reference));
-    let mut changed = workflows::apply(budget, &action)?;
+    let mut changed = workflows::record(budget, &action, writes)?;
     match previous {
         Some(value) => {
             changed.extra.insert("calculationAsOfMonth".into(), value);
@@ -89,44 +95,103 @@ pub(crate) fn apply_workflow(
     Ok((changed, reference))
 }
 
-/// Whether `method` returns a changed budget. `apply` runs those, `read` the rest.
+/// All hosts enter the same registry. The workflow also owns explicit status
+/// decisions. Adoption and history restore already saved facts through the store.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Writer { Workflow, Transaction, Account, Posting, Schedule, Import, Reconciliation, Loan }
+
+const WRITERS: &[(&str, Writer)] = &[
+    ("workflow", Writer::Workflow),
+    ("saveTransaction", Writer::Transaction),
+    ("holdingsRecord", Writer::Posting),
+    ("reimburse", Writer::Posting),
+    ("unreimburse", Writer::Posting),
+    ("cardPayment", Writer::Posting),
+    ("accountCreate", Writer::Account),
+    ("accountUpdate", Writer::Account),
+    ("bankApply", Writer::Import),
+    ("investmentImport", Writer::Import),
+    ("smsBatchApply", Writer::Import),
+    ("reconcile", Writer::Reconciliation),
+    ("applySchedules", Writer::Schedule),
+    ("applyLoanPayments", Writer::Loan),
+];
+
+fn writer(method: &str) -> Option<Writer> {
+    WRITERS.iter().find(|(name, _)| *name == method).map(|(_, owner)| *owner)
+        .or_else(|| crate::loan_writes::METHODS.contains(&method).then_some(Writer::Loan))
+}
+
 pub fn changes_budget(method: &str) -> bool {
-    matches!(
-        method,
-        "workflow"
-            | "saveTransaction"
-            | "reconcile"
-            | "applyPatch"
-            | "applySchedules"
-            | "scheduleFuture"
-            | "loanRecord"
-            | "applyLoanPayments"
-            | "bankApply"
-            | "holdingsRecord"
-            | "smsBatchApply"
-            | "reimburse"
-            | "unreimburse"
-            | "cardPayment"
-            | "accountCreate"
-            | "accountUpdate"
-            | "loanSavePlan"
-            | "loanRecordPayment"
-            | "loanAllocate"
-            | "loanRematch"
-            | "loanWaive"
-            | "loanRestoreWaiver"
-            | "loanRepairCharge"
-            | "loanConfirmPayoff"
-            | "loanPause"
-            | "loanResume"
-            | "loanPostResidual"
-            | "loanReshapePayment"
-            | "loanKeepCoverage"
-    )
+    writer(method).is_some()
+}
+
+/// An editor sends touched values and explicit removals. Read the other
+/// properties from the token-guarded store, including unknown extensions.
+/// A missing edit target is never interpreted as a request to create it.
+fn transaction_input(b: &Budget, p: &Value, writes: &mut CommandWrites) -> Result<domain::Transaction, String> {
+    let Some(remove) = optional::<Vec<String>>(p, "removeFields")? else {
+        return required(p, "transaction");
+    };
+    let fields = required::<serde_json::Map<String, Value>>(p, "transaction")?;
+    let id = fields
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or("Missing transaction ID")?;
+    let saved =
+        b.transactions.iter().find(|t| t.id == id).ok_or_else(|| {
+            t!("CONFLICT: The budget changed. Reload it before saving your edit.")
+        })?;
+    let mut value = encode(saved)?;
+    let row = value.as_object_mut().ok_or("Expected a transaction")?;
+    // Bind explicit field decisions at the editor boundary. The executor
+    // supplies companion facts and structural changes for the posting.
+    let mut properties = Vec::new();
+    for (name, value) in &fields {
+        match name.as_str() {
+            "memo" => properties.push(TransactionProperty::Memo(required(&p["transaction"], name)?)),
+            "payee" => properties.push(TransactionProperty::Payee(required(&p["transaction"], name)?)),
+            "status" => properties.push(TransactionProperty::Status(required(&p["transaction"], name)?)),
+            "date" => properties.push(TransactionProperty::Date(required(&p["transaction"], name)?)),
+            // Structured fields have their own identities and guards.
+            _ => if let Value::Bool(flag) = value {
+                properties.push(TransactionProperty::Flag(name.clone(), *flag));
+            },
+        }
+    }
+    for key in remove {
+        if key == "id" || fields.contains_key(&key) {
+            return Err("Invalid transaction property removal".into());
+        }
+        if row.get(&key).is_some_and(Value::is_boolean) {
+            properties.push(TransactionProperty::RemoveFlag(key.clone()));
+        }
+        row.remove(&key);
+    }
+    *writes = CommandWrites::EditTransaction { id: saved.id.clone(), properties };
+    row.extend(fields);
+    serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
 /// Runs a changing method. What it returns has been validated, whatever the method checked itself.
-pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, String> {
+pub fn apply(budget: Budget, method: &str, p: &Value) -> Result<Outcome, String> {
+    record(budget, method, p, &mut CommandWrites::default())
+}
+
+fn record(mut budget: Budget, method: &str, p: &Value, writes: &mut CommandWrites) -> Result<Outcome, String> {
+    let owner = writer(method).ok_or_else(|| format!("Unknown engine method: {method}"))?;
+    *writes = match owner {
+        Writer::Schedule | Writer::Import => CommandWrites::Advance,
+        Writer::Loan if method == "loanPostResidual" => CommandWrites::Advance,
+        Writer::Transaction => CommandWrites::Posting,
+        Writer::Workflow => CommandWrites::Unclassified,
+        Writer::Account => CommandWrites::Account,
+        Writer::Posting => CommandWrites::LinkedPosting,
+        Writer::Reconciliation => CommandWrites::Reconciliation,
+        Writer::Loan => CommandWrites::Loan,
+    };
+    #[cfg(test)]
+    let original = budget.clone();
     let mut count = None;
     let mut reference = None;
     // Subcategory choices are checked against the ones before (`workflows::apply` does its own).
@@ -138,14 +203,15 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         .then(|| crate::loan_records::Baseline::of(&budget));
     match method {
         "workflow" => {
-            let (changed, month) = apply_workflow(budget, p, &engine::current_month())?;
+            let (changed, month) = record_workflow(budget, p, &engine::current_month(), writes)?;
             budget = changed;
             reference = Some(month);
         }
         "saveTransaction" => {
             // Whether a future payment becomes a schedule is decided before any loan charge.
             let through = optional::<String>(p, "through")?;
-            budget = workflows::upsert_transaction_through(budget, required(p, "transaction")?, through.as_deref())?;
+            let transaction = transaction_input(&budget,p,writes)?;
+            budget = workflows::upsert_transaction_through(budget, transaction, through.as_deref())?;
             if let Some(through) = through {
                 schedules::schedule_future(&mut budget, &through)?;
             }
@@ -159,7 +225,6 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 &required::<String>(p, "adjustmentId")?,
             )?;
         }
-        "applyPatch" => required::<Patch>(p, "patch")?.apply(&mut budget),
         // Every schedule due up to `through`; with `only`, that schedule's due occurrences alone;
         // with `selected`, that schedule's next occurrence, dated `through` (`schedules::apply`).
         "applySchedules" => {
@@ -171,25 +236,6 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 optional(p, "skip")?.unwrap_or(false),
             )?);
         }
-        "scheduleFuture" => {
-            count = Some(schedules::schedule_future(
-                &mut budget,
-                &required::<String>(p, "through")?,
-            )?);
-        }
-        // `through`, the caller's today (the local day when absent): a payment for a later day
-        // becomes a one-time schedule and posts its charge when it is entered.
-        "loanRecord" => {
-            loans::record_through(
-                &mut budget,
-                &required(p, "terms")?,
-                &required::<String>(p, "from")?,
-                required(p, "amount")?,
-                &required::<String>(p, "date")?,
-                &required::<String>(p, "id")?,
-                &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
-            )?;
-        }
         "applyLoanPayments" => {
             loans::apply_new_payments_through(
                 &mut budget,
@@ -197,13 +243,21 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
                 &optional::<String>(p, "through")?.unwrap_or_else(crate::calendar::local_today),
             )?;
         }
-        // With `remember`, the account keeps how this file read for its next one.
+        // With `remember`, the account keeps how this file read for its next one; with `through`, a
+        // bank connection's account is synced through that day (`bank_import::synced_through`).
         "bankApply" => {
             let account = required::<String>(p, "accountId")?;
             budget = bank_import::apply(budget, &account, required(p, "choices")?)?;
             if let Some(settings) = optional(p, "remember")? {
                 bank_csv::remember(&mut budget, &account, settings)?;
             }
+            if let Some(through) = optional::<String>(p, "through")? {
+                budget = bank_import::synced_through(budget, &account, &through)?;
+            }
+        }
+        // A broker account's reviewed deposits and withdrawals (`investments::import`).
+        "investmentImport" => {
+            budget = crate::investments::import(budget, &required::<String>(p, "accountId")?, required(p, "choices")?)?;
         }
         // What an investment account holds on a day, from a file, a bank connection or a value
         // typed in (`investments::record`).
@@ -237,28 +291,26 @@ pub fn apply(mut budget: Budget, method: &str, p: &Value) -> Result<Outcome, Str
         }
         // Typed loan writes (`loan_writes`): each changes a copy and ends in
         // `loan_records::validate_write`; the wire shapes are in reports/05-wave2.md.
-        "loanSavePlan" => budget = crate::loan_writes::save_plan(budget, p)?,
-        "loanRecordPayment" => budget = crate::loan_writes::record_payment(budget, p)?,
-        "loanAllocate" => budget = crate::loan_writes::allocate(budget, p)?,
-        "loanRematch" => budget = crate::loan_writes::rematch(budget, p)?,
-        "loanWaive" => budget = crate::loan_writes::waive(budget, p)?,
-        "loanRestoreWaiver" => budget = crate::loan_writes::restore_waiver(budget, p)?,
-        "loanRepairCharge" => budget = crate::loan_writes::repair_charge(budget, p)?,
-        "loanConfirmPayoff" => budget = crate::loan_writes::confirm_payoff(budget, p)?,
-        "loanKeepCoverage" => budget = crate::loan_writes::keep_coverage(budget, p)?,
-        "loanPause" => budget = crate::loan_writes::pause_schedule(budget, p)?,
-        "loanResume" => budget = crate::loan_writes::resume_schedule(budget, p)?,
-        "loanPostResidual" => budget = crate::loan_writes::post_residual(budget, p)?,
-        "loanReshapePayment" => budget = crate::loan_writes::reshape(budget, p)?,
+        m if crate::loan_writes::METHODS.contains(&m) => budget = crate::loan_writes::apply(budget, m, p)?,
         _ => return Err(format!("Unknown engine method: {method}")),
     }
     if let Some(before) = before {
         crate::subcategories::settle(&before, &mut budget, &touched)?;
     }
-    domain::validate(&budget)?;
-    if let Some(loans) = loans {
-        loans.check(&budget)?;
+    crate::financial::local(&mut budget, loans.as_ref())?;
+    // A stateless command returning a new kind of evidence reports the
+    // same floor as a committed edit. No adoption for a no-op.
+    if (matches!(owner, Writer::Import | Writer::Reconciliation)
+        || method == "workflow" && p["action"]["operation"] == "status")
+        && budget.schema_version < 4
+        && budget.transactions.iter().any(|t| t.extra.contains_key(crate::posting_facts::KEY)) {
+        budget.schema_version = 4;
     }
+    if matches!(owner, Writer::Workflow | Writer::Account) {
+        writes.capture_controls(&budget,method,p)?;
+    }
+    #[cfg(test)]
+    tests::round_trip(method, original, &budget);
     Ok(Outcome { budget, count, reference })
 }
 
@@ -279,8 +331,15 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "ledger" => encode(ledger::transactions(budget)),
-        "editPreview" => encode(crate::edit_review::preview(budget, p)?),
         "reportDetails" => encode(reports::details_of(
+            budget,
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
+            &required::<String>(p, "dimension")?,
+            &required::<String>(p, "key")?,
+            crate::spending::LineSelector::read(p, &required::<String>(p, "key")?)?.as_ref(),
+        )?),
+        // `reportDetails` with its total, transaction count and average (reports.rs `drill`).
+        "reportDrill" => encode(reports::drill(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
             &required::<String>(p, "dimension")?,
@@ -290,24 +349,38 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
         // A parent's spending by subcategory and its CSV (spending/breakdown.rs).
         "subcategoryBreakdown" => encode(crate::spending::breakdown(budget, &crate::spending::Request::read(p)?)?),
         "subcategoryCsv" => encode(crate::spending::csv(budget, &crate::spending::Request::read(p)?)?),
+        // A category's moves in a month and the "Earlier changes" line (search/moves.rs).
+        "categoryMoves" => encode(crate::search::moves::category_moves_read(budget, &required::<String>(p, "categoryId")?, &required::<String>(p, "month")?)?),
+        // The lines behind a category's Activity in a month (category_activity.rs).
+        "categoryActivity" => encode(crate::category_activity::read(budget, &required::<String>(p, "categoryId")?, &required::<String>(p, "month")?)?),
         "reportCsv" => encode(reports::csv(budget, &reports::calculate(budget, &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?)?)?),
-        "reports" => encode(reports::calculate(
+        // With `today`, the calendar ends on it and its month, still going, isn't compared (reports/figures.rs).
+        "reports" => encode(reports::calculate_on(
             budget,
             &serde_json::from_value(p.clone())
                 .map_err(|error| format!("Invalid report filter: {error}"))?,
+            optional::<String>(p, "today")?.as_deref(),
         )?),
-        "forecast" => encode(reports::forecast_for_accounts(
+        // What is owned and owed at the range's start and end, by what the money is in, from the
+        // reports' filter (reports/balance_sheet.rs).
+        "balanceSheet" => encode(reports::balance_sheet::read(
             budget,
-            &required::<String>(p, "today")?,
-            &required::<String>(p, "through")?,
-            &optional::<Vec<String>>(p, "accountIds")?.unwrap_or_default(),
+            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?,
+            optional::<String>(p, "today")?.as_deref(),
         )?),
-        "autoAssignPreview" => encode(workflows::auto_assign_preview(
-            budget,
-            &required::<String>(p, "month")?,
-            &required::<Vec<String>>(p, "categories")?,
-            optional(p, "limitToAvailable")?.unwrap_or(true),
-        )?),
+        // With `from`, also each day's money in and out from it through today (forecast_past.rs);
+        // `through` may then be before today, with no events.
+        "forecast" => {
+            let (today, through) = (required::<String>(p, "today")?, required::<String>(p, "through")?);
+            let accounts = optional::<Vec<String>>(p, "accountIds")?.unwrap_or_default();
+            let Some(from) = optional::<String>(p, "from")? else {
+                return encode(reports::forecast_for_accounts(budget, &today, &through, &accounts)?);
+            };
+            let past = crate::forecast_past::past_days(budget, &from, &today, &through, &accounts)?;
+            let mut forecast = encode(reports::forecast_for_accounts(budget, &today, through.as_str().max(today.as_str()), &accounts)?)?;
+            forecast["pastDays"] = encode(past)?;
+            Ok(forecast)
+        }
         // Selected Underfunded with or without the limit to free money, in figures (quick_assign.rs).
         "underfundedPreview" => encode(crate::quick_assign::underfunded_preview(
             budget,
@@ -316,13 +389,22 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             required(p, "limitToAvailable")?,
             optional::<String>(p, "asOfMonth")?.as_deref(),
         )?),
-        // How the Forecast counts a category's target, for the target editors (forecast_treatment.rs).
-        "forecastTreatment" => encode(crate::forecast_treatment::read(
-            budget,
-            &required::<String>(p, "categoryId")?,
-            &required::<String>(p, "today")?,
-            optional::<crate::forecast_treatment::Draft>(p, "draft")?.as_ref(),
-        )?),
+        // One Quick assign option in figures, as `autoAssign` with the same parameters would do it,
+        // and every option's effect at once (quick_assign.rs).
+        "autoAssignPreview" => encode(crate::quick_assign::auto_assign_preview(budget, p)?),
+        "autoAssignOptions" => encode(crate::quick_assign::auto_assign_options(budget, p)?),
+        // How the Forecast counts a category's target, for the target editors (forecast_treatment.rs):
+        // the saved target, a `draft` of it, or the one a target editor's `form` saves
+        // (target_changes/form.rs; a form it can't save yet previews the saved target).
+        "forecastTreatment" => {
+            let category = required::<String>(p, "categoryId")?;
+            let draft = match p.get("form").filter(|form| !form.is_null()) {
+                Some(form) => crate::target_changes::form::draft(budget, &category, form)?,
+                None => optional::<crate::forecast_treatment::Draft>(p, "draft")?,
+            };
+            encode(crate::forecast_treatment::read(budget, &category, &required::<String>(p, "today")?, draft.as_ref())?)
+        }
+        "targetFields" => crate::target_changes::form::opening_read(budget, p),
         // Each outflow's funding through `through`: funded, short or unknown, with its evidence (funding.rs).
         "fundingReservations" => encode(crate::funding::reservations(
             budget,
@@ -330,10 +412,26 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             &required::<String>(p, "through")?,
         )?),
         "schedules" => encode(schedules::read(budget)?),
+        // What the schedules bring in and take out over the next `days` (30) from `today`, in all
+        // and by account (schedules.rs).
+        "schedulesSummary" => encode(schedules::summary(budget, &required::<String>(p, "today")?, optional::<u32>(p, "days")?)?),
         // Which category each editor fills in for a payee (B01, B04).
         "payeeChoices" => encode(crate::payee_choice::projection(budget)),
         // What a payee rule edit and running the rules again would change (payee_rules.rs).
         "payeeRulePreview" => crate::payee_rules::preview(budget, p),
+        // Every payee with its use, and one payee's detail (payee_list.rs).
+        "payees" => encode(crate::payee_list::read(
+            budget,
+            optional::<String>(p, "payee")?.as_deref(),
+            optional::<usize>(p, "recent")?.unwrap_or(crate::payee_list::RECENT),
+        )),
+        // The rule text a payee's bank text could be remembered by (payee_rules/suggestion.rs).
+        "payeeRuleSuggestion" => encode(crate::payee_rules::suggestion(
+            budget,
+            &required::<String>(p, "payee")?,
+            optional::<String>(p, "text")?.as_deref(),
+            optional::<usize>(p, "limit")?.unwrap_or(crate::payee_rules::SEEN),
+        )),
         // What deleting a category into a replacement would do (category_replace.rs).
         "categoryReplacementPreview" => crate::category_replace::preview(budget, p),
         // What the phones' home-screen widgets show on `today` (widgets.rs).
@@ -386,22 +484,14 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             let filter = serde_json::from_value(p.clone()).map_err(|error| format!("Invalid report filter: {error}"))?;
             encode(crate::investment_stats::csv(budget, &crate::investment_stats::portfolio_on(budget, &filter, optional::<String>(p, "today")?.as_deref())?)?)
         }
-        "loanSummary" => encode(crate::loan_reads::summary(budget, p)?),
-        "loanPlanPreview" => encode(crate::loan_reads::plan_preview(budget, p)?),
+        "loanSummary" => encode(crate::loan_reads::summary_read(budget, p)?),
+        // Every loan with what's owed on it, and on them together (loan_reads.rs).
+        "loansOverview" => encode(crate::loan_reads::overview(budget, p)?),
         "loanPaymentPreview" => encode(crate::loan_reads::payment_preview(budget, p)?),
-        "loanSchedule" | "loanPlanSetup" | "loanCompare" | "loanUncharged" | "loanReshapeSetup" | "loanStatementSetup" | "loanRepairChoices" => crate::loan_views::read(budget, method, p),
+        m if crate::loan_views::METHODS.contains(&m) => crate::loan_views::read(budget, m, p),
         "loanTerms" => encode(loans::source_terms(
             budget,
             &required::<String>(p, "accountId")?,
-        )?),
-        "bankPreview" => encode(bank_import::preview_compact(
-            budget,
-            &required::<String>(p, "accountId")?,
-            &required::<String>(p, "content")?,
-            &required::<String>(p, "format")?,
-            &optional::<String>(p, "dateFormat")?.unwrap_or_else(|| "ymd".into()),
-            optional(p, "flipSigns")?.unwrap_or(false),
-            optional::<bank_csv::Columns>(p, "columns")?.as_ref(),
         )?),
         // An import of a file into an account, as its last file read (see
         // `bank_statement::start`); its statement, every line or with `problemsOnly` those
@@ -464,14 +554,17 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "exportPlan" => encode(ynab::export_plan(budget)?),
-        "auditYnab" => ynab::audit(budget),
         // An expense's reimbursements, what's left to come back, and money in that could be it.
         "reimbursement" => encode(reimburse::details(budget, &required::<String>(p, "expenseId")?)?),
+        // Every expense with money back (spent, reimbursed, state) and every deposit that pays
+        // something back; with `ids`, those expenses too (reimburse.rs).
+        "reimbursements" => encode(reimburse::overview(budget, optional::<std::collections::HashSet<String>>(p, "ids")?.as_ref())),
         // What `reimburse` would write for the same request (reimburse.rs, plan 3.4).
         "reimbursementPreview" => encode(reimburse::preview(budget, &serde_json::from_value(p.clone()).map_err(|e| format!("Invalid reimbursement: {e}"))?)?),
-        // Accounts' sections, membership and eligibility (`accounts::view`); what an account edit
-        // touches; a card payment's sources and figures; where an ordinary purchase starts.
-        "accountView" => encode(accounts::view(budget)?),
+        // The accounts as every client lists and uses them, with where a purchase in `purchase`'s
+        // context starts (accounts.rs `view_with`).
+        "accountView" => encode(accounts::view_with(budget, &optional::<accounts::PurchaseContext>(p, "purchase")?.unwrap_or_default())?),
+        // What an account edit touches; a card payment's sources and figures.
         "accountUpdatePreview" => encode(accounts::update_impact(
             budget,
             &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid account edit: {error}"))?,
@@ -482,32 +575,573 @@ pub fn read(budget: &Budget, method: &str, p: &Value) -> Result<Value, String> {
             optional::<String>(p, "fromId")?.as_deref(),
             optional::<String>(p, "month")?.as_deref(),
         )?),
-        "purchaseAccount" => encode(accounts::purchase_account(
-            budget,
-            &serde_json::from_value(p.clone()).map_err(|error| format!("Invalid purchase context: {error}"))?,
-        )),
         _ => Err(format!("Unknown engine method: {method}")),
     }
 }
 
 /// Runs `steps` in order on one budget. Each leaves it valid, so a later one starts from sound data.
-pub fn apply_steps(mut budget: Budget, steps: Vec<Step>) -> Result<Budget, String> {
-    for step in steps {
-        budget = match step {
-            Step::Patch { patch } => {
-                let touched = crate::subcategories::Touched::patch(&patch);
-                let before = crate::subcategories::Before::capture(&budget, &touched);
-                let loans = crate::loan_records::Baseline::of(&budget);
-                patch.apply(&mut budget);
-                crate::subcategories::settle(&before, &mut budget, &touched)?;
-                domain::validate(&budget)?;
-                loans.check(&budget)?;
-                budget
-            }
-            Step::Command { method, params } => apply(budget, &method, &params)?.budget,
-        };
+pub fn apply_steps(budget: Budget, steps: Vec<Step>) -> Result<Budget, String> {
+    steps.into_iter().try_fold(budget, |prior,step| run_step(prior,step,&mut CommandWrites::default()))
+}
+
+/// Resolved, ordered funding commands. The destination and amount come from
+/// the validated command, never from a balance difference or the history log.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum Funding {
+    Move {
+        month: String,
+        from: String,
+        to: String,
+        amount: i64,
+    },
+    Set {
+        month: String,
+        category: String,
+        amount: i64,
+    },
+}
+impl Funding {
+    pub(crate) fn targets(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::Set {
+                month, category, ..
+            } => vec![(month.as_str(), category.as_str())],
+            Self::Move {
+                month, from, to, ..
+            } => [from, to]
+                .into_iter()
+                .filter(|id| id.as_str() != "__rta")
+                .map(|id| (month.as_str(), id.as_str()))
+                .collect(),
+        }
     }
-    Ok(budget)
+
+    /// One atomic group. Stage both legs before exposing either result.
+    pub(crate) fn apply_all(b: &mut Budget, operations: &[Self]) -> Result<bool, String> {
+        if operations.is_empty() {
+            return Ok(true);
+        }
+        let mut staged = std::collections::BTreeMap::new();
+        for op in operations {
+            if let Self::Move {
+                from, to, amount, ..
+            } = op
+            {
+                if from == to || *amount <= 0 || !domain::valid_money(*amount) {
+                    return Err("Invalid funding movement".into());
+                }
+            }
+            for (month, id) in op.targets() {
+                if !domain::valid_month(month) {
+                    return Err("Invalid funding month".into());
+                }
+                if !b.categories.iter().any(|c| c.id == id) {
+                    return Ok(false);
+                }
+                let current = staged.entry((month, id)).or_insert_with(|| {
+                    b.assignments
+                        .iter()
+                        .find(|a| a.month == month && a.category_id == id)
+                        .map_or(0, |a| a.amount)
+                });
+                *current = match op {
+                    Self::Move { from, amount, .. } => current
+                        .checked_add(if from == id { -*amount } else { *amount })
+                        .ok_or("Funding overflow")?,
+                    Self::Set { amount, .. } => *amount,
+                };
+                if !domain::valid_money(*current) {
+                    return Err("Invalid funding amount".into());
+                }
+            }
+        }
+        for ((month, id), amount) in staged {
+            workflows::assign(b, month, id, amount);
+        }
+        Ok(true)
+    }
+}
+
+/// A Save is the local commit and history boundary. Commands own their
+/// independent preconditions. The transport never sees an unsealed prefix.
+pub(crate) struct Save {
+    pub budget: Budget,
+    pub patch: Patch,
+    pub action: Option<crate::ordered_edits::Action>,
+    pub inverse: Patch,
+}
+
+// Declare the transaction keys at dispatch, while the command still has its
+// inputs. A collector for generated rows is needed for imports, schedules,
+// structural workflows, bank claims and holdings revaluation.
+impl Step {
+    fn ledger_targets(&self, before: &Budget) -> Result<Option<Vec<String>>, String> {
+        if before.extra.contains_key(crate::investments::KEY)
+            || before.extra.contains_key(crate::posting_facts::WAITING)
+        {
+            return Ok(None);
+        }
+        Ok(match self {
+            Step::Patch { patch }
+                if patch.categories.is_none()
+                    && patch.accounts.is_none()
+                    && patch.extras.is_none() =>
+            {
+                Some(
+                    patch
+                        .transactions
+                        .iter()
+                        .flat_map(|rows| rows.upsert.iter().map(|row| row.id.clone()))
+                        .collect(),
+                )
+            }
+            Step::Patch { .. } => None,
+            Step::Command { method, params: p } => match writer(method)
+                .ok_or_else(|| format!("Unknown engine method: {method}"))?
+            {
+                Writer::Transaction if p["through"].is_null() && p["removeFields"].is_array() => {
+                    Some(vec![required(&p["transaction"], "id")?])
+                }
+                Writer::Workflow => match p["action"]["type"].as_str() {
+                    Some(
+                        "assignAmount" | "moveMoney" | "autoAssign" | "setTarget" | "removeTarget"
+                        | "setTargetChange" | "removeTargetChange",
+                    ) => Some(vec![]),
+                    Some("bulk") if p["action"]["operation"] == "status" => {
+                        Some(required(&p["action"], "ids")?)
+                    }
+                    _ => None,
+                },
+                Writer::Account
+                | Writer::Transaction
+                | Writer::Posting
+                | Writer::Schedule
+                | Writer::Import
+                | Writer::Reconciliation
+                | Writer::Loan => None,
+            },
+        })
+    }
+}
+
+// Intent is selected by the validated command, never inferred from equal
+// amounts, date differences, or the order of rows in an SQLite patch.
+pub(crate) enum TransactionProperty {
+    Memo(String),
+    Payee(String),
+    Status(domain::Cleared),
+    Date(String),
+    Flag(String, bool),
+    RemoveFlag(String),
+}
+
+#[derive(Default)]
+pub(crate) enum CommandWrites {
+    #[default]
+    Unclassified,
+    Categories,
+    Planning,
+    Schedule,
+    Payees,
+    Settings,
+    Keyed {
+        owner: FieldOwner,
+        collection: &'static str,
+        id: String,
+        field: Option<&'static str>,
+        value: Option<Value>,
+        income: Option<Value>,
+    },
+    Header {
+        name: Option<String>,
+        currency: Option<String>,
+        date_format: Option<Value>,
+        // Named controls are explicit even when normalization was a no-op.
+        settings: Vec<(String, Vec<(String, Option<Value>)>)>,
+    },
+    Account,
+    Loan,
+    Reconciliation,
+    LinkedPosting,
+    Replacement,
+    Controls {
+        owner: FieldOwner,
+        values: Vec<(String, Option<Value>)>,
+    },
+    BankLink(Value),
+    Bulk {
+        account: String,
+        ids: Vec<String>,
+        field: String,
+        value: Value,
+    },
+    Posting,
+    EditTransaction {
+        id: String,
+        properties: Vec<TransactionProperty>,
+    },
+    Funding(Vec<Funding>),
+    ReplaceCategory(crate::category_replace::Request),
+    Advance,
+    Patch(Vec<Funding>),
+}
+
+pub(crate) enum FieldOwner {
+    Account(String),
+    Category(String),
+    Budget,
+}
+
+impl CommandWrites {
+    // Input presence establishes ownership. Record the normalized value
+    // from the domain writer, including explicit removal and equal values.
+    fn capture_controls(&mut self, after: &Budget, method: &str, p: &Value) -> Result<(), String> {
+        let input = if method == "workflow" {
+            &p["action"]
+        } else {
+            p
+        };
+        let choice = if method == "workflow" {
+            input["type"].as_str().unwrap_or_default()
+        } else {
+            method
+        };
+        let id = input["id"].as_str().unwrap_or_default();
+        let cat = input["categoryId"].as_str().unwrap_or(id);
+        let mut keys = Vec::new();
+        let (owner, row) = match choice {
+            "bulk"
+                if matches!(
+                    input["operation"].as_str(),
+                    Some("memo" | "payee" | "status")
+                ) =>
+            {
+                let account = input["accountId"].as_str().unwrap_or("all");
+                let operation = input["operation"].as_str().unwrap();
+                let selected: std::collections::BTreeSet<_> = input["ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect();
+                let ids = after
+                    .transactions
+                    .iter()
+                    .filter(|t| {
+                        selected.contains(t.id.as_str())
+                    })
+                    .map(|t| t.id.clone())
+                    .collect();
+                *self = Self::Bulk {
+                    account:account.to_owned(),ids,
+                    field: operation.into(),
+                    value: input["value"].clone(),
+                };
+                return Ok(());
+            }
+            "bulk" => {
+                *self = Self::Posting;
+                return Ok(());
+            }
+            "setBankLink" | "unlinkBank" => {
+                *self=Self::BankLink(input.clone());
+                return Ok(());
+            }
+            "setBudgetSettings" => {
+                let given = |k: &str| input.get(k).is_some_and(|v| !v.is_null());
+                *self = Self::Header {
+                    settings:["numberFormat","flagNames"].into_iter().filter_map(|key| {
+                        let selected=input[key].as_object()?;
+                        Some((key.to_owned(),selected.keys().map(|field|(
+                            field.clone(),after.extra.get(key).and_then(|v|v.get(field)).cloned()
+                        )).collect()))
+                    }).collect(),
+                    name: given("name").then(|| after.name.clone()),
+                    currency: given("currency").then(|| after.currency.clone()),
+                    date_format: after
+                        .extra
+                        .get("dateFormat")
+                        .filter(|_| given("dateFormat"))
+                        .cloned(),
+                };
+                return Ok(());
+            }
+            "setReconciledProtection" => {
+                let id = input["accountId"].as_str().ok_or("Missing account")?;
+                let row = after
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .ok_or("Unknown account")?;
+                keys.push(crate::reconciled::SETTING);
+                (FieldOwner::Account(id.into()), json!(row))
+            }
+            "setForecastTreatment" | "organizeCategory" => {
+                let row = after
+                    .categories
+                    .iter()
+                    .find(|c| c.id == cat)
+                    .ok_or("Unknown category")?;
+                keys.push(if choice == "organizeCategory" {
+                    "group"
+                } else {
+                    crate::forecast_treatment::KEY
+                });
+                (FieldOwner::Category(cat.into()), json!(row))
+            }
+            "setTargetChange" | "removeTargetChange" | "setExpectedIncome"
+                if choice != "setExpectedIncome" || !input["from"].is_null() =>
+            {
+                let from = input["from"]
+                    .as_str()
+                    .or_else(|| input["form"]["from"].as_str())
+                    .ok_or("Missing effective month")?;
+                let (owner, collection, rows) = if choice == "setExpectedIncome" {
+                    (
+                        FieldOwner::Budget,
+                        crate::ahead::INCOME_CHANGES,
+                        &after.extra,
+                    )
+                } else {
+                    let row = after
+                        .categories
+                        .iter()
+                        .find(|c| c.id == cat)
+                        .ok_or("Unknown category")?;
+                    (
+                        FieldOwner::Category(cat.into()),
+                        crate::target_changes::KEY,
+                        &row.extra,
+                    )
+                };
+                let value = rows
+                    .get(collection)
+                    .and_then(Value::as_array)
+                    .and_then(|v| v.iter().find(|r| r["from"] == from))
+                    .cloned();
+                *self = Self::Keyed {
+                    owner,
+                    collection,
+                    id: from.into(),
+                    field: None,
+                    value,
+                    income: None,
+                };
+                return Ok(());
+            }
+            "setSchedulePaused"
+            | "renameSubcategory"
+            | "setSubcategoryArchived"
+            | "setBudgetPlanning" => {
+                let (collection, field) = match choice {
+                    "setSchedulePaused" => ("schedules", "paused"),
+                    "renameSubcategory" => ("subcategories", "name"),
+                    "setSubcategoryArchived" => ("subcategories", "archived"),
+                    _ => ("ynabMonths", "note"),
+                };
+                let key = crate::sync_changes::row_key(collection);
+                let month = input["month"].as_str().unwrap_or_default();
+                let row = after
+                    .extra
+                    .get(collection)
+                    .and_then(Value::as_array)
+                    .and_then(|v| {
+                        v.iter().find(|r| {
+                            if key == "month" {
+                                r[key].as_str().is_some_and(|v| v.starts_with(month))
+                            } else {
+                                r[key] == id
+                            }
+                        })
+                    })
+                    .ok_or("Missing control target")?;
+                *self = Self::Keyed {
+                    owner: FieldOwner::Budget,
+                    collection,
+                    id: row[key].as_str().ok_or("Missing record key")?.into(),
+                    field: Some(field),
+                    value: row.get(field).cloned(),
+                    income: input.get("expectedIncome").cloned(),
+                };
+                return Ok(());
+            }
+            "accountUpdate" => {
+                keys.extend(
+                    [
+                        "name",
+                        "archived",
+                        "accountType",
+                        "note",
+                        "netWorth",
+                        "openingBalance",
+                    ]
+                    .into_iter()
+                    .filter(|key| input.get(*key).is_some_and(|v| !v.is_null())),
+                );
+                let row = after
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == id)
+                    .ok_or("Unknown account")?;
+                if row.kind == domain::AccountKind::Credit && input.get("creditLimit").is_some() {
+                    keys.push("creditLimit");
+                }
+                (FieldOwner::Account(id.into()), json!(row))
+            }
+            "saveCategory" | "setTarget" | "removeTarget" => {
+                if choice == "saveCategory" {
+                    keys.extend(
+                        ["name", "group", "note", "hidden"]
+                            .into_iter()
+                            .filter(|key| input.get(*key).is_some_and(|v| !v.is_null())),
+                    );
+                } else {
+                    keys.push("target");
+                    if choice == "removeTarget"
+                        || ["form", "loanPayment", "goal"]
+                            .iter()
+                            .any(|k| input.get(k).is_some())
+                    {
+                        keys.push("goal")
+                    }
+                }
+                let Some(row) = after.categories.iter().find(|a| a.id == cat) else {
+                    return Ok(());
+                };
+                (FieldOwner::Category(cat.into()), json!(row))
+            }
+            "setForecast" | "setExpectedIncome" => {
+                if choice == "setForecast" {
+                    for (control, key) in [
+                        ("everyday", "forecastEveryday"),
+                        ("expectedIncome", "expectedIncome"),
+                        ("payday", "payday"),
+                    ] {
+                        if input.get(control).is_some() {
+                            keys.push(key)
+                        }
+                    }
+                } else if (choice == "setExpectedIncome" && input["from"].is_null())
+                    || input.get("expectedIncome").is_some()
+                {
+                    keys.push("expectedIncome")
+                }
+                *self = Self::Controls {
+                    owner: FieldOwner::Budget,
+                    values: keys
+                        .into_iter()
+                        .map(|k| (k.into(), after.extra.get(k).cloned()))
+                        .collect(),
+                };
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        *self = Self::Controls {
+            owner,
+            values: keys
+                .into_iter()
+                .map(|k| (k.into(), row.get(k).cloned()))
+                .collect(),
+        };
+        Ok(())
+    }
+
+    pub(crate) fn fund(&mut self, write: Funding) -> Result<(), String> {
+        match self {
+            Self::Unclassified => *self = Self::Funding(vec![write]),
+            Self::Funding(group) => group.push(write),
+            _ => return Err("Cannot combine funding and a different command".into()),
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn execute_save(
+    before: &Budget,
+    steps: Vec<Step>,
+    linked: bool,
+) -> Result<Save, String> {
+    use crate::ordered_edits::Action;
+    let mut result = None;
+    let mut actions = Vec::new();
+    let mut patch = Patch::default();
+    let mut inverse = Patch::default();
+    let count = steps.len();
+    for step in steps {
+        let prior = result.as_ref().unwrap_or(before);
+        let targets = if linked {
+            step.ledger_targets(prior)?
+        } else {
+            None
+        };
+        let mut writes = CommandWrites::default();
+        let mut after = run_step(prior.clone(), step, &mut writes)?;
+        if let CommandWrites::ReplaceCategory(request) = &writes {
+            request.settle(&mut after);
+        }
+        crate::store::finalize_local(prior, &mut after, true)?;
+        patch = Patch::capture(prior, &after, targets.as_deref());
+        // Relabeling never adds split lines. Preserve their existing identities.
+        if let Some(rows) = patch.transactions.as_mut().filter(|_| !matches!(writes, CommandWrites::ReplaceCategory(_))) {
+            crate::split_identity::identify_new_splits(
+                &prior.transactions,
+                &mut after.transactions,
+                &mut rows.upsert,
+                linked,
+            );
+        }
+        inverse = patch.inverse(prior, &after);
+        // An explicit set is a decision even when its current representation
+        // needs no SQL update. Only the command writer knows if it is empty.
+        actions.push(Action::command(prior, patch.clone(), &inverse, writes)?);
+        result = Some(after);
+    }
+    let budget = result.unwrap_or_else(|| before.clone());
+    // SQLite and the UI expose one atomic save and one inverse. They never
+    // reconstruct the command sequence from this coalesced view.
+    if count > 1 {
+        patch = Patch::diff(before, &budget);
+        inverse = patch.inverse(before, &budget);
+    }
+    Ok(Save {
+        budget,
+        patch,
+        inverse,
+        action: Action::compose(actions),
+    })
+}
+
+fn run_step(mut budget: Budget, step: Step, writes: &mut CommandWrites) -> Result<Budget, String> {
+    Ok(match step {
+        Step::Patch { mut patch } => {
+            let mut cells = Vec::new();
+            // Preserve command order if a batch mixes relative moves and
+            // ordinary cell writes. An absolute edit is always a set.
+            if let Some(rows) = &patch.assignments {
+                for row in &rows.upsert {
+                    cells.push(Funding::Set {
+                        month: row.month.clone(),
+                        category: row.category_id.clone(),
+                        amount: row.amount,
+                    });
+                }
+            }
+            *writes = CommandWrites::Patch(cells);
+            if let Some(rows) = &mut patch.transactions {
+                crate::posting_facts::local(&budget.transactions, &mut rows.upsert, true)?;
+            }
+            let touched = crate::subcategories::Touched::patch(&patch);
+            let before = crate::subcategories::Before::capture(&budget, &touched);
+            let loans = crate::loan_records::Baseline::of(&budget);
+            patch.apply(&mut budget);
+            crate::subcategories::settle(&before, &mut budget, &touched)?;
+            crate::financial::local(&mut budget, Some(&loans))?;
+            budget
+        }
+        Step::Command { method, params } => record(budget, &method, &params, writes)?.budget,
+    })
 }
 
 impl Outcome {
@@ -553,14 +1187,49 @@ mod tests {
             .contains("calendar month changed"));
     }
 
+    // Each successful command fixture also exercises its forward and
+    // inverse patch on the exact budget used by that test.
+    pub(super) fn round_trip(method: &str, mut original: Budget, after: &Budget) {
+        use crate::patch::Patch;
+        // Assignments are keyed by month/category and have no display
+        // order. Preserve order for transactions, splits and other rows.
+        fn canonical(b: &mut Budget) {
+            b.assignments.sort_by(|a, b| (&a.month, &a.category_id).cmp(&(&b.month, &b.category_id)));
+        }
+        let mut expected = after.clone();
+        let mut copy = original.clone();
+        Patch::diff(&original, after).apply(&mut copy);
+        canonical(&mut copy);
+        canonical(&mut expected);
+        assert_eq!(copy, expected, "{method} forward patch");
+        Patch::diff(after, &original).apply(&mut copy);
+        original.schema_version = after.schema_version;
+        canonical(&mut original);
+        canonical(&mut copy);
+        assert_eq!(copy, original, "{method} inverse patch");
+    }
+
     #[test]
     fn every_method_has_one_home_and_unknown_ones_are_refused() {
-        let typed_loan_writes = crate::loan_writes::METHODS;
-        for method in ["workflow", "saveTransaction", "reconcile", "applyPatch", "applySchedules", "scheduleFuture", "loanRecord", "applyLoanPayments", "bankApply", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate"].into_iter().chain(typed_loan_writes) {
+        // Independent inventory of the native edit, account, card, import
+        // and loan fixtures. New writers must extend the tested contract.
+        let covered = [
+            "workflow", "saveTransaction", "reconcile", "applySchedules", "applyLoanPayments", "bankApply",
+            "investmentImport", "holdingsRecord", "smsBatchApply", "reimburse", "unreimburse", "cardPayment", "accountCreate", "accountUpdate",
+            "loanSavePlan", "loanRemoveTerms", "loanRecordPayment", "loanAllocate", "loanRematch", "loanWaive",
+            "loanRestoreWaiver", "loanRepairCharge", "loanConfirmPayoff", "loanPause", "loanResume", "loanPostResidual",
+            "loanReshapePayment", "loanKeepCoverage",
+        ];
+        let mut registered: Vec<_> = WRITERS.iter().map(|(name, _)| *name).chain(crate::loan_writes::METHODS).collect();
+        registered.sort_unstable();
+        let mut expected = covered;
+        expected.sort_unstable();
+        assert_eq!(registered, expected, "add a round-trip fixture for each writer");
+        for method in covered {
             assert!(changes_budget(method), "{method}");
             assert_eq!(read(&sample(), method, &json!({})).unwrap_err(), format!("Unknown engine method: {method}"));
         }
-        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountView", "accountUpdatePreview", "cardPaymentPreview", "purchaseAccount", "loanSummary", "loanPlanPreview", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
+        for method in ["validate", "calculate", "ledger", "reports", "schedules", "exportPlan", "reimbursement", "accountUpdatePreview", "cardPaymentPreview", "loanSummary", "loanPaymentPreview", "reportDetails", "subcategoryBreakdown", "subcategoryCsv", "reimbursementPreview", "payeeRulePreview", "categoryReplacementPreview", "widgetUsualChild", "targetFields", "categoryActivity", "accountView"].into_iter().chain(crate::loan_views::METHODS.iter().copied()) {
             assert!(!changes_budget(method), "{method}");
             assert_eq!(apply(sample(), method, &json!({})).err().unwrap(), format!("Unknown engine method: {method}"));
             // Every read has an arm here, so mobile and the desktop's loan_read reach it.
@@ -568,12 +1237,6 @@ mod tests {
                 assert_ne!(e, format!("Unknown engine method: {method}"));
             }
         }
-    }
-
-    #[test]
-    fn apply_ends_by_validating_what_a_method_left() {
-        let params = json!({"patch":{"assignments":{"upsert":[{"month":"2026-99","categoryId":"food","amount":1}]}}});
-        assert!(apply(sample(), "applyPatch", &params).is_err());
     }
 
     #[test]

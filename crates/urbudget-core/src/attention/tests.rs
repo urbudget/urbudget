@@ -6,7 +6,7 @@ use crate::guide::{explain, journey};
 use crate::test_support::{purchase, sample};
 use serde_json::json;
 
-const SAMPLE: &str = include_str!("../../../../docs/plans/2026-12-17-search-review/search-sample.json");
+const SAMPLE: &str = include_str!("../../../../shared/fixtures/search-sample.json");
 const TODAY: &str = "2026-12-17";
 
 fn search_sample() -> Budget {

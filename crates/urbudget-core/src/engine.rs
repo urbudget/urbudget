@@ -41,16 +41,10 @@ pub(crate) fn calculation_day(b: &Budget, as_of: &str) -> Option<String> {
 /// `month`'s summary as the budget screen shows it, from the one `calculate_history` keeps.
 /// Like YNAB's budget screen, every month (past ones too) holds back what later months assign.
 pub(crate) fn hold_back_future(b: &Budget, month: &str, as_of: &str, mut summary: Summary) -> Result<Summary, String> {
-    let mut future_months = BTreeMap::<&str, i64>::new();
-    for a in b.assignments.iter().filter(|a| a.month.as_str() > month) {
-        *future_months.entry(&a.month).or_default() += a.amount;
-    }
     let mut future = 0;
-    for (m, assigned) in future_months {
-        future += assigned;
-        // A later negative assignment must not hide an earlier month's shortage.
-        // Future transactions are deliberately excluded: that money is not here yet.
-        // Before the calculation month, later months' own income already funds them.
+    for (m, assigned) in future_assignments(b, month) {
+        future = assigned;
+        // Future transactions are excluded. A later release cannot hide an earlier gap.
         let shortage = future - summary.ready_to_assign;
         if month >= as_of && shortage > 0 {
             summary.future_shortfalls.push(FutureShortfall { month: m.into(), amount: shortage });
@@ -73,18 +67,23 @@ pub fn net_of_future(ready: i64, future: i64) -> i64 {
     }
 }
 
+/// Cumulative commitments, in order. Used for display, local limits and sync.
+pub(crate) fn future_assignments<'a>(b: &'a Budget, month: &str) -> BTreeMap<&'a str, i64> {
+    let mut months = BTreeMap::<&str, i64>::new();
+    for a in b.assignments.iter().filter(|a| a.month.as_str() > month) {
+        *months.entry(&a.month).or_default() += a.amount;
+    }
+    let mut sum = 0;
+    for v in months.values_mut() { sum += *v; *v = sum; }
+    months
+}
+
 /// Global assignment must leave every future month's existing assignments funded,
 /// even if a later month returns some of that money. Historical edits are limited to
 /// the Ready to Assign the month shows, net of what later months assign.
 pub fn assignment_capacity(b: &Budget, month: &str, summary: &Summary) -> i64 {
     if month < calculation_month(b).as_str() { return summary.ready_to_assign.max(0); }
-    let mut months = BTreeMap::<&str, i64>::new();
-    for a in b.assignments.iter().filter(|a| a.month.as_str() > month) {
-        *months.entry(&a.month).or_default() += a.amount;
-    }
-    let mut assigned = 0;
-    let mut peak = 0;
-    for amount in months.values() { assigned += amount; peak = peak.max(assigned); }
+    let peak = future_assignments(b, month).into_values().max().unwrap_or(0).max(0);
     (summary.future_ready_to_assign + summary.future_assigned - peak).max(0)
 }
 
@@ -163,23 +162,24 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     }
     let mut working: Vec<i64> = b.accounts.iter().map(|a| a.opening_balance).collect();
     let mut cleared = working.clone();
+    let mut statement = working.clone();
+    // Month-only calculations have no statement cutoff. The host owns the calendar day.
     for t in &ledger {
-        let i = ai[t.account_id.as_str()];
-        working[i] += t.amount;
-        if t.status != Cleared::Uncleared {
-            cleared[i] += t.amount
-        }
-        if let Some(other) = &t.transfer_account_id {
-            let j = ai[other.as_str()];
-            working[j] -= t.amount;
-            if t.transfer_status != Some(Cleared::Uncleared) {
-                cleared[j] -= t.amount
+        for (id, amount, is_cleared) in crate::ledger::postings(t) {
+            let i = ai[id];
+            working[i] += amount;
+            if is_cleared {
+                cleared[i] += amount;
+                if day.is_none_or(|cutoff| t.date.as_str() <= cutoff) { statement[i] += amount; }
             }
         }
     }
     let account_summaries: Vec<AccountSummary> = b.accounts.iter().enumerate()
         .map(|(i, a)| AccountSummary { id: a.id.clone(), balance: working[i],
-            cleared: cleared[i], uncleared: working[i] - cleared[i] }).collect();
+            cleared_through_today: (statement[i] != cleared[i]).then_some(statement[i]),
+            cleared: cleared[i], uncleared: working[i] - cleared[i],
+            credit_left: a.credit_limit().map(|limit| limit + working[i]) }).collect();
+    let account_totals = AccountTotals::of(b, &account_summaries);
     let net_worth = working.iter().zip(&b.accounts).filter(|(_, a)| a.in_net_worth())
         .map(|(n, _)| n).sum();
     let upcoming_index = if retain_history {
@@ -204,6 +204,11 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     let mut result = BTreeMap::new();
     // Linked loan goals store no amount: their plans say what they ask (funding.rs).
     let mut loans = crate::funding::Loans::new(b, as_of, day);
+    // A missed installment is past due once its day has gone by: the calculation day, or without
+    // one, the start of the as-of month (month rules), for the target's words.
+    let past_due_day = day.map_or_else(|| format!("{as_of}-01"), str::to_owned);
+    let moves = crate::funding::row_words::moves_by_month(b);
+    let no_moves = HashMap::new();
     let mut available_history = HashMap::<String, Vec<i64>>::new();
     // Each category's target in each month: the base, or a change from a later month (Request 59).
     let versions: Vec<_> = b.categories.iter().map(crate::target_changes::Versions::of).collect();
@@ -218,9 +223,13 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     let mut credit_refunds = vec![0i64; nc * nk];
     let mut credit_purchases: Vec<Vec<(usize, i64)>> = vec![vec![]; nc];
     let mut activity = vec![0i64; nc];
+    // What each card payment category paid toward its card this month (CategorySummary::paid).
+    let mut paid_out = vec![0i64; nc];
     let mut overspent = vec![0i64; nc];
     let mut available = vec![0i64; nc];
     let mut positive = vec![0i64; nk];
+    // What money coming back to each card can still pay off today; past it, it's cash on the card.
+    let mut owed = vec![0i64; nk];
     while date <= end {
         let m = date.format("%Y-%m").to_string();
         assigned.fill(0);
@@ -229,6 +238,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
         credit_refunds.fill(0);
         for purchases in &mut credit_purchases { purchases.clear(); }
         activity.fill(0);
+        paid_out.fill(0);
         overspent.fill(0);
         let mut income = 0i64;
         // Spending this month with no category (negative): YNAB's Uncategorized row. Of it,
@@ -241,14 +251,35 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
         let mut day = "";
         let start = cursor;
         while cursor < ordered.len() && ordered[cursor].1.date[..7] == m { cursor += 1; }
-        for (_, t, _) in &ordered[start..cursor] {
+        for (k, (_, t, _)) in ordered[start..cursor].iter().enumerate() {
             if day != t.date {
                 // API dates have no intraday posting order. Refresh spendable
                 // card cash from the previous day's closing balance, so a
                 // same-day payment/refund cannot create a temporary cash pool.
                 for (column, i) in credit_accounts.iter().enumerate() {
                     positive[column] = balance[*i].max(0);
+                    owed[column] = -balance[*i];
                 }
+                // For the same reason the day's spending on a card counts before its refunds
+                // and payments: they pay it off before any of them is left as cash on the card.
+                // What a card owes for the day is its spending, each line of a split on its own,
+                // beyond the cash it held, less debt moved to another card.
+                for (_, u, _) in ordered[start + k..cursor].iter().take_while(|(_, u, _)| u.date == t.date) {
+                    let i = ai[u.account_id.as_str()];
+                    match u.transfer_account_id.as_deref().and_then(|o| ai.get(o)).copied() {
+                        Some(j) => {
+                            let cards = credit_column[i].is_some() && credit_column[j].is_some()
+                                && b.accounts[i].on_budget() && b.accounts[j].on_budget();
+                            for (idx, delta) in [(i, u.amount), (j, -u.amount)] {
+                                if let Some(column) = credit_column[idx].filter(|_| delta < 0 || cards) { owed[column] -= delta; }
+                            }
+                        }
+                        None => if let Some(column) = credit_column[i] {
+                            owed[column] -= if u.splits.is_empty() { u.amount.min(0) } else { u.splits.iter().map(|p| p.amount.min(0)).sum() };
+                        }
+                    }
+                }
+                for n in owed.iter_mut() { *n = (*n).max(0); }
                 day = &t.date;
             }
             let i = ai[t.account_id.as_str()];
@@ -266,9 +297,13 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                                 positive[column] = (positive[column] + amount).max(0);
                             } else if a.kind != AccountKind::Credit || o.kind != AccountKind::Credit {
                                 // Card-to-card balance transfers move debt; their payment
-                                // envelopes are reassigned manually, as in YNAB.
+                                // envelopes are reassigned manually, as in YNAB. A payment past
+                                // the debt leaves the card with cash, which counts as cash.
+                                let paid = amount.min(owed[column]);
+                                owed[column] -= paid;
                                 if let Some(c) = payment[column] {
-                                    activity[c] -= amount
+                                    activity[c] -= paid;
+                                    paid_out[c] += paid;
                                 }
                             }
                         }
@@ -291,6 +326,13 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
             let column = credit_column[i];
             for s in &t.splits {
                 let amount = s.amount * direction;
+                // A refund pays off only what the card owes; what goes past it is cash on the
+                // card, which the cash on hand already counts.
+                let mut to_debt = 0;
+                if let (Some(column), true) = (column, amount > 0) {
+                    to_debt = amount.min(owed[column]);
+                    owed[column] -= to_debt;
+                }
                 // Consume positive card cash for every outflow, including uncategorized
                 // ones, so a later purchase cannot spend the same cash a second time.
                 let mut cash_part = 0;
@@ -304,12 +346,14 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     let c = ci[cat];
                     if let Some(column) = column {
                         let cell = c * nk + column;
-                        cash[c] += cash_part;
-                        credit[cell] += amount - cash_part;
-                        if amount - cash_part < 0 {
-                            credit_purchases[c].push((column, -(amount - cash_part)));
+                        if amount >= 0 {
+                            cash[c] += amount - to_debt;
+                            credit[cell] += to_debt;
+                            credit_refunds[cell] += to_debt;
                         } else {
-                            credit_refunds[cell] += amount - cash_part;
+                            cash[c] += cash_part;
+                            credit[cell] += amount - cash_part;
+                            credit_purchases[c].push((column, -(amount - cash_part)));
                         }
                     } else {
                         cash[c] += amount
@@ -346,6 +390,8 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 }
                 funded += v;
             }
+            // Cash spending is covered first, by cash and by what refunds released.
+            let covered = funded;
             for (a, amount) in &credit_purchases[c] {
                 // A refund cancels the earliest purchases on its card first. Merely capping
                 // total spending would reserve cash for refunded purchases ahead of another
@@ -359,9 +405,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
             }
             let available = carry[c] + assigned[c] + activity[c];
             let all_overspend = (-available).max(0);
-            let cash_overspend = (-(carry[c] + assigned[c] + cash[c]))
-                .max(0)
-                .min(all_overspend);
+            let cash_overspend = (-covered).max(0).min(all_overspend);
             overspent[c] = all_overspend - cash_overspend;
         }
         // Excess payment reserves remain assigned until the user moves them. A positive
@@ -379,8 +423,22 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
             };
             // A plan's own schedule enters only what payments leave of an occurrence (funding.rs).
             if let Some(loans) = loans.as_mut() {
-                loans.adjust_upcoming(&m, &mut upcoming);
+                loans.adjust_upcoming(&m, &m, &mut upcoming);
             }
+            // A later month's carry still holds what earlier months' bills, scheduled from the
+            // calculation month on and not entered yet, will take: those come out of it first.
+            let earlier = if m.as_str() > as_of {
+                let mut earlier = match &upcoming_index {
+                    Some(index) if first.as_str() <= as_of => index.amounts_between(as_of, &m),
+                    _ => crate::schedules::UpcomingIndex::new(b, as_of, &m)?.amounts_between(as_of, &m),
+                };
+                if let (Some(loans), Some(last)) = (loans.as_mut(), crate::calendar::shift_month(&m, -1)) {
+                    loans.adjust_upcoming(as_of, &last, &mut earlier);
+                }
+                earlier
+            } else { HashMap::new() };
+            let mut month_funding = MonthFunding::default();
+            let moves = moves.get(&m).unwrap_or(&no_moves);
             let categories: Vec<_> = b
             .categories
             .iter()
@@ -401,10 +459,15 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 let upcoming = upcoming.get(&cat.id).copied().unwrap_or(0);
                 // A linked goal is resolved before the stored-zero shortcuts below can skip it.
                 let linked = loans.as_mut().filter(|l| l.has(c))
-                    .and_then(|l| l.month(cat, c, &m, assigned[c], available, upcoming, date == end));
+                    .and_then(|l| l.month(cat, c, &m, assigned[c], available, carry[c], upcoming));
+                // A linked loan holds its earlier months' payments itself (funding.rs).
+                let earlier_scheduled = if linked.is_some() { 0 } else {
+                    earlier.get(&cat.id).copied().unwrap_or(0).clamp(0, carry[c].max(0))
+                };
                 let funding = match &linked {
                     Some(loan) => loan.funding(),
-                    None => crate::targets::funding_with_available(cat, &m, assigned[c], available, carry[c], previous_available, &assignment_index, as_of),
+                    None => crate::targets::funding_with_available(cat, target_change, &m, assigned[c],
+                        crate::targets::target_balance(cat, available, earlier_scheduled), carry[c], previous_available, &assignment_index, as_of),
                 };
                 let target_needed = if let Some(required) = payment_balance {
                     (required - available).max(0)
@@ -427,11 +490,13 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 let target_progress = funding.period.map(TargetPeriod::percent);
                 let snoozed = match &linked {
                     Some(loan) => loan.snoozed(),
-                    None => cat.target > 0 && cat.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(&m)),
+                    None => cat.target > 0 && crate::targets::snoozed_in(cat, &m),
                 };
+                let linked_goal = linked.is_some() || crate::funding::linked_loans(cat).is_some()
+                    || crate::funding::linked_loans(&b.categories[c]).is_some();
                 let available_indicator = if available < 0 {
                     if overspent[c] >= -available { AvailableIndicator::Credit } else { AvailableIndicator::Cash }
-                } else if upcoming > available {
+                } else if upcoming + earlier_scheduled > available {
                     AvailableIndicator::Scheduled
                 } else if snoozed {
                     AvailableIndicator::Snoozed
@@ -444,14 +509,17 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                         None => AvailableIndicator::None,
                     }
                 };
-                CategorySummary {
+                let mut row = CategorySummary {
+                    removable_surplus: 0,
                     id: cat.id.clone(),
                     assigned: assigned[c],
                     activity: activity[c],
+                    paid: paid_out[c],
                     available,
                     carried: carry[c],
                     credit_overspending: overspent[c],
                     upcoming,
+                    earlier_scheduled,
                     available_indicator,
                     target_progress,
                     target_period: funding.period,
@@ -462,19 +530,67 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                         Some(loan) => loan.target_due.clone(),
                         None => crate::targets::target_due(cat, &m),
                     },
-                    needed: target_needed.max((upcoming - available).max(0)),
+                    needed: target_needed.max((upcoming + earlier_scheduled - available).max(0)),
                     effective_target: linked.map(|loan| loan.effective),
                     target_change: target_change.cloned(),
+                    // Historical calculations do not need a copy for every past month.
+                    target_versions: if date == end { versions[c].editor_versions() } else { None },
+                    status: CategoryStatus::Zero,
+                    still_needed: 0,
+                    scheduled_gap: 0,
+                    // An undated balance's remainder, while its target is active (not snoozed).
+                    eventually: if crate::targets::undated_balance(cat) && target_progress.is_some() {
+                        (target_funding_required - target_funding_funded.max(0)).max(0)
+                    } else { 0 },
+                    snoozed,
+                    has_target: cat.target > 0 || linked_goal,
+                    move_count: 0,
+                    moved: false,
+                    target_line: None,
+                };
+                row.status = CategoryStatus::of(row.available, row.credit_overspending, row.needed);
+                row.still_needed = row.needed.max(-row.available).max(0);
+                row.scheduled_gap = (row.upcoming + row.earlier_scheduled - row.available).max(0);
+                // Snoozing pauses requests for money, but a reduction still protects
+                // the original goal. Reuse the same history and as-of date.
+                let unsnoozed;
+                let protection = if snoozed && row.effective_target.is_none() {
+                    let mut active = cat.clone();
+                    if let Some(g) = active.extra.get_mut("goal").and_then(serde_json::Value::as_object_mut) {
+                        g.remove("goal_snoozed_at");
+                    }
+                    unsnoozed = crate::targets::funding_with_available(&active, target_change, &m, assigned[c],
+                        crate::targets::target_balance(cat, available, earlier_scheduled), carry[c],
+                        previous_available, &assignment_index, as_of);
+                    &unsnoozed
+                } else { &funding };
+                row.removable_surplus = crate::targets::removable(cat, &row, protection);
+                // Every month's row has its words and moves: a month read alone is the same as in a history.
+                if let Some(&(count, between)) = moves.get(&cat.id) {
+                    (row.move_count, row.moved) = (count, between);
                 }
+                row.target_line = crate::funding::row_words::target_line(&row, &past_due_day);
+                if !cat.hidden() {
+                    month_funding.include(&row);
+                }
+                row
             })
             .collect();
+            month_funding.finish(crate::ahead::expected_income_in(b, &m));
+            let total_activity: i64 = activity.iter().sum();
             let summary = Summary {
+                    groups: GroupSummary::of(b, &categories),
+                    account_totals: account_totals.clone(),
+                    carried: categories.iter().map(|c| c.carried).sum(),
+                    available_with_uncategorized: total_available + uncategorized,
+                    activity_with_uncategorized: total_activity + uncategorized,
+                    month_funding,
                     ready_to_assign: ready,
                     future_assigned: 0,
                     future_ready_to_assign: ready,
                     future_shortfalls: vec![],
                     assigned: assigned.iter().sum(),
-                    activity: activity.iter().sum(),
+                    activity: total_activity,
                     available: total_available,
                     income,
                     uncategorized,
@@ -496,8 +612,10 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
     Ok(result)
 }
 
+/// Month calculations as YNAB makes them: shortfalls, card payment money, refills, overspending
+/// and dated balances across months and account kinds.
 #[cfg(test)]
-mod review_regressions {
+mod month_rules {
     use super::*;
 
     #[test]
@@ -1073,5 +1191,89 @@ mod review_regressions {
         let summary = calculate(&b, "2026-10").unwrap();
         let amount = |id| summary.categories.iter().find(|c| c.id == id).unwrap().available;
         assert_eq!((amount("payment"), amount("payment2")), (0, 10000));
+    }
+
+    // Money that comes back to a card is cash once the card's debt is paid off, and a refund on
+    // one card covers cash spending before another card's purchase becomes debt. Either way
+    // Ready to Assign holds still from one month to the next.
+    #[test]
+    fn refunds_and_payments_past_a_cards_debt_never_lend_ready_to_assign_a_month() {
+        let entry = |id: &str, account: &str, amount: i64, to: Option<&str>, second: u32| {
+            let mut t = purchase();
+            t.id = id.into(); t.account_id = account.into(); t.date = "2026-11-10".into(); t.amount = amount;
+            t.set_created_at(&format!("2026-11-10T09:00:0{second}.000Z"));
+            match to {
+                Some(to) => { t.splits.clear(); t.transfer_account_id = Some(to.into()); t.transfer_status = Some(Cleared::Cleared); }
+                None => t.splits[0].amount = amount,
+            }
+            t
+        };
+        let payment = |amount| Assignment { extra: Default::default(), month: "2026-10".into(), category_id: "payment".into(), amount };
+        let steady = |b: &Budget, rta: i64| {
+            for m in ["2026-10", "2026-11", "2026-12"] { assert_eq!(calculate(b, m).unwrap().ready_to_assign, rta, "{m}"); }
+            calculate(b, "2026-11").unwrap()
+        };
+        // Cash spending, a refund on one card, then a purchase on another with nothing left.
+        let mut b = two_cards();
+        b.accounts[1].opening_balance = -20000;
+        b.accounts[2].opening_balance = 0;
+        b.assignments[0].amount = 0;
+        b.assignments.push(payment(20000));
+        b.transactions = vec![entry("a", "cash", -10000, None, 0), entry("b", "card", 10000, None, 1), entry("c", "card2", -10000, None, 2)];
+        let s = steady(&b, 80000);
+        assert_eq!((s.categories[0].available, s.categories[0].credit_overspending), (-10000, 10000));
+        assert_eq!(s.categories[0].available_indicator, AvailableIndicator::Credit);
+        // A refund on a card that owes nothing.
+        let mut b = sample();
+        b.accounts[1].opening_balance = 0;
+        b.transactions = vec![entry("r", "card", 10000, None, 0)];
+        let s = steady(&b, 80000);
+        assert_eq!((s.categories[0].available, s.categories[1].available), (30000, 0));
+        // A refund larger than what the card owes.
+        let mut b = sample();
+        b.accounts[1].opening_balance = -3000;
+        b.assignments.push(payment(3000));
+        b.transactions = vec![entry("r", "card", 10000, None, 0)];
+        let s = steady(&b, 77000);
+        assert_eq!((s.categories[0].available, s.categories[1].available), (30000, 0));
+        // Paying a card more than it owes.
+        let mut b = sample();
+        b.assignments.push(payment(10000));
+        b.transactions = vec![entry("p", "cash", -30000, Some("card"), 0)];
+        let s = steady(&b, 70000);
+        assert_eq!(s.categories[1].available, 0);
+        // One split purchase with a refund line: only what it adds to the debt is set aside.
+        let mut b = sample();
+        b.accounts[1].opening_balance = 0;
+        let mut split = entry("s", "card", -2000, None, 0);
+        split.splits[0].amount = -10000;
+        let mut back = split.splits[0].clone();
+        back.category_id = Some("other".into());
+        back.amount = 8000;
+        split.splits.push(back);
+        b.categories.push(Category { id: "other".into(), name: "Other".into(), group: "Living".into(), target: 0, extra: Default::default() });
+        b.transactions = vec![split];
+        let s = steady(&b, 80000);
+        assert_eq!(s.categories[1].available, 2000);
+        // A card holding cash spends it before owing: a refund the same day is cash too.
+        let mut b = sample();
+        b.accounts[1].opening_balance = 10000;
+        b.assignments[0].amount = 0;
+        b.transactions = vec![entry("p", "card", -6000, None, 0), {
+            let mut r = entry("r", "card", 6000, None, 1);
+            r.splits[0].category_id = Some("food".into());
+            r
+        }];
+        let s = steady(&b, 110000);
+        assert_eq!(s.categories[1].available, 0);
+        // Debt moved to another card the same day leaves a refund as cash.
+        let mut b = two_cards();
+        b.accounts[1].opening_balance = -10000;
+        b.accounts[2].opening_balance = 0;
+        b.assignments[0].amount = 0;
+        b.assignments.push(payment(10000));
+        b.transactions = vec![entry("r", "card", 5000, None, 0), entry("t", "card2", -10000, Some("card"), 1)];
+        let s = steady(&b, 90000);
+        assert_eq!(s.categories[1].available, 10000);
     }
 }

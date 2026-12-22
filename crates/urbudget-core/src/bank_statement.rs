@@ -9,8 +9,8 @@
 //! a line that changed since, or on another file.
 use crate::bank_csv::{self, Columns, FileSettings, Options};
 use crate::bank_import::{self, BankTransaction, CompactReview, Counter, DateReading, Identity};
-use crate::bank_statements::{self, cents, LineOptions};
-use crate::domain::{validate, Budget};
+use crate::bank_statements::{self, LineOptions};
+use crate::domain::{decimal as cents, validate, Budget};
 use crate::t;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -599,7 +599,6 @@ fn reading(b: &Budget, account: &str, content: &str, session: &Session) -> Resul
     } else {
         let o = LineOptions {
             source: s.source.as_deref(),
-            legacy: false,
             include: edits.include.iter().cloned().collect(),
             fields: edits.fields.iter().map(|(id, f)| (id.clone(), f.iter().map(|(k, v)| (*k, v.clone())).collect())).collect(),
             whole_batches: s.whole_batches.iter().cloned().collect(),
@@ -707,7 +706,7 @@ fn aliases(account: &str, lines: &[Line], extra: &[Extra], wanted: impl Fn(usize
         .map(|i| {
             let n = seen.entry(written(i)).or_default();
             *n += 1;
-            wanted(i).then(|| bank_import::bank_id_of(account, &format!("line:v1:{}:{n}", serde_json::to_string(written(i)).unwrap_or_default())))
+            wanted(i).then(|| bank_import::bank_id(account, &format!("line:v1:{}:{n}", serde_json::to_string(written(i)).unwrap_or_default())))
         })
         .collect()
 }
@@ -751,7 +750,7 @@ fn identities(account: &str, lines: &[Line], extra: &[Extra], batches: &[bank_st
         }
         let b = &batches[k];
         if let Some(whole) = b.whole.as_ref().filter(|w| !b.as_one && w.fit.is_empty() == idless) {
-            named[k] = Some(bank_import::bank_id_of(account, &counter.identity(whole, !b.splits_today).signature));
+            named[k] = Some(bank_import::bank_id(account, &counter.identity(whole, !b.splits_today).signature));
         }
     };
     // With the bank's ID: lines today's import reads, or would but for damage, in order…
@@ -789,7 +788,7 @@ fn identities(account: &str, lines: &[Line], extra: &[Extra], batches: &[bank_st
     }
     for (k, b) in batches.iter().enumerate() {
         if let Some(line) = b.line.filter(|_| b.as_one) {
-            named[k] = who[line].as_ref().map(|w| bank_import::bank_id_of(account, &w.signature));
+            named[k] = who[line].as_ref().map(|w| bank_import::bank_id(account, &w.signature));
         }
         for &l in b.payments.iter().chain(&b.line) {
             if let Some(w) = who[l].as_mut() {
@@ -834,12 +833,12 @@ pub fn preview_statement(b: &Budget, account: &str, content: &str, session: &Ses
             } else {
                 return None;
             };
-            Some(bank_import::bank_id_of(account, &signature))
+            Some(bank_import::bank_id(account, &signature))
         })
         .collect();
     // Never another line's own ID: 1.0.8 gave lines sharing a bank ID one ID between them, and a
     // line it read untidied can read as another does now.
-    let own: HashSet<String> = who.iter().flatten().map(|w| bank_import::bank_id_of(account, &w.signature)).collect();
+    let own: HashSet<String> = who.iter().flatten().map(|w| bank_import::bank_id(account, &w.signature)).collect();
     let (mut rows, mut lines) = (vec![], vec![]);
     for (i, (e, who)) in read.extra.into_iter().zip(who).enumerate() {
         if let (Status::Ready, Some(t), Some(mut who)) = (&all[i].status, e.transaction, who) {
@@ -1055,7 +1054,7 @@ fn split_already(b: &Budget, account: &str, read: &Reading, structure: &Structur
     read.batches.iter().zip(&named).find_map(|(batch, name)| {
         let taken = added.contains(&&batch.entry)
             && (name.as_ref().is_some_and(|n| imported.contains(&format!("camt-batch:{n}")))
-                || batch.payments.iter().any(|&l| who[l].as_ref().is_some_and(|w| imported.contains(&bank_import::bank_id_of(account, &w.signature)))));
+                || batch.payments.iter().any(|&l| who[l].as_ref().is_some_and(|w| imported.contains(&bank_import::bank_id(account, &w.signature)))));
         taken.then(|| t!("These payments were imported one by one already: they can't be imported as one entry."))
     })
 }
@@ -1158,7 +1157,7 @@ impl Statement {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bank_import::{apply, bank_id_of, preview, Choice};
+    use crate::bank_import::{apply, bank_id, Choice};
     use crate::domain::tests::*;
 
     fn eur() -> Budget {
@@ -1197,9 +1196,6 @@ mod tests {
         let p = preview_statement(&b, "cash", content, s).unwrap();
         let choices = p.review.items.into_iter().map(|i| Choice { row: i.row, action: "new".into(), match_id: None }).collect();
         apply(b, "cash", choices).unwrap()
-    }
-    fn today(b: &Budget, content: &str, format: &str) -> Vec<String> {
-        preview(b, "cash", content, format, "ymd", false).unwrap().into_iter().map(|r| r.id).collect()
     }
     const CAMT: &str = r#"<Document><BkToCstmrStmt><Stmt><Acct><Id><IBAN>DE00123</IBAN></Id><Ccy>EUR</Ccy></Acct>
 <Ntry><Amt Ccy="EUR">64.20</Amt><CdtDbtInd>DBIT</CdtDbtInd><Sts>BOOK</Sts><BookgDt><Dt>2026-10-01</Dt></BookgDt><AcctSvcrRef>REF-1</AcctSvcrRef>
@@ -1319,13 +1315,12 @@ mod tests {
 <STMTTRN><DTPOSTED>20261002<TRNAMT>-5.00<FITID>X<NAME>Purchase</STMTTRN></BANKTRANLIST></OFX>";
         let s = open(ofx, Structure { format: "ofx".into(), ..Structure::default() });
         let ids: Vec<String> = rows(&b, ofx, &s).into_iter().map(|r| r.0).collect();
-        assert_eq!(ids, today(&b, ofx, "ofx"));
-        assert_eq!(ids, [bank_id_of("cash", "fit:X")]);
+        assert_eq!(ids, [bank_id("cash", "fit:X")]);
         // A row with no date yet and a pending one, both with Café's ID, before it: Café is fit:X
         // as today; included and given a date, they take the places after it.
         let file = "Date,Payee,Amount,ID,Status\nn/a,Card hold,-4.00,X,Booked\n2026-10-02,Cinema,-12.00,X,Pending\n2026-10-03,Café,-3.50,X,Booked\n";
         let s = open(file, csv());
-        assert_eq!(rows(&b, file, &s).into_iter().map(|r| r.0).collect::<Vec<_>>(), today(&b, file, "csv"));
+        assert_eq!(rows(&b, file, &s).into_iter().map(|r| r.0).collect::<Vec<_>>(), [bank_id("cash", "fit:X")]);
         let lines = statement(&b, "cash", file, &s).unwrap().lines;
         let (hold, cinema) = (lines[0].id.clone(), lines[1].id.clone());
         let s = applied(&b, file, &s, &fixes(&s, |f| {
@@ -1335,9 +1330,9 @@ mod tests {
         }));
         let got: Vec<(String, String)> = rows(&b, file, &s).into_iter().map(|r| (r.3, r.0)).collect();
         assert_eq!(got, [
-            ("Card hold".to_string(), bank_id_of("cash", "fit:X:2")),
-            ("Cinema".to_string(), bank_id_of("cash", "fit:X:3")),
-            ("Café".to_string(), bank_id_of("cash", "fit:X")),
+            ("Card hold".to_string(), bank_id("cash", "fit-repeat:v2:2:X")),
+            ("Cinema".to_string(), bank_id("cash", "fit-repeat:v2:3:X")),
+            ("Café".to_string(), bank_id("cash", "fit:X")),
         ]);
     }
 
@@ -1365,7 +1360,6 @@ mod tests {
         assert!(matches!(st.lines[0].status, Status::LeftOut { reason: Reason::Imported, .. }));
         assert!(rows(&b, &broken, &again).iter().all(|r| r.4));
         assert!(rows(&b, clean, &open(clean, csv())).iter().all(|r| r.4));
-        assert!(preview(&b, "cash", clean, "csv", "ymd", false).unwrap().iter().all(|r| r.duplicate));
         assert_eq!(b.transactions.len(), before + 3);
 
         // Identical rows without the bank's ID, the first damaged: they're interchangeable, so
@@ -1387,13 +1381,11 @@ mod tests {
     #[test]
     fn a_batch_is_never_imported_both_whole_and_as_its_payments() {
         let camt = Structure { format: "camt053".into(), ..Structure::default() };
-        let whole = bank_id_of("cash", "fit:2026-10-03/30000/BATCH");
-        // Payments that don't add up: today's import reads the entry whole.
+        let whole = bank_id("cash", "fit:2026-10-03/30000/BATCH");
+        // Payments that don't add up, imported as the one entry.
         let off = CAMT.replace(">200.00<", ">250.00<");
-        let b = eur();
-        let rows_today = preview(&b, "cash", &off, "camt053", "ymd", false).unwrap();
-        assert_eq!(rows_today[1].id, whole);
-        let b = apply(b, "cash", rows_today.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect()).unwrap();
+        let b = import(eur(), &off, &open(&off, Structure { whole_batches: vec!["e2".into()], ..camt.clone() }));
+        assert!(b.transactions.iter().any(|t| t.id == whole));
         // Its payments, once they add up, are found imported as the one entry, and aren't saved.
         let s = open(&off, camt.clone());
         let ben = statement(&b, "cash", &off, &s).unwrap().lines.iter().find(|l| l.id == "e2.2").unwrap().id.clone();

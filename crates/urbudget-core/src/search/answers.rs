@@ -15,7 +15,7 @@ use crate::domain::Summary;
 use crate::payee_choice::Projection;
 use chrono::{Duration, NaiveDate};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Calculations and reads cached for one index revision, by calculation context: a new day or
@@ -496,7 +496,9 @@ fn spending_lines(ask: &Ask, subject: Option<&SubjectRef>, period: &Period, plai
     let ix = ask.index;
     let mut sc = scope(ix, subject);
     sc.plain = plain;
-    let filter = crate::reports::Filter { from: period.from[..7].to_owned(), to: period.to[..7].to_owned(), account_ids: vec![], category_ids: sc.categories.clone() };
+    let month = |day: &str| day.get(..7).filter(|_| crate::domain::valid_date(day))
+        .map(str::to_owned).ok_or_else(|| "Invalid search period".to_owned());
+    let filter = crate::reports::Filter { from: month(&period.from)?, to: month(&period.to)?, account_ids: vec![], category_ids: sc.categories.clone() };
     let mut total = 0;
     let mut lines = vec![];
     let mut ids: Vec<String> = vec![];
@@ -808,19 +810,20 @@ fn short_bills(ask: &Ask, period: Option<Period>) -> Result<Option<SearchHit>, S
     Ok(Some(answer_hit(ask, IntentKey::ShortBills, None, a, Some(d), vec![])))
 }
 
-/// Linked entry only for the exact posted id `scheduled:{id}:{date}`; anything else is "No
-/// linked entry found" with the payee's history beside it.
+/// Only an explicit schedule link or a generated occurrence ID counts as a payment.
 fn bill_paid(ask: &Ask, subject: &SubjectRef) -> Result<Option<SearchHit>, String> {
     let SubjectRef::Schedule { schedule_id } = subject else { return Ok(None) };
     let ix = ask.index;
     let Some(s) = ix.schedules.iter().find(|s| &s.id == schedule_id) else { return Ok(None) };
     let today = ask.calc().as_of_date.clone();
-    let prefix = format!("scheduled:{schedule_id}:");
     let posted = ix
         .budget
         .transactions
         .iter()
-        .filter_map(|t| t.id.strip_prefix(&prefix).map(|due| (due.to_owned(), t)))
+        .filter_map(|t| {
+            let (id, due) = crate::schedules::posted_occurrence(t)?;
+            (id == schedule_id).then(|| (due.to_owned(), t))
+        })
         .filter(|(due, _)| due.as_str() <= today.as_str())
         .max_by(|a, b| a.0.cmp(&b.0));
     let due_now = s.next_date.as_deref().filter(|d| !s.paused && *d <= today.as_str());
@@ -1024,19 +1027,4 @@ fn attention(ask: &Ask) -> Result<SearchHit, String> {
         a.summary = "nothingNeedsAttention".into();
     }
     Ok(answer_hit(ask, IntentKey::Attention, None, a, Some(to("attention.overview", DestinationArgs::default())), rel))
-}
-
-/// The categories a payee's spending went to over all history (for a payee row's labels).
-pub fn payee_categories(ix: &BudgetIndex, payee: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for t in &ix.budget.transactions {
-        for s in &t.splits {
-            if crate::ledger::split_payee(t, s) == payee {
-                if let Some(c) = &s.category_id {
-                    out.insert(c.clone());
-                }
-            }
-        }
-    }
-    out
 }

@@ -13,7 +13,7 @@
 //! Contracts for the other briefs (each documented where it is defined):
 //! - 03a: [`active_child`], the shared resolver behind `payee_choice`'s saved defaults, and
 //!   [`KEEP_CATEGORY`], the hint an editor sends when the person cleared the category on purpose.
-//! - 04: [`evidence`], [`rule_pair`] and [`refund_child`].
+//! - 04: [`evidence`] and [`refund_child`].
 //! - 09: [`usual_child`] for "The usual".
 //! - 01: [`PAIR`], [`merge_pair`], [`take_pair`] and [`surviving`] for the sync merge.
 use crate::domain::{Budget, Split, Transaction};
@@ -436,6 +436,10 @@ pub fn save_payee(b: &mut Budget, action: &Value) -> Result<(String, String), St
     Ok((from, name))
 }
 
+// The rule text a payee's bank text could be remembered by (`payeeRuleSuggestion`).
+mod suggestion;
+pub use suggestion::{rule_for, seen, suggest_match, suggestion, Seen, Suggestion, SEEN};
+
 // Contracts for 04 (bank, SMS and statement imports).
 
 /// The evidence a bank text gives: its normalized form (what rules match), its bank key (what
@@ -457,16 +461,6 @@ pub fn evidence(b: &Budget, text: &str) -> Evidence {
 }
 fn text_field(record: &Value, key: &str) -> Option<String> {
     text(record, key).map(str::to_owned)
-}
-
-/// The winning rule for a bank text and the pair it gives a line in `account`: `None` without a
-/// rule or when the rule sets no category that holds. Only a configured pair: never a learned
-/// one.
-pub fn rule_pair(b: &Budget, text: &str, account: &str) -> Option<(String, Pair)> {
-    let rule = payee_rule(b, text)?;
-    let (index, lines) = (Index::new(b), Lines::new(b));
-    let pair = configured(b, &index, &lines, rule, account, None)?;
-    Some((text_field(rule, "id").unwrap_or_default(), pair))
 }
 
 /// The child a refund line in `account` under `parent` may take from the expenses it may refund

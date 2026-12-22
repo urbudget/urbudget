@@ -177,13 +177,24 @@ impl Line<'_> {
     }
     /// The split's own memo, or the transaction's.
     pub fn memo(&self) -> &str {
-        self.split.extra.get("memo").and_then(Value::as_str).unwrap_or(&self.entry.memo)
+        ledger::split_memo(self.entry, self.split)
     }
 }
 
 /// Visits every line of spending a report of `f` counts, in the report's order (by date, then by
 /// entry), including lines that net to zero. It reads only the entries in the filter's months.
-pub fn visit(b: &Budget, f: &Filter, mut each: impl FnMut(&Line)) -> Result<(), String> {
+pub fn visit(b: &Budget, f: &Filter, each: impl FnMut(&Line)) -> Result<(), String> {
+    visit_parts(b, f, false, each)
+}
+
+/// Visits every line of income a report of `f` counts (each month's `incomeSources`), as `visit`
+/// does spending: its `category_id` is empty and its `amount` is money received, positive, the
+/// opposite of a spending line's sign (money taken back out of income is negative).
+pub fn visit_income(b: &Budget, f: &Filter, each: impl FnMut(&Line)) -> Result<(), String> {
+    visit_parts(b, f, true, each)
+}
+
+fn visit_parts(b: &Budget, f: &Filter, income: bool, mut each: impl FnMut(&Line)) -> Result<(), String> {
     let scope = Scope::new(b, f)?;
     let mut entries: Vec<_> = ledger::entries(b).into_iter()
         .filter(|e| (scope.first.as_str()..=scope.last.as_str()).contains(&&e.transaction.date[..7]))
@@ -194,9 +205,12 @@ pub fn visit(b: &Budget, f: &Filter, mut each: impl FnMut(&Line)) -> Result<(), 
         let Some(side) = scope.side(t) else { continue };
         let saved_id = ledger::saved_id(&entry.transaction);
         for (index, split) in t.splits.iter().enumerate() {
-            if let Part::Spending { category, amount } = scope.part(t, &side, split) {
-                each(&Line { entry: t, saved_id, ordinal: entry.ordinal(index), account_id: side.account_id, split, category_id: category, amount });
-            }
+            let (category_id, amount) = match scope.part(t, &side, split) {
+                Part::Spending { category, amount } if !income => (category, amount),
+                Part::Income(amount) if income => ("", amount),
+                _ => continue,
+            };
+            each(&Line { entry: t, saved_id, ordinal: entry.ordinal(index), account_id: side.account_id, split, category_id, amount });
         }
     }
     Ok(())

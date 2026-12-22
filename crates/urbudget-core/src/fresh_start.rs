@@ -33,11 +33,8 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
         else { for split in &t.splits { if let Some(peer) = split.extra.get("transferAccountId").and_then(Value::as_str) { add(peer, -(split.amount as i128))?; } } }
     }
     let mut next = Budget { name: name.trim().into(), currency: source.currency.clone(), ..Budget::default() };
-    for field in ["numberFormat", "dateFormat", "categoryOrder", "groupOrder", "payeeRules", "payees", "loans", "smsImportedMessageIds", "subcategories"] {
+    for field in ["numberFormat", "dateFormat", "categoryOrder", "groupOrder", "payeeRules", "payees", "loans"] {
         if let Some(v) = source.extra.get(field) { next.extra.insert(field.into(), v.clone()); }
-    }
-    if let Some(held) = source.extra.get(crate::investments::KEY) {
-        next.extra.insert(crate::investments::KEY.into(), crate::investments::after_fresh_start(held, as_of));
     }
     if let Some(schedules) = source.extra.get("schedules").and_then(Value::as_array) {
         next.extra.insert("schedules".into(), Value::Array(schedules.iter().filter(|s| s["nextDate"].is_string()).cloned().collect()));
@@ -50,7 +47,7 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
         for split in &mut t.splits { split.extra.remove("source"); }
         t
     }).collect();
-    prepare(next, source)
+    prepare_at(next, source, as_of)
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -58,14 +55,30 @@ pub fn create(source: &Budget, name: &str, as_of: &str) -> Result<Budget, String
 struct History {
     #[serde(default)]
     bank_import_ids: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    bank_import_rows: BTreeMap<String, String>,
     #[serde(default)]
     loan_interest_months: BTreeMap<String, BTreeSet<String>>,
     /// Planned loans' installment facts (`loan_records::Period`), folded by `loan_timeline`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     loan_periods: Vec<Value>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    posted_occurrences: BTreeMap<String, BTreeSet<String>>,
     /// Keys a newer app wrote, kept as they are.
     #[serde(flatten)]
     extra: serde_json::Map<String, Value>,
+}
+
+pub(crate) fn posted_occurrences(b: &Budget) -> impl Iterator<Item = (&str, &str)> {
+    b.extra.get(KEY).and_then(|h| h["postedOccurrences"].as_object()).into_iter().flatten()
+        .flat_map(|(id, dates)| dates.as_array().into_iter().flatten()
+            .filter_map(move |date| Some((id.as_str(), date.as_str()?))))
+}
+
+/// The same opaque content keys used for live rows, without retaining descriptions.
+pub(crate) fn bank_import_rows(b: &Budget) -> impl Iterator<Item = (&str, &str)> {
+    b.extra.get(KEY).and_then(|h| h["bankImportRows"].as_object()).into_iter().flatten()
+        .filter_map(|(id, key)| Some((id.as_str(), key.as_str()?)))
 }
 
 /// Opaque bank IDs remain duplicates even after the corresponding transactions are capitalized.
@@ -76,28 +89,26 @@ pub fn bank_import_ids(b: &Budget) -> impl Iterator<Item = &str> {
         .into_iter().flatten().filter_map(Value::as_str)
 }
 
-/// Whether a Fresh Start removed `account`'s charge for `month` (the same period lookup as
-/// `loan_charges::ChargeIndex`).
-pub fn interest_was_charged(b: &Budget, account: &str, month: &str) -> bool {
-    let mut history = Budget::default();
-    history.extra.insert(KEY.into(), b.extra.get(KEY).cloned().unwrap_or(json!({})));
-    crate::loan_charges::ChargeIndex::new(&history).month_covered(account, month)
-}
-
-/// Whether `t` is a loan charge (`loan_charges::is_charge`): a legacy ID for any month, a YNAB
-/// interest marker, charge metadata or the interest flag.
-pub fn is_interest(t: &Transaction) -> bool {
-    crate::loan_charges::is_charge(t)
-}
-
 /// Enriches the frontend's fresh-start snapshot using the verified source draft, including
 /// source metadata that is intentionally absent from the window. Retained transactions keep
 /// their ordinary import identity; only removed transactions become history markers.
-pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
+pub fn prepare(next: Budget, source: &Budget) -> Result<Budget, String> {
+    prepare_at(next, source, &crate::calendar::local_today())
+}
+
+fn prepare_at(mut next: Budget, source: &Budget, as_of: &str) -> Result<Budget, String> {
     validate(source)?;
     validate(&next)?;
     if next.currency != source.currency {
         return Err(t!("A fresh start must keep the source budget's currency."));
+    }
+    // The window can have a lightweight copy. Keep references and their definitions
+    // together and trim investment history from the complete, token-checked source.
+    for field in ["smsImportedMessageIds", "subcategories"] {
+        if let Some(v) = source.extra.get(field) { next.extra.insert(field.into(), v.clone()); }
+    }
+    if let Some(held) = source.extra.get(crate::investments::KEY) {
+        next.extra.insert(crate::investments::KEY.into(), crate::investments::after_fresh_start(held, as_of));
     }
     crate::accounts::preserve_imported_types(&mut next, source);
     // A fresh start is a new budget: it starts at the new budgets' schema, never below the
@@ -106,6 +117,33 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
     let mut history: History = serde_json::from_value(
         source.extra.get(KEY).cloned().unwrap_or(json!({})),
     ).map_err(|_| t!("The fresh-start history could not be read."))?;
+    // Move only past known entries, never past an open bill. A later entry paid
+    // out of order must survive until the schedule catches up to it.
+    let mut schedules = crate::schedules::read(&next)?;
+    let active: std::collections::HashSet<_> = schedules.iter().map(|s| s.id.as_str()).collect();
+    let retained: std::collections::HashSet<_> = next.transactions.iter().map(|t| t.id.as_str()).collect();
+    for t in source.transactions.iter().filter(|t| !retained.contains(t.id.as_str())) {
+        if let Some((id, date)) = crate::schedules::posted_occurrence(t).filter(|(id, _)| active.contains(id)) {
+            history.posted_occurrences.entry(id.into()).or_default().insert(date.into());
+        }
+    }
+    let mut gaps = BTreeMap::new();
+    for s in &mut schedules {
+        let Some(mut dates) = history.posted_occurrences.remove(&s.id) else { continue };
+        while let Some(due) = s.next_date.as_deref().filter(|due| dates.remove(*due)) {
+            s.next_date = crate::schedules::next(due, &s.anchor_date, &s.frequency)?;
+        }
+        if let Some(first) = &s.next_date {
+            dates.retain(|date| date >= first);
+            if !dates.is_empty() { gaps.insert(s.id.clone(), dates); }
+        }
+    }
+    history.posted_occurrences = gaps;
+    next.extra.remove(KEY);
+    if next.extra.contains_key("schedules") {
+        schedules.retain(|s| s.next_date.is_some());
+        crate::stored::save_read(&mut next, &schedules);
+    }
     let mut kept: HashMap<_, _> = next.transactions.iter_mut().map(|t| (t.id.clone(), t)).collect();
     for t in &source.transactions {
         if let Some(retained) = kept.get_mut(&t.id) {
@@ -116,6 +154,11 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
         }
         if t.id.starts_with("bank:") {
             history.bank_import_ids.insert(t.id.clone());
+        }
+        for (id, key) in t.extra.get("bankImportRows").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(key) = key.as_str() {
+                history.bank_import_rows.insert(id.clone(), key.to_owned());
+            }
         }
         history.bank_import_ids.extend(t.extra.get("bankImportIds")
             .and_then(Value::as_array).into_iter().flatten()
@@ -130,8 +173,8 @@ pub fn prepare(mut next: Budget, source: &Budget) -> Result<Budget, String> {
         }
     }
     history.loan_periods = crate::loan_timeline::fold_removed(source, &next, std::mem::take(&mut history.loan_periods));
-    if !history.bank_import_ids.is_empty() || !history.loan_interest_months.is_empty()
-        || !history.loan_periods.is_empty() || !history.extra.is_empty()
+    if !history.bank_import_ids.is_empty() || !history.bank_import_rows.is_empty() || !history.loan_interest_months.is_empty()
+        || !history.posted_occurrences.is_empty() || !history.loan_periods.is_empty() || !history.extra.is_empty()
     {
         next.extra.insert(KEY.into(), json!(history));
     }
@@ -265,7 +308,7 @@ mod tests {
             };
             pay(&mut next, "2026-10-20", "second");
             assert_eq!(next.transactions.len(), 1);
-            assert!(!next.transactions.iter().any(is_interest));
+            assert!(!next.transactions.iter().any(crate::loan_charges::is_charge));
             pay(&mut next, "2026-11-01", "third");
             assert_eq!(next.transactions.iter().find(|t| t.id == "loan-interest:loan:2026-11").unwrap().amount, -910);
         }

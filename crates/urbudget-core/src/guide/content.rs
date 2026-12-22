@@ -16,6 +16,64 @@ pub struct Learn {
     /// The tours of the transaction, account and target forms (`forms`).
     pub forms: Vec<Tour>,
     pub tasks: Vec<TaskWords>,
+    /// What each page's help (the ? beside its title) lists besides its tour (`PAGE_HELP`).
+    pub page_help: Vec<PageHelp>,
+}
+
+/// A page's help: its lessons and its words, by the ids of this reply's lessons and glossary.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageHelp {
+    pub page: &'static str,
+    pub lessons: Vec<&'static str>,
+    pub terms: Vec<&'static str>,
+}
+
+/// An entry of a page's help, for every platform or only some.
+struct HelpEntry {
+    id: &'static str,
+    only: Option<&'static [Platform]>,
+}
+const fn shared(id: &'static str) -> HelpEntry {
+    HelpEntry { id, only: None }
+}
+/// Each page's help (Budget, Transactions, Accounts, Reports): the union of what the three apps listed (Budget's
+/// lessons were 5 on the desktop, 6 on Android and 7 on iPhone; Reports' words 1, 4 and 3), in the
+/// apps' order where they agreed. An entry a platform's Learn doesn't have is left out of its list;
+/// `only` marks one meant for some platforms alone (none today).
+const PAGE_HELP: [(&str, &[HelpEntry], &[HelpEntry]); 4] = [
+    (
+        "budget",
+        &[shared("minute"), shared("numbers"), shared("unassigned"), shared("overspend"), shared("bills"), shared("targets"), shared("weekly")],
+        &[
+            shared("unassigned"), shared("assigned"), shared("activity"), shared("available"), shared("carried"), shared("overspent"), shared("overspentCard"),
+            shared("payment"), shared("target"), shared("needed"), shared("underfunded"), shared("quickAssign"), shared("hidden"),
+        ],
+    ),
+    (
+        "transactions",
+        &[shared("adding"), shared("importing"), shared("income"), shared("future"), shared("repeating")],
+        &[shared("payee"), shared("memo"), shared("split"), shared("cleared"), shared("transfer"), shared("income"), shared("refund"), shared("scheduled"), shared("needsCategory")],
+    ),
+    (
+        "accounts",
+        &[shared("accounts"), shared("tracking"), shared("starting"), shared("reconcile"), shared("cardDebt"), shared("loans")],
+        &[shared("budgetAccount"), shared("trackingAccount"), shared("transfer"), shared("cleared"), shared("reconciled"), shared("adjustment")],
+    ),
+    (
+        "reports",
+        &[shared("reports"), shared("ahead")],
+        &[shared("cashAge"), shared("income"), shared("activity"), shared("budgetAccount"), shared("trackingAccount")],
+    ),
+];
+
+fn page_help(platform: Platform, tracks: &[Track], glossary: &[Term]) -> Vec<PageHelp> {
+    let shown = |entries: &[HelpEntry], has: &dyn Fn(&str) -> bool| -> Vec<&'static str> {
+        entries.iter().filter(|e| e.only.is_none_or(|o| o.contains(&platform)) && has(e.id)).map(|e| e.id).collect()
+    };
+    let lesson = |id: &str| tracks.iter().flat_map(|t| &t.lessons).any(|l| l.id == id);
+    let term = |id: &str| glossary.iter().any(|t| t.id == id);
+    PAGE_HELP.iter().map(|(page, lessons, terms)| PageHelp { page, lessons: shown(lessons, &lesson), terms: shown(terms, &term) }).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -120,7 +178,9 @@ impl Platform {
 }
 
 pub fn learn(platform: Platform) -> Learn {
-    Learn { tracks: tracks(platform), glossary: glossary(), tours: tours(platform), forms: forms(platform), tasks: task_words() }
+    let (tracks, glossary) = (tracks(platform), glossary());
+    let page_help = page_help(platform, &tracks, &glossary);
+    Learn { tracks, glossary, tours: tours(platform), forms: forms(platform), tasks: task_words(), page_help }
 }
 
 fn card(id: &'static str, title: &'static str, text: &'static str, rows: Vec<ExampleRow>, total: Option<ExampleRow>) -> LessonCard {
@@ -144,11 +204,6 @@ impl Lesson {
         self.tour = Some(page);
         self
     }
-}
-
-/// Every lesson id, in order, for links from tips, explanations and the glossary.
-pub fn lesson_ids() -> Vec<&'static str> {
-    tracks(Platform::Android).into_iter().flat_map(|t| t.lessons).map(|l| l.id).collect()
 }
 
 fn tracks(platform: Platform) -> Vec<Track> {
@@ -1233,7 +1288,7 @@ mod tests {
 
     #[test]
     fn lessons_are_unique_and_links_point_at_real_ones() {
-        let ids = lesson_ids();
+        let ids: Vec<&str> = all(Platform::Android).iter().map(|l| l.id).collect();
         assert_eq!(ids.len(), ids.iter().collect::<HashSet<_>>().len(), "a lesson id is used twice");
         for term in glossary() {
             if let Some(lesson) = term.lesson {
@@ -1378,5 +1433,34 @@ mod tests {
         // A dated target's share: what's left over the months to go.
         let t = card("bills", "target");
         assert_eq!((t.rows[0].amount - t.rows[1].amount) / 4, t.rows[2].amount);
+    }
+
+    #[test]
+    fn each_pages_help_lists_only_lessons_and_words_its_platform_has() {
+        for platform in [Platform::Desktop, Platform::Iphone, Platform::Android] {
+            let learn = learn(platform);
+            assert_eq!(learn.page_help.iter().map(|h| h.page).collect::<Vec<_>>(), ["budget", "transactions", "accounts", "reports"]);
+            let lessons: HashSet<&str> = learn.tracks.iter().flat_map(|t| &t.lessons).map(|l| l.id).collect();
+            let terms: HashSet<&str> = learn.glossary.iter().map(|t| t.id).collect();
+            for help in &learn.page_help {
+                assert!(help.lessons.iter().all(|id| lessons.contains(id)) && help.terms.iter().all(|id| terms.contains(id)), "{}", help.page);
+            }
+            // Every entry of the lists is on every platform today: none is lost.
+            for (page, lessons, terms) in PAGE_HELP {
+                let help = learn.page_help.iter().find(|h| h.page == page).unwrap();
+                assert_eq!((help.lessons.len(), help.terms.len()), (lessons.len(), terms.len()), "{page}");
+            }
+        }
+        let budget = &learn(Platform::Desktop).page_help[0];
+        assert_eq!(budget.lessons, ["minute", "numbers", "unassigned", "overspend", "bills", "targets", "weekly"]);
+        // An entry for some platforms only, or one a platform lacks, is left out of the others'.
+        let only: &[HelpEntry] = &[HelpEntry { id: "texts", only: Some(&[Platform::Android]) }, shared("texts"), shared("minute")];
+        let probe = |platform| {
+            let learn = learn(platform);
+            let has = |id: &str| learn.tracks.iter().flat_map(|t| &t.lessons).any(|l| l.id == id);
+            only.iter().filter(|e| e.only.is_none_or(|o| o.contains(&platform)) && has(e.id)).map(|e| e.id).collect::<Vec<_>>()
+        };
+        assert_eq!(probe(Platform::Android), ["texts", "texts", "minute"]);
+        assert_eq!(probe(Platform::Iphone), ["minute"]);
     }
 }

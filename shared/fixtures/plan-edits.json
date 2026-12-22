@@ -1,0 +1,576 @@
+{
+  "about": "Edits tried on a budget's plan (Requests 72 and 73): what each leaves of the category's changes, and the changes ahead as they were made. The current month is 2026-12. The engine (crates/urbudget-core/src/plan/edits.rs) and the desktop's planner (desktop/src/plan/model.ts) both replay these. Written by the engine: UPDATE_FIXTURES=1 cargo test -p urbudget-core plan::edits.",
+  "cases": [
+    {
+      "changes": [],
+      "edits": [
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": "2027-03",
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "one month only, and back after",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 60000
+          },
+          {
+            "from": "2027-04",
+            "target": 50000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03",
+              "2027-04"
+            ],
+            "through": "2027-03"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": null,
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "from a month on",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 60000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-04",
+          "target": 55000
+        }
+      ],
+      "edits": [
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": "2027-05",
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "a span takes the changes inside it",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 60000
+          },
+          {
+            "from": "2027-04",
+            "target": 60000
+          },
+          {
+            "from": "2027-06",
+            "target": 55000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03"
+            ],
+            "through": null
+          },
+          {
+            "amount": 60000,
+            "from": "2027-04",
+            "froms": [
+              "2027-04"
+            ],
+            "through": null
+          },
+          {
+            "amount": 55000,
+            "from": "2027-06",
+            "froms": [
+              "2027-06"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-04",
+          "target": 55000
+        }
+      ],
+      "edits": [
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": "2027-03",
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "no change back where one starts then",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 60000
+          },
+          {
+            "from": "2027-04",
+            "target": 55000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03"
+            ],
+            "through": null
+          },
+          {
+            "amount": 55000,
+            "from": "2027-04",
+            "froms": [
+              "2027-04"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "amount": 0,
+          "categoryId": "food",
+          "from": "2027-06",
+          "through": "2027-06",
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "skip a month",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-06",
+            "target": 0
+          },
+          {
+            "from": "2027-07",
+            "target": 50000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 0,
+            "from": "2027-06",
+            "froms": [
+              "2027-06",
+              "2027-07"
+            ],
+            "through": "2027-06"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-03",
+          "target": 55000
+        }
+      ],
+      "edits": [
+        {
+          "categoryId": "food",
+          "extra": 10000,
+          "from": "2027-04",
+          "through": "2027-04",
+          "type": "raise"
+        }
+      ],
+      "goal": null,
+      "name": "one-off adds to the month's target",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 55000
+          },
+          {
+            "from": "2027-04",
+            "target": 65000
+          },
+          {
+            "from": "2027-05",
+            "target": 55000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 55000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03"
+            ],
+            "through": null
+          },
+          {
+            "amount": 65000,
+            "from": "2027-04",
+            "froms": [
+              "2027-04",
+              "2027-05"
+            ],
+            "through": "2027-04"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-04",
+          "target": 55000
+        },
+        {
+          "from": "2027-08",
+          "target": 70000
+        }
+      ],
+      "edits": [
+        {
+          "categoryId": "food",
+          "extra": 5000,
+          "from": "2027-01",
+          "through": null,
+          "type": "raise"
+        }
+      ],
+      "goal": null,
+      "name": "a raise from a month on raises every later change",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-01",
+            "target": 55000
+          },
+          {
+            "from": "2027-04",
+            "target": 60000
+          },
+          {
+            "from": "2027-08",
+            "target": 75000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 55000,
+            "from": "2027-01",
+            "froms": [
+              "2027-01"
+            ],
+            "through": null
+          },
+          {
+            "amount": 60000,
+            "from": "2027-04",
+            "froms": [
+              "2027-04"
+            ],
+            "through": null
+          },
+          {
+            "amount": 75000,
+            "from": "2027-08",
+            "froms": [
+              "2027-08"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "categoryId": "food",
+          "extra": 20000,
+          "from": "2027-01",
+          "savesFor": 120000,
+          "through": "2027-06",
+          "type": "raise"
+        }
+      ],
+      "goal": null,
+      "name": "saving up raises until it's needed, and says what for",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-01",
+            "purchase": {
+              "amount": 120000,
+              "month": "2027-06"
+            },
+            "target": 70000
+          },
+          {
+            "from": "2027-07",
+            "target": 50000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 70000,
+            "from": "2027-01",
+            "froms": [
+              "2027-01",
+              "2027-07"
+            ],
+            "through": "2027-06"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "amount": 65000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": "2027-04",
+          "type": "target"
+        }
+      ],
+      "goal": {
+        "goal_cadence": 1,
+        "goal_cadence_frequency": 1,
+        "goal_creation_month": "2026-01-01",
+        "goal_target": 500000,
+        "goal_type": "NEED"
+      },
+      "name": "a set-aside target keeps its kind",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 65000
+          },
+          {
+            "from": "2027-05",
+            "target": 50000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 65000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03",
+              "2027-05"
+            ],
+            "through": "2027-04"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [],
+      "edits": [
+        {
+          "amount": 60000,
+          "categoryId": "food",
+          "from": "2027-03",
+          "through": null,
+          "type": "target"
+        },
+        {
+          "amount": 80000,
+          "categoryId": "food",
+          "from": "2027-05",
+          "through": "2027-05",
+          "type": "target"
+        }
+      ],
+      "goal": null,
+      "name": "two changes in turn, the second over the first",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-03",
+            "target": 60000
+          },
+          {
+            "from": "2027-05",
+            "target": 80000
+          },
+          {
+            "from": "2027-06",
+            "target": 60000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 60000,
+            "from": "2027-03",
+            "froms": [
+              "2027-03"
+            ],
+            "through": null
+          },
+          {
+            "amount": 80000,
+            "from": "2027-05",
+            "froms": [
+              "2027-05",
+              "2027-06"
+            ],
+            "through": "2027-05"
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-03",
+          "target": 60000
+        },
+        {
+          "from": "2027-04",
+          "target": 50000
+        },
+        {
+          "from": "2027-08",
+          "target": 70000
+        }
+      ],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-03",
+          "type": "remove"
+        }
+      ],
+      "goal": null,
+      "name": "taking away one month's change takes the one that puts it back",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-08",
+            "target": 70000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 70000,
+            "from": "2027-08",
+            "froms": [
+              "2027-08"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    },
+    {
+      "changes": [
+        {
+          "from": "2027-03",
+          "target": 60000
+        },
+        {
+          "from": "2027-08",
+          "target": 70000
+        }
+      ],
+      "edits": [
+        {
+          "categoryId": "food",
+          "from": "2027-03",
+          "type": "remove"
+        }
+      ],
+      "goal": null,
+      "name": "taking away a change from a month on leaves the rest",
+      "result": {
+        "changes": [
+          {
+            "from": "2027-08",
+            "target": 70000
+          }
+        ],
+        "entries": [
+          {
+            "amount": 70000,
+            "from": "2027-08",
+            "froms": [
+              "2027-08"
+            ],
+            "through": null
+          }
+        ]
+      },
+      "target": 50000
+    }
+  ],
+  "current": "2026-12"
+}

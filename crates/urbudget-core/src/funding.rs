@@ -30,6 +30,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+pub(crate) mod row_words;
+
 /// The loans a category's `LOAN` goal names, when it has one.
 pub fn linked_loans(c: &Category) -> Option<Vec<String>> {
     let goal = c.extra.get("goal").filter(|g| g["goal_type"] == keys::GOAL_TYPE_LOAN)?;
@@ -179,7 +181,9 @@ impl LoanMonth {
             needed: self.needed,
             required: self.cost,
             month_target: self.cost,
-            period: (self.cost > 0).then_some(TargetPeriod { funded: self.funded, total: self.cost }),
+            // No progress while snoozed, as for any other target (`CategorySummary::target_progress`):
+            // snoozed as the row shows it, while nothing protected is left uncovered.
+            period: (self.cost > 0 && !self.snoozed()).then_some(TargetPeriod { funded: self.funded, total: self.cost }),
         }
     }
     /// Snoozed shows only while nothing protected is left uncovered.
@@ -258,14 +262,6 @@ fn planned_subset(b: &Budget) -> Option<Budget> {
 }
 
 /// `YYYY-MM-DD` of the last day of `month`.
-fn month_end(month: &str) -> Option<String> {
-    calendar::parse_month(month).ok().map(|d| calendar::month_end(d).to_string())
-}
-
-fn snoozed_in(c: &Category, month: &str) -> bool {
-    c.extra.get("goal").and_then(|g| g["goal_snoozed_at"].as_str()).is_some_and(|d| d.starts_with(month))
-}
-
 /// A plan's own schedule (`payoffPlan.linkedScheduleId`), as the engine's `upcoming` and schedule
 /// posting see it.
 #[derive(Clone, Debug)]
@@ -304,8 +300,7 @@ impl LinkedSchedule {
 /// nothing once confirmed payments cover it, the residual of a one-line transfer, and otherwise
 /// the whole template.
 pub(crate) fn posts(o: &loan_timeline::Occurrence, whole: bool) -> i64 {
-    let residual = (o.amount - o.covered).max(0);
-    if residual == 0 { 0 } else if whole { residual } else { o.amount }
+    o.posting_amount(o.remaining, whole)
 }
 
 /// An installment's open parts: minimum, scheduled extra and unscheduled extra.
@@ -314,7 +309,7 @@ fn open_parts(inst: &Installment, schedule_live: bool) -> (i64, i64, i64) {
     let extra = inst.extra_remaining().max(0);
     let scheduled = inst.occurrence.as_ref()
         .filter(|o| schedule_live && !o.posted && !o.skipped)
-        .map_or(0, |o| (o.amount - o.covered).max(0));
+        .map_or(0, |o| o.remaining);
     let scheduled_extra = extra.min((scheduled - required).max(0));
     (required, scheduled_extra, extra - scheduled_extra)
 }
@@ -340,14 +335,13 @@ impl Loans {
         }
         let small = subset(b, &loans);
         let entries = loan_records::read_loans(&small);
+        let declared: Vec<_> = entries.iter().filter_map(loan_records::LoanEntry::declared_record).collect();
+        let mut members = loan_records::funding_members(declared.iter().map(|record| record.as_ref()));
         let mut groups = HashMap::new();
         for (index, ids) in linked {
             let cat = &b.categories[index];
-            let expected: BTreeSet<&str> = entries.iter()
-                .filter_map(|e| e.record.as_ref())
-                .filter(|r| r.category_id == cat.id && r.payoff_plan.as_ref().is_some_and(|p| p.fund_from_category))
-                .map(|r| r.account_id.as_str()).collect();
-            let named: BTreeSet<&str> = ids.iter().map(String::as_str).collect();
+            let expected = members.remove(&cat.id).unwrap_or_default();
+            let named: BTreeSet<_> = ids.iter().cloned().collect();
             let mut group = Group { ids: ids.clone(), members: vec![], review: None, incomplete: false };
             if expected != named || named.is_empty() {
                 group.review = Some(Review::Membership);
@@ -399,9 +393,10 @@ impl Loans {
     /// takes the covered part back off `upcoming` in the template's category, so the row, Quick
     /// assign and Reduce Overfunding see the same commitment as the reservations, the widgets and
     /// posting. Only months from the schedule's next date, which `upcoming` counts, read a timeline.
-    pub(crate) fn adjust_upcoming(&mut self, month: &str, upcoming: &mut HashMap<String, i64>) {
-        let Self { small, linked, own, cache, .. } = self;
-        let Some(through) = month_end(month) else { return };
+    /// `upcoming` holds the occurrences due from `from` through `month`.
+    pub(crate) fn adjust_upcoming(&mut self, from: &str, month: &str, upcoming: &mut HashMap<String, i64>) {
+        let Self { small, linked, own, cache, as_of_month, .. } = self;
+        let Some(through) = calendar::last_day(month) else { return };
         for m in own.iter() {
             let Some(s) = m.plan.linked_schedule_id.as_ref().and_then(|id| linked.get(id)) else { continue };
             let (Some(category), Some(share), Some(next)) = (s.category.as_deref(), s.share, s.next.as_deref()) else { continue };
@@ -409,10 +404,12 @@ impl Loans {
                 continue;
             }
             let timeline = cache.entry((m.loan.clone(), through.clone()))
-                .or_insert_with(|| loan_timeline::build(small, &m.record, &m.plan, &through).ok());
+                .or_insert_with(|| loan_timeline::build_for_month(small, &m.record, &m.plan, &through, as_of_month).ok());
             let Some(t) = timeline.as_ref() else { continue };
+            // A posted occurrence isn't in `upcoming` at all (schedules::UpcomingIndex).
             let covered: i64 = t.installments.iter().filter_map(|i| i.occurrence.as_ref())
-                .filter(|o| o.scheduled_date.starts_with(month) && s.counts(&o.scheduled_date))
+                .filter(|o| !o.posted && s.counts(&o.scheduled_date)
+                    && o.scheduled_date.get(..7).is_some_and(|due| (from..=month).contains(&due)))
                 .map(|o| (o.amount - posts(o, s.whole)).clamp(0, share))
                 .sum();
             if let Some(n) = upcoming.get_mut(category).filter(|_| covered > 0) {
@@ -425,24 +422,27 @@ impl Loans {
     /// the removable surplus too (the month asked for only).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn month(&mut self, cat: &Category, c: usize, month: &str, assigned: i64, available: i64,
-        upcoming: i64, removable: bool) -> Option<LoanMonth> {
+        carried: i64, upcoming: i64) -> Option<LoanMonth> {
         let Self { small, groups, as_of_month, as_of_date, live, linked, cache, .. } = self;
         let group = groups.get(&c)?;
         let mut effective = EffectiveTarget {
             loan_ids: group.ids.clone(),
-            snoozed: snoozed_in(cat, month),
+            snoozed: crate::targets::snoozed_in(cat, month),
             review: group.review,
             incomplete: group.incomplete,
             ..Default::default()
         };
+        // A plan that can't be read asks nothing, but the category's scheduled bills still do, as
+        // its row's Needed says: limited Quick Assign funds them too (underfunded_requests).
         let quiet = |mut effective: EffectiveTarget| {
-            effective.removable_surplus = removable.then(|| 0);
+            effective.removable_surplus = Some(0);
+            effective.other_scheduled = upcoming;
             Some(LoanMonth { needed: 0, cost: 0, funded: 0, target_due: None, effective })
         };
         if group.review.is_some() {
             return quiet(effective);
         }
-        let Some(through) = month_end(month) else { return quiet(effective) };
+        let Some(through) = calendar::last_day(month) else { return quiet(effective) };
         let future = month > as_of_month.as_str();
         // (part, loan, due, amount, month): every open amount through `month`.
         let mut items: Vec<(Part, String, String, i64)> = vec![];
@@ -454,7 +454,7 @@ impl Loans {
         for m in &group.members {
             let key = (m.loan.clone(), through.clone());
             let timeline = cache.entry(key)
-                .or_insert_with(|| loan_timeline::build(small, &m.record, &m.plan, &through).ok());
+                .or_insert_with(|| loan_timeline::build_for_month(small, &m.record, &m.plan, &through, as_of_month).ok());
             let Some(t) = timeline.as_ref() else {
                 effective.incomplete = true;
                 continue;
@@ -479,10 +479,13 @@ impl Loans {
             let mut share = LoanShare { loan_account_id: m.loan.clone(), ..Default::default() };
             for inst in t.installments.iter().filter(|i| i.due_date.get(..7).is_some_and(|k| k <= month)) {
                 let key = &inst.due_date[..7];
+                if inst.required_remaining() > 0 || (key >= as_of_month.as_str() && inst.extra_remaining() > 0) {
+                    cap = inst.payoff_limit(cap, t.terms());
+                }
                 if key == month {
                     let whole = inst.required + inst.planned_extra;
                     share.paid += inst.credited();
-                    share.cost += whole.min((owed + inst.credited()).max(0));
+                    share.cost += whole.min(cap.saturating_add(inst.credited()));
                 }
                 let (required, scheduled_extra, extra) = open_parts(inst, schedule_live);
                 // Open amounts never pass what is owed, in due order.
@@ -501,7 +504,7 @@ impl Loans {
                     let first = items.len();
                     push(&mut items, if lapsed { Part::Arrears } else { Part::Required }, required);
                     push(&mut items, Part::ScheduledExtra, scheduled_extra);
-                    if !lapsed && !snoozed_in(cat, key) {
+                    if !lapsed && !crate::targets::snoozed_in(cat, key) {
                         push(&mut items, Part::Extra, extra);
                     }
                     if future {
@@ -547,7 +550,9 @@ impl Loans {
         }
         items.sort_by(|a, b| (!a.0.protected(), &a.2, &a.1, a.0).cmp(&(!b.0.protected(), &b.2, &b.1, b.0)));
         let held: i64 = earlier.iter().map(|(_, n)| n).sum();
-        let reserve = if future { available.max(0).min(held) } else { 0 };
+        // Only what came in from earlier months can pay their installments: money assigned in this
+        // month isn't there before it starts, and an earlier month left short overspends itself.
+        let reserve = if future { available.max(0).min(held).min(carried.max(0)) } else { 0 };
         // Of it, what holds this month's own installments (those an earlier occurrence pays), held
         // after earlier months' in due order.
         let held_before: i64 = earlier.iter().filter(|(due, _)| !due.starts_with(month)).map(|(_, n)| n).sum();
@@ -594,12 +599,15 @@ impl Loans {
         effective.active = cost > 0 || !queue.is_empty();
         let target_due = queue.iter().map(|q| q.due_date.clone()).min()
             .map(|date| TargetDue { date, monthly: false });
-        if removable {
-            // The full plan, snooze or not, the earlier months' reservation and other schedules.
-            let unsnoozed = if effective.snoozed { effective.unscheduled_extra } else { 0 };
-            let protect = reserve + request + unsnoozed + other;
-            effective.removable_surplus = Some((available - protect).clamp(0, assigned.max(0)));
-        }
+        // Every month, not only the last one calculated: otherwise an earlier month's row falls
+        // back to the general rule (targets::removable) and the Planner calls the loan overfunded.
+        // The full plan, snooze or not, the earlier months' reservation and other schedules,
+        // and never below what the month's schedules take, the plan's own included when it
+        // pays more than the plan asks: taking that would only be asked back. Nothing while a
+        // loan of the category can't be read, as its share isn't known.
+        let unsnoozed = if effective.snoozed { effective.unscheduled_extra } else { 0 };
+        let protect = (reserve + request + unsnoozed + other).max(reserve + upcoming);
+        effective.removable_surplus = Some(if effective.incomplete { 0 } else { (available - protect).clamp(0, assigned.max(0)) });
         effective.queue = queue;
         effective.loans = shares;
         Some(LoanMonth { needed: (request + other - pool).max(0), cost, funded, target_due, effective })
@@ -615,7 +623,7 @@ pub fn removable(row: &CategorySummary) -> Option<i64> {
 /// Assigned: (stage, due date, amount). Stage 0 is the deficit alone, and the category stays in
 /// later stages; stage 1 covers arrears, minimums and scheduled payments by due date. The last
 /// amount is the whole request with unscheduled extras, for the pass after card payments.
-pub(crate) fn underfunded_requests(row: &CategorySummary) -> Option<(Vec<(u8, String, i64)>, i64)> {
+pub(crate) fn underfunded_requests(row: &CategorySummary, other_due: Option<&str>) -> Option<(Vec<(u8, String, i64)>, i64)> {
     let e = row.effective_target.as_ref()?;
     let deficit = (-row.available).max(0);
     let pool = if e.held_for_earlier > 0 { e.free } else { row.available }.max(0);
@@ -623,15 +631,20 @@ pub(crate) fn underfunded_requests(row: &CategorySummary) -> Option<(Vec<(u8, St
     if deficit > 0 {
         out.push((0, String::new(), deficit));
     }
-    let mut cumulative = 0i64;
-    for q in e.queue.iter().filter(|q| q.part.protected()) {
-        cumulative += q.amount;
-        out.push((1, q.due_date.clone(), deficit + (cumulative - pool).max(0)));
-    }
+    // The protected installments and the category's other bills in date order, each request
+    // what's due by then: a bill due before the loan keeps its own place. `other_due` is the
+    // category's earliest scheduled date, else they come after the installments.
+    let mut due: Vec<(String, u8, i64)> = e.queue.iter().filter(|q| q.part.protected())
+        .map(|q| (q.due_date.clone(), 0, q.amount)).collect();
     if e.other_scheduled > 0 {
-        cumulative += e.other_scheduled;
         let last = e.queue.iter().map(|q| q.due_date.clone()).max().unwrap_or_default();
-        out.push((1, last, deficit + (cumulative - pool).max(0)));
+        due.push((other_due.map_or(last, str::to_owned), 1, e.other_scheduled));
+    }
+    due.sort();
+    let mut cumulative = 0i64;
+    for (date, _, amount) in due {
+        cumulative += amount;
+        out.push((1, date, deficit + (cumulative - pool).max(0)));
     }
     let optional: i64 = e.queue.iter().filter(|q| !q.part.protected()).map(|q| q.amount).sum();
     Some((out, deficit + (cumulative + optional - pool).max(0)))
@@ -728,10 +741,24 @@ impl Reservations {
 
 #[derive(Clone, Copy)]
 struct State {
-    /// The as-of month's Available not yet allocated.
+    /// The as-of month's Available not yet allocated, or after a later month with its own
+    /// funding, what that month has left.
     left: i64,
     /// What open items allocated so far hold.
     held: i64,
+    /// What earlier open items still need beyond what they hold: a later month's money pays
+    /// them first.
+    short: i64,
+}
+
+/// A split bill's `remaining` over its categories by their shares (occurrences::Item::shares):
+/// each its own part when the whole bill is open, else in proportion. Empty with no shares. A
+/// part with no category is no category's to hold.
+fn split(shares: &[(String, i64)], remaining: i64) -> Vec<(&str, i64)> {
+    let whole: i64 = shares.iter().map(|(_, n)| n).sum();
+    shares.iter().map(|(c, n)| (c.as_str(), if remaining >= whole || whole == 0 { *n } else {
+        (*n as i128 * remaining as i128 / whole as i128) as i64
+    })).collect()
 }
 
 fn verdict(remaining: i64, reserved: i64) -> (Status, Option<i64>) {
@@ -746,64 +773,64 @@ fn verdict(remaining: i64, reserved: i64) -> (Status, Option<i64>) {
 ///   with funding evidence in its month (an assignment or a posting): its month's Available less
 ///   what earlier open items hold. Without evidence it is unknown and keeps the carry it has.
 pub fn reservations(b: &Budget, context: &CalculationContext, through: &str) -> Result<Reservations, String> {
-    reserve(b, context, &occurrences::read(b, context, through)?)
+    History::read(b, context, through)?.reserve()
 }
 
-/// [`reservations`] for a reader that has already read the occurrences with the same context
-/// (the widgets, which also need what `Reservation` leaves out): one walk serves both.
-pub fn reserve(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences) -> Result<Reservations, String> {
-    reserve_with(b, context, occ, &History::read(b, context, &occ.through)?)
-}
-
-/// Every month's summary that reservations through a day read: from the budget's first month
-/// through that day's month (the as-of month when that is later), as seen on the context's day.
-/// A reader that also needs the as-of month's figures (the widgets) takes them from here and hands
-/// it to [`reserve_with`]: one walk of the budget's history serves both.
-pub struct History {
+/// One immutable calculation. Callers cannot substitute another revision, day,
+/// or list of occurrences when calculating reservations from this history.
+pub struct History<'a> {
+    budget: &'a Budget,
     context: CalculationContext,
+    occurrences: occurrences::Occurrences,
     last: String,
     months: std::collections::BTreeMap<String, Summary>,
 }
 
-impl History {
-    /// The history reservations through `through` (YYYY-MM-DD) read.
-    pub fn read(b: &Budget, context: &CalculationContext, through: &str) -> Result<Self, String> {
-        let last = Self::last_month(context, through);
-        let months = crate::engine::calculate_history_in(b, &last, context)?;
-        Ok(History { context: context.clone(), last, months })
+impl<'a> History<'a> {
+    pub fn read(b: &'a Budget, context: &CalculationContext, through: &str) -> Result<Self, String> {
+        let occ = occurrences::read(b, context, through)?;
+        Self::build(b, context, occ).map_err(|(_,e)| e)
     }
 
-    fn last_month(context: &CalculationContext, through: &str) -> String {
+    fn build(b: &'a Budget, context: &CalculationContext, occ: occurrences::Occurrences)
+        -> Result<Self,(occurrences::Occurrences,String)> {
         let as_of = context.as_of_month.as_str();
-        through.get(..7).filter(|m| *m > as_of).unwrap_or(as_of).to_owned()
+        let last = occ.through.get(..7).filter(|m| *m > as_of).unwrap_or(as_of).to_owned();
+        let months = match crate::engine::calculate_history_in(b, &last, context) {
+            Ok(months) => months,
+            Err(e) => return Err((occ,e)),
+        };
+        Ok(Self { budget:b, context: context.clone(), occurrences:occ, last, months })
     }
 
-    /// Whether this is the history reservations through `through` read with `context`.
-    fn serves(&self, context: &CalculationContext, through: &str) -> bool {
-        self.context == *context && self.last == Self::last_month(context, through)
+    pub fn months(&self) -> &std::collections::BTreeMap<String, Summary> { &self.months }
+    pub fn occurrences(&self) -> &occurrences::Occurrences { &self.occurrences }
+    pub fn summary(&self, month:&str) -> Result<Summary,String> {
+        match self.months.get(month) {
+            Some(summary) => crate::engine::hold_back_future(self.budget, month, &self.context.as_of_month, summary.clone()),
+            None => crate::engine::calculate_in(self.budget, month, &self.context),
+        }
     }
+    pub fn reserve(&self) -> Result<Reservations,String> { allocate(self) }
+}
 
-    /// Each month's summary as `engine::calculate_history_in` gives it: before later months'
-    /// assignments are held back, and with Reduce Overfunding's removable surplus only in the last.
-    /// It starts at the budget's first assignment or transaction.
-    pub fn months(&self) -> &std::collections::BTreeMap<String, Summary> {
-        &self.months
+// Attention can show overdue bills even if calculating funding failed.
+pub(crate) fn bills(b:&Budget, context:&CalculationContext, through:&str)
+    -> Result<(occurrences::Occurrences,Result<Reservations,String>),String> {
+    let occ = occurrences::read(b,context,through)?;
+    match History::build(b,context,occ) {
+        Err((occ,e)) => Ok((occ,Err(e))),
+        Ok(history) => {
+            let funded = history.reserve();
+            Ok((history.occurrences,funded))
+        }
     }
 }
 
-/// [`reserve`] with the history already read for the same context and day ([`History::read`]
-/// with the occurrences' `through`). Another history is never used: it reads its own.
-pub fn reserve_with(b: &Budget, context: &CalculationContext, occ: &occurrences::Occurrences, history: &History)
-    -> Result<Reservations, String> {
-    let serves = history.serves(context, &occ.through);
-    debug_assert!(serves, "reserve_with was handed a history for another context or day");
-    let own;
-    let history = if serves {
-        history
-    } else {
-        own = History::read(b, context, &occ.through)?;
-        &own
-    };
+fn allocate(history:&History<'_>) -> Result<Reservations,String> {
+    let b = history.budget;
+    let context = &history.context;
+    let occ = history.occurrences();
     let as_of = context.as_of_month.clone();
     let last = history.last.clone();
     let history = &history.months;
@@ -826,10 +853,15 @@ pub fn reserve_with(b: &Budget, context: &CalculationContext, occ: &occurrences:
             }
         }
     }
+    // Each category's months with their own Available, in order, for an item in a later month.
+    let mut evidenced: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+    for (c, m) in evidence.keys() {
+        evidenced.entry(c.as_str()).or_default().insert(m.as_str());
+    }
     let mut states: HashMap<String, State> = HashMap::new();
     let state = |states: &mut HashMap<String, State>, category: &str| -> State {
         *states.entry(category.to_owned()).or_insert_with(|| State {
-            left: available(&as_of, category).unwrap_or(0).max(0), held: 0,
+            left: available(&as_of, category).unwrap_or(0).max(0), held: 0, short: 0,
         })
     };
     let mut out = Reservations { as_of_date: occ.as_of_date.clone(), through: occ.through.clone(), incomplete: occ.incomplete, ..Default::default() };
@@ -837,18 +869,27 @@ pub fn reserve_with(b: &Budget, context: &CalculationContext, occ: &occurrences:
     let mut arrears = occ.arrears.clone();
     arrears.sort_by(|a, b| (&a.earliest, &a.schedule_id, &a.loan_account_id).cmp(&(&b.earliest, &b.schedule_id, &b.loan_account_id)));
     for a in arrears {
-        let known = a.category_id.as_deref().filter(|c| !a.inflow && available(&as_of, c).is_some());
-        let (reserved, status, shortfall) = match known {
-            Some(c) => {
+        // One category's, or a split bill's parts, each from its own category.
+        let parts: Vec<(&str, i64)> = match a.category_id.as_deref() {
+            Some(c) => vec![(c, a.total)],
+            None => split(&a.shares, a.total),
+        };
+        let known = !a.inflow && !parts.is_empty() && parts.iter().all(|(c, _)| available(&as_of, c).is_some());
+        let (reserved, status, shortfall) = if known {
+            let (mut reserved, wanted) = (0, parts.iter().map(|(_, n)| n).sum::<i64>());
+            for (c, total) in parts {
                 let mut s = state(&mut states, c);
-                let reserved = a.total.min(s.left);
-                s.left -= reserved;
-                s.held += reserved;
+                let part = total.min(s.left);
+                s.left -= part;
+                s.held += part;
+                s.short += total - part;
                 states.insert(c.to_owned(), s);
-                let (status, gap) = verdict(a.total, reserved);
-                (reserved, status, gap)
+                reserved += part;
             }
-            None => (0, Status::Unknown, None),
+            let (status, gap) = verdict(wanted, reserved);
+            (reserved, status, gap)
+        } else {
+            (0, Status::Unknown, None)
         };
         out.arrears.push(ArrearsReservation { arrears: a, reserved, status, shortfall });
     }
@@ -859,42 +900,83 @@ pub fn reserve_with(b: &Budget, context: &CalculationContext, occ: &occurrences:
         (rank(a), &a.due_date, &a.key).cmp(&(rank(b), &b.due_date, &b.key))
     });
     let mut month_free: HashMap<(String, String), i64> = HashMap::new();
-    for i in items {
-        let month = i.due_date.get(..7).unwrap_or_default().to_owned();
-        let category = i.category_id.clone().filter(|c| i.amount < 0 && available(&as_of, c).is_some());
-        let (reserved, status, shortfall, evidence) = if i.remaining == 0 {
-            (0, Status::Funded, Some(0), Evidence::Paid)
-        } else if let Some(c) = category {
-            let mut s = state(&mut states, &c);
-            let result = if month <= as_of {
-                let reserved = i.remaining.min(s.left);
+    // One category's part of an item due in `month`: what its money holds for `remaining`.
+    let reserve = |states: &mut HashMap<String, State>, month_free: &mut HashMap<(String, String), i64>,
+                   c: &str, remaining: i64, month: &str| -> (i64, Status, Option<i64>, Evidence) {
+        let c = c.to_owned();
+        let month = month.to_owned();
+        let mut s = state(states, &c);
+        let result = if month <= as_of {
+                let reserved = remaining.min(s.left);
                 s.left -= reserved;
                 s.held += reserved;
-                let (status, gap) = verdict(i.remaining, reserved);
+                let (status, gap) = verdict(remaining, reserved);
                 (reserved, status, gap, Evidence::Available)
-            } else if s.left >= i.remaining {
-                s.left -= i.remaining;
-                s.held += i.remaining;
-                (i.remaining, Status::Funded, Some(0), Evidence::Carry)
             } else if let Some(proof) = evidence.get(&(c.clone(), month.clone())).copied() {
-                let held = s.held;
+                // A month with its own assignments or postings has its own Available, which can
+                // be less than what carried in: it pays what earlier items hold or still need
+                // first, and what it has left carries on to the months after.
+                let (held, short) = (s.held, s.short);
                 let free = month_free.entry((c.clone(), month.clone()))
-                    .or_insert_with(|| (available(&month, &c).unwrap_or(0) - held).max(0));
-                let reserved = i.remaining.min(*free);
+                    .or_insert_with(|| (available(&month, &c).unwrap_or(0) - held - short).max(0));
+                let reserved = remaining.min(*free);
                 *free -= reserved;
-                s.left = 0;
+                s.left = *free;
                 s.held += reserved;
-                let (status, gap) = verdict(i.remaining, reserved);
+                let (status, gap) = verdict(remaining, reserved);
                 (reserved, status, gap, proof)
+            } else if {
+                // A month between with its own assignments or postings (money moved out, say)
+                // left only what it has: what carries on to this one is no more than that.
+                let between = evidenced.get(c.as_str()).and_then(|months| months.range(..month.as_str()).next_back())
+                    .filter(|m| **m > as_of.as_str());
+                if let Some(between) = between {
+                    let (held, short) = (s.held, s.short);
+                    let free = *month_free.entry((c.clone(), (*between).to_owned()))
+                        .or_insert_with(|| (available(between, &c).unwrap_or(0) - held - short).max(0));
+                    s.left = s.left.min(free);
+                }
+                s.left >= remaining
+            } {
+                s.left -= remaining;
+                s.held += remaining;
+                (remaining, Status::Funded, Some(0), Evidence::Carry)
             } else {
                 // No funding yet in its month: unknown, keeping what carry already holds for it.
-                let reserved = s.left.min(i.remaining);
+                let reserved = s.left.min(remaining);
                 s.left -= reserved;
                 s.held += reserved;
                 (reserved, Status::Unknown, None, Evidence::None)
             };
-            states.insert(c, s);
-            result
+        s.short += remaining - result.0;
+        states.insert(c, s);
+        result
+    };
+    for i in items {
+        let month = i.due_date.get(..7).unwrap_or_default().to_owned();
+        // One category's, or a split bill's parts, each from its own category.
+        let parts: Vec<(&str, i64)> = match i.category_id.as_deref() {
+            Some(c) => vec![(c, i.remaining)],
+            None => split(&i.shares, i.remaining),
+        };
+        let known = i.amount < 0 && !parts.is_empty() && parts.iter().all(|(c, _)| available(&as_of, c).is_some());
+        let (reserved, status, shortfall, evidence) = if i.remaining == 0 {
+            (0, Status::Funded, Some(0), Evidence::Paid)
+        } else if known {
+            let (mut reserved, mut gap, mut short, mut unknown, mut proof) = (0, 0, false, false, None);
+            for (c, remaining) in parts {
+                let (part, status, part_gap, part_proof) = reserve(&mut states, &mut month_free, c, remaining, &month);
+                reserved += part;
+                proof.get_or_insert(part_proof);
+                match status {
+                    Status::Short => { short = true; gap += part_gap.unwrap_or(0); }
+                    Status::Unknown => unknown = true,
+                    _ => {}
+                }
+            }
+            if short { (reserved, Status::Short, Some(gap), proof.unwrap_or(Evidence::None)) }
+            else if unknown { (reserved, Status::Unknown, None, Evidence::None) }
+            else { (reserved, Status::Funded, Some(0), proof.unwrap_or(Evidence::None)) }
         } else {
             (0, Status::Unknown, None, Evidence::None)
         };
@@ -969,7 +1051,7 @@ pub(crate) fn loan_forecast(b: &Budget, today: &str, through: &str) -> LoanForec
     let schedules = crate::schedules::read(&small).unwrap_or_default();
     for entry in entries {
         let (Some(record), Some(plan)) = (entry.record.as_ref(), entry.plan()) else { continue };
-        let Ok(t) = loan_timeline::build(&small, record, plan, through) else {
+        let Ok(t) = loan_timeline::build_for_month(&small, record, plan, through, today.get(..7).unwrap_or_default()) else {
             out.incomplete = true;
             continue;
         };
@@ -995,6 +1077,9 @@ pub(crate) fn loan_forecast(b: &Budget, today: &str, through: &str) -> LoanForec
             let scheduled = inst.occurrence.as_ref().zip(own.as_ref()).filter(|(o, _)| !o.posted && !o.skipped)
                 .map_or(0, |(o, s)| posts(o, s.whole));
             let open = required + scheduled_extra + if lapsed { 0 } else { extra };
+            if open.max(scheduled) > 0 {
+                cap = inst.payoff_limit(cap, t.terms());
+            }
             let total = open.max(scheduled).min(cap);
             cap -= total;
             let amount = (total - scheduled).max(0);
@@ -1055,15 +1140,7 @@ pub(crate) fn planned_loans(b: &Budget) -> PlannedLoans {
     let Some(small) = planned_subset(b) else { return out };
     let entries: Vec<_> = loan_records::read_loans(&small).into_iter().filter(|e| e.state == LoanState::Ready).collect();
     // What each loan account holds from saved rows: a plan whose loan is paid off pays nothing more.
-    let mut balances: HashMap<&str, i64> = small.accounts.iter().map(|a| (a.id.as_str(), a.opening_balance)).collect();
-    for t in crate::ledger::transactions(&small).iter() {
-        if let Some(n) = balances.get_mut(t.account_id.as_str()) {
-            *n += t.amount;
-        }
-        if let Some(n) = t.transfer_account_id.as_deref().and_then(|p| balances.get_mut(p)) {
-            *n -= t.amount;
-        }
-    }
+    let balances = crate::accounts::balances(&small).unwrap_or_default();
     for entry in &entries {
         let Some(record) = entry.record.as_ref() else { continue };
         let Some(plan) = record.payoff_plan.as_ref() else { continue };

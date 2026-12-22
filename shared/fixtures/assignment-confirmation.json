@@ -1,0 +1,16 @@
+{
+  "month": "2027-01",
+  "cash": 20000,
+  "assignedThisMonth": 9000,
+  "assignedNextMonth": 10000,
+  "target": 10000,
+  "summary": {
+    "readyToAssign": 0,
+    "futureReadyToAssign": -9000,
+    "futureShortfalls": [{ "month": "2027-02", "amount": 9000 }]
+  },
+  "expectedFunding": {
+    "futureReadyToAssign": -9000,
+    "futureShortfalls": [{ "month": "2027-02", "amount": 9000 }]
+  }
+}

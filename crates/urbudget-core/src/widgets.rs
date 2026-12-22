@@ -11,7 +11,7 @@
 use crate::calendar::CalculationContext;
 use crate::domain::{AccountKind, Budget, CategorySummary, Summary, Transaction};
 use crate::funding::{self, Reservation, Status};
-use crate::occurrences::{self, Key, Source};
+use crate::occurrences::{Key, Source};
 use crate::schedules::Schedule;
 use crate::subcategories::{Index, Lines};
 use crate::{engine, ledger, payee_rules, schedules, t};
@@ -88,6 +88,9 @@ pub struct Snapshot {
     /// Spending this month in every category but card payments, as a running total by day.
     pub spending: Spending,
     pub categories: Vec<WidgetCategory>,
+    /// Envelopes' order, the ids of the categories that aren't hidden or a card's payment
+    /// (`attention_order`). Absent from a file an earlier app wrote.
+    pub attention: Vec<String>,
     pub upcoming: Vec<Bill>,
     pub payees: Vec<QuickPayee>,
     pub nudges: Vec<Nudge>,
@@ -221,7 +224,7 @@ pub struct Income {
     pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule_id: Option<String>,
-    /// Not scheduled: the same payee paid in on about this day of earlier months.
+    /// A projection from the user's payday or earlier receipts.
     pub estimated: bool,
 }
 
@@ -396,18 +399,6 @@ pub fn snapshot(b: &Budget, today: &str) -> Result<Snapshot, String> {
     snapshot_with(b, today, Options::default())
 }
 
-/// `month`'s summary as `engine::calculate_in` gives it, taken from the history the reservations
-/// read: the same walk, with later months' assignments then held back. Only Reduce Overfunding's
-/// removable surplus, which no widget shows, is left out: the history works it out for its last
-/// month alone. A budget whose first transaction or assignment is after `month` has no `month` in
-/// the history, so it is calculated on its own.
-fn month_summary(b: &Budget, history: &funding::History, month: &str, context: &CalculationContext) -> Result<Summary, String> {
-    match history.months().get(month) {
-        Some(summary) => engine::hold_back_future(b, month, &context.as_of_month, summary.clone()),
-        None => engine::calculate_in(b, month, context),
-    }
-}
-
 /// The budget on `today` (YYYY-MM-DD), in that day's month, as `options` ask.
 pub fn snapshot_with(b: &Budget, today: &str, options: Options) -> Result<Snapshot, String> {
     snapshot_from(b, today, options, Walk::Shared)
@@ -433,14 +424,18 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
     let context = CalculationContext::new(&month, today)?;
     // The calendar's last day. The bills' reservations read every month's summary through it, and
     // this month's figures come from the same walk of the budget's history (plan 10: index once).
-    let through = (day + Duration::days(AGENDA_DAYS - 1)).to_string();
+    let calendar_end = day + Duration::days(AGENDA_DAYS - 1);
+    // The next payday estimate can fall in the following month. Include all
+    // its occurrences, even those beyond the visible five-week agenda.
+    let through = day.with_day(1).and_then(|first| first.checked_add_months(Months::new(2)))
+        .and_then(|end| end.pred_opt()).unwrap_or(calendar_end).max(calendar_end).to_string();
     let history = match walk {
         Walk::Shared => Some(funding::History::read(b, &context, &through)?),
         #[cfg(test)]
         Walk::Separate => None,
     };
     let summary = match &history {
-        Some(history) => month_summary(b, history, &month, &context)?,
+        Some(history) => history.summary(&month)?,
         None => engine::calculate_in(b, &month, &context)?,
     };
     let totals: HashMap<&str, &CategorySummary> = summary.categories.iter().map(|c| (c.id.as_str(), c)).collect();
@@ -452,43 +447,55 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
     let mut spent_week: HashMap<&str, i64> = HashMap::new();
     let mut spent_today: HashMap<&str, i64> = HashMap::new();
     let mut purchases: HashMap<&str, Vec<i64>> = HashMap::new();
-    let payment: HashSet<&str> = b.categories.iter().filter(|c| text(&c.extra, "paymentAccountId").is_some()).map(|c| c.id.as_str()).collect();
+    let payment: HashSet<&str> = b.categories.iter().filter(|c| c.payment_account().is_some()).map(|c| c.id.as_str()).collect();
     let mut by_day = vec![0i64; day.day() as usize];
-    for t in b.transactions.iter().filter(|t| t.date.as_str() <= today && t.date.starts_with(&month)) {
-        let Ok(date) = parse(&t.date) else { continue };
+    let lately_from = (day - Duration::days(AVERAGE_DAYS - 1)).to_string();
+    let mut lately = 0i64;
+    let mut bought_lately: HashMap<&str, usize> = HashMap::new();
+    let filter = crate::reports::Filter {
+        from: month.clone(), to: month.clone(), account_ids: vec![], category_ids: vec![],
+    };
+    let scope = crate::spending::Scope::new(b, &filter)?;
+    let entries = ledger::transactions(b);
+    let mut receipts = HashMap::<String, i64>::new();
+    let mut next_entered: Option<Income> = None;
+    for t in entries.iter().filter(|t| t.date >= lately_from || t.date.starts_with(&month)) {
+        let Some(side) = scope.side(t) else { continue };
+        let this_month = t.date.starts_with(&month);
+        let mut received = 0;
         for s in &t.splits {
-            let Some(category) = s.category_id.as_deref().filter(|c| !c.is_empty() && !payment.contains(c)) else { continue };
-            let Some(amount) = sides.budget_amount(t, &s.extra, s.amount) else { continue };
-            *spent.entry(category).or_default() -= amount;
-            by_day[date.day() as usize - 1] -= amount;
-            if t.date >= week_from {
-                *spent_week.entry(category).or_default() -= amount;
+            let (category, amount) = match scope.part(t, &side, s) {
+                crate::spending::Part::Income(n) if this_month || t.date.as_str() > today => { received += n; continue; }
+                // The category widgets keep uncategorized purchases in the separate inbox.
+                crate::spending::Part::Spending { category, amount }
+                    if category != ledger::UNCATEGORIZED_CATEGORY => (category, amount),
+                _ => continue,
+            };
+            if t.date.as_str() > today { continue; }
+            if t.date >= lately_from {
+                lately += amount;
+                if amount > 0 { *bought_lately.entry(category).or_default() += 1; }
             }
-            if t.date == today {
-                *spent_today.entry(category).or_default() -= amount;
-            }
-            if amount < 0 {
-                purchases.entry(category).or_default().push(-amount);
+            if !this_month { continue; }
+            let Ok(date) = parse(&t.date) else { continue };
+            *spent.entry(category).or_default() += amount;
+            by_day[date.day() as usize - 1] += amount;
+            if t.date >= week_from { *spent_week.entry(category).or_default() += amount; }
+            if t.date == today { *spent_today.entry(category).or_default() += amount; }
+            if amount > 0 { purchases.entry(category).or_default().push(amount); }
+        }
+        if received != 0 {
+            *receipts.entry(t.date[..7].to_owned()).or_default() += received;
+            if received > 0 && t.date.as_str() > today && next_entered.as_ref()
+                .is_none_or(|i| (&t.date, -received) < (&i.date, -i.amount)) {
+                next_entered = Some(Income { date: t.date.clone(), payee: t.payee.trim().to_owned(),
+                    amount: received, schedule_id: None, estimated: false });
             }
         }
     }
     let mut running = 0;
     let days: Vec<i64> = by_day.iter().map(|amount| { running += amount; running.max(0) }).collect();
 
-    // The last 30 days' spending, for an average day's, and how often each category was bought from.
-    let lately_from = (day - Duration::days(AVERAGE_DAYS - 1)).to_string();
-    let mut lately = 0i64;
-    let mut bought_lately: HashMap<&str, usize> = HashMap::new();
-    for t in b.transactions.iter().filter(|t| t.date.as_str() <= today && t.date >= lately_from) {
-        for s in &t.splits {
-            let Some(category) = s.category_id.as_deref().filter(|c| !c.is_empty() && !payment.contains(c)) else { continue };
-            let Some(amount) = sides.budget_amount(t, &s.extra, s.amount) else { continue };
-            lately -= amount;
-            if amount < 0 {
-                *bought_lately.entry(category).or_default() += 1;
-            }
-        }
-    }
     let began = b.transactions.iter().map(|t| t.date.as_str()).filter(|d| *d <= today).min().and_then(|d| parse(d).ok());
     let span = began.map_or(1, |first| ((day - first).num_days() + 1).clamp(1, AVERAGE_DAYS));
     let average = lately.max(0) / span;
@@ -510,15 +517,14 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
         let period = total.and_then(|s| s.target_period);
         let available = total.map_or(0, |s| s.available);
         let needed = total.map_or(0, |s| s.needed);
-        let status = if available < 0 {
-            if total.is_some_and(|s| s.credit_overspending >= -available) { "credit" } else { "negative" }
-        } else if needed > 0 { "underfunded" } else if available > 0 { "positive" } else { "zero" };
+        // The row's own pill state (domain.rs `CategoryStatus`).
+        let status = total.map_or(crate::domain::CategoryStatus::Zero, |s| s.status).as_str();
         let spent_month = spent.get(c.id.as_str()).copied().unwrap_or(0).max(0);
         let bought = purchases.get(c.id.as_str()).map_or(&[][..], Vec::as_slice);
         let runs_out = (!payment.contains(c.id.as_str()))
             .then(|| running_out(day, days_in_month, available, spent_month, bought))
             .flatten();
-        let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+        let hidden = c.hidden();
         // This month's target: the base, or a change from a later month (target_changes.rs).
         let saving = crate::targets::for_month(c, &month).extra.get("goal").and_then(|g| g.get("goal_type"))
             .and_then(Value::as_str).is_some_and(|kind| kind == "TB" || kind == "TBD");
@@ -526,9 +532,12 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
         let everyday = !hidden
             && !payment.contains(c.id.as_str())
             && !billed.contains(c.id.as_str())
-            && !saving
             && !loan
-            && bought_lately.get(c.id.as_str()).copied().unwrap_or(0) >= EVERYDAY_FROM_COUNT;
+            && match crate::forecast_treatment::saved(c) {
+                Some(crate::forecast_treatment::Treatment::SetAside) => false,
+                Some(crate::forecast_treatment::Treatment::Everyday) => true,
+                None => !saving && bought_lately.get(c.id.as_str()).copied().unwrap_or(0) >= EVERYDAY_FROM_COUNT,
+            };
         categories.push(WidgetCategory {
             id: c.id.clone(),
             name: c.name.clone(),
@@ -574,7 +583,8 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
     };
     let nudges = nudges(summary.ready_to_assign, &month, day, &categories, &warnings, &needs);
     let (accounts, cash) = accounts(b, &summary, &sides);
-    let income = income(b, &scheduled, day, &sides);
+    let pending = pending_income(&scheduled, &owed, &sides, today, &through);
+    let income = income(b, day, &sides, &receipts, next_entered, &pending);
     let agenda = agenda(&owed, day, income.as_ref());
     Ok(Snapshot {
         today: today.into(),
@@ -591,6 +601,7 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
         activity: summary.activity,
         available: summary.available,
         spending,
+        attention: attention_order(&categories),
         categories,
         upcoming,
         payees,
@@ -607,6 +618,29 @@ fn snapshot_from(b: &Budget, today: &str, options: Options, walk: Walk) -> Resul
         more_bills,
         more_bill_warnings: warnings.len().saturating_sub(MOST_BILL_NUDGES),
     })
+}
+
+/// What needs attention first: overspent (in cash or on a card), most overspent first; then
+/// underfunded, what needs most first; then the ones with money left; and last the ones spent to
+/// nothing or never given any. Within each, spent from most this week, then this month, then
+/// assigned most, then by name. Hidden categories and card payments aren't in it.
+fn attention_order(categories: &[WidgetCategory]) -> Vec<String> {
+    let rank = |c: &WidgetCategory| match c.status.as_str() {
+        "negative" | "credit" => 0,
+        "underfunded" => 1,
+        "positive" => 2,
+        _ => 3,
+    };
+    let mut shown: Vec<&WidgetCategory> = categories.iter().filter(|c| !c.hidden && !c.payment).collect();
+    shown.sort_by(|a, b| {
+        let key = |c: &WidgetCategory| {
+            let r = rank(c);
+            (r, if r == 0 { c.available } else { 0 }, std::cmp::Reverse(if r == 1 { c.needed } else { 0 }),
+             std::cmp::Reverse(c.spent_week), std::cmp::Reverse(c.spent), std::cmp::Reverse(c.assigned))
+        };
+        key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name)).then_with(|| a.id.cmp(&b.id))
+    });
+    shown.into_iter().map(|c| c.id.clone()).collect()
 }
 
 /// The payee of each transaction in the Needs-a-category set, in the set's order (Request 57,
@@ -695,24 +729,58 @@ fn moves_between_accounts(t: &Transaction) -> bool {
 
 /// The next money coming in: the earliest scheduled income (one that's late counts from today),
 /// or else a payday worked out from the last ones.
-fn income(b: &Budget, scheduled: &[Schedule], day: NaiveDate, sides: &Sides) -> Option<Income> {
-    let today = day.to_string();
-    let next = scheduled
-        .iter()
-        .filter(|s| !s.paused && s.transaction.amount > 0 && !moves_between_accounts(&s.transaction))
-        .filter(|s| sides.on_budget.get(&s.transaction.account_id).copied().unwrap_or(false))
-        .filter_map(|s| s.next_date.clone().map(|date| (date.max(today.clone()), s)))
-        .min_by(|a, b| a.0.cmp(&b.0).then(b.1.transaction.amount.cmp(&a.1.transaction.amount)));
-    if let Some((date, s)) = next {
-        return Some(Income {
-            date,
-            payee: s.transaction.payee.trim().to_owned(),
-            amount: s.transaction.amount,
-            schedule_id: Some(s.id.clone()),
-            estimated: false,
-        });
+fn pending_income(scheduled: &[Schedule], owed: &[Owed], sides: &Sides, today: &str, through: &str) -> Vec<Income> {
+    // Use the same open occurrences as the agenda, so posted occurrences
+    // cannot reserve income twice and every scheduled receipt counts.
+    let eligible: HashSet<_> = scheduled.iter().filter(|s| {
+        !s.paused && s.transaction.amount > 0 && !moves_between_accounts(&s.transaction)
+            && sides.on_budget.get(&s.transaction.account_id).copied().unwrap_or(false)
+            && s.transaction.splits.iter().any(|part| matches!(
+                ledger::classify(&s.transaction, part, part.amount), ledger::Flow::Income))
+    }).map(|s| s.id.as_str()).collect();
+    let mut pending: Vec<_> = owed.iter().filter(|o| o.income
+        && o.schedule_id.as_deref().is_some_and(|id| eligible.contains(id)))
+        .map(|o| Income {
+            date: o.due_date.as_str().max(today).to_owned(), amount: o.amount,
+            payee: o.payee.trim().to_owned(), schedule_id: o.schedule_id.clone(), estimated: false,
+        }).collect();
+    // A known next date can also lie beyond the two projection months.
+    for s in scheduled.iter().filter(|s| eligible.contains(s.id.as_str())) {
+        if let Some(date) = s.next_date.as_deref().filter(|d| *d > through) {
+            pending.push(Income { date: date.to_owned(), amount: s.transaction.amount,
+                payee: s.transaction.payee.trim().to_owned(), schedule_id: Some(s.id.clone()), estimated: false });
+        }
     }
-    estimated_income(b, day, sides)
+    pending
+}
+
+fn income(b: &Budget, day: NaiveDate, sides: &Sides, receipts: &HashMap<String, i64>, entered: Option<Income>, pending: &[Income]) -> Option<Income> {
+    let known = entered.iter().chain(pending).min_by(|a, b|
+        a.date.cmp(&b.date).then(b.amount.cmp(&a.amount))).cloned();
+    let typed = crate::ahead::typed_payday(b);
+    if typed == Some(0) { return known; }
+    let learned = estimated_income(b, day, sides);
+    let inferred = learned.as_ref().and_then(|i| parse(&i.date).ok());
+    let Some(payday) = typed.or_else(|| inferred.map(|d| d.day())) else { return known };
+    let first = day.with_day(1)?;
+    for offset in 0..=1 {
+        let month = first.checked_add_months(Months::new(offset))?;
+        let key = month.format("%Y-%m").to_string();
+        if typed.is_none() && inferred.is_some_and(|d| d.with_day(1) > Some(month)) { continue; }
+        let projection = crate::ahead::IncomeProjection {
+            month,
+            expected: crate::ahead::expected_income_in(b, &key)
+                .or_else(|| learned.as_ref().map(|i| i.amount)).unwrap_or(0),
+            entered: receipts.get(&key).copied().unwrap_or(0),
+            scheduled: pending.iter().filter(|i| i.date.starts_with(&key)).map(|i| i.amount).sum(),
+        };
+        if let Some((date, amount)) = projection.payday(payday, day) {
+            if known.as_ref().is_some_and(|i| i.date <= date.to_string()) { return known; }
+            let payee = learned.as_ref().filter(|_| typed.is_none()).map(|i| i.payee.clone()).unwrap_or_default();
+            return Some(Income { date: date.to_string(), payee, amount, schedule_id: None, estimated: true });
+        }
+    }
+    known
 }
 
 /// With no income scheduled: a payee who paid money in for Unassigned on about the same day of two
@@ -781,7 +849,7 @@ fn agenda(owed: &[Owed], day: NaiveDate, income: Option<&Income>) -> Vec<Due> {
             short: matches!(o.funding, Funding::Short(_)),
         });
     }
-    if let Some(expected) = income.filter(|i| i.estimated && i.date <= through) {
+    if let Some(expected) = income.filter(|i| i.schedule_id.is_none() && i.date <= through) {
         found.push(Due { date: expected.date.clone(), payee: expected.payee.clone(), amount: expected.amount, income: true, short: false });
     }
     found.sort_by(|a, b| a.date.cmp(&b.date).then(b.income.cmp(&a.income)).then(b.amount.cmp(&a.amount)).then(a.payee.cmp(&b.payee)));
@@ -816,32 +884,13 @@ impl Sides {
         let on_budget = b
             .accounts
             .iter()
-            .map(|a| (a.id.clone(), a.kind != AccountKind::Tracking && a.extra.get("onBudget").and_then(Value::as_bool).unwrap_or(true)))
+            .map(|a| (a.id.clone(), a.on_budget()))
             .collect();
-        let mut placeholders: HashSet<String> = ["local-uncategorized".to_owned()].into();
-        for c in &b.categories {
-            if c.name == "Uncategorized" || c.name == "Uncategorized Transactions" {
-                placeholders.insert(c.id.clone());
-            }
-        }
+        let mut placeholders: HashSet<String> = [crate::domain::PLACEHOLDER_ID.to_owned()].into();
+        placeholders.extend(b.categories.iter().filter(|c| c.placeholder()).map(|c| c.id.clone()));
         Sides { on_budget, placeholders }
     }
 
-    /// The line's amount seen from the budget, or None when it moves nothing across the budget's
-    /// edge: a tracking account's own line, or a move between two accounts on the same side.
-    fn budget_amount(&self, t: &Transaction, split: &serde_json::Map<String, Value>, line: i64) -> Option<i64> {
-        let own = self.on_budget.get(&t.account_id).copied().unwrap_or(false);
-        let peer = text(split, "transferAccountId").or(t.transfer_account_id.as_deref().filter(|p| !p.is_empty()));
-        let Some(peer) = peer else { return own.then_some(line) };
-        let other = self.on_budget.get(peer).copied().unwrap_or(false);
-        if own == other {
-            None
-        } else if own {
-            Some(line)
-        } else {
-            Some(-line)
-        }
-    }
 
 }
 
@@ -945,11 +994,13 @@ fn payee_or_loan(payee: &str, loan: Option<&str>, accounts: &HashMap<&str, &str>
 /// same day); without one, the reservations read their own.
 fn owed(b: &Budget, scheduled: &[Schedule], context: &CalculationContext, history: Option<&funding::History>, through: &str)
     -> Result<Vec<Owed>, String> {
-    let occ = occurrences::read(b, context, through)?;
-    let funded = match history {
-        Some(history) => funding::reserve_with(b, context, &occ, history)?,
-        None => funding::reserve(b, context, &occ)?,
+    let own;
+    let history = match history {
+        Some(history) => history,
+        None => { own = funding::History::read(b,context,through)?; &own },
     };
+    let occ = history.occurrences();
+    let funded = history.reserve()?;
     let schedules: HashMap<&str, &Schedule> = scheduled.iter().map(|s| (s.id.as_str(), s)).collect();
     let accounts: HashMap<&str, &str> = b.accounts.iter().map(|a| (a.id.as_str(), a.name.as_str())).collect();
     let of = |source: Source, schedule: Option<&str>, loan: Option<&str>, category: Option<&str>| match (schedule, loan) {
@@ -1327,6 +1378,30 @@ fn nudges(ready: i64, month: &str, day: NaiveDate, categories: &[WidgetCategory]
 mod tests {
     use super::*;
 
+    #[test]
+    fn envelopes_put_what_needs_attention_first_on_every_phone() {
+        let c = |id: &str, status: &str, available: i64, needed: i64, spent_week: i64, spent: i64| WidgetCategory {
+            id: id.into(), name: id.into(), group: "G".into(), hidden: id == "hidden", payment: id == "card",
+            assigned: 0, activity: 0, available, status: status.into(), needed, progress: None, daily: None,
+            spent, spent_week, purchases: 0, runs_out: None, spent_today: 0, everyday: false,
+            target_required: 0, target_funded: 0, loan: false,
+        };
+        let categories = [
+            c("rent", "zero", 0, 0, 90_000, 90_000),
+            c("dining", "positive", 3_000, 0, 2_000, 4_000),
+            c("groceries", "positive", 8_000, 0, 0, 6_000),
+            c("phone", "underfunded", 0, 4_000, 0, 0),
+            c("gym", "underfunded", 0, 1_000, 0, 0),
+            c("coffee", "negative", -500, 0, 500, 700),
+            c("travel", "credit", -2_000, 0, 0, 2_000),
+            c("hidden", "negative", -9_000, 0, 0, 0),
+            c("card", "negative", -9_000, 0, 0, 0),
+        ];
+        // Overspent on a card counts as overspent: most overspent first. Underfunded by what it
+        // needs; then money left, spent from most this week; last, spent to nothing.
+        assert_eq!(attention_order(&categories), ["travel", "coffee", "phone", "gym", "dining", "groceries", "rent"]);
+    }
+
     fn budget(value: Value) -> Budget {
         serde_json::from_value(value).unwrap()
     }
@@ -1444,8 +1519,8 @@ mod tests {
         assert_eq!(nudge.payees, vec!["Fuel stop".to_owned(), "Hardware store".to_owned()]);
     }
 
-    /// Every budget in shared/fixtures (needs-category.json's cases among them), and the search
-    /// sample, by name.
+    /// Every budget in shared/fixtures (needs-category.json's cases and the search sample among
+    /// them), by name.
     fn shared_budgets() -> Vec<(String, Budget)> {
         fn walk(v: &Value, path: String, out: &mut Vec<(String, Budget)>) {
             match v {
@@ -1466,7 +1541,6 @@ mod tests {
         let root = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
         let mut files: Vec<_> = std::fs::read_dir(format!("{root}/shared/fixtures")).unwrap()
             .map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
-        files.push(format!("{root}/docs/plans/2026-12-17-search-review/search-sample.json").into());
         files.sort();
         let mut out = Vec::new();
         for file in files {
@@ -2472,8 +2546,8 @@ mod tests {
 
     /// Review 7 (A7-F1): the snapshot reads the budget's history once, for this month's figures
     /// and the bills' reservations alike, and shows exactly what it showed when each read its own:
-    /// every snapshot field, every month summary field but Reduce Overfunding's removable surplus
-    /// (no widget shows it), and every reservation.
+    /// every snapshot field, every month summary field (a linked loan's removable surplus too,
+    /// which an earlier month once left out) and every reservation.
     #[test]
     fn one_walk_of_the_history_gives_the_same_snapshot_as_two_on_every_shared_fixture() {
         let (mut shown, mut compared, mut linked, mut before_history) = (0, 0, 0, 0);
@@ -2492,20 +2566,11 @@ mod tests {
                 let through = (parse(&today).unwrap() + Duration::days(AGENDA_DAYS - 1)).to_string();
                 let Ok(history) = funding::History::read(&b, &context, &through) else { continue };
                 before_history += usize::from(!history.months().contains_key(month));
-                // This month's summary, with the surplus only the month asked for has left out.
-                let strip = |mut s: Summary| {
-                    for c in &mut s.categories {
-                        if let Some(e) = c.effective_target.as_mut() {
-                            e.removable_surplus = None;
-                        }
-                    }
-                    serde_json::to_value(s).unwrap()
-                };
-                let alone = engine::calculate_in(&b, month, &context).map(strip);
-                assert_eq!(month_summary(&b, &history, month, &context).map(strip), alone, "{path} on {today}");
+                let json_summary = |s: Summary| serde_json::to_value(s).unwrap();
+                let alone = engine::calculate_in(&b, month, &context).map(json_summary);
+                assert_eq!(history.summary(month).map(json_summary), alone, "{path} on {today}");
                 let json = |r: funding::Reservations| serde_json::to_value(r).unwrap();
-                let shared = occurrences::read(&b, &context, &through)
-                    .and_then(|occ| funding::reserve_with(&b, &context, &occ, &history)).map(json);
+                let shared = history.reserve().map(json);
                 assert_eq!(shared, funding::reservations(&b, &context, &through).map(json), "{path} on {today}");
                 compared += 1;
                 linked += usize::from(has_linked);

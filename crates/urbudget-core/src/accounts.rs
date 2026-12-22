@@ -103,6 +103,25 @@ pub fn section(a: &Account) -> Section {
     }
 }
 
+/// Which of the reports' account filter groups an account is in: Closed when archived, else
+/// Budget when its money is in the budget (`on_budget`, so `"onBudget": false` too), else Tracking.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum ReportGroup {
+    Budget,
+    Tracking,
+    Closed,
+}
+pub fn report_group(a: &Account) -> ReportGroup {
+    if a.archived {
+        ReportGroup::Closed
+    } else if a.on_budget() {
+        ReportGroup::Budget
+    } else {
+        ReportGroup::Tracking
+    }
+}
+
 /// An open account whose money is in the budget: where an ordinary purchase can start.
 pub fn purchase_eligible(a: &Account) -> bool {
     !a.archived && a.on_budget()
@@ -156,6 +175,27 @@ pub struct AccountView {
     pub purchase_eligible: bool,
     pub loan_capable: bool,
     pub balance: i64,
+    /// The type the account form opens on: `account_type` when it is of the account's kind, else
+    /// the guess from the kind alone (a tracked card imported as a credit card opens as Other
+    /// debt or Other asset), so an edit never moves its history into or out of the budget.
+    pub editing_type: &'static str,
+    /// It has saved loan details (`has_terms`).
+    pub has_terms: bool,
+    /// Its group in the reports' account filter (`report_group`).
+    pub report_group: ReportGroup,
+}
+/// One of the 17 types, as the type pickers and the clients' rules read it.
+#[derive(Clone, Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeView {
+    #[serde(rename = "type")]
+    pub type_: &'static str,
+    /// The kind it makes an account.
+    pub kind: AccountKind,
+    /// Money owed (`is_liability`).
+    pub liability: bool,
+    /// A debt tracked outside the budget, which can have loan details (`is_loan_type`).
+    pub loan: bool,
 }
 /// A navigation section, its accounts in their saved order and its total: the balances counted in
 /// net worth (an account left out of net worth still shows, without adding to it).
@@ -175,12 +215,28 @@ pub struct View {
     pub sections: Vec<SectionView>,
     /// The sections' totals together: net worth.
     pub included_total: i64,
-    /// Where an unscoped ordinary purchase starts (`purchase_account`).
+    /// Where an ordinary purchase starts (`purchase_account`), for the context the read was given.
     pub purchase_default: Option<String>,
+    /// The 17 types, in `TYPES` order.
+    pub types: Vec<TypeView>,
 }
 
-/// The accounts as every client lists and uses them (the `accountView` read).
+/// The accounts as every client lists and uses them, with no purchase context.
 pub fn view(b: &Budget) -> Result<View, String> {
+    view_with(b, &PurchaseContext::default())
+}
+
+/// The type an account form opens on (`AccountView::editing_type`).
+pub fn editing_type(a: &Account, balance: i64) -> &'static str {
+    let type_ = account_type(a, balance);
+    if kind_for_type(type_) == Some(a.kind) { return type_; }
+    let guessed = Account { extra: Map::new(), ..a.clone() };
+    account_type(&guessed, balance)
+}
+
+/// The accounts as every client lists and uses them (the `accountView` read), with the account a
+/// purchase in `context` starts in.
+pub fn view_with(b: &Budget, context: &PurchaseContext) -> Result<View, String> {
     let balances = balances(b)?;
     let accounts: Vec<AccountView> = b.accounts.iter().map(|a| {
         let balance = balances.get(&a.id).copied().unwrap_or(a.opening_balance);
@@ -197,6 +253,9 @@ pub fn view(b: &Budget) -> Result<View, String> {
             purchase_eligible: purchase_eligible(a),
             loan_capable: loan_capable(b, a, balance),
             balance,
+            editing_type: editing_type(a, balance),
+            has_terms: has_terms(b, &a.id),
+            report_group: report_group(a),
         }
     }).collect();
     let mut sections = vec![];
@@ -216,7 +275,8 @@ pub fn view(b: &Budget) -> Result<View, String> {
         accounts,
         sections,
         included_total: i64::try_from(included).map_err(|_| t!("Calculated budget totals exceed the safe numeric range."))?,
-        purchase_default: purchase_account(b, &PurchaseContext::default()),
+        purchase_default: purchase_account(b, context),
+        types: TYPES.iter().map(|&(type_, kind)| TypeView { type_, kind, liability: is_liability(type_), loan: is_loan_type(type_) }).collect(),
     })
 }
 
@@ -334,9 +394,11 @@ pub struct AccountUpdate {
     /// Closed (true) or reopened (false).
     #[serde(default)]
     pub archived: Option<bool>,
-    /// A signed balance edit, kept as given.
+    /// A balance edit: as signed, or with `balanceMode` as `NewAccount`'s `balance` reads it.
     #[serde(default)]
     pub opening_balance: Option<i64>,
+    #[serde(default)]
+    pub balance_mode: Option<BalanceMode>,
     /// A card's limit; `null` takes it away.
     #[serde(default, deserialize_with = "present")]
     pub credit_limit: Option<Option<i64>>,
@@ -446,8 +508,7 @@ fn update_account(mut b: Budget, change: AccountUpdate) -> Result<Budget, String
         account.archived = archived;
     }
     if let Some(opening) = change.opening_balance {
-        if !valid_money(opening) { return Err(t!("Account data is invalid or duplicated.")); }
-        account.opening_balance = opening;
+        account.opening_balance = signed_opening(opening, change.balance_mode, false)?;
     }
     if let Some(limit) = change.credit_limit {
         match limit {
@@ -497,6 +558,23 @@ pub fn move_within_section(accounts: &[Account], id: &str, neighbour: &str, afte
     let mut ids: Vec<String> = accounts.iter().map(|a| a.id.clone()).collect();
     for (slot, account) in slots.into_iter().zip(order) { ids[slot] = account.to_owned(); }
     Some(ids)
+}
+
+/// Moves an account next to another in its section (`moveAccount`: `id`, `neighbour`, `after`, and
+/// `shown`, the section's order as the person saw it). A move that isn't one (another section, an
+/// account gone meanwhile, a section shown in an order that has changed since, or no change)
+/// leaves the order as it is, as the apps' own moves did.
+pub fn move_account(b: &mut Budget, action: &Value) -> Result<(), String> {
+    let text = |key: &str| action.get(key).and_then(Value::as_str).ok_or_else(|| t!("Account not found."));
+    let (id, neighbour) = (text("id")?, text("neighbour")?);
+    let shown: Option<Vec<String>> = action.get("shown").filter(|v| !v.is_null()).cloned()
+        .map(serde_json::from_value).transpose().map_err(|_| t!("Account not found."))?;
+    let after = action.get("after").and_then(Value::as_bool).unwrap_or(false);
+    if let Some(ids) = move_within_section(&b.accounts, id, neighbour, after, shown.as_deref()) {
+        let mut accounts: HashMap<String, Account> = std::mem::take(&mut b.accounts).into_iter().map(|a| (a.id.clone(), a)).collect();
+        b.accounts = ids.iter().filter_map(|id| accounts.remove(id)).collect();
+    }
+    Ok(())
 }
 
 /// What a new transaction already says about its account, strongest first.
@@ -551,6 +629,10 @@ pub fn preserve_imported_types(next: &mut Budget, source: &Budget) {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PaymentChoice { Balance, Aside, Other }
+
 /// Paying a card from a budget account (`cardPayment`): a transfer of `amount` from `from_id` to
 /// `card_id` on `date`.
 #[derive(Clone, Debug, Deserialize)]
@@ -572,8 +654,10 @@ pub struct CardPayment {
     /// As `saveTransaction`'s: a payment dated after it waits as a scheduled transaction.
     #[serde(default)]
     pub through: Option<String>,
-    /// The preview's `revision`: refused when the card, the account paid from or the payment
-    /// category changed since.
+    /// Older explicit transfers did not have a preset. New forms send both fields.
+    #[serde(default)]
+    pub choice: Option<PaymentChoice>,
+    /// Binds the source, month and financial facts shown on the form.
     #[serde(default)]
     pub revision: Option<String>,
 }
@@ -593,6 +677,9 @@ pub struct CardPaymentPreview {
     /// What the card owes, and what its payment category has this month; neither below zero.
     pub owed: i64,
     pub aside: Option<i64>,
+    /// What the card owes beyond what its payment category has: `max(0, owed − aside)`; null
+    /// without a payment category.
+    pub not_set_aside: Option<i64>,
     /// Pass back to bind the payment to what was shown: the card, its payment category and the
     /// account paid from (`from` when given, else the one the form starts on).
     pub revision: String,
@@ -606,18 +693,41 @@ pub fn card_payment_preview(b: &Budget, card_id: &str, from: Option<&str>, month
     let balances = balances(b)?;
     let sources: Vec<&Account> = if card_eligible { b.accounts.iter().filter(|a| payment_source(a) && a.id != card_id).collect() } else { vec![] };
     let category = b.categories.iter().find(|c| c.payment_account() == Some(card_id));
+    let month = month.map(str::to_owned).unwrap_or_else(crate::engine::current_month);
     let aside = match category {
         Some(c) => {
-            let month = month.map(str::to_owned).unwrap_or_else(crate::engine::current_month);
             let summary = crate::engine::calculate(b, &month)?;
             Some(summary.categories.iter().find(|s| s.id == c.id).map_or(0, |s| s.available.max(0)))
         }
         None => None,
     };
     let balance_of = |a: &Account| balances.get(&a.id).copied().unwrap_or(a.opening_balance);
+    let default_source = default_source(b, card_id, &sources, &balances);
+    let source = from.or(default_source.as_deref()).unwrap_or("");
+    let selected = sources.iter().find(|a| a.id == source);
+    let owed = (-balance_of(card)).max(0);
+    let facts = crate::financial::operation_id(&json!([
+        card, category, selected, selected.map(|a| balance_of(a)), owed, aside, month
+    ]));
+    Ok(CardPaymentPreview {
+        card_id: card_id.to_owned(),
+        card_eligible,
+        revision: format!("{month}/{facts}"),
+        default_source,
+        owed,
+        not_set_aside: aside.map(|aside| (owed - aside).max(0)),
+        aside,
+        sources: sources.iter().map(|a| a.id.clone()).collect(),
+    })
+}
+
+/// The account a payment to `to` (a card or a loan) starts on, from `sources`: the one that paid
+/// it last, else checking, then anything but savings, then the one with the most in it, then the
+/// first listed. None without sources.
+pub(crate) fn default_source(b: &Budget, to: &str, sources: &[&Account], balances: &HashMap<String, i64>) -> Option<String> {
     let ids: HashSet<&str> = sources.iter().map(|a| a.id.as_str()).collect();
     let last = b.transactions.iter()
-        .filter(|t| t.transfer_account_id.as_deref() == Some(card_id) && t.amount < 0 && ids.contains(t.account_id.as_str()))
+        .filter(|t| t.transfer_account_id.as_deref() == Some(to) && t.amount < 0 && ids.contains(t.account_id.as_str()))
         .max_by(|x, y| x.date.cmp(&y.date)).map(|t| t.account_id.clone());
     let rank = |a: &Account| match a.extra.get("accountType").and_then(Value::as_str) {
         Some("checking") => 0,
@@ -625,33 +735,17 @@ pub fn card_payment_preview(b: &Budget, card_id: &str, from: Option<&str>, month
         _ if a.name.to_lowercase().contains("saving") => 2,
         _ => 1,
     };
-    let usual = sources.iter().enumerate()
-        .min_by_key(|(i, a)| (rank(a), -balance_of(a), *i)).map(|(_, a)| a.id.clone());
-    let default_source = last.or(usual);
-    Ok(CardPaymentPreview {
-        card_id: card_id.to_owned(),
-        card_eligible,
-        revision: payment_revision(b, card_id, from.or(default_source.as_deref()).unwrap_or("")),
-        default_source,
-        owed: (-balance_of(card)).max(0),
-        aside,
-        sources: sources.iter().map(|a| a.id.clone()).collect(),
-    })
+    let balance_of = |a: &Account| balances.get(&a.id).copied().unwrap_or(a.opening_balance);
+    last.or_else(|| sources.iter().enumerate()
+        .min_by_key(|(i, a)| (rank(a), -balance_of(a), *i)).map(|(_, a)| a.id.clone()))
 }
 
-/// A fingerprint of what a card payment depends on: the card, the account paid from and the card's
-/// payment category, as saved.
-pub fn payment_revision(b: &Budget, card_id: &str, from: &str) -> String {
-    let account = |id: &str| b.accounts.iter().find(|a| a.id == id).map(|a| serde_json::to_string(a).unwrap_or_default()).unwrap_or_default();
-    let category = b.categories.iter().find(|c| c.payment_account() == Some(card_id))
-        .map(|c| serde_json::to_string(c).unwrap_or_default()).unwrap_or_default();
-    // FNV-1a: small, stable across platforms and runs.
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in [account(card_id), account(from), category].join("\u{1f}").bytes() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("{hash:016x}")
+/// What a loan payment form starts on (`loanSummary`'s `defaultSource`): ranked as a card
+/// payment's, from the open budget cash accounts.
+pub fn loan_payment_source(b: &Budget, loan_id: &str) -> Result<Option<String>, String> {
+    let balances = balances(b)?;
+    let sources: Vec<&Account> = b.accounts.iter().filter(|a| payment_source(a) && a.id != loan_id).collect();
+    Ok(default_source(b, loan_id, &sources, &balances))
 }
 
 /// Records a card payment: one transfer from an open budget cash account to an open budget card
@@ -669,12 +763,37 @@ pub fn card_payment(b: Budget, payment: CardPayment) -> Result<Budget, String> {
     if !payment_source(from) || from.id == card.id {
         return Err(t!("Pay {card} from an open cash account in your budget. {account} isn't one.", card = card.name, account = from.name));
     }
-    if payment.revision.as_deref().is_some_and(|r| r != payment_revision(&b, &payment.card_id, &payment.from_id)) {
-        return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
-    }
-    // A retry of a payment that already waits as a scheduled one: saved once.
-    if crate::schedules::read(&b)?.iter().any(|s| s.transaction.id == payment.id) {
+    // Posting replaces the request ID with an occurrence ID. A retry must
+    // recognize both forms, without resetting a later clearing/reconciliation.
+    let schedules = crate::schedules::read(&b)?;
+    let prior = b.transactions.iter().find(|t| t.id == payment.id
+        || crate::schedules::from_future_request(t, &payment.id)
+        || t.extra.get("scheduleId").and_then(Value::as_str) == Some(&payment.id))
+        .or_else(|| schedules.iter().find(|s| s.transaction.id == payment.id).map(|s| &s.transaction));
+    if let Some(t) = prior {
+        let date = t.extra.get("scheduledDate").and_then(Value::as_str).unwrap_or(&t.date);
+        if t.account_id != payment.from_id || t.transfer_account_id.as_ref() != Some(&payment.card_id)
+            || t.amount != -payment.amount || t.memo != payment.memo || date != payment.date {
+            return Err(t!("CONFLICT: The budget changed. Reload it before saving your edit."));
+        }
         return Ok(b);
+    }
+    // A retry above identifies a transaction already recorded. Authorize a
+    // new ID only after re-reading the facts on the actual budget being saved.
+    let stale = || t!("CONFLICT: The budget changed. Reload it before saving your edit.");
+    if let Some(revision) = &payment.revision {
+        let (month, _) = revision.split_once('/').filter(|(month, _)| domain::valid_month(month)).ok_or_else(stale)?;
+        let quote = card_payment_preview(&b, &payment.card_id, Some(&payment.from_id), Some(month))?;
+        let selected = match payment.choice {
+            Some(PaymentChoice::Balance) => Some(quote.owed),
+            Some(PaymentChoice::Aside) => quote.aside,
+            Some(PaymentChoice::Other) | None => Some(payment.amount),
+        };
+        if quote.revision != *revision || selected != Some(payment.amount) {
+            return Err(stale());
+        }
+    } else if payment.choice.is_some() {
+        return Err(stale());
     }
     let transaction = Transaction {
         extra: Map::from_iter([
@@ -692,9 +811,10 @@ pub fn card_payment(b: Budget, payment: CardPayment) -> Result<Budget, String> {
         transfer_account_id: Some(payment.card_id),
         transfer_status: Some(Cleared::Uncleared),
     };
+    let transaction_id = transaction.id.clone();
     let mut b = crate::workflows::upsert_transaction(b, transaction)?;
     if let Some(through) = payment.through {
-        crate::schedules::schedule_future(&mut b, &through)?;
+        crate::schedules::schedule_future_one(&mut b, &through, &transaction_id)?;
     }
     domain::validate(&b)?;
     Ok(b)

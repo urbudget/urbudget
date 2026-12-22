@@ -56,6 +56,44 @@ pub struct Projection {
     pub total_fees: i64,
     pub payoff_date: String,
     pub schedule: Vec<Payment>,
+    /// What paying it off costs in all: what's owed at the start plus every payment's interest
+    /// and fees (`owed + total_interest + total_fees`).
+    pub total_cost: i64,
+    /// The payments by calendar year of their dates, for a schedule listed by year.
+    pub years: Vec<YearTotals>,
+}
+
+/// One calendar year of a projection's payments, added up.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YearTotals {
+    /// "YYYY".
+    pub year: String,
+    pub payments: usize,
+    pub paid: i64,
+    pub interest: i64,
+    pub fees: i64,
+    pub principal: i64,
+}
+
+impl Projection {
+    /// Groups the rows into `years` again, after their dates have moved.
+    pub(crate) fn regroup(&mut self) {
+        let mut years: Vec<YearTotals> = vec![];
+        for row in &self.schedule {
+            let year = row.date.get(..4).unwrap_or_default();
+            if years.last().is_none_or(|y| y.year != year) {
+                years.push(YearTotals { year: year.to_owned(), ..YearTotals::default() });
+            }
+            let y = years.last_mut().expect("just pushed");
+            y.payments += 1;
+            y.paid += row.payment;
+            y.interest += row.interest;
+            y.fees += row.fees;
+            y.principal += row.principal;
+        }
+        self.years = years;
+    }
 }
 pub(crate) fn interest(balance: i64, rate: i64) -> i64 {
     ((balance as i128 * rate as i128 + 600000) / 1200000) as i64
@@ -121,6 +159,7 @@ fn amortize(balance: i64, terms: &Terms, start: &str, regular: i64, first: First
     if !valid_date(start) { return Err(t!("Invalid first payment date")); }
     let anchor =
         NaiveDate::parse_from_str(start, "%Y-%m-%d").map_err(|_| t!("Invalid first payment date"))?;
+    let owed = balance;
     let mut balance = balance;
     let mut rows = vec![];
     let mut total_interest = 0;
@@ -156,18 +195,20 @@ fn amortize(balance: i64, terms: &Terms, start: &str, regular: i64, first: First
         total_interest += charge;
         total_fees += fee;
     }
-    Ok(Projection {
+    let mut projection = Projection {
         months: rows.len(),
         total_interest,
         total_fees,
         payoff_date: rows.last().map(|r| r.date.clone()).unwrap_or(start.into()),
         schedule: rows,
-    })
+        total_cost: owed + total_interest + total_fees,
+        years: vec![],
+    };
+    projection.regroup();
+    Ok(projection)
 }
-pub fn payment_by_date(balance: i64, terms: &Terms, start: &str, due: &str) -> Result<i64, String> {
-    payment_by_date_with(balance, terms, start, due, 0)
-}
-/// `payment_by_date` with a one-off payment made with the first payment (see `project_with`).
+/// The least regular payment that repays the loan by `due`, with a one-off `lump` made with the
+/// first payment (see `project_with`).
 pub fn payment_by_date_with(balance: i64, terms: &Terms, start: &str, due: &str, lump: i64) -> Result<i64, String> {
     payment_by_date_from(balance, terms, start, due, lump, 0, false)
 }
@@ -237,6 +278,27 @@ pub fn payment_by_date_from(balance: i64, terms: &Terms, start: &str, due: &str,
     }
     Ok(low)
 }
+/// What is owed on the loan account `loan` (more than zero while money is owed): its opening
+/// balance and the ledger rows into or out of it that `counts` keeps. None without that account.
+pub(crate) fn owed(b: &Budget, loan: &str, counts: impl Fn(&std::borrow::Cow<'_, Transaction>) -> bool) -> Option<i64> {
+    let account = b.accounts.iter().find(|a| a.id == loan)?;
+    let moved: i64 = crate::ledger::transactions(b).iter().filter(|t| counts(t)).map(|t| {
+        if t.account_id == loan { t.amount } else if t.transfer_account_id.as_deref() == Some(loan) { -t.amount } else { 0 }
+    }).sum();
+    Some(-(account.opening_balance + moved))
+}
+
+/// The calendar month's interest and fees a payment on `date` brings a loan under the legacy
+/// rule: interest on what was owed before that day's new payments (`new`, by saved ID), at the
+/// rate in effect on `date`, plus the monthly fees. Recording, `apply_new_payments_through` and
+/// `loanUncharged`'s Add all use it, so Add is offered only when it posts something.
+pub(crate) fn legacy_charge(b: &Budget, terms: &Terms, date: &str, new: &std::collections::HashSet<String>) -> i64 {
+    let balance = owed(b, &terms.account_id, |p| {
+        p.date.as_str() <= date && !(p.date == date && new.contains(crate::ledger::saved_id(p)))
+    }).unwrap_or(0);
+    interest(balance.max(0), rate_at(terms, date)) + terms.monthly_fees
+}
+
 pub fn record(
     b: &mut Budget,
     terms: &Terms,
@@ -280,20 +342,7 @@ pub fn record_through(
     {
         return Err(t!("Choose a cash account and payment category."));
     }
-    let balance = -(account.opening_balance
-        + crate::ledger::transactions(b)
-            .iter()
-            .filter(|t| t.date.as_str() <= date)
-            .map(|t| {
-                if t.account_id == account.id {
-                    t.amount
-                } else if t.transfer_account_id.as_deref() == Some(&account.id) {
-                    -t.amount
-                } else {
-                    0
-                }
-            })
-            .sum::<i64>());
+    let balance = owed(b, &account.id, |t| t.date.as_str() <= date).unwrap_or(0);
     if balance <= 0 {
         return Err(t!("This account has no loan balance to repay on the payment date."));
     }
@@ -325,7 +374,7 @@ pub fn record_through(
         && !crate::loan_charges::ChargeIndex::new(b).month_covered(&account.id, month)
         && !b.transactions.iter().any(|t| t.id == interest_id)
     {
-        let charge = interest(balance.max(0), rate_at(terms, date)) + terms.monthly_fees;
+        let charge = legacy_charge(b, terms, date, &std::collections::HashSet::new());
         if charge > 0 {
             b.transactions.push(Transaction {
                 id: interest_id,
@@ -417,7 +466,7 @@ pub fn apply_new_payments_through(
     let charged = crate::loan_charges::ChargeIndex::new(b);
     for loan in loans {
         let Some(t) = loan.record.as_ref().map(crate::loan_records::LoanRecord::terms) else { continue };
-        let Some(account) = b.accounts.iter().find(|a| a.id == t.account_id).cloned() else { continue };
+        if !b.accounts.iter().any(|a| a.id == t.account_id) { continue };
         // Either register may own the saved transfer. A payment increases the loan
         // balance, whether that is a receiving-side inflow or a payer-side outflow.
         let pays_loan = |p: &Transaction| p.transfer_account_id.as_deref().is_some_and(|peer| {
@@ -443,23 +492,7 @@ pub fn apply_new_payments_through(
                 continue;
             }
             posted.insert(month.to_owned());
-            let balance = -(account.opening_balance
-                + crate::ledger::transactions(b)
-                    .iter()
-                    .filter(|p| p.date <= date)
-                    .map(|p| {
-                        if p.date == date && new(p) {
-                            0
-                        } else if p.account_id == t.account_id {
-                            p.amount
-                        } else if p.transfer_account_id.as_deref() == Some(&t.account_id) {
-                            -p.amount
-                        } else {
-                            0
-                        }
-                    })
-                    .sum::<i64>());
-            let charge = interest(balance.max(0), rate_at(&t, &date)) + t.monthly_fees;
+            let charge = legacy_charge(b, &t, &date, ids);
             // Added just before the day's first payment to the loan, as Record payment adds it.
             let paid_at = ledger
                 .iter()
@@ -592,7 +625,7 @@ mod tests {
         let mut t = terms();
         t.annual_rate_basis_points = 0;
         assert_eq!(
-            payment_by_date(100000, &t, "2026-01-01", "2026-10-01").unwrap(),
+            payment_by_date_with(100000, &t, "2026-01-01", "2026-10-01", 0).unwrap(),
             10000
         );
         t.monthly_payment = 10;
@@ -955,11 +988,10 @@ mod tests {
         cleared.transfer_status = Some(Cleared::Cleared);
         let saved = crate::commands::apply(b, "saveTransaction", &json!({"transaction": cleared, "through": "2026-10-21"})).unwrap().budget;
         assert_eq!(charges(&saved).len(), 1);
-        // A payment for today is charged at once, through loanRecord's own day.
-        let (b, t) = loan_budget();
-        let saved = crate::commands::apply(b, "loanRecord", &json!({"terms": t, "from": "cash", "amount": 10000,
-            "date": "2026-10-21", "id": "now", "through": "2026-10-21"})).unwrap().budget;
-        assert_eq!(charges(&saved).len(), 1);
+        // A payment for today is charged at once.
+        let (mut b, t) = loan_budget();
+        record_through(&mut b, &t, "cash", 10000, "2026-10-21", "now", "2026-10-21").unwrap();
+        assert_eq!(charges(&b).len(), 1);
     }
 
     #[test]

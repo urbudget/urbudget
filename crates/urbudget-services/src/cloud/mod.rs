@@ -1,12 +1,18 @@
 //! UrBudget's online parts, all optional: an account (email sign-in codes, no password) and
 //! end-to-end encrypted sync for subscribers. Budgeting never needs either of them.
+mod calls;
 mod codes;
 pub mod crypto;
+#[cfg(any(test, feature = "test-support"))]
+pub mod legacy;
 pub mod pairing;
 pub mod recovery;
 pub mod sync;
 mod notifications;
+pub mod live;
 pub mod v2;
+
+pub use calls::{dispatch, handles, METHODS};
 
 pub(crate) use crate::vault;
 use crate::t;
@@ -100,6 +106,7 @@ fn account_changed() -> Failure {
 pub struct Cloud {
     data_dir: PathBuf,
     pub sync: sync::Engine,
+    live: live::Coordinator,
     client: reqwest::Client,
     account: Mutex<AccountFile>,
     /// Where the system has no credential store, a session lasts until the app closes.
@@ -156,6 +163,7 @@ impl Cloud {
         Self {
             data_dir: data_dir.to_path_buf(),
             sync: sync::Engine::load(data_dir),
+            live: live::Coordinator::new(data_dir),
             client,
             account: Mutex::new(account),
             memory_token: Mutex::new(None),
@@ -269,6 +277,7 @@ impl Cloud {
         // account's token, including after an application restart.
         *account = AccountFile::default();
         self.account_epoch.fetch_add(1, Ordering::SeqCst);
+        self.live.stop();
         let path = self.data_dir.join("account.json");
         persist_identity(&path,account)?;
         update_credential()?;
@@ -361,13 +370,21 @@ impl Cloud {
         }
         Err(failure)
     }
+    /// A request to urbudget.app's protocol-1 routes, which only the test writer still makes.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn request(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
         self.client.request(method, Self::url(path))
     }
 
     pub fn status(&self) -> Status {
-        let catalog = crate::budgets::Budgets::load(&self.data_dir).ok();
-        self.status_with_catalog(catalog.as_ref())
+        match crate::budgets::Budgets::load(&self.data_dir) {
+            Ok(catalog) => self.status_with_catalog(Some(&catalog)),
+            Err(error) => {
+                let mut status = self.status_with_catalog(None);
+                status.sync.last = Some(sync::Report::new("error", Some(error)));
+                status
+            }
+        }
     }
     pub fn status_with_library(&self, library: &crate::Library) -> Status {
         self.status_with_catalog(Some(&library.lock()))
@@ -375,7 +392,6 @@ impl Cloud {
     fn status_with_catalog(&self, catalog: Option<&crate::budgets::Budgets>) -> Status {
         let email = self.email().filter(|_| self.token().is_some());
         let mut sync = self.sync.status();
-        if let Some(unlocked) = catalog.and_then(|c| v2::unlocked_catalog(self, c)) { sync.unlocked = unlocked; }
         sync.unlocked &= email.is_some();
         if let Some(catalog) = catalog { v2::decorate_status(self, catalog, &mut sync); }
         Status {
@@ -399,10 +415,6 @@ pub struct Status {
 
 pub fn open_browser(url: &str) -> Result<(), String> {
     crate::host::open_browser(url)
-}
-
-pub fn cloud_status(cloud: &Cloud) -> Status {
-    cloud.status()
 }
 
 /// The account as the server sees it: the sync plan and how much is synced.
@@ -621,13 +633,13 @@ mod session_tests {
     fn automatic_401_defers_sync_cleanup_until_a_serialized_operation() {
         let dir = tempfile::tempdir().unwrap();
         let account_path = dir.path().join("account.json");
-        let sync_path = dir.path().join("sync-state.json");
+        let sync_path = dir.path().join(sync::LEDGER);
         std::fs::write(&account_path, br#"{"email":"first@example.test"}"#).unwrap();
         let initial = br#"{"budgets":{"pending":{"revision":0,"localRevision":-1}},"generation":7}"#;
         std::fs::write(&sync_path, initial).unwrap();
         let cloud = Cloud::new(dir.path());
         let session = fake_session(&cloud, "first-token").unwrap();
-        // Another instance can be in the middle of installing a key or saving tracking.
+        // Another instance can be in the middle of an operation that holds the lock.
         let other = sync::Engine::load(dir.path());
         let active = crate::block_on(other.operation()).unwrap();
         let removed = std::cell::Cell::new(false);
@@ -643,8 +655,6 @@ mod session_tests {
         let key_cleared = std::cell::Cell::new(false);
         cloud.sync.forget_with(|| { key_cleared.set(true); Ok(()) }).unwrap();
         assert!(key_cleared.get());
-        let cleaned: Value = serde_json::from_slice(&std::fs::read(&sync_path).unwrap()).unwrap();
-        assert_eq!(cleaned["generation"], 0);
-        assert!(cleaned["budgets"].as_object().unwrap().is_empty());
+        assert!(!sync_path.exists(), "what protocol 1 synced is forgotten with the key");
     }
 }

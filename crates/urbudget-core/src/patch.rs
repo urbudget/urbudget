@@ -144,7 +144,7 @@ fn apply_collection<T: Keyed>(items: &mut Vec<T>, change: Collection<T>) {
     }
 }
 
-fn diff_assignments(before: &[Assignment], after: &[Assignment]) -> Option<Assignments> {
+pub(crate) fn diff_assignments(before: &[Assignment], after: &[Assignment]) -> Option<Assignments> {
     let key = |a: &Assignment| (a.month.clone(), a.category_id.clone());
     let previous: HashMap<(String, String), &Assignment> =
         before.iter().map(|a| (key(a), a)).collect();
@@ -207,6 +207,55 @@ fn diff_extras(before: &Map<String, Value>, after: &Map<String, Value>) -> Optio
 
 impl Patch {
     pub fn diff(before: &Budget, after: &Budget) -> Self {
+        Self::capture(before, after, None)
+    }
+
+    /// Record row writes at the command boundary. Most commands touch no
+    /// membership or order, so only allocate before-images for changed keys.
+    pub(crate) fn capture(before: &Budget, after: &Budget, targets: Option<&[String]>) -> Self {
+        fn rows<T: Keyed + PartialEq + Clone>(prior: &[T], next: &[T]) -> Option<Collection<T>> {
+            if prior.len() != next.len() {
+                return diff_collection(prior, next);
+            }
+            let mut upsert = vec![];
+            for (old, new) in prior.iter().zip(next) {
+                if old.key() != new.key() {
+                    return diff_collection(prior, next);
+                }
+                if old != new {
+                    upsert.push(new.clone());
+                }
+            }
+            (!upsert.is_empty()).then_some(Collection {
+                upsert,
+                delete: vec![],
+                order: None,
+            })
+        }
+        let transactions = match targets {
+            Some(ids)
+                if before.transactions.len() == after.transactions.len()
+                    && before
+                        .transactions
+                        .iter()
+                        .map(Keyed::key)
+                        .eq(after.transactions.iter().map(Keyed::key)) =>
+            {
+                let selected: HashSet<_> = ids.iter().map(String::as_str).collect();
+                let mut writes = vec![];
+                for (old, new) in before.transactions.iter().zip(&after.transactions) {
+                    if selected.contains(new.id.as_str()) && old != new {
+                        writes.push(new.clone());
+                    }
+                }
+                (!writes.is_empty()).then_some(Collection {
+                    upsert: writes,
+                    delete: vec![],
+                    order: None,
+                })
+            }
+            _ => rows(&before.transactions, &after.transactions),
+        };
         let changed = |a: &str, b: &str| (a != b).then(|| b.to_owned());
         Self {
             // A schema is a floor (see `format`): a patch can raise it, never lower it.
@@ -214,13 +263,76 @@ impl Patch {
                 .then_some(after.schema_version),
             name: changed(&before.name, &after.name),
             currency: changed(&before.currency, &after.currency),
-            accounts: diff_collection(&before.accounts, &after.accounts),
-            categories: diff_collection(&before.categories, &after.categories),
-            transactions: diff_collection(&before.transactions, &after.transactions),
-            assignments: diff_assignments(&before.assignments, &after.assignments),
+            accounts: rows(&before.accounts, &after.accounts),
+            categories: rows(&before.categories, &after.categories),
+            transactions,
+            assignments: (before.assignments != after.assignments)
+                .then(|| diff_assignments(&before.assignments, &after.assignments))
+                .flatten(),
             extras: diff_extras(&before.extra, &after.extra),
         }
     }
+
+    /// Invert the actual prepared row writes. Only a structural deletion
+    /// or reorder can require reading the resulting order of a collection.
+    pub(crate) fn inverse(&self, before: &Budget, after: &Budget) -> Self {
+        fn rows<T: Keyed + PartialEq + Clone>(
+            changes: &Option<Collection<T>>,
+            prior: &[T],
+            next: &[T],
+        ) -> Option<Collection<T>> {
+            let writes = changes.as_ref()?;
+            if writes.order.is_some() || !writes.delete.is_empty() {
+                return diff_collection(next, prior);
+            }
+            let mut keys: HashSet<_> = writes.upsert.iter().map(Keyed::key).collect();
+            let upsert = prior
+                .iter()
+                .filter(|row| keys.remove(row.key()))
+                .cloned()
+                .collect();
+            let delete = writes
+                .upsert
+                .iter()
+                .filter(|row| keys.contains(row.key()))
+                .map(|row| row.key().to_owned())
+                .collect();
+            Some(Collection {
+                upsert,
+                delete,
+                order: None,
+            })
+        }
+        Self {
+            schema_version: None,
+            name: self.name.as_ref().map(|_| before.name.clone()),
+            currency: self.currency.as_ref().map(|_| before.currency.clone()),
+            accounts: rows(&self.accounts, &before.accounts, &after.accounts),
+            categories: rows(&self.categories, &before.categories, &after.categories),
+            transactions: rows(
+                &self.transactions,
+                &before.transactions,
+                &after.transactions,
+            ),
+            assignments: self
+                .assignments
+                .as_ref()
+                .and_then(|_| diff_assignments(&after.assignments, &before.assignments)),
+            extras: self.extras.as_ref().map(|edits| {
+                let mut inverse = Extras::default();
+                for name in edits.set.keys().chain(&edits.delete) {
+                    match before.extra.get(name) {
+                        Some(value) => {
+                            inverse.set.insert(name.clone(), value.clone());
+                        }
+                        None => inverse.delete.push(name.clone()),
+                    }
+                }
+                inverse
+            }),
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
@@ -262,6 +374,7 @@ mod tests {
 
     fn roundtrip(before: &Budget, after: &Budget) -> Patch {
         let patch = Patch::diff(before, after);
+        assert_eq!(patch.inverse(before,after), Patch::diff(after,before));
         let mut applied = before.clone();
         // Through JSON, exactly as the UI sends it.
         serde_json::from_value::<Patch>(serde_json::to_value(&patch).unwrap())

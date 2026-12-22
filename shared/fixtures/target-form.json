@@ -1,0 +1,596 @@
+{
+  "_about": "The target editors' form and the goal it saves (crates/urbudget-core/src/target_changes/form.rs). Each case is a category (put into `budget`, the only one) and a target editor's `form`; `goal` is the goal the engine builds from that form (form::goal_for) (null: a plain amount each month, no goal), which `setTarget` and `setTargetChange` save from the same form. A refused one has `error` (form.rs FormError::code) and `message`, the English words the read fails with. Amounts are USD cents (goal_target, in YNAB's thousandths, is ten times the amount). The engine replays every case (target_changes/form/tests.rs); each app can run its wiring against the same file.",
+  "budget": {"schemaVersion": 2, "name": "Target form", "currency": "USD", "accounts": [], "categories": [], "transactions": [], "assignments": []},
+  "cases": [
+    {
+      "name": "newTarget",
+      "about": "No target yet: the fields a new one opens with save a monthly set-aside target starting in the month shown, due on the last day.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1}
+    },
+    {
+      "name": "plainAmountStaysPlain",
+      "about": "A plain amount each month (no goal) saved as it opened stays one: no goal.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "goal": null
+    },
+    {
+      "name": "plainAmountNewAmountStaysPlain",
+      "about": "Only its amount changed, a plain amount stays plain.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 20000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "goal": null
+    },
+    {
+      "name": "plainAmountWithTheFieldsAsTheAppOpenedThem",
+      "about": "The same with the fields as the app opened them, sent as `opened`.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "opened": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "goal": null
+    },
+    {
+      "name": "plainAmountDueDayMakesAGoal",
+      "about": "A due day chosen is timing: it becomes a goal.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 15, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": false},
+      "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 15}
+    },
+    {
+      "name": "plainAmountSnoozedMakesAGoal",
+      "about": "Snoozed for the month shown, it needs a goal to say so.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-28", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false, "snoozed": true},
+      "goal": {"goal_type": "NEED", "goal_target": 300000, "goal_creation_month": "2027-01-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_snoozed_at": "2027-01-01"}
+    },
+    {
+      "name": "newTargetRefill",
+      "about": "A new refill target starts in the month shown.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "refill", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-02-28", "start": "2027-02"}, "amount": 10000, "month": "2027-02", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 100000, "goal_creation_month": "2027-02-01", "goal_needs_whole_amount": false, "goal_cadence": 1, "goal_cadence_frequency": 1}
+    },
+    {
+      "name": "newTargetBalance",
+      "about": "A new balance starts in the month shown, though it has no Start field.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "TB", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-02-28", "start": "2027-02"}, "amount": 10000, "month": "2027-02", "from": null, "newChange": false},
+      "goal": {"goal_type": "TB", "goal_target": 100000, "goal_creation_month": "2027-02-01"}
+    },
+    {
+      "name": "newTargetBalanceByDate",
+      "about": "A new balance by a date, due on the date its field opened with.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-02-28", "start": "2027-02"}, "amount": 10000, "month": "2027-02", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2027-02-01", "goal_target_date": "2027-02-28"}
+    },
+    {
+      "name": "newTargetWeekly",
+      "about": "A new weekly target starts in the month shown, on Sunday unless another day is chosen.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-10-28", "start": "2026-10"}, "amount": 5000, "month": "2026-10", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 50000, "goal_creation_month": "2026-10-01", "goal_needs_whole_amount": true, "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 0}
+    },
+    {
+      "name": "monthlyDayEditKeepsFirstDueMonth_goal_target_date",
+      "about": "A monthly target's new due day keeps its first due month (goal_target_date) and fields UrBudget doesn't know.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 20000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_creation_month": "2027-01-01", "goal_target_date": "2027-03-01", "provider": "kept"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 15, "due": "2027-03-01", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_creation_month": "2027-01-01", "goal_target_date": "2027-03-01", "provider": "kept", "goal_cadence_frequency": 1, "goal_day": 15, "goal_needs_whole_amount": true, "goal_target": 300000}
+    },
+    {
+      "name": "monthlyDayEditKeepsFirstDueMonth_goal_target_month",
+      "about": "A monthly target's new due day keeps its first due month (goal_target_month) and fields UrBudget doesn't know.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 20000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_creation_month": "2027-01-01", "goal_target_month": "2027-03-01", "provider": "kept"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 15, "due": "2027-03-01", "start": "2027-01"}, "amount": 30000, "month": "2027-01", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_creation_month": "2027-01-01", "goal_target_month": "2027-03-01", "provider": "kept", "goal_cadence_frequency": 1, "goal_day": 15, "goal_needs_whole_amount": true, "goal_target": 300000}
+    },
+    {
+      "name": "weeklyAmountOnlyKeepsCreationDay",
+      "about": "Only the amount: a weekly target keeps its creation day (October still has two Saturdays from the 20th, not five).",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 20000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 200000, "goal_creation_month": "2026-10-20"}
+    },
+    {
+      "name": "everyOtherWeekAmountOnlyKeepsAnchor",
+      "about": "Only the amount: every other Saturday keeps the date its weeks count from.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2026-10-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2026-10-10", "start": "2026-10"}, "amount": 6000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 60000, "goal_target_date": "2026-10-10", "goal_creation_month": "2026-10-01"}
+    },
+    {
+      "name": "unchangedWeeklySavesAsItWas",
+      "about": "Saved with no changes, the goal is as it was.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}
+    },
+    {
+      "name": "unchangedImportSavesAsItWas",
+      "about": "An imported monthly target first due a month after it starts, saved with no changes: nothing of it is rewritten.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 200000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_creation_month": "2025-02-01", "goal_target_month": "2025-03-01", "goal_day": null, "goal_needs_whole_amount": true, "goal_target": 2000000, "provider_field": "kept"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-03-01", "start": "2025-02"}, "amount": 200000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_creation_month": "2025-02-01", "goal_target_month": "2025-03-01", "goal_day": null, "goal_needs_whole_amount": true, "goal_target": 2000000, "provider_field": "kept"}
+    },
+    {
+      "name": "importWithoutStartStillHasNone",
+      "about": "A goal that never said when it started still doesn't.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 200000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_target_month": "2025-03-01", "goal_day": null, "goal_needs_whole_amount": true, "goal_target": 2000000, "provider_field": "kept"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-03-01", "start": "2026-12"}, "amount": 200000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_target_month": "2025-03-01", "goal_day": null, "goal_needs_whole_amount": true, "goal_target": 2000000, "provider_field": "kept"}
+    },
+    {
+      "name": "refillIsNotTiming",
+      "about": "Set aside to refill isn't timing: only the whole-amount flag changes.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "refill", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": false, "goal_target": 100000, "goal_creation_month": "2026-10-20"}
+    },
+    {
+      "name": "refillKeepsAYearlyPeriod",
+      "about": "A yearly target switched to refill keeps its date, start and fields.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 13, "goal_target_date": "2027-01-31", "goal_creation_month": "2026-10-01", "source": "retained", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "refill", "cadence": 13, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-31", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 13, "goal_target_date": "2027-01-31", "goal_creation_month": "2026-10-01", "source": "retained", "goal_target": 100000, "goal_needs_whole_amount": false}
+    },
+    {
+      "name": "anotherWeekdayIsNewTiming",
+      "about": "Another weekday is new timing: written afresh, counted from its start, not the old anchor.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2026-10-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 0, "monthDay": 0, "due": "2026-10-10", "start": "2026-10"}, "amount": 5000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 0, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_creation_month": "2026-10-01"}
+    },
+    {
+      "name": "anotherIntervalKeepsCreationDay",
+      "about": "Every two weeks instead of one is new timing, but the target still started on the 20th.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}
+    },
+    {
+      "name": "everyThirdWeekCountsAfresh",
+      "about": "Every third week is new timing: its weeks count afresh from its start.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2026-10-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 3, "weekday": 6, "monthDay": 0, "due": "2026-10-10", "start": "2026-10"}, "amount": 5000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 3, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_creation_month": "2026-10-01"}
+    },
+    {
+      "name": "movedStartIsItsFirst",
+      "about": "A start moved to another month starts on its 1st.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-11"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-11-01"}
+    },
+    {
+      "name": "intervalZeroReadsAsOne",
+      "about": "An import's interval of 0 is every month, as the engine reads it: saved unchanged, it stays as it was.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 0, "goal_day": 12, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 12, "due": "2026-12-28", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 0, "goal_day": 12, "goal_target": 100000}
+    },
+    {
+      "name": "monthDayZeroReadsAsTheFirst",
+      "about": "A monthly day 0 is the 1st, as the engine reads it: the form opens on the 1st, and saved so it stays as it was.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_day": 0, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 1, "due": "2026-12-28", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_day": 0, "goal_target": 100000}
+    },
+    {
+      "name": "nullWholeAmountFlagStays",
+      "about": "A null whole-amount flag reads as set aside: saved as set aside, it stays null.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": null, "goal_creation_month": "2026-10-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 12000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": null, "goal_creation_month": "2026-10-01", "goal_target": 120000}
+    },
+    {
+      "name": "typelessGoalIsMonthlyFunding",
+      "about": "A goal without a kind is a Monthly savings builder, as the engine reads it: an amount-only edit keeps it one.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 3000, "goal": {"goal_target": 30000, "goal_creation_month": "2026-01-01"}},
+      "form": {"fields": {"behaviour": "MF", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-01"}, "amount": 4000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "MF", "goal_target": 40000, "goal_creation_month": "2026-01-01"}
+    },
+    {
+      "name": "weeklyToBalanceByDate",
+      "about": "Another kind starts a goal afresh: a weekly target's anchor and day don't come along.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_target_date": "2026-10-01", "goal_day": 4, "goal_cadence_frequency": 2, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 2, "interval": 2, "weekday": 4, "monthDay": 0, "due": "2027-03-31", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-12-01", "goal_target_date": "2027-03-31"}
+    },
+    {
+      "name": "everyTwoMonthsToMonthlyDropsItsDate",
+      "about": "A target that becomes plain monthly loses the date it had, which would spread its amount.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 3, "goal_target_date": "2026-12-15", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-15", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 100000}
+    },
+    {
+      "name": "everyOtherMonthToMonthlyDropsItsDate",
+      "about": "Every other month to every month: its imported first due month goes too.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 2, "goal_target_month": "2026-12-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-01", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 100000}
+    },
+    {
+      "name": "importedMonthlyRefillKeepsFirstDue",
+      "about": "An imported monthly target keeps its first due month through a switch to refill.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_target_month": "2025-03-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "refill", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-03-01", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_target_month": "2025-03-01", "goal_target": 100000, "goal_needs_whole_amount": false}
+    },
+    {
+      "name": "monthlyDayGoesWhenEveryTwoMonths",
+      "about": "A monthly target's day goes when it repeats every two months: its date takes over.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 10, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 2, "weekday": 0, "monthDay": 10, "due": "2027-01-10", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 2, "goal_target_date": "2027-01-10", "goal_needs_whole_amount": true, "goal_target": 100000}
+    },
+    {
+      "name": "monthlyDayGoesWhenYearly",
+      "about": "The same when it becomes yearly.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_day": 10, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 13, "interval": 1, "weekday": 0, "monthDay": 10, "due": "2027-06-10", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 13, "goal_cadence_frequency": 1, "goal_target_date": "2027-06-10", "goal_needs_whole_amount": true, "goal_target": 100000}
+    },
+    {
+      "name": "weeklyKeepsItsWeekdayThroughAnInterval",
+      "about": "A weekly target keeps its weekday through a change of how many weeks.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 3, "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 3, "monthDay": 0, "due": "2026-12-28", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 3, "goal_needs_whole_amount": true, "goal_target": 100000}
+    },
+    {
+      "name": "anotherKindKeepsItsStartAsABalance",
+      "about": "A balance by a date made a balance keeps the start it had (a balance has no Start field).",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 1000, "goal": {"goal_type": "TBD", "goal_target_date": "2027-06-30", "goal_creation_month": "2026-05-01"}},
+      "form": {"fields": {"behaviour": "TB", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-06-30", "start": "2026-05"}, "amount": 1000, "month": "2027-02", "from": null, "newChange": false},
+      "goal": {"goal_type": "TB", "goal_target": 10000, "goal_creation_month": "2026-05-01"}
+    },
+    {
+      "name": "anotherKindKeepsItsStartAsANeed",
+      "about": "Made a set-aside target, it keeps the start it had too.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 1000, "goal": {"goal_type": "TBD", "goal_target_date": "2027-06-30", "goal_creation_month": "2026-05-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-06-30", "start": "2026-05"}, "amount": 1000, "month": "2027-02", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 10000, "goal_creation_month": "2026-05-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1}
+    },
+    {
+      "name": "balanceIgnoresAHiddenStart",
+      "about": "A Starts moved before switching to a balance isn't saved: a balance has no Start field, so it keeps the stored start.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 1000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_creation_month": "2026-10-01", "goal_target": 10000}},
+      "form": {"fields": {"behaviour": "TB", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "start": "2027-03"}, "amount": 1000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TB", "goal_target": 10000, "goal_creation_month": "2026-10-01"}
+    },
+    {
+      "name": "importedMonthlyFundingToBalance",
+      "about": "An imported Monthly savings builder with no start made a balance is a new one: it starts in the month shown.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "MF", "goal_target": 50000}},
+      "form": {"fields": {"behaviour": "TB", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0}, "amount": 5000, "month": "2026-09", "from": null, "newChange": false},
+      "goal": {"goal_type": "TB", "goal_target": 50000, "goal_creation_month": "2026-09-01"}
+    },
+    {
+      "name": "importedMonthlyFundingKeptHasNoStart",
+      "about": "Left the kind it is, it keeps having no start.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "MF", "goal_target": 50000}},
+      "form": {"fields": {"behaviour": "MF", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0}, "amount": 6000, "month": "2026-09", "from": null, "newChange": false},
+      "goal": {"goal_type": "MF", "goal_target": 60000}
+    },
+    {
+      "name": "undatedByDateGetsTheDateShown",
+      "about": "A balance by a date stored without one is saved with the date its field shows.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_creation_month": "2026-10-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_creation_month": "2026-10-01", "goal_target": 100000, "goal_target_date": "2026-12-28"}
+    },
+    {
+      "name": "newDateDropsAnImportedTargetMonth",
+      "about": "A new date for a balance by a date replaces an imported target month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target_month": "2027-06", "goal_creation_month": "2026-10-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-08-31", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_creation_month": "2026-10-01", "goal_target": 100000, "goal_target_date": "2027-08-31"}
+    },
+    {
+      "name": "hiddenIntervalIsWrittenAsTheEngineReadsIt",
+      "about": "Every three months has no interval field: one of 0 is written as 1.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 4, "goal_cadence_frequency": 0, "goal_target_date": "2027-01-31", "goal_creation_month": "2026-10-01", "goal_target": 100000}},
+      "form": {"fields": {"behaviour": "set", "cadence": 4, "interval": 0, "weekday": 0, "monthDay": 0, "due": "2027-02-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 4, "goal_cadence_frequency": 1, "goal_target_date": "2027-02-28", "goal_creation_month": "2026-10-01", "goal_target": 100000, "goal_needs_whole_amount": true}
+    },
+    {
+      "name": "snoozeSwitchOn",
+      "about": "Snoozed for the month shown.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": true},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-01"}
+    },
+    {
+      "name": "snoozeSwitchOffClearsASnooze",
+      "about": "The switch off clears a snooze the goal had.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": null}
+    },
+    {
+      "name": "snoozeSwitchOffLeavesNoneAsNone",
+      "about": "The switch off with no snooze stored adds none.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false, "snoozed": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}
+    },
+    {
+      "name": "noSwitchKeepsTheSnooze",
+      "about": "Where the form has no switch, a snooze stays as stored, a date-time from YNAB too.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-03T09:30:00"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2026-12-28", "start": "2026-10"}, "amount": 10000, "month": "2027-01", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-03T09:30:00"}
+    },
+    {
+      "name": "newChangeCarriesTheWeeksOn",
+      "about": "A new change copying every second Saturday from October goes on in the same weeks: it says where they counted from, and starts in its own month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_creation_month": "2026-10-20", "goal_cadence": 2, "goal_day": 6, "goal_cadence_frequency": 2}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2027-01-28", "start": "2026-10"}, "amount": 12000, "month": "2026-12", "from": "2027-01", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_creation_month": "2027-01-01", "goal_cadence": 2, "goal_day": 6, "goal_cadence_frequency": 2, "goal_target": 120000, "goal_target_date": "2026-10-01"}
+    },
+    {
+      "name": "newChangeOnAnotherWeekdayStartsItsOwnWeeks",
+      "about": "On another weekday, its weeks start afresh in its own month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_creation_month": "2026-10-20", "goal_cadence": 2, "goal_day": 6, "goal_cadence_frequency": 2}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 1, "monthDay": 0, "due": "2027-01-28", "start": "2026-10"}, "amount": 12000, "month": "2026-12", "from": "2027-01", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_creation_month": "2027-01-01", "goal_cadence": 2, "goal_day": 1, "goal_cadence_frequency": 2, "goal_target": 120000, "goal_needs_whole_amount": true}
+    },
+    {
+      "name": "newChangeKeepsARealAnchor",
+      "about": "A version with a real anchor date keeps it.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_creation_month": "2026-10-20", "goal_cadence": 2, "goal_day": 6, "goal_cadence_frequency": 2, "goal_target_date": "2026-10-24"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2026-10-24", "start": "2026-10"}, "amount": 12000, "month": "2026-12", "from": "2027-01", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_creation_month": "2027-01-01", "goal_cadence": 2, "goal_day": 6, "goal_cadence_frequency": 2, "goal_target": 120000, "goal_target_date": "2026-10-24"}
+    },
+    {
+      "name": "newChangeFromEveryOtherSaturday",
+      "about": "A new change from March copying every other Saturday from the 10th: its month is its start, its weeks keep their rhythm.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 5000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2026-10-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2026-10-10", "start": "2026-10"}, "amount": 7000, "month": "2026-12", "from": "2027-03", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 70000, "goal_target_date": "2026-10-10", "goal_creation_month": "2027-03-01"}
+    },
+    {
+      "name": "newChangeLeavesTheMonthsSnoozeBehind",
+      "about": "A new change copies the month shown's target without its snooze, which was that month's.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_snoozed_at": "2026-12-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 6, "monthDay": 0, "due": "2027-02-28", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": "2027-02", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2027-02-01"}
+    },
+    {
+      "name": "newChangeToABalance",
+      "about": "A new change to a balance starts in its own month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 1, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 100000, "goal_creation_month": "2026-10-20"}},
+      "form": {"fields": {"behaviour": "TB", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "start": "2026-10"}, "amount": 5000, "month": "2026-10", "from": "2027-03", "newChange": true},
+      "goal": {"goal_type": "TB", "goal_target": 50000, "goal_creation_month": "2027-03-01"}
+    },
+    {
+      "name": "newChangeOfAPlainAmountStaysPlain",
+      "about": "A new change copying a plain amount each month, its amount changed, is a plain amount too.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 30000},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-03-28", "start": "2026-12"}, "amount": 35000, "month": "2026-12", "from": "2027-03", "newChange": true},
+      "goal": null
+    },
+    {
+      "name": "newChangeCopiesTheChangeInEffect",
+      "about": "In a month a change is in effect, a new change copies that change, not the category's own target.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 150000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 150000, "goal_creation_month": "2026-06-01"}, "targetChanges": [{"from": "2027-01", "target": 165000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1650000, "goal_creation_month": "2027-01-01", "goal_day": 5}}]},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 5, "due": "2027-07-28", "start": "2027-01"}, "amount": 170000, "month": "2027-02", "from": "2027-07", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1700000, "goal_creation_month": "2027-07-01", "goal_day": 5}
+    },
+    {
+      "name": "storedChangeSavedAsItWas",
+      "about": "A change ahead saved as it was is the change as stored.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 150000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 150000, "goal_creation_month": "2026-06-01"}, "targetChanges": [{"from": "2027-03", "target": 5000, "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2027-03-01"}}]},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 2, "weekday": 6, "monthDay": 0, "due": "2026-10-10", "start": "2027-03"}, "amount": 5000, "month": "2026-12", "from": "2027-03", "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 2, "goal_cadence_frequency": 2, "goal_day": 6, "goal_needs_whole_amount": true, "goal_target": 50000, "goal_target_date": "2026-10-10", "goal_creation_month": "2027-03-01"}
+    },
+    {
+      "name": "storedChangeGone",
+      "about": "A change that's gone (removed on another device) saves as a new target from its month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 150000, "goal": {"goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 150000, "goal_creation_month": "2026-06-01"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-03-28"}, "amount": 5000, "month": "2026-12", "from": "2027-03", "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 50000, "goal_creation_month": "2027-03-01", "goal_needs_whole_amount": true, "goal_cadence": 1, "goal_cadence_frequency": 1}
+    },
+    {
+      "name": "balanceByDateBeforeItStarts",
+      "about": "Due once before the month it starts, it would never ask for anything.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-11-30", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "dueBeforeStart",
+      "message": "A target due once can't be due before the month it starts."
+    },
+    {
+      "name": "onceByDateBeforeItStarts",
+      "about": "The same for a need once by a date.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-11-30", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "dueBeforeStart",
+      "message": "A target due once can't be due before the month it starts."
+    },
+    {
+      "name": "balanceByDateInItsMonth",
+      "about": "Due in the month it starts is fine.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-03", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-12-01", "goal_target_date": "2026-12-03"}
+    },
+    {
+      "name": "onceByDateInItsMonth",
+      "about": "A need once by a date, in its month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-03", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 100000, "goal_creation_month": "2026-12-01", "goal_needs_whole_amount": true, "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_target_date": "2026-12-03"}
+    },
+    {
+      "name": "yearlyFirstDueBeforeItStarts",
+      "about": "A repeating target isn't due once: its first date rolls on.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 13, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-11-30", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_target": 100000, "goal_creation_month": "2026-12-01", "goal_needs_whole_amount": true, "goal_cadence": 13, "goal_cadence_frequency": 1, "goal_target_date": "2025-11-30"}
+    },
+    {
+      "name": "startMovedPastTheDate",
+      "about": "Needed by 15 January, its start moved to March: refused while the date stays.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 100000, "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2026-12-01", "goal_target_date": "2027-01-15"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-15", "start": "2027-03"}, "amount": 100000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "dueBeforeStart",
+      "message": "A target due once can't be due before the month it starts."
+    },
+    {
+      "name": "startMovedWithTheDate",
+      "about": "Once the date follows into March, it saves.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 100000, "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2026-12-01", "goal_target_date": "2027-01-15"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-03-15", "start": "2027-03"}, "amount": 100000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2027-03-01", "goal_target_date": "2027-03-15"}
+    },
+    {
+      "name": "newChangeDueBeforeItsMonth",
+      "about": "A new change from May copying it, due in January: refused.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 100000, "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2026-12-01", "goal_target_date": "2027-01-15"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-15", "start": "2026-12"}, "amount": 100000, "month": "2026-12", "from": "2027-05", "newChange": true},
+      "error": "dueBeforeStart",
+      "message": "A target due once can't be due before the month it starts."
+    },
+    {
+      "name": "newChangeDueInItsMonth",
+      "about": "Its date moved into May, it saves.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 100000, "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2026-12-01", "goal_target_date": "2027-01-15"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-05-15", "start": "2026-12"}, "amount": 100000, "month": "2026-12", "from": "2027-05", "newChange": true},
+      "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_target": 1000000, "goal_creation_month": "2027-05-01", "goal_target_date": "2027-05-15"}
+    },
+    {
+      "name": "newBalanceChangeDueBeforeItsMonth",
+      "about": "A new change from January copying a balance due in December: refused.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-06-01", "goal_target_date": "2026-12-15"}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-15", "start": "2026-06"}, "amount": 10000, "month": "2026-12", "from": "2027-01", "newChange": true},
+      "error": "dueBeforeStart",
+      "message": "A target due once can't be due before the month it starts."
+    },
+    {
+      "name": "newBalanceChangeDueInItsMonth",
+      "about": "Due in January, it saves.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-06-01", "goal_target_date": "2026-12-15"}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-01-10", "start": "2026-06"}, "amount": 10000, "month": "2026-12", "from": "2027-01", "newChange": true},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2027-01-01", "goal_target_date": "2027-01-10"}
+    },
+    {
+      "name": "importDueEarlierInItsStartMonth",
+      "about": "An import made on the 20th, due on the 5th of that month: in its month, so it saves.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_target_date": "2026-10-05"}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-10-05", "start": "2026-10"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2026-10-20", "goal_target_date": "2026-10-05"}
+    },
+    {
+      "name": "importLongPastItsDate",
+      "about": "An import long past its date, started before it, still saves.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2025-01-01", "goal_target_month": "2025-06-01"}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-06-01", "start": "2025-01"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2025-01-01", "goal_target_month": "2025-06-01"}
+    },
+    {
+      "name": "importWithAMonthForItsDate",
+      "about": "An import whose date is a month, started before it.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2025-01-15", "goal_target_month": "2025-06"}},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-06-01", "start": "2025-01"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "TBD", "goal_target": 100000, "goal_creation_month": "2025-01-15", "goal_target_month": "2025-06"}
+    },
+    {
+      "name": "importOnceWithNoStart",
+      "about": "An import due once that says no start saves as it is.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 10000, "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_target": 100000, "goal_target_date": "2025-06-30"}},
+      "form": {"fields": {"behaviour": "set", "cadence": 0, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2025-06-30", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "goal": {"goal_type": "NEED", "goal_cadence": 0, "goal_target": 100000, "goal_target_date": "2025-06-30"}
+    },
+    {
+      "name": "intervalOutOfRange",
+      "about": "A weekly target every 101 weeks.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 101, "weekday": 0, "monthDay": 0, "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "interval",
+      "message": "Choose an interval from 1 to 100."
+    },
+    {
+      "name": "intervalZero",
+      "about": "Monthly every 0 months.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 0, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "interval",
+      "message": "Choose an interval from 1 to 100."
+    },
+    {
+      "name": "dueDateMissing",
+      "about": "A yearly target with no first due date.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 13, "interval": 1, "weekday": 0, "monthDay": 0, "due": "", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "dueDate",
+      "message": "Choose a due date."
+    },
+    {
+      "name": "reachByDateNotReal",
+      "about": "A balance by 30 February.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "TBD", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2027-02-30", "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "reachBy",
+      "message": "Choose a date to reach it by."
+    },
+    {
+      "name": "amountTooLarge",
+      "about": "More than an amount can be.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-12"}, "amount": 1000000000001, "month": "2026-12", "from": null, "newChange": false},
+      "error": "amountTooLarge",
+      "message": "Amount too large"
+    },
+    {
+      "name": "amountBelowZero",
+      "about": "A negative amount.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2026-12"}, "amount": -1, "month": "2026-12", "from": null, "newChange": false},
+      "error": "amount",
+      "message": "Enter a positive amount."
+    },
+    {
+      "name": "weekdayPastSaturday",
+      "about": "A weekday the calculator can't read.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 2, "interval": 1, "weekday": 7, "monthDay": 0, "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "field:goal_day",
+      "message": "Category “Groceries” (c) has invalid target field goal_day."
+    },
+    {
+      "name": "monthDayPastTheLast",
+      "about": "A day of the month past the 31st.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 32, "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "field:goal_day",
+      "message": "Category “Groceries” (c) has invalid target field goal_day."
+    },
+    {
+      "name": "unknownBehaviour",
+      "about": "A behaviour no editor offers.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "LOAN", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "start": "2026-12"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "field:goal_type",
+      "message": "Category “Groceries” (c) has invalid target field goal_type."
+    },
+    {
+      "name": "monthShownNotAMonth",
+      "about": "The month shown isn't one.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "start": "2026-12"}, "amount": 10000, "month": "2026-13", "from": null, "newChange": false},
+      "error": "month",
+      "message": "Choose a valid month."
+    },
+    {
+      "name": "startNotAMonth",
+      "about": "A start that isn't a month.",
+      "category": {"id": "c", "name": "Groceries", "group": "Everyday", "target": 0},
+      "form": {"fields": {"behaviour": "set", "cadence": 1, "interval": 1, "weekday": 0, "monthDay": 0, "due": "2026-12-28", "start": "2027-1"}, "amount": 10000, "month": "2026-12", "from": null, "newChange": false},
+      "error": "month",
+      "message": "Choose a valid month."
+    }
+  ]
+}

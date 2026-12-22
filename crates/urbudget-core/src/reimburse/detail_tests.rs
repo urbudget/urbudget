@@ -217,3 +217,28 @@ fn an_archived_child_comes_back_through_the_command() {
         "deposit": {"id": "back", "accountId": "cash", "date": "2026-10-20"}})).unwrap().budget;
     assert_eq!(back(find(&saved, "back"), "old"), [(Some("food"), Some("sc-old"), 800)]);
 }
+
+/// The bulk read every register reads its money-back marks and figures from.
+#[test]
+fn the_reimbursements_read_gives_each_expenses_figures_and_the_deposits() {
+    let b = reimburse(receipt(), new_deposit("a4-receipt", 2000, "back-1")).unwrap();
+    let read = commands::read(&b, "reimbursements", &json!({})).unwrap();
+    // 50.00 spent, 20.00 back so far.
+    assert_eq!(read, json!({"expenses": {"a4-receipt": {"spent": 5000, "reimbursed": 2000, "state": "partial"}}, "deposits": ["back-1"]}));
+    let b = reimburse(b, new_deposit("a4-receipt", 3000, "back-2")).unwrap();
+    let o = overview(&b, None);
+    assert_eq!((o.expenses["a4-receipt"].state, o.deposits.len()), (BackState::Full, 2));
+    // Asked for by ID, an expense with nothing back yet is there as none; money in or a transfer isn't.
+    let mut b = receipt();
+    b.transactions.push(tx("pay", "cash", json!([{"categoryId": null, "amount": 9000}])));
+    let ids = ["a4-receipt".to_owned(), "pay".to_owned()].into_iter().collect();
+    let o = overview(&b, Some(&ids));
+    assert_eq!(o.expenses.keys().collect::<Vec<_>>(), vec!["a4-receipt"]);
+    assert_eq!((o.expenses["a4-receipt"].spent, o.expenses["a4-receipt"].state), (5000, BackState::None));
+    // The deposits and expenses it marks are the registers' marks.
+    let b = reimburse(receipt(), new_deposit("a4-receipt", 2000, "back-1")).unwrap();
+    let m = marks(&b);
+    let o = overview(&b, None);
+    assert_eq!(o.deposits.iter().map(String::as_str).collect::<std::collections::HashSet<_>>(), m.reimbursement);
+    assert_eq!(o.expenses.keys().map(String::as_str).collect::<std::collections::HashSet<_>>(), m.reimbursed);
+}

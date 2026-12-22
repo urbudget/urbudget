@@ -214,10 +214,10 @@ pub fn enforce(basis: &Basis, patch: &Patch, incoming: u32, as_of: Option<&str>,
     Ok(checked)
 }
 
-/// The stateless `editPreview` read: the review of `steps` or a `patch` over `budget`, which
-/// is the saved budget at `revision`, as the caller holds it in full. A native app holding a
-/// light copy asks its runtime's `edit_preview` instead, which knows the stored records.
-pub fn preview(budget: &Budget, p: &Value) -> Result<Review, String> {
+/// For tests: the review of `steps` or a `patch` over `budget`, the saved budget at `revision`.
+/// The apps ask their runtime's `edit_preview`, which knows the stored records.
+#[cfg(test)]
+pub(crate) fn preview(budget: &Budget, p: &Value) -> Result<Review, String> {
     let revision = p["revision"].as_i64().ok_or_else(|| "Missing revision".to_owned())?;
     let mut after = budget.clone();
     if let Some(steps) = p.get("steps").filter(|s| !s.is_null()) {
@@ -229,11 +229,10 @@ pub fn preview(budget: &Budget, p: &Value) -> Result<Review, String> {
     } else {
         return Err("Missing steps or patch".into());
     }
-    crate::investments::settle(&mut after);
-    crate::domain::validate(&after)?;
+    let patch = crate::store::prepare_local(budget, &mut after, false)?;
     let content = format::required(budget);
     let basis = Basis { before: budget, revision, schema: budget.schema_version, content: &content };
-    review(&basis, &Patch::diff(budget, &after), after.schema_version, p["asOfMonth"].as_str())
+    review(&basis, &patch, after.schema_version, p["asOfMonth"].as_str())
 }
 
 pub fn confirm_reconciled() -> String {
@@ -364,8 +363,8 @@ mod tests {
         let other = Approval { preview_key: "another review".into() };
         assert_eq!(enforce(&b, &patch, 2, None, Some(&other)).unwrap().schema, 3);
         // A schema this build doesn't know is refused, approved or not.
-        assert!(format::is_update_required(&enforce(&b, &patch, 4, None, None).unwrap_err()));
-        assert!(format::is_update_required(&enforce(&b, &patch, 4, None, Some(&other)).unwrap_err()));
+        assert!(format::is_update_required(&enforce(&b, &patch, format::MAX_BUDGET_SCHEMA + 1, None, None).unwrap_err()));
+        assert!(format::is_update_required(&enforce(&b, &patch, format::MAX_BUDGET_SCHEMA + 1, None, Some(&other)).unwrap_err()));
     }
 
     #[test]

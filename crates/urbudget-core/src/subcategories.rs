@@ -106,14 +106,6 @@ pub fn restate(s: &mut Split, category: Option<String>) {
     }
     crate::ledger::set_category(s, category);
 }
-/// The same for a stored line (a schedule template's), called before its `categoryId` is set.
-pub fn restate_json(split: &mut Value, category: Option<&str>) {
-    if split.get("categoryId").and_then(Value::as_str) != category {
-        if let Some(line) = split.as_object_mut() {
-            line.remove(REFERENCE);
-        }
-    }
-}
 /// Takes every child off a stored transaction's lines: for records only the person may label,
 /// such as a schedule an assistant proposes (plan section 3.7: proposals stay parent-only).
 pub fn strip_json(transaction: &mut Value) {
@@ -284,7 +276,7 @@ impl<'a> Lines<'a> {
     /// isn't a placeholder.
     pub fn ordinary(&self, category: &str) -> bool {
         self.ordinary.get_or_init(|| self.b.categories.iter()
-            .filter(|c| c.payment_account().is_none() && !placeholder(c))
+            .filter(|c| c.payment_account().is_none() && !c.placeholder())
             .map(|c| c.id.as_str()).collect())
             .contains(category)
     }
@@ -324,11 +316,6 @@ impl<'a> Lines<'a> {
         )
     }
 }
-/// `workflows::placeholder` for one category.
-fn placeholder(c: &crate::domain::Category) -> bool {
-    c.id == "local-uncategorized" || c.name == "Uncategorized" || c.name == "Uncategorized Transactions"
-}
-
 /// Which lines a report or a filter means under a category (for 08's reports and the
 /// assistant): `{"categoryId":"food"}` or `"detail":"all"` for every line, `"plain"` for the
 /// parent's own spending and `"child"` with `subcategoryId` for one child. A reference that
@@ -539,6 +526,13 @@ impl Touched {
         ids.extend(t.splits.iter().filter_map(crate::reimburse::link).map(str::to_owned));
         Self { transactions: Some(ids), extras: Some(HashSet::new()), categories: false }
     }
+    /// New transactions being added together, and the expenses their lines pay back.
+    pub fn transactions(ts: &[Transaction]) -> Self {
+        let ids = ts.iter().flat_map(|t| {
+            std::iter::once(t.id.clone()).chain(t.splits.iter().filter_map(crate::reimburse::link).map(str::to_owned))
+        });
+        Self { transactions: Some(ids.collect()), extras: Some(HashSet::new()), categories: false }
+    }
     /// What a patch changes. Deleted transactions are included for what they were: a schedule
     /// made from one carries its choice.
     pub fn patch(p: &Patch) -> Self {
@@ -658,9 +652,9 @@ pub enum Mode {
     /// A result stored as sent (an app's whole budget, a finished edit): the same refusals, and a
     /// carried child left as it is, since it reads as the parent's own spending anyway.
     Check,
-    /// The desktop window's draft, which also carries its undo and redo: as `Check`, and an
-    /// archived choice coming back is history, not a new pick (the window's pickers offer none).
-    Draft,
+    /// Scheduled postings (`Store::run_schedules`): as `Check`, and an archived choice coming back
+    /// is the schedule's own, not a new pick.
+    Schedules,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -685,7 +679,7 @@ fn decide(old: Option<&Vec<Pair>>, category: Option<&str>, child: &str, now: Res
         return Ok(valid);
     }
     match now {
-        Resolution::Valid(d) if !d.archived || authorized || mode == Mode::Draft => Ok(true),
+        Resolution::Valid(d) if !d.archived || authorized || mode == Mode::Schedules => Ok(true),
         // A copy of history that no longer holds (an occurrence of a stale template) drops it.
         _ if authorized => Ok(false),
         Resolution::Valid(_) => Err(t!("This subcategory is archived. Restore it or choose another.")),
@@ -807,29 +801,35 @@ fn review(before: &Before, after: &Budget, touched: &Touched, mode: Mode) -> Res
     Ok(clears)
 }
 
-/// Checks a write the engine stores as it is (`Mode::Check` or `Mode::Draft`): refuses new
-/// choices that don't hold, archived new picks (except in a draft) and broken definitions.
+/// Checks a write the engine stores as it is (`Mode::Check` or `Mode::Schedules`): refuses new
+/// choices that don't hold, archived new picks (except in scheduled postings) and broken definitions.
 pub fn validate_write(before: &Before, after: &Budget, touched: &Touched, mode: Mode) -> Result<(), String> {
     review(before, after, touched, mode).map(drop)
 }
 /// Finishes a deliberate save (`Mode::Save`): refuses what [`validate_write`] refuses and clears
 /// children carried where they no longer hold. The result goes back to the app as its patch.
 pub fn settle(before: &Before, after: &mut Budget, touched: &Touched) -> Result<(), String> {
+    let mut templates = vec![];
     for clear in review(before, after, touched, Mode::Save)? {
         let json = |b: &mut Budget, key: &str, i: usize| b.extra.get_mut(key).and_then(|v| v.get_mut(i)).and_then(Value::as_object_mut)
             .map(|record| record.remove(REFERENCE));
         match clear {
             Clear::Line(t, s) => set_child(&mut after.transactions[t].splits[s], None),
-            Clear::Template(i, j) => {
-                if let Some(split) = after.extra.get_mut("schedules").and_then(|v| v.get_mut(i))
-                    .and_then(|s| s.pointer_mut(&format!("/transaction/splits/{j}"))).and_then(Value::as_object_mut)
-                {
-                    split.remove(REFERENCE);
-                }
-            }
+            Clear::Template(i, j) => templates.push((i, j)),
             Clear::Payee(i) => { json(after, "payees", i); }
             Clear::Rule(i) => { json(after, "payeeRules", i); }
         }
+    }
+    if templates.is_empty() {
+        return Ok(());
+    }
+    if let Some(mut schedules) = crate::stored::schedules(after)? {
+        for (i, j) in templates {
+            if let Some(line) = schedules.get_mut(i).and_then(|s| s.transaction.splits.get_mut(j)) {
+                line.set_child(None);
+            }
+        }
+        crate::stored::put_schedules(after, &schedules);
     }
     Ok(())
 }

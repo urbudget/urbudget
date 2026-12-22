@@ -56,7 +56,6 @@ pub async fn dispatch(
         "assistant_rename_thread" => encoded(assistant_rename_thread(db, assistant, argument(&params, "id")?, argument(&params, "title")?)?),
         "assistant_continue" => encoded(assistant_continue(db, assistant, argument(&params, "threadId")?)?),
         "assistant_rate" => encoded(assistant_rate(db, assistant, argument(&params, "threadId")?, argument(&params, "index")?, optional(&params, "up")?)?),
-        "assistant_notes" => encoded(assistant_notes(db, optional(&params, "patch")?, argument(&params, "notes")?)?),
         "assistant_delete_thread" => encoded(assistant_delete_thread(db, assistant, argument(&params, "id")?)?),
         "assistant_delete_all" => encoded(assistant_delete_all(db, assistant)?),
         "assistant_attach" => encoded(assistant_attach(db, assistant, argument(&params, "name")?, argument(&params, "data")?)?),
@@ -73,7 +72,6 @@ pub async fn dispatch(
         "assistant_save_import" => encoded(assistant_save_import(db, assistant, argument(&params, "threadId")?, argument(&params, "proposalId")?)?),
         "assistant_spreadsheet" => encoded(assistant_spreadsheet(db, assistant, optional(&params, "patch")?, argument(&params, "threadId")?, argument(&params, "proposalId")?, optional(&params, "open")?)?),
         "assistant_open" => encoded(assistant_open(argument(&params, "link")?)?),
-        "assistant_log_error" => encoded(assistant_log_error(assistant, argument(&params, "message")?)?),
         _ => Err(format!("Unknown assistant command: {method}")),
     }
 }

@@ -127,4 +127,7 @@ fn funding_and_forecast_timings_on_fifty_thousand_transactions() {
     measure("forecast 12 months", || reports::forecast(&b, TODAY, "2027-12-17").unwrap());
     let all: Vec<String> = b.categories.iter().map(|c| c.id.clone()).collect();
     measure("quick assign limited preview", || quick_assign::underfunded_preview(&b, AS_OF, &all, true, Some(AS_OF)).unwrap());
+    // The Budget calendar's default period and its longest (plan.rs, Requests 72 and 73).
+    measure("plan 3 back, 12 ahead", || urbudget_core::plan::plan(&b, TODAY, "2026-09", "2027-12").unwrap());
+    measure("plan 36 ahead", || urbudget_core::plan::plan(&b, TODAY, "2026-12", "2029-11").unwrap());
 }

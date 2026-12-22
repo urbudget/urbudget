@@ -37,10 +37,16 @@ fn c01_sections_membership_and_totals_match_the_fixture() {
     let expected = &fixture["c01"]["expected"];
     assert_eq!(serde_json::to_value(&seen.accounts).unwrap().as_array().unwrap().iter().map(|a| {
         let mut a = a.clone();
-        a.as_object_mut().unwrap().remove("kind");
-        a.as_object_mut().unwrap().remove("archived");
+        for key in ["kind", "archived", "editingType", "hasTerms", "reportGroup"] {
+            a.as_object_mut().unwrap().remove(key);
+        }
         a
     }).collect::<Vec<_>>(), expected["accounts"].as_array().unwrap().clone());
+    // The reports' filter groups: closed first, then by whether the money is in the budget.
+    for a in &seen.accounts {
+        let expected = if a.archived { ReportGroup::Closed } else if a.on_budget { ReportGroup::Budget } else { ReportGroup::Tracking };
+        assert_eq!(a.report_group, expected, "{}", a.id);
+    }
     assert_eq!(serde_json::to_value(&seen.sections).unwrap(), expected["sections"]);
     assert_eq!(seen.included_total, expected["includedTotal"].as_i64().unwrap());
     assert_eq!(seen.purchase_default.as_deref(), expected["purchaseDefault"].as_str());
@@ -196,7 +202,7 @@ fn c03() -> Budget {
 }
 fn pay(from: &str, amount: i64) -> CardPayment {
     CardPayment { id: "pay-1".into(), card_id: "visa".into(), from_id: from.into(), amount, date: "2026-12-17".into(),
-        memo: String::new(), status: None, through: None, revision: None }
+        memo: String::new(), status: None, through: None, choice: None, revision: None }
 }
 
 #[test]
@@ -405,7 +411,7 @@ fn c06_only_a_real_tracked_debt_offers_new_loan_details() {
 fn the_engine_methods_reach_these_operations() {
     use crate::commands::{apply, read};
     let b = c03();
-    let viewed = read(&b, "accountView", &json!({})).unwrap();
+    let viewed = serde_json::to_value(crate::accounts::view(&b).unwrap()).unwrap();
     assert_eq!(viewed["purchaseDefault"], "savings");
     assert_eq!(viewed["sections"][0]["section"], "cash");
     let preview = read(&b, "cardPaymentPreview", &json!({"cardId": "visa", "fromId": "savings", "month": "2026-12"})).unwrap();
@@ -417,6 +423,147 @@ fn the_engine_methods_reach_these_operations() {
     assert_eq!(account(&made.budget, "amex").opening_balance, -30_000);
     let edited = apply(made.budget, "accountUpdate", &json!({"id": "amex", "name": "Travel"})).unwrap();
     assert!(edited.budget.categories.iter().any(|c| c.payment_account() == Some("amex") && c.name == "Travel"));
-    assert_eq!(read(&b, "purchaseAccount", &json!({"scope": "offChecking"})).unwrap(), "offChecking");
+    let context = serde_json::from_value(json!({"scope": "offChecking"})).unwrap();
+    assert_eq!(purchase_account(&b, &context).as_deref(), Some("offChecking"));
     assert_eq!(read(&b, "accountUpdatePreview", &json!({"id": "visa", "name": "Travel"})).unwrap()["paymentCategory"], json!(["pay-visa", "Travel"]));
+}
+
+#[test]
+fn account_view_read_matches_the_fixture() {
+    use crate::commands::read;
+    for case in ["c01", "x20"] {
+        let b = budget(case);
+        assert_eq!(read(&b, "accountView", &json!({})).unwrap(), serde_json::to_value(view(&b).unwrap()).unwrap(), "{case}");
+    }
+}
+
+#[test]
+fn view_types_table_has_17_types_with_kind_liability_and_loan() {
+    let types = serde_json::to_value(view(&budget("c01")).unwrap().types).unwrap();
+    let rows = types.as_array().unwrap();
+    assert_eq!(rows.len(), 17);
+    let row = |t: &str| rows.iter().find(|r| r["type"] == t).unwrap_or_else(|| panic!("no {t}")).clone();
+    assert_eq!(row("checking"), json!({"type": "checking", "kind": "cash", "liability": false, "loan": false}));
+    assert_eq!(row("creditCard"), json!({"type": "creditCard", "kind": "credit", "liability": true, "loan": false}));
+    assert_eq!(row("mortgage"), json!({"type": "mortgage", "kind": "tracking", "liability": true, "loan": true}));
+    assert_eq!(row("vehicle"), json!({"type": "vehicle", "kind": "tracking", "liability": false, "loan": false}));
+    let loans: Vec<&str> = rows.iter().filter(|r| r["loan"] == true).map(|r| r["type"].as_str().unwrap()).collect();
+    assert_eq!(loans, ["mortgage", "autoLoan", "studentLoan", "personalLoan", "medicalDebt", "otherDebt"]);
+}
+
+#[test]
+fn editing_type_falls_back_to_the_kind_guess_when_the_imported_type_is_another_kind() {
+    let b = budget("x20");
+    let seen = view(&b).unwrap();
+    let row = |id: &str| seen.accounts.iter().find(|a| a.id == id).unwrap();
+    // A tracked card imported as a credit card is named one, but its form opens on a tracking type.
+    assert_eq!((row("trackedCard").account_type, row("trackedCard").editing_type), ("creditCard", "otherDebt"));
+    let mut paid_off = b.clone();
+    paid_off.accounts.iter_mut().find(|a| a.id == "trackedCard").unwrap().opening_balance = 10_000;
+    assert_eq!(editing_type(account(&paid_off, "trackedCard"), 10_000), "otherAsset");
+    // A type of the account's own kind opens as it is.
+    assert_eq!((row("mortgage").editing_type, row("visa").editing_type, row("savings").editing_type), ("mortgage", "creditCard", "savings"));
+    let mut with_terms = b.clone();
+    with_terms.extra.insert("loans".into(), json!([{"accountId": "mortgage", "categoryId": "", "annualRateBasisPoints": 400, "monthlyPayment": 90000, "monthlyFees": 0}]));
+    let terms = view(&with_terms).unwrap();
+    assert!(terms.accounts.iter().find(|a| a.id == "mortgage").unwrap().has_terms);
+    assert!(!terms.accounts.iter().find(|a| a.id == "visa").unwrap().has_terms);
+}
+
+#[test]
+fn purchase_context_in_the_read_picks_existing_then_draft_scope_previous() {
+    use crate::commands::read;
+    let b = c03();
+    let default = |p: Value| read(&b, "accountView", &p).unwrap()["purchaseDefault"].clone();
+    assert_eq!(default(json!({})), "savings");
+    assert_eq!(default(json!({"purchase": {"previous": "offChecking"}})), "offChecking");
+    assert_eq!(default(json!({"purchase": {"scope": "offChecking", "previous": "savings"}})), "offChecking");
+    assert_eq!(default(json!({"purchase": {"draft": "visa", "scope": "offChecking"}})), "visa");
+    assert_eq!(default(json!({"purchase": {"existing": "offChecking", "draft": "visa"}})), "offChecking");
+    // One that doesn't exist gives way to the next.
+    assert_eq!(default(json!({"purchase": {"draft": "gone", "previous": "offChecking"}})), "offChecking");
+}
+
+/// Cash: checking, savings; Credit: card; Tracking: house; in that saved order, interleaved.
+fn ordered() -> Budget {
+    bare(accounts_of(&json!([
+        {"id": "checking", "kind": "cash", "archived": false},
+        {"id": "card", "kind": "credit", "archived": false},
+        {"id": "savings", "kind": "cash", "archived": false},
+        {"id": "house", "kind": "tracking", "archived": false},
+        {"id": "wallet", "kind": "cash", "archived": false}
+    ])))
+}
+
+fn ids(b: &Budget) -> Vec<&str> {
+    b.accounts.iter().map(|a| a.id.as_str()).collect()
+}
+
+#[test]
+fn move_account_action_reorders_only_its_section() {
+    let mut b = ordered();
+    move_account(&mut b, &json!({"type": "moveAccount", "id": "wallet", "neighbour": "checking", "after": false,
+        "shown": ["checking", "savings", "wallet"]})).unwrap();
+    assert_eq!(ids(&b), ["wallet", "card", "checking", "house", "savings"]);
+    // Through the workflow, with the accounts kept whole.
+    let mut sample = crate::test_support::sample();
+    sample.accounts.push(Account { extra: Map::new(), id: "savings".into(), name: "Savings".into(), kind: AccountKind::Cash, opening_balance: 5, archived: false });
+    let moved = crate::workflows::apply(sample.clone(), &json!({"type": "moveAccount", "id": "savings", "neighbour": "cash", "after": false})).unwrap();
+    assert_eq!(ids(&moved), ["savings", "card", "cash"]);
+    assert_eq!(moved.accounts.iter().find(|a| a.id == "savings").unwrap(), sample.accounts.last().unwrap());
+}
+
+#[test]
+fn move_account_with_a_stale_shown_order_changes_nothing() {
+    let before = ordered();
+    let mut b = before.clone();
+    move_account(&mut b, &json!({"id": "wallet", "neighbour": "checking", "after": false, "shown": ["savings", "checking", "wallet"]})).unwrap();
+    assert_eq!(b, before);
+    // Nor does a move that leaves it where it is, or one of an account gone meanwhile.
+    move_account(&mut b, &json!({"id": "savings", "neighbour": "checking", "after": true})).unwrap();
+    move_account(&mut b, &json!({"id": "gone", "neighbour": "checking", "after": true})).unwrap();
+    assert_eq!(b, before);
+    // Unchanged, it is no edit: nothing to save or undo.
+    let sample = crate::test_support::sample();
+    let unchanged = crate::workflows::apply(sample.clone(), &json!({"type": "moveAccount", "id": "cash", "neighbour": "card", "after": true})).unwrap();
+    assert!(Patch::diff(&sample, &unchanged).is_empty());
+}
+
+#[test]
+fn move_account_across_sections_changes_nothing() {
+    let before = ordered();
+    let mut b = before.clone();
+    move_account(&mut b, &json!({"id": "card", "neighbour": "checking", "after": false})).unwrap();
+    move_account(&mut b, &json!({"id": "house", "neighbour": "wallet", "after": true})).unwrap();
+    assert_eq!(b, before);
+    assert!(move_account(&mut b, &json!({"neighbour": "checking"})).is_err(), "an account to move is needed");
+}
+
+#[test]
+fn account_update_balance_mode_owed_negates() {
+    let b = visa();
+    let owed = |entered: i64, mode: Value| {
+        let change: AccountUpdate = serde_json::from_value(json!({"id": "visa", "openingBalance": entered, "balanceMode": mode})).unwrap();
+        account(&update(b.clone(), change).unwrap(), "visa").opening_balance
+    };
+    assert_eq!((owed(30_000, json!("owed")), owed(-30_000, json!("owed"))), (-30_000, -30_000));
+    assert_eq!((owed(-500, json!("positive")), owed(-500, json!("signed")), owed(-500, Value::Null)), (500, -500, -500));
+    let commanded = crate::commands::apply(b.clone(), "accountUpdate", &json!({"id": "visa", "openingBalance": 12_345, "balanceMode": "owed"})).unwrap();
+    assert_eq!(account(&commanded.budget, "visa").opening_balance, -12_345);
+    assert!(update(b, serde_json::from_value(json!({"id": "visa", "openingBalance": i64::MAX, "balanceMode": "signed"})).unwrap()).is_err());
+}
+
+#[test]
+fn an_account_kept_out_of_the_budget_is_in_the_reports_tracking_group() {
+    let accounts = accounts_of(&json!([
+        {"id": "checking", "kind": "cash", "archived": false},
+        {"id": "outside", "kind": "cash", "archived": false, "onBudget": false},
+        {"id": "broker", "kind": "tracking", "archived": false},
+        {"id": "old", "kind": "credit", "archived": true}
+    ]));
+    let groups: Vec<ReportGroup> = accounts.iter().map(report_group).collect();
+    assert_eq!(groups, [ReportGroup::Budget, ReportGroup::Tracking, ReportGroup::Tracking, ReportGroup::Closed]);
+    let seen = serde_json::to_value(view(&bare(accounts)).unwrap().accounts).unwrap();
+    let wire: Vec<&str> = seen.as_array().unwrap().iter().map(|a| a["reportGroup"].as_str().unwrap()).collect();
+    assert_eq!(wire, ["budget", "tracking", "tracking", "closed"]);
 }

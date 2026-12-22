@@ -68,7 +68,6 @@
     "imports.simplefin": ["simplefin"],
     "imports.ibkr": ["interactive brokers", "ibkr", "investments", "broker"],
     "imports.ynab": ["ynab", "import from ynab", "ynab import"],
-    "imports.syncConflicts": ["sync conflicts", "conflicts"],
     "imports.bankMessages": ["bank messages", "bank texts", "sms"],
     "account.settings": ["account", "my account", "sign in", "sign out"],
     "account.devices": ["devices", "new phone", "add device", "pair device", "several devices"],

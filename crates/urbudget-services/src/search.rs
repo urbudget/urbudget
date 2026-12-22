@@ -64,6 +64,9 @@ struct Prepared {
     /// Bumped by every prepare and refresh: a build for an older one is dropped.
     generation: u64,
     failed: bool,
+    // At most one active build and one replacement per session.
+    building: bool,
+    pending: Option<(u64, Box<dyn FnOnce() -> Option<BudgetIndex> + Send>)>,
 }
 
 struct Session {
@@ -81,6 +84,16 @@ struct Session {
 impl Session {
     fn lock(&self) -> std::sync::MutexGuard<'_, Prepared> {
         self.prepared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn retire(&self) {
+        self.latest.store(u64::MAX, Ordering::SeqCst);
+        let mut p = self.lock();
+        p.generation += 1;
+        p.closed = true;
+        p.pending = None;
+        p.index = None;
+        p.caches = Arc::new(Caches::default());
+        self.ready.notify_all();
     }
     fn state(p: &Prepared) -> SourceState {
         if p.closed {
@@ -112,6 +125,7 @@ fn checked(sources: &ClientSources) -> Result<(), String> {
 /// Every open search session, one per scene or window.
 #[derive(Default)]
 pub struct Sessions {
+    pub register: Arc<urbudget_core::search::register::RegisterReads>,
     list: Mutex<HashMap<String, Arc<Session>>>,
     counter: AtomicU64,
 }
@@ -126,25 +140,41 @@ impl Sessions {
     }
 
     /// Starts building `copy` for the session's current generation on a worker thread.
-    fn build(session: &Arc<Session>, generation: u64, work: impl FnOnce() -> Option<BudgetIndex> + Send + 'static) {
+    fn build(&self, session: &Arc<Session>, generation: u64, work: impl FnOnce() -> Option<BudgetIndex> + Send + 'static) {
+        let mut p = session.lock();
+        if generation != p.generation || p.closed { return }
+        p.pending = Some((generation, Box::new(work)));
+        if p.building { return }
+        p.building = true;
+        drop(p);
         let session = session.clone();
-        std::thread::spawn(move || {
-            let built = work();
+        let register = self.register.clone();
+        std::thread::spawn(move || loop {
             let mut p = session.lock();
-            if p.generation != generation {
-                return;
-            }
-            match built {
-                // Published only for the identity the session still wants.
-                Some(index) if Some(&index.identity) == p.wanted.as_ref() => {
-                    p.index = Some(Arc::new(index));
-                    p.caches = Arc::new(Caches::default());
-                    p.failed = false;
+            let Some((generation, work)) = p.pending.take() else {
+                p.building = false;
+                break;
+            };
+            drop(p);
+            // A build that panics fails this generation instead of leaving `building` set,
+            // which would leave every later refresh queued behind a worker that is gone.
+            let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work().map(|mut index| {
+                index.register = register.share(index.register);
+                index
+            })))
+            .unwrap_or(None);
+            let mut p = session.lock();
+            if p.generation == generation && !p.closed {
+                match built {
+                    Some(index) if Some(&index.identity) == p.wanted.as_ref() => {
+                        p.index = Some(Arc::new(index));
+                        p.caches = Arc::new(Caches::default());
+                        p.failed = false;
+                    }
+                    _ => p.failed = true,
                 }
-                Some(_) => {}
-                None => p.failed = true,
+                session.ready.notify_all();
             }
-            session.ready.notify_all();
         });
     }
 
@@ -167,11 +197,15 @@ impl Sessions {
         });
         {
             let mut list = self.list.lock().unwrap_or_else(|e| e.into_inner());
-            list.retain(|_, s| s.scene != context.scene);
+            list.retain(|_, s| {
+                if s.scene != context.scene { return true }
+                s.retire();
+                false
+            });
             list.insert(id.clone(), session.clone());
         }
         if let (false, Some(copy), Some(identity)) = (closed, copy, context.budget.clone()) {
-            Self::build(&session, 1, move || Some(BudgetIndex::build(Arc::new(copy), identity)));
+            self.build(&session, 1, move || Some(BudgetIndex::build(Arc::new(copy), identity)));
         }
         let state = Session::state(&session.lock());
         Ok(Opened { session: id, context_key: context.key(), language_epoch: 1, budget: state })
@@ -219,35 +253,59 @@ impl Sessions {
     }
 
     /// After an edit, undo, import or sync: the changed records applied to the index when they
-    /// are relative to its token; otherwise `rebuild` reads a new copy once, and the index takes
+    /// are relative to its token and draft generation; otherwise `rebuild` reads a new copy once, and the index takes
     /// what differs from it (the whole index again only for another budget or renamed records).
-    pub fn refresh(&self, session: &str, context: &SearchContext, patch: Option<Patch>, base_token: Option<&str>, rebuild: impl FnOnce() -> Result<Option<Budget>, String>) -> Result<Opened, String> {
+    pub fn refresh(&self, session: &str, context: &SearchContext, patch: Option<Patch>, base: Option<(&str, u64)>, rebuild: impl FnOnce() -> Result<Option<Budget>, String>) -> Result<Opened, String> {
         let s = self.get(session)?;
-        let (generation, current) = {
+        let (generation, current, patchable) = {
             let mut p = s.lock();
+            if p.wanted.as_ref().map(|b| &b.id) != context.budget.as_ref().map(|b| &b.id) {
+                p.index = None;
+            }
+            // A patch follows the last requested draft, which may still be building, so it applies
+            // only to an index that is that draft. An older index of the same budget still
+            // serves as what a fresh copy is compared with, instead of indexing it all again.
+            let patchable = (Session::state(&p) == SourceState::Complete).then(|| p.index.clone()).flatten();
+            p.pending = None;
             p.generation += 1;
             p.wanted = context.budget.clone();
             p.closed = !context.access.private_rows() || context.budget.is_none();
             p.caches = Arc::new(Caches::default());
             p.failed = false;
-            (p.generation, p.index.clone().filter(|_| !p.closed))
+            if p.closed {
+                p.index = None;
+                s.ready.notify_all();
+            }
+            (p.generation, p.index.clone(), patchable.filter(|_| !p.closed))
         };
         let identity = context.budget.clone();
-        match (current, patch, identity) {
-            (Some(index), Some(patch), Some(identity)) if Some(index.identity.token.as_str()) == base_token => {
-                Self::build(&s, generation, move || Some(index.refreshed(patch, identity)));
+        match (patchable, patch, identity) {
+            (Some(index), Some(patch), Some(identity)) if base == Some((index.identity.token.as_str(), index.identity.draft_generation)) => {
+                self.build(&s, generation, move || Some(index.refreshed(patch, identity)));
             }
-            (current, _, Some(identity)) if context.access.private_rows() => match rebuild()? {
+            (_, _, Some(identity)) if context.access.private_rows() => match rebuild().inspect_err(|_| {
+                let mut p = s.lock();
+                if p.generation == generation { p.failed = true; p.index = None; s.ready.notify_all(); }
+            })? {
                 // The same budget: what changed since the index, found off the caller's thread.
-                Some(copy) => Self::build(&s, generation, move || Some(match current.filter(|i| i.identity.id == identity.id) {
+                Some(copy) => self.build(&s, generation, move || Some(match current.filter(|i| i.identity.id == identity.id) {
                     Some(index) => index.refreshed(Patch::diff(&index.budget, &copy), identity),
                     None => BudgetIndex::build(Arc::new(copy), identity),
                 })),
-                None => s.lock().closed = true,
+                None => {
+                    let mut p = s.lock();
+                    if p.generation == generation {
+                        p.closed = true;
+                        p.index = None;
+                        s.ready.notify_all();
+                    }
+                }
             },
             _ => {}
         }
-        let state = Session::state(&s.lock());
+        let p = s.lock();
+        if p.generation != generation { return Err(format!("{} Newer refresh", errors::STALE_CONTEXT)); }
+        let state = Session::state(&p);
         let epoch = s.epoch(&context.language);
         *s.context_key.lock().unwrap_or_else(|e| e.into_inner()) = context.key();
         Ok(Opened { session: s.id.clone(), context_key: context.key(), language_epoch: epoch, budget: state })
@@ -272,8 +330,11 @@ impl Sessions {
         if !spec.offered(context.platform, |c| context.has(c)) || !spec.complete_on(context.platform, &d) {
             return invalid("capability");
         }
+        if !context.access.private_rows() && spec.needs_budget(context.platform) {
+            return invalid("access");
+        }
         let a = &d.args;
-        let names_records = a.account_id.is_some() || a.category_id.is_some() || a.transaction_id.is_some() || a.transaction_ids.is_some()
+        let names_records = a.account_id.is_some() || a.category_id.is_some() || a.subcategory_id.is_some() || a.transaction_id.is_some() || a.transaction_ids.is_some()
             || a.schedule_id.is_some() || a.payee.is_some() || a.symbol.is_some() || !a.line_keys.is_empty() || a.group.is_some();
         if !names_records && a.saved_view_id.is_none() {
             return Ok(Resolved { valid: true, destination: d, reason: None });
@@ -321,12 +382,9 @@ impl Sessions {
 
     /// Releases the index and every private thing the session held.
     pub fn close(&self, session: &str) {
-        self.list.lock().unwrap_or_else(|e| e.into_inner()).remove(session);
-    }
-
-    /// The sessions open, for a host that closes them all (lock, profile switch, budget close).
-    pub fn close_all(&self) {
-        self.list.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        if let Some(s) = self.list.lock().unwrap_or_else(|e| e.into_inner()).remove(session) {
+            s.retire();
+        }
     }
 }
 

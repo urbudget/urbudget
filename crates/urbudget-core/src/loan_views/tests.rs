@@ -1,6 +1,8 @@
 use super::*;
 use crate::commands::{apply as run_method, read as read_method};
 use crate::loan_records::tests::{car_budget, plan, planned, transfer};
+use crate::domain::Category;
+use crate::loan_records::keys;
 
 // ---------- The shared fixture ----------
 
@@ -655,4 +657,184 @@ fn a_paid_off_quote_offers_no_installment_or_payment() {
     b.transactions.push(transfer("all", "2026-12-10", 1_250_000));
     let q = repairs(&b, "2026-12-17");
     assert_eq!((q["unavailable"].as_str(), q.get("firstOpen"), q.get("suggestedPayment")), (Some("paidOff"), None, None));
+}
+
+// ---------- Figures the apps read instead of working out ----------
+
+#[test]
+fn projections_carry_their_total_cost_years_and_what_a_scenario_saves() {
+    let b = car_budget();
+    let base = schedule(&b, &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+    let current = base.current.as_ref().unwrap();
+    // 12,000.00 owed plus 1,196.75 interest.
+    assert_eq!(current.total_cost, base.quote.owed + current.total_interest + current.total_fees);
+    assert_eq!(current.total_cost, 1_200_000 + 119675);
+    // By year: every row once, in date order, adding up to the whole.
+    assert_eq!(current.years.first().map(|y| y.year.as_str()), Some("2027"));
+    assert_eq!(current.years.iter().map(|y| y.payments).sum::<usize>(), current.months);
+    assert_eq!(current.years.iter().map(|y| y.interest).sum::<i64>(), current.total_interest);
+    assert_eq!(current.years[0].payments, 12);
+    assert!((base.interest_saved, base.months_saved) == (None, None), "nothing to compare without a scenario");
+    let more = schedule(&b, &json!({"accountId": "car", "asOfDate": "2026-12-17", "scenario": {"acceptedMonthly": 45000}})).unwrap();
+    // 38 payments and 1,196.75 interest at the minimum; 29 and 911.47 at 450.00.
+    assert_eq!((more.interest_saved, more.months_saved), (Some(119675 - 91147), Some(38 - 29)));
+    let wire = serde_json::to_value(&more).unwrap();
+    assert_eq!(wire["projected"]["totalCost"], json!(1_200_000 + 91147));
+    assert_eq!(wire["interestSaved"], json!(119675 - 91147));
+}
+
+#[test]
+fn installments_say_what_is_still_due_and_quotes_what_the_category_is_asked_for() {
+    let b = planned(plan());
+    let read = loan_reads::summary(&b, &json!({"accountId": "car", "asOfDate": "2027-01-10"})).unwrap();
+    let open = read.first_open.as_ref().unwrap();
+    let wire = serde_json::to_value(open).unwrap();
+    assert_eq!(wire["requiredRemaining"], json!(open.required_remaining()));
+    assert_eq!(wire["requiredRemaining"], json!((open.required - open.credited_required).max(0)));
+    assert!(wire.get("firstCredit").is_none() && wire.get("chargeBase").is_none(), "kept to the engine");
+    if let (Some(funded), Some(remaining)) = (read.funded, read.remaining) {
+        assert_eq!(read.funding_total, Some(funded + remaining));
+    }
+}
+
+#[test]
+fn a_comparison_says_the_interest_it_saves_on_the_minimums() {
+    let b = three_debts();
+    let c = compare(&b, &json!({"asOfDate": SEED_DAY, "limit": 100000})).unwrap();
+    let (total, minimums) = (c.total.as_ref().unwrap(), c.minimums_only.as_ref().unwrap());
+    assert_eq!(c.interest_saved, Some(minimums.interest - total.interest));
+    assert!(c.interest_saved.unwrap() > 0);
+}
+
+#[test]
+fn the_loans_overview_adds_up_what_is_owed_on_every_loan() {
+    let b = three_debts();
+    let o = loan_reads::overview(&b, &json!({"asOfDate": SEED_DAY})).unwrap();
+    assert_eq!(o.loans.iter().map(|l| l.account_id.as_str()).collect::<Vec<_>>(), vec!["auto", "student", "personal"]);
+    for l in &o.loans {
+        assert_eq!(l.owed, loan_reads::summary(&b, &json!({"accountId": l.account_id, "asOfDate": SEED_DAY})).unwrap().owed.max(0));
+    }
+    assert_eq!((o.count, o.owed), (3, o.loans.iter().map(|l| l.owed).sum()));
+    assert!(o.owed >= 808_345 + 1_240_000 + 420_000);
+}
+
+#[test]
+fn reshape_rows_add_up_their_parts() {
+    let b = planned(plan());
+    let b = run_method(b, "loanRecordPayment", &json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 45000,
+        "date": "2027-01-20", "asOfDate": "2027-01-20"})).unwrap().budget;
+    let setup = reshape_setup(&b, &json!({"loanAccountId": "car", "transactionId": "pay", "asOfDate": "2027-01-20"})).unwrap();
+    let e = &setup.estimates[0];
+    assert_eq!(e.total, e.interest + e.fees + e.escrow + e.unclassified);
+    assert_eq!(setup.cost_total, 0, "a whole payment has no cost lines yet");
+    let estimate = e.transaction_id.clone();
+    let split = run_method(b, "loanReshapePayment", &json!({"transactionId": "pay", "loanAccountId": "car", "shape": "split",
+        "costs": [{"component": "interest", "amount": 6000, "categoryId": "auto"}], "replaces": [estimate]})).unwrap().budget;
+    let back = reshape_setup(&split, &json!({"loanAccountId": "car", "transactionId": "pay", "asOfDate": "2027-01-20"})).unwrap();
+    assert_eq!(back.cost_total, 6000);
+}
+
+// ---------- Rates, the payment target offer and Add's charge (second simplification pass) ----------
+
+fn with_rates(mut b: Budget) -> Budget {
+    b.extra.get_mut("loans").unwrap()[0]["rateHistory"] =
+        json!([{"month": "2026-06", "annualRateMilliPercent": 5250}, {"month": "2027-02", "annualRateMilliPercent": 4875}]);
+    b
+}
+
+#[test]
+fn overview_rows_carry_payment_and_rate_on_the_as_of_day() {
+    let mut b = with_rates(car_budget());
+    b.accounts.push(crate::domain::Account { extra: Default::default(), id: "boat".into(), name: "Boat".into(),
+        kind: crate::domain::AccountKind::Tracking, opening_balance: -50_000, archived: false });
+    let row = |day: &str, id: &str| {
+        let read = read_method(&b, "loansOverview", &json!({"asOfDate": day})).unwrap();
+        read["loans"].as_array().unwrap().iter().find(|l| l["accountId"] == id).unwrap().clone()
+    };
+    assert_eq!((row("2026-12-17", "car")["monthlyPayment"].clone(), row("2026-12-17", "car")["rate"].clone()), (json!(35000), json!(5250)));
+    assert_eq!(row("2027-02-01", "car")["rate"], 4875);
+    assert_eq!(row("2026-05-31", "car")["rate"], 6000, "before the history, the terms' rate");
+    let boat = row("2026-12-17", "boat");
+    assert!(boat.get("monthlyPayment").is_none() && boat.get("rate").is_none(), "no terms saved");
+}
+
+#[test]
+fn summary_rate_follows_rate_history() {
+    let rate = |b: &Budget, day: &str| read_method(b, "loanSummary", &json!({"accountId": "car", "asOfDate": day})).unwrap()["rate"].clone();
+    let b = with_rates(car_budget());
+    assert_eq!((rate(&b, "2026-12-17"), rate(&b, "2027-02-10")), (json!(5250), json!(4875)));
+    assert_eq!(rate(&with_rates(planned(plan())), "2027-01-20"), json!(5250), "a planned loan's too");
+    assert_eq!(read_method(&b, "loanSummary", &json!({"accountId": "cash", "asOfDate": "2026-12-17"})).unwrap().get("rate"), None);
+}
+
+#[test]
+fn offers_payment_target_flags() {
+    let offers = |b: &Budget| read_method(b, "loanSummary", &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap()["offersPaymentTarget"] == true;
+    let edit = |b: &Budget, change: &dyn Fn(&mut Budget)| { let mut b = b.clone(); change(&mut b); b };
+    let b = car_budget();
+    assert!(offers(&b));
+    // Once used, not again; a debt payment target of another amount is offered again.
+    let used = crate::workflows::apply(b.clone(), &json!({"type": "setTarget", "categoryId": "auto",
+        "loanPayment": {"accountId": "car", "month": "2026-12"}})).unwrap();
+    assert!(!offers(&used));
+    assert!(offers(&edit(&used, &|b| b.extra.get_mut("loans").unwrap()[0]["monthlyPayment"] = json!(40000))));
+    // A plan, even one that doesn't fund from the category; a linked loan goal.
+    let mut unfunded = plan();
+    unfunded["fundFromCategory"] = json!(false);
+    assert!(!offers(&planned(unfunded)));
+    assert!(!offers(&edit(&b, &|b| { b.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra
+        .insert("goal".into(), json!({"goal_type": "LOAN", "loanAccountIds": ["car"]})); })));
+    // No category, no payment, or terms that don't read.
+    assert!(!offers(&edit(&b, &|b| b.extra.get_mut("loans").unwrap()[0]["categoryId"] = json!(""))));
+    assert!(!offers(&edit(&b, &|b| b.extra.get_mut("loans").unwrap()[0]["monthlyPayment"] = json!(0))));
+    assert!(read_method(&b, "loanSummary", &json!({"accountId": "cash", "asOfDate": "2026-12-17"})).unwrap()["offersPaymentTarget"] == false);
+}
+
+/// A loan of `owed` cents at `bp` hundredths of a percent with `fees`, paid 100.00 on the 5th and
+/// the 12th of December.
+fn december(owed: i64, bp: i64, fees: i64) -> Budget {
+    let mut b = car_budget();
+    b.accounts.iter_mut().find(|a| a.id == "car").unwrap().opening_balance = -owed;
+    let loan = &mut b.extra.get_mut("loans").unwrap()[0];
+    loan["annualRateBasisPoints"] = json!(bp);
+    loan["monthlyFees"] = json!(fees);
+    b.transactions.push(transfer("dec-05", "2026-12-05", 10000));
+    b.transactions.push(transfer("dec-12", "2026-12-12", 10000));
+    b
+}
+
+#[test]
+fn uncharged_lists_nothing_when_the_charge_would_be_zero() {
+    let at = |b: &Budget| uncharged(b, &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+    assert_eq!(at(&december(1_200_000, 600, 0)), vec!["dec-05".to_owned(), "dec-12".to_owned()]);
+    // Nothing owed before the month's first payment, or interest that rounds to 0 with no fees:
+    // Add would post nothing, so it isn't offered.
+    assert!(at(&december(0, 600, 0)).is_empty());
+    assert!(at(&december(-5_000, 600, 0)).is_empty());
+    assert!(at(&december(99, 600, 0)).is_empty());
+    // Fees are a charge of their own.
+    assert_eq!(at(&december(0, 600, 1500)).len(), 2);
+}
+
+#[test]
+fn uncharged_and_apply_use_the_same_charge() {
+    let charged = |b: &Budget| b.transactions.iter().find(|t| t.id == loan_charges::legacy_id("car", "2026-12")).map(|t| -t.amount);
+    for owed in [-5_000, 0, 99, 100, 50_000, 1_200_000] {
+        for bp in [0, 1, 600, 2_400] {
+            for fees in [0, 1, 1_500] {
+                let b = december(owed, bp, fees);
+                let ids = uncharged(&b, &json!({"accountId": "car", "asOfDate": "2026-12-17"})).unwrap();
+                let all = json!(["dec-05", "dec-12"]);
+                let added = run_method(b.clone(), "applyLoanPayments", &json!({"ids": all, "through": "2026-12-17"})).unwrap().budget;
+                let expected = loans::legacy_charge(&b, &loan_records::loan_for(&b, "car").unwrap().record.unwrap().terms(), "2026-12-05",
+                    &["dec-05".to_owned(), "dec-12".to_owned()].into());
+                assert_eq!(!ids.is_empty(), charged(&added).is_some(), "owed {owed}, rate {bp}, fees {fees}: Add offered only when it posts");
+                if !ids.is_empty() {
+                    assert_eq!(charged(&added), Some(expected), "owed {owed}, rate {bp}, fees {fees}");
+                    let through_add = run_method(b.clone(), "applyLoanPayments", &json!({"ids": ids, "through": "2026-12-17"})).unwrap().budget;
+                    assert_eq!(charged(&through_add), Some(expected));
+                }
+            }
+        }
+    }
 }

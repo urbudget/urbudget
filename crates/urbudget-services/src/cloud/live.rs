@@ -1,0 +1,704 @@
+//! The socket signals work. Only HTTP reconciliation can acknowledge a save or move a cursor.
+use super::{Cloud, Session};
+use futures_util::{SinkExt, StreamExt};
+use serde_json::Value;
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, Weak},
+    time::{Duration, Instant},
+};
+use tokio::{sync::Notify, task::JoinHandle, time::timeout};
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig, Message},
+};
+
+const WAIT: Duration = Duration::from_secs(8);
+const LEASE: Duration = Duration::from_secs(25);
+const SECOND: Duration = Duration::from_secs(1);
+
+#[derive(Clone, PartialEq, Eq)]
+struct Scope {
+    recipient: String,
+    installation: String,
+    epoch: String,
+    generation: String,
+    session_epoch: u64,
+}
+
+#[derive(Default)]
+struct Batch {
+    // A due pass may include more edits that arrive during bootstrap.
+    claimed: bool,
+    saved: Option<(Instant, Instant)>,
+    last_save: Option<Instant>,
+    last_publish: Option<Instant>,
+    burst: u8,
+}
+
+impl Batch {
+    fn idle(&self, now: Instant) -> bool {
+        // A delay imposed by this batch is not an idle period.
+        self.last_save
+            .max(self.last_publish)
+            .is_none_or(|t| now.duration_since(t) >= 4 * SECOND)
+    }
+
+    fn save(&mut self, now: Instant, fast: bool) {
+        if self.idle(now) {
+            self.burst = 0;
+        }
+        self.last_save = Some(now);
+        let first = self.saved.map_or(now, |s| s.0);
+        let (quiet, cap) = if fast { (450, 4000) } else { (2000, 15000) };
+        let mut due = (now + Duration::from_millis(quiet)).min(first + Duration::from_millis(cap));
+        if let Some(last) = self.last_publish {
+            if self.burst >= 5 {
+                due = due.max(last + SECOND * 4);
+            }
+        }
+        self.saved = Some((first, due));
+    }
+}
+
+#[derive(Default)]
+struct Schedule {
+    // File commits carry their own path. The empty path is a wake for
+    // catalog-only changes from the host and has no power to flush a file.
+    batches: std::collections::HashMap<PathBuf, Batch>,
+    immediate: bool,
+    hint: bool,
+    offered: Option<Instant>,
+    running: usize,
+    fast: bool,
+}
+
+impl Schedule {
+    fn save(&mut self, now: Instant, folder: &Path) {
+        self.batches
+            .entry(folder.to_owned())
+            .or_default()
+            .save(now, self.fast);
+    }
+    fn wake(&mut self, now: Instant, save: bool) {
+        if save {
+            self.save(now, Path::new(""));
+        } else {
+            self.immediate = true;
+        }
+    }
+    fn due(&self, now: Instant) -> Option<Instant> {
+        if self.running != 0 {
+            return None;
+        }
+        let at = if self.immediate || self.hint {
+            now
+        } else {
+            self.batches
+                .values()
+                .filter_map(|batch| batch.saved.map(|s| s.1))
+                .min()?
+        };
+        Some(self.offered.map_or(at, |offer| at.max(offer + SECOND)))
+    }
+    fn pending(&self, folder: &Path) -> bool {
+        self.batches
+            .get(folder)
+            .is_some_and(|batch| batch.saved.is_some() && !(batch.claimed && self.running != 0))
+    }
+    // Only claim batches due when the pass starts. Later commits and earlier
+    // reads leave the deadline intact. An explicit flush claims every batch.
+    fn start(&mut self, now: Instant, flush: bool) {
+        self.running += 1;
+        self.batches.retain(|_, batch| {
+            batch.claimed = batch.saved.is_some_and(|(_, due)| flush || due <= now);
+            if batch.claimed {
+                batch.saved = None;
+                batch.burst = batch.burst.saturating_add(1);
+                batch.last_publish = Some(now);
+            }
+            batch.saved.is_some() || !batch.idle(now)
+        });
+        self.immediate = false;
+        self.hint = false;
+        self.offered = None;
+    }
+}
+
+#[derive(Default)]
+struct State {
+    schedule: Schedule,
+    scope: Option<Scope>,
+    socket: Option<JoinHandle<()>>,
+    serial: u64,
+    until: Option<Instant>,
+    observed: u64,
+    hinted: u64,
+    deferred: std::collections::HashSet<PathBuf>,
+}
+impl State {
+    fn disconnect(&mut self) {
+        if let Some(task) = self.socket.take() {
+            task.abort();
+        }
+        self.scope = None;
+        self.serial = self.serial.wrapping_add(1);
+        self.observed = 0;
+        self.hinted = 0;
+    }
+    fn frame(&mut self, serial: u64, msg: &Value) -> bool {
+        if serial != self.serial || msg["v"] != 1 {
+            return false;
+        }
+        let Some(scope) = &self.scope else {
+            return false;
+        };
+        match msg["type"].as_str() {
+            Some("ready") => {}
+            Some("changed") => {
+                if msg["epoch"] == scope.epoch {
+                    let Some(seq) = msg["through"].as_str().and_then(|s| s.parse::<u64>().ok())
+                    else {
+                        return false;
+                    };
+                    if seq <= self.observed.max(self.hinted) {
+                        return false;
+                    }
+                    self.hinted = seq;
+                    self.schedule.hint = true;
+                    return true;
+                }
+            }
+            _ => return false,
+        }
+        self.schedule.wake(Instant::now(), false);
+        true
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    state: Mutex<State>,
+    signal: Notify,
+}
+impl Inner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn wake(&self, save: bool) {
+        self.lock().schedule.wake(Instant::now(), save);
+        self.signal.notify_one();
+    }
+}
+pub(super) struct Coordinator(Arc<Inner>);
+type Registry = Mutex<Vec<(PathBuf, Weak<Inner>)>>;
+fn registry() -> &'static Registry {
+    static REGISTRY: OnceLock<Registry> = OnceLock::new();
+    REGISTRY.get_or_init(Default::default)
+}
+fn local_change(path: &Path, save: bool) {
+    let mut entries = registry().lock().unwrap_or_else(|e| e.into_inner());
+    entries.retain(|(root, weak)| {
+        let Some(inner) = weak.upgrade() else {
+            return false;
+        };
+        // Most editors close immediately after a save, or with no edit at
+        // all. Only bypass debounce for a known, blocked incoming head.
+        if path.starts_with(root) {
+            if save {
+                let folder = path.parent().unwrap_or(Path::new("."));
+                inner.lock().schedule.save(Instant::now(), folder);
+                inner.signal.notify_one();
+            } else if inner.lock().deferred.remove(path) {
+                inner.wake(false);
+            }
+        }
+        true
+    });
+}
+impl Drop for Coordinator {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+pub(super) struct Pass(Arc<Inner>);
+impl Drop for Pass {
+    fn drop(&mut self) {
+        let mut s = self.0.lock();
+        s.schedule.running -= 1;
+        if s.until.is_some() {
+            s.until = Some(Instant::now() + LEASE);
+        }
+        drop(s);
+        self.0.signal.notify_one();
+    }
+}
+impl Coordinator {
+    pub(super) fn new(root: &Path) -> Self {
+        let inner = Arc::new(Inner::default());
+        crate::store::on_local_commit(local_change);
+        registry()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((root.to_path_buf(), Arc::downgrade(&inner)));
+        Self(inner)
+    }
+    pub(super) fn pending(&self, folder: &Path) -> bool {
+        self.0.lock().schedule.pending(folder)
+    }
+    pub(super) fn start(&self, flush: bool) -> Pass {
+        self.0.lock().schedule.start(Instant::now(), flush);
+        Pass(self.0.clone())
+    }
+    pub(super) fn stop(&self) {
+        let mut s = self.0.lock();
+        s.disconnect();
+        s.until = None;
+        s.deferred.clear();
+        s.schedule = Schedule {
+            running: s.schedule.running,
+            ..Schedule::default()
+        };
+        self.0.signal.notify_waiters();
+    }
+    pub(super) fn editor_blocked(&self, path: &Path, blocked: bool) {
+        let mut s = self.0.lock();
+        if blocked {
+            s.deferred.insert(path.to_owned());
+        } else {
+            s.deferred.remove(path);
+        }
+    }
+    pub(super) fn observed(&self, recipient: &str, epoch: &str, cursor: u64) {
+        self.covered(recipient, epoch, cursor, false);
+    }
+    // A receipt proves exactly one publication. Never skip an unseen peer
+    // event to suppress our own echo. The durable feed cursor is untouched.
+    pub(super) fn published(&self, recipient: &str, epoch: &str, sequence: u64) {
+        self.covered(recipient, epoch, sequence, true);
+    }
+    fn covered(&self, recipient: &str, epoch: &str, cursor: u64, single: bool) {
+        let mut s = self.0.lock();
+        if s.scope
+            .as_ref()
+            .is_some_and(|scope| scope.recipient == recipient && scope.epoch == epoch)
+        {
+            if single && cursor > s.observed.saturating_add(1) {
+                s.hinted = s.hinted.max(cursor);
+                s.schedule.hint = true;
+                self.0.signal.notify_one();
+                return;
+            }
+            s.observed = s.observed.max(cursor);
+            if s.hinted <= s.observed {
+                s.schedule.hint = false;
+            }
+        }
+    }
+}
+
+/// A bounded wait off the host's command queue. A dropped offer is retried until sync_now
+/// actually starts. All windows share a socket and the existing installation operation lock.
+pub async fn wait(cloud: &Cloud, library: &crate::Library) -> Result<bool, String> {
+    let inner = &cloud.live.0;
+    let Some(recipient) = cloud.selected_account() else {
+        return Err("Signed out".into());
+    };
+    let account = library.lock().account_state(&recipient)?;
+    let boot = &account["bootstrap"];
+    let generation = boot["keyGeneration"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let epoch = boot["catalogEpoch"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let installation = account["installationId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let eligible = account["protocol"] == 2
+        && account["registered"] == true
+        && boot["live"] == true
+        && !generation.is_empty()
+        && !epoch.is_empty()
+        && !installation.is_empty()
+        && account["enabled"] == true;
+    let scope = Scope {
+        recipient,
+        generation,
+        epoch,
+        installation,
+        session_epoch: cloud
+            .account_epoch
+            .load(std::sync::atomic::Ordering::SeqCst),
+    };
+    let connect = {
+        let mut s = inner.lock();
+        if s.schedule.running == 0 && s.until.is_some_and(|t| t <= Instant::now()) {
+            s.disconnect();
+        }
+        s.until = Some(Instant::now() + LEASE);
+        s.schedule.fast = boot["fastSaves"] == true;
+        if !eligible
+            || s.scope.as_ref() != Some(&scope)
+            || s.socket.as_ref().is_some_and(|t| t.is_finished())
+        {
+            s.disconnect();
+        }
+        eligible && s.socket.is_none()
+    };
+    // No coordinator mutex during credential reads or network I/O.
+    if connect && super::v2::read_key(cloud, &scope.recipient, &scope.generation).is_some() {
+        let session = cloud.session().map_err(String::from)?;
+        if cloud.selected_account().as_ref() != Some(&scope.recipient) {
+            return Ok(false);
+        }
+        let mut s = inner.lock();
+        if s.socket.is_none()
+            && session.epoch == scope.session_epoch
+            && s.until.is_some()
+            && session.epoch
+                == cloud
+                    .account_epoch
+                    .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            s.scope = Some(scope.clone());
+            let serial = s.serial;
+            s.socket = Some(crate::executor().spawn(listen(inner.clone(), scope, session, serial)));
+        }
+    }
+    let end = Instant::now() + WAIT;
+    loop {
+        let notified = inner.signal.notified();
+        let now = Instant::now();
+        let next = {
+            let mut s = inner.lock();
+            if s.until.is_none() || now >= end {
+                return Ok(false);
+            }
+            let due = s.schedule.due(now).unwrap_or(end);
+            if due <= now {
+                s.schedule.offered = Some(now);
+                return Ok(true);
+            }
+            due.min(end)
+        };
+        let _ = timeout(next.saturating_duration_since(now), notified).await;
+    }
+}
+
+pub fn signal(cloud: &Cloud) {
+    cloud.live.0.wake(true);
+}
+
+pub fn stop(cloud: &Cloud) {
+    cloud.live.stop()
+}
+
+async fn listen(inner: Arc<Inner>, scope: Scope, session: Session, serial: u64) {
+    let active = || {
+        let s = inner.lock();
+        s.serial == serial
+            && s.until
+                .is_some_and(|t| s.schedule.running != 0 || t > Instant::now())
+    };
+    let mut delay = 1u64;
+    while active() {
+        let started = Instant::now();
+        let mut url = super::site();
+        if let Some(rest) = url.strip_prefix("https://") {
+            url = format!("wss://{rest}");
+        } else if cfg!(debug_assertions)
+            && (url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:"))
+        {
+            url = url.replacen("http:", "ws:", 1);
+        } else {
+            return;
+        }
+        let Ok(mut request) = format!("{url}/api/v2/sync/live").into_client_request() else {
+            return;
+        };
+        for (name, value) in [
+            ("authorization", format!("Bearer {}", session.token)),
+            ("x-sync-installation", scope.installation.clone()),
+            ("x-sync-epoch", scope.epoch.clone()),
+            ("x-sync-generation", scope.generation.clone()),
+        ] {
+            let Ok(header) = value.parse() else { return };
+            request.headers_mut().insert(name, header);
+        }
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(1024))
+            .max_frame_size(Some(1024));
+        let connection = timeout(
+            SECOND * 10,
+            connect_async_with_config(request, Some(config), true),
+        )
+        .await;
+        if let Ok(Ok((mut ws, _))) = connection {
+            let mut ping = false;
+            let mut last = Instant::now();
+            while active() {
+                match timeout(SECOND * 15, ws.next()).await {
+                    Ok(Some(Ok(Message::Text(text)))) => {
+                        if text.as_str() != "pong" {
+                            let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                                break;
+                            };
+                            if inner.lock().frame(serial, &frame) {
+                                inner.signal.notify_one();
+                            }
+                        }
+                        last = Instant::now();
+                        ping = false;
+                    }
+                    Ok(Some(Ok(Message::Close(Some(reason)))))
+                        if u16::from(reason.code) == 4001 =>
+                    {
+                        // Expiry, reset or retirement. Refresh authoritative scope before
+                        // reconnecting, even if the old connection saw no catalog event.
+                        let mut s = inner.lock();
+                        if s.serial == serial {
+                            s.schedule.wake(Instant::now(), false);
+                            inner.signal.notify_one();
+                        }
+                        break;
+                    }
+                    Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+                    Err(_) if !ping => {
+                        if last.elapsed() >= SECOND * 45 {
+                            if !matches!(
+                                timeout(SECOND * 5, ws.send(Message::Text("ping".into()))).await,
+                                Ok(Ok(()))
+                            ) {
+                                break;
+                            }
+                            ping = true;
+                        }
+                    }
+                    _ => break,
+                }
+            }
+        } else if let Ok(Err(tokio_tungstenite::tungstenite::Error::Http(ref res))) = connection {
+            if matches!(res.status().as_u16(), 401 | 403 | 404 | 409 | 429) {
+                delay = 60;
+            }
+        }
+        if !active() {
+            return;
+        }
+        if started.elapsed() > SECOND * 60 {
+            delay = 1
+        }
+        let jitter = getrandom::u32().unwrap_or_default() as u64 % (delay * 500);
+        tokio::time::sleep(Duration::from_millis(delay * 500 + jitter)).await;
+        delay = (delay * 2).min(60);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn offer_is_retained_and_save_during_pass_survives_completion() {
+        let t = Instant::now();
+        let mut scheduler = Schedule {
+            fast: true,
+            ..Default::default()
+        };
+        scheduler.wake(t, true);
+        assert_eq!(scheduler.due(t), Some(t + Duration::from_millis(450)));
+        scheduler.offered = Some(t + SECOND);
+        assert_eq!(scheduler.due(t + SECOND), Some(t + 2 * SECOND));
+        scheduler.start(t + 2 * SECOND, false);
+        scheduler.wake(t + 3 * SECOND, true);
+        assert!(scheduler.due(t + 4 * SECOND).is_none());
+        scheduler.running -= 1;
+        assert!(scheduler.due(t + 4 * SECOND).unwrap() <= t + 4 * SECOND);
+        scheduler.start(t + 4 * SECOND, false);
+        scheduler.running -= 1;
+        assert_eq!(scheduler.due(t + 4 * SECOND), None);
+    }
+    #[test]
+    fn continuous_saves_have_a_deadline_and_burst_control() {
+        let t = Instant::now();
+        let mut s = Schedule {
+            fast: true,
+            ..Default::default()
+        };
+        for n in 0..40 {
+            s.wake(t + Duration::from_millis(n * 100), true)
+        }
+        assert_eq!(s.due(t), Some(t + SECOND * 4));
+        for n in 4..9 {
+            let now = t + SECOND * n;
+            s.start(now, false);
+            s.running -= 1;
+            s.wake(now, true);
+        }
+        assert_eq!(s.due(t + SECOND * 8), Some(t + SECOND * 12));
+        s.wake(t + SECOND * 11, true);
+        s.start(t + SECOND * 12, false);
+        s.running -= 1;
+        s.wake(t + SECOND * 12, true);
+        assert_eq!(s.due(t + SECOND * 12), Some(t + SECOND * 16));
+        s.start(t + SECOND * 16, false);
+        s.running -= 1;
+        let later = t + SECOND * 21;
+        s.wake(later, true);
+        assert_eq!(s.due(later), Some(later + Duration::from_millis(450)));
+    }
+    #[test]
+    fn a_new_save_during_bootstrap_cannot_revoke_a_due_file() {
+        for fast in [true, false] {
+            let mut schedule = Schedule { fast, ..Default::default() };
+            let start = Instant::now();
+            let (a, b) = (Path::new("a"), Path::new("b"));
+            schedule.save(start, a);
+            let due = schedule.due(start).unwrap();
+            schedule.start(due, false);
+            schedule.save(due + SECOND / 4, a);
+            schedule.save(due + SECOND / 4, b);
+            assert!(!schedule.pending(a));
+            assert!(schedule.pending(b));
+            schedule.running -= 1;
+            assert!(schedule.pending(a));
+            assert!(schedule.due(due).is_some());
+        }
+    }
+
+    #[test]
+    fn early_reads_never_claim_a_later_file_or_reset_sustained_throttling() {
+        for fast in [false, true] {
+            let mut s = Schedule {
+                fast,
+                ..Default::default()
+            };
+            let start = Instant::now();
+            let (a, b) = (Path::new("a"), Path::new("b"));
+            let quiet = Duration::from_millis(if fast { 450 } else { 2000 });
+            s.save(start, a);
+            s.save(start + SECOND / 4, b);
+            s.hint = true;
+            s.start(start + SECOND / 3, false);
+            assert!(s.pending(a) && s.pending(b));
+            s.running -= 1;
+            assert_eq!(s.due(start), Some(start + quiet));
+            s.start(start + quiet, false);
+            s.running -= 1;
+            assert!(!s.pending(a) && s.pending(b));
+            assert_eq!(s.due(start), Some(start + quiet + SECOND / 4));
+            let mut now = start + quiet;
+            for n in 1..10 {
+                let edit = now + SECOND / 3;
+                s.save(edit, a);
+                s.wake(edit, false);
+                s.start(edit, false);
+                s.running -= 1;
+                assert!(s.pending(a));
+                now = if n >= 5 {
+                    now + SECOND * 4
+                } else {
+                    edit + quiet
+                };
+                assert_eq!(s.due(edit), Some(now));
+                s.start(now, false);
+                s.running -= 1;
+            }
+            s.save(now, b);
+            s.start(now, true);
+            assert!(!s.pending(b));
+        }
+    }
+
+    fn connected() -> Coordinator {
+        let coordinator = Coordinator(Arc::new(Inner::default()));
+        coordinator.0.lock().scope = Some(Scope {
+            recipient: "account".into(),
+            installation: "i".into(),
+            epoch: "one".into(),
+            generation: "1".into(),
+            session_epoch: 1,
+        });
+        coordinator.observed("account", "one", 5);
+        coordinator
+    }
+
+    #[test]
+    fn receipt_suppresses_only_its_own_echo_and_never_a_gap_or_other_wake() {
+        let hint = |n: u64| json!({"type":"changed","v":1,"epoch":"one","through":n.to_string()});
+        let c = connected();
+        let now = Instant::now();
+        assert!(c.0.lock().frame(0, &hint(6)));
+        c.published("other", "one", 6);
+        c.published("account", "other", 6);
+        assert!(c.0.lock().schedule.hint);
+        c.0.lock().schedule.wake(now, true);
+        c.published("account", "one", 6);
+        assert_eq!(c.0.lock().schedule.due(now), Some(now + 2 * SECOND));
+        assert!(!c.0.lock().frame(0, &hint(6)));
+        c.published("account", "one", 8);
+        assert_eq!(c.0.lock().observed, 6);
+        assert_eq!(c.0.lock().schedule.due(now), Some(now));
+        c.observed("account", "one", 8);
+        assert!(c.0.lock().frame(0, &hint(10)));
+        c.published("account", "one", 9);
+        assert!(c.0.lock().schedule.hint);
+        c.0.lock().schedule.wake(now, false);
+        c.observed("account", "one", 10);
+        assert_eq!(c.0.lock().schedule.due(now), Some(now));
+    }
+
+    #[test]
+    fn closing_a_different_editor_is_silent_and_a_stopped_pass_stays_stopped() {
+        let root = tempfile::tempdir().unwrap();
+        let c = Coordinator::new(root.path());
+        let path = root.path().join("a");
+        c.editor_blocked(&path, true);
+        local_change(&root.path().join("b"), false);
+        assert!(!c.0.lock().schedule.immediate);
+        local_change(&path, false);
+        assert!(c.0.lock().schedule.immediate);
+        let pass = c.start(false);
+        c.0.lock().until = Some(Instant::now() - SECOND);
+        drop(pass);
+        assert!(c.0.lock().until.unwrap() > Instant::now());
+        local_change(&path, false);
+        assert!(!c.0.lock().schedule.immediate);
+        let pass = c.start(false);
+        c.stop();
+        drop(pass);
+        assert!(c.0.lock().until.is_none());
+    }
+
+    #[test]
+    fn hints_cannot_move_cursor_and_old_connections_cannot_wake_a_new_login() {
+        let mut s = State {
+            scope: Some(Scope {
+                recipient: "a".into(),
+                installation: "i".into(),
+                epoch: "old".into(),
+                generation: "1".into(),
+                session_epoch: 1,
+            }),
+            observed: 9,
+            ..Default::default()
+        };
+        let change = |seq: &str| json!({"type":"changed","v":1,"epoch":"old","through":seq});
+        assert!(!s.frame(0, &change("8")));
+        assert!(s.frame(0, &change("9007199254740993")));
+        assert!(!s.frame(0, &change("9007199254740993")));
+        assert!(!s.frame(0, &change("10")));
+        assert_eq!(s.observed, 9);
+        assert!(s.frame(
+            0,
+            &json!({"v":1,"type":"changed","epoch":"next","through":"1"})
+        ));
+        assert!(s.frame(0, &json!({"v":1,"type":"ready"})));
+        s.disconnect();
+        assert!(!s.frame(0, &change("11")));
+    }
+}

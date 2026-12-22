@@ -64,7 +64,9 @@ pub fn small() -> Budget {
 // ---------------------------------------------------------------------------------------------
 // The L11 generator, as performance.rs has it (`fixture` and `extended`).
 
-fn fixture(transactions: usize, months: u32, categories: usize, scheduled: usize) -> (Budget, String, String) {
+/// The plain L11-shaped budget (`transactions` over `months` months, `categories` categories and
+/// `scheduled` schedules), with its first and last month: the one fixture benchmarks share.
+pub fn fixture(transactions: usize, months: u32, categories: usize, scheduled: usize) -> (Budget, String, String) {
     let end = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
     let start = end.checked_sub_months(Months::new(months - 1)).unwrap();
     let month = |n| start.checked_add_months(Months::new(n)).unwrap().format("%Y-%m").to_string();

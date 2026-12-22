@@ -11,7 +11,7 @@ use super::query::{Query, ResolvedQuery};
 use crate::domain::Budget;
 use serde_json::{json, Map, Value};
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// How many prepared indexes stay open: a register queries the last revision's while the next
 /// prepares, and an iPad or a second window has its own.
@@ -21,6 +21,7 @@ pub const KEEP: usize = 4;
 #[derive(Default)]
 pub struct RegisterReads {
     open: Mutex<Open>,
+    recent: Mutex<Weak<RegisterIndex>>,
 }
 #[derive(Default)]
 struct Open {
@@ -29,11 +30,24 @@ struct Open {
 }
 
 impl RegisterReads {
+    /// Search and the register can display the same draft. A save token alone can't
+    /// identify it. Share only identical, immutable matcher contents, and keep no
+    /// private rows alive once both callers have released them. This comparison
+    /// runs during preparation, outside the handle and query locks.
+    pub fn share(&self, index: Arc<RegisterIndex>) -> Arc<RegisterIndex> {
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(current) = recent.upgrade().filter(|other| **other == *index) {
+            return current;
+        }
+        *recent = Arc::downgrade(&index);
+        index
+    }
+
     /// Indexes `budget` (read at `revision`, the store's token) and keeps it under a new handle;
     /// the oldest goes once more than [`KEEP`] are open. The reply's `ids` and `schedules` are
     /// what every query's bitsets are over.
     pub fn prepare(&self, budget: &Budget, revision: &str) -> Value {
-        let index = Arc::new(RegisterIndex::prepare(budget));
+        let index = self.share(Arc::new(RegisterIndex::prepare(budget)));
         let reply = json!({
             "revision": revision,
             "count": index.len(),

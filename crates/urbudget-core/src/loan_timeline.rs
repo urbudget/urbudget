@@ -92,8 +92,20 @@ pub struct Occurrence {
     pub skipped: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+impl Occurrence {
+    pub(crate) fn uncovered(&self) -> i64 {
+        (self.amount - self.covered).max(0)
+    }
+
+    /// Only a single transfer can be reduced. An itemized template must
+    /// remain intact, with no posting once the occurrence is covered.
+    pub(crate) fn posting_amount(&self, open: i64, whole: bool) -> i64 {
+        if open <= 0 { 0 } else if whole { open } else { self.amount }
+    }
+}
+
+/// Sent with `requiredRemaining` too (its `Serialize` below); `first_credit` and `charge_base` stay here.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Installment {
     pub index: usize,
     pub due_date: String,
@@ -108,7 +120,6 @@ pub struct Installment {
     pub charge_posted: i64,
     /// The estimate for a period paid in part or whole that has no saved charge.
     pub charge_estimated: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub occurrence: Option<Occurrence>,
     pub status: Status,
     /// Its original due date is before the as-of day and the minimum is still open.
@@ -116,15 +127,62 @@ pub struct Installment {
     /// The saved transaction whose payment first credited this installment. Only that payment
     /// generates the period's missing charges (`loan_writes::generate`): a charge deleted
     /// later without evidence is never generated again by another payment.
-    #[serde(skip)]
     pub first_credit: Option<String>,
     /// What was owed before that first payment, before any charge it brings: the base of the
     /// period's interest.
-    #[serde(skip)]
     pub charge_base: Option<i64>,
 }
 
+impl Serialize for Installment {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        /// The installment as sent: its fields (a new one goes here too), and what of the minimum
+        /// is still due.
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Wire<'a> {
+            index: usize,
+            due_date: &'a str,
+            required: i64,
+            waived: i64,
+            planned_extra: i64,
+            credited_required: i64,
+            credited_extra: i64,
+            charge_posted: i64,
+            charge_estimated: i64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            occurrence: Option<&'a Occurrence>,
+            status: Status,
+            overdue: bool,
+            /// What of the minimum is still due: `max(0, required − creditedRequired)`.
+            required_remaining: i64,
+        }
+        Wire {
+            index: self.index,
+            due_date: &self.due_date,
+            required: self.required,
+            waived: self.waived,
+            planned_extra: self.planned_extra,
+            credited_required: self.credited_required,
+            credited_extra: self.credited_extra,
+            charge_posted: self.charge_posted,
+            charge_estimated: self.charge_estimated,
+            occurrence: self.occurrence.as_ref(),
+            status: self.status,
+            overdue: self.overdue,
+            required_remaining: self.required_remaining(),
+        }
+        .serialize(serializer)
+    }
+}
+
 impl Installment {
+    /// A first payment also incurs this period's interest and fees.
+    pub(crate) fn payoff_limit(&self, owed: i64, terms: &loans::Terms) -> i64 {
+        if owed > 0 && self.credited() == 0 && self.charge_posted == 0 && self.charge_estimated == 0 {
+            owed.saturating_add(loans::interest(owed, loans::rate_at(terms, &self.due_date)) + terms.monthly_fees)
+        } else { owed.max(0) }
+    }
+
     pub fn required_remaining(&self) -> i64 {
         (self.required - self.credited_required).max(0)
     }
@@ -309,7 +367,15 @@ fn paired_index(plan: &PayoffPlan, anchor_day: u32, scheduled: &str) -> Option<u
 
 /// Lays out and replays the installments of `plan` (saved or previewed) as of `as_of`.
 pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) -> Result<Timeline, Unavailable> {
+    build_for_month(b, record, plan, as_of, as_of.get(..7).unwrap_or_default())
+}
+
+/// Replay saved activity through the horizon, but let planned extras lapse only
+/// before the month the user is planning from. Extending a forecast must not
+/// revive principal already reserved for extras earlier in the same forecast.
+pub(crate) fn build_for_month(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str, planning_month: &str) -> Result<Timeline, Unavailable> {
     let today = parse_date(as_of).map_err(|_| Unavailable::InvalidDate)?;
+    let live_from = planning_month.min(&as_of[..7]);
     let first = parse_date(&plan.first_due_date).map_err(|_| Unavailable::InvalidDate)?;
     let terms = record.terms();
     loans::check_terms(&terms).map_err(|_| Unavailable::NeedsRepair)?;
@@ -322,8 +388,8 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
     // The dates the linked schedule posted, read once per timeline rather than by formatting an
     // id against every transaction for every installment (the same fix as occurrences::read).
     let posted_dates: HashSet<&str> = schedule.as_ref().map(|s| {
-        let prefix = format!("scheduled:{}:", s.id);
-        b.transactions.iter().filter_map(|t| t.id.strip_prefix(prefix.as_str())).collect()
+        crate::schedules::posted_occurrences(b)
+            .filter_map(|(id, date)| (id == s.id).then_some(date)).collect()
     }).unwrap_or_default();
 
     let pays: Vec<Pay> = payments(b, loan).into_iter().filter(|p| p.date.as_str() <= as_of).collect();
@@ -554,10 +620,16 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
     let mut left = balance.saturating_add(estimates).max(0);
     for inst in &mut installments {
         let open = inst.required_remaining();
+        let live = inst.due_date.get(..7) >= Some(live_from);
+        if open > 0 || (live && inst.extra_remaining() > 0) {
+            left = inst.payoff_limit(left, &terms);
+        }
+        if let Some(occ) = &mut inst.occurrence {
+            occ.remaining = if occ.posted || occ.skipped { 0 } else { occ.uncovered().min(left) };
+        }
         let kept = open.min(left);
         inst.required -= open - kept;
         left -= kept;
-        let live = parse_date(&inst.due_date).is_ok_and(|d| calendar::month_end(d).to_string().as_str() >= as_of);
         if live {
             let extra = inst.extra_remaining();
             let kept = extra.min(left);
@@ -566,9 +638,6 @@ pub fn build(b: &Budget, record: &LoanRecord, plan: &PayoffPlan, as_of: &str) ->
         }
     }
     for inst in &mut installments {
-        if let Some(occ) = &mut inst.occurrence {
-            occ.remaining = if occ.posted || occ.skipped { 0 } else { (occ.amount - occ.covered).max(0) };
-        }
         inst.overdue = inst.due_date.as_str() < as_of && inst.required_remaining() > 0;
         inst.status = if review_dues.contains(&inst.due_date) {
             Status::Review
@@ -742,9 +811,16 @@ impl Timeline {
         // A missed installment is paid from the as-of day, never on a day already past (plan 9.8:
         // an overdue amount sits at the first projection point); later installments keep their
         // own due dates. Each row's amount stays its installment's, so only the dates move.
+        // A February first payment can be clamped from a chosen day of 29–31.
+        let anchor = parse_date(&due).map_err(|_| Unavailable::Incomplete)?;
+        for (offset, row) in projection.schedule.iter_mut().enumerate().skip(1) {
+            row.date = calendar::monthly_date(anchor, self.plan.due_day, offset as u32)
+                .map_err(|_| Unavailable::Incomplete)?.to_string();
+        }
         for row in projection.schedule.iter_mut().take_while(|r| r.date < self.as_of_date) {
             row.date = self.as_of_date.clone();
         }
+        projection.regroup();
         if let Some(row) = projection.schedule.last() {
             projection.payoff_date = row.date.clone();
         }

@@ -162,6 +162,20 @@ pub fn month_of(date: NaiveDate) -> String {
     date.format("%Y-%m").to_string()
 }
 
+/// The month (`YYYY-MM`) `by` months after `month`, or before when negative. None when `month`
+/// doesn't read or the result is out of range.
+pub fn shift_month(month: &str, by: i32) -> Option<String> {
+    let first = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()?;
+    let months = Months::new(by.unsigned_abs());
+    let moved = if by < 0 { first.checked_sub_months(months) } else { first.checked_add_months(months) };
+    moved.map(month_of)
+}
+
+/// The last day (`YYYY-MM-DD`) of `month`; None when it doesn't read.
+pub fn last_day(month: &str) -> Option<String> {
+    parse_month(month).ok().map(|first| month_end(first).to_string())
+}
+
 pub fn is_leap_year(year: i32) -> bool {
     (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
 }

@@ -1,5 +1,5 @@
 [workspace]
-members = ["urbudget-core", "urbudget-services", "urbudget-android", "urbudget-ios"]
+members = ["urbudget-core", "urbudget-sync-transport", "urbudget-services", "urbudget-android", "urbudget-ios"]
 resolver = "2"
 
 [profile.dev.package."*"]

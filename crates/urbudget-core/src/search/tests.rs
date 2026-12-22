@@ -1,6 +1,6 @@
 //! Search engine evidence (Request 57): the review's checks S07, S08, S09, S10 and S13 on the
 //! synthetic fixtures. Each test names its check. Fixtures:
-//! - `docs/plans/2026-12-17-search-review/search-sample.json`: the review's December budget.
+//! - `shared/fixtures/search-sample.json`: the review's December budget.
 //! - `shared/fixtures/search-engine.json`: English names for ranking, choices, bills, loans and
 //!   holdings, as of 17 December 2026.
 //! - `shared/fixtures/subcategories.json`, case A4, raised to schema 3.
@@ -13,7 +13,7 @@ use crate::calendar::CalculationContext;
 use crate::domain::Budget;
 use std::sync::Arc;
 
-const SAMPLE: &str = include_str!("../../../../docs/plans/2026-12-17-search-review/search-sample.json");
+const SAMPLE: &str = include_str!("../../../../shared/fixtures/search-sample.json");
 const ENGINE: &str = include_str!("../../../../shared/fixtures/search-engine.json");
 const SUBCATEGORIES: &str = include_str!("../../../../shared/fixtures/subcategories.json");
 
@@ -240,11 +240,49 @@ fn s10_maple_last_month_offers_november() {
     assert_eq!(keys(&applied, GroupKind::Transactions), vec!["transaction:other".to_owned()]);
 }
 
+/// A date choice is offered only for a day its month has: no 31 February or 31 April, and 29
+/// February only in a leap year, or with no year typed.
+#[test]
+fn a_date_choice_needs_a_day_the_month_has() {
+    let env = Env::new(engine(), "2026-12", "2026-12-17");
+    let date = |text: &str| env.ask(text).suggestions.into_iter().find(|s| matches!(s, Suggestion::Date { .. }));
+    let day = |day, month, year: Option<i32>, phrase: &str| Some(Suggestion::Date { day, month, year, phrase: phrase.into(), date_format: "dmy".into() });
+    for none in ["31/02/2026", "30/02/2026", "29/02/2026", "29/02/2100", "31/04/2026", "31/06", "31/09/2026", "31/11", "30/02", "0/05/2026", "32/01/2026"] {
+        assert_eq!(date(none), None, "{none}");
+    }
+    assert_eq!(date("28/02/2026"), day(28, 2, Some(2026), "28/02/2026"));
+    assert_eq!(date("29/02/2024"), day(29, 2, Some(2024), "29/02/2024"));
+    assert_eq!(date("29/02/2000"), day(29, 2, Some(2000), "29/02/2000"));
+    assert_eq!(date("29/02"), day(29, 2, None, "29/02"));
+    assert_eq!(date("30/04/2026"), day(30, 4, Some(2026), "30/04/2026"));
+    assert_eq!(date("31/12/2026"), day(31, 12, Some(2026), "31/12/2026"));
+    assert_eq!(date("31/01"), day(31, 1, None, "31/01"));
+}
+
+#[test]
+fn an_arabic_article_is_a_suggestion_only() {
+    let mut b = engine();
+    b.categories[0].name = "بقالة".into();
+    let page = Env::new(b, "2026-12", "2026-12-17").ask("البقالة");
+    assert!(page.suggestions.iter().any(|s| matches!(s, Suggestion::Correction { text, .. } if text == "بقالة")));
+}
+
+#[test]
+fn bill_paid_recognizes_a_bank_entry_with_an_explicit_schedule_link() {
+    let mut b = engine();
+    let rent = b.transactions.iter_mut().find(|t| t.id == "scheduled:rent:2026-12-01").unwrap();
+    rent.id = "bank-rent".into();
+    rent.extra.insert("scheduleId".into(), "rent".into());
+    rent.extra.insert("scheduledDate".into(), "2026-12-01".into());
+    let page = Env::new(b, "2026-12", "2026-12-17").ask("Did I pay rent?");
+    assert_eq!(answer(&page).transactions, ["bank-rent"]);
+}
+
 /// S09: bills, linked entries, short bills and loans that run today.
 #[test]
 fn s09_bills_and_loans() {
     let env = Env::new(engine(), "2026-12", "2026-12-17");
-    // Linked entry only for the exact scheduled id.
+    // Older posts can be identified by their exact scheduled id.
     let rent = env.ask("Did I pay rent?");
     let a = answer(&rent);
     assert_eq!(a.summary, "linkedEntry");

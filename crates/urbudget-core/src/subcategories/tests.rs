@@ -219,13 +219,12 @@ fn a1_a_legacy_budget_loads_saves_and_calculates_as_before() {
     check_patch(&legacy, &legacy, &Patch::diff(&legacy, &legacy), Mode::Check).unwrap();
     let (_dir, mut store, token) = store_with(&legacy);
     assert_eq!(store.load().unwrap().budget, legacy);
-    assert!(!store.has_unsaved_draft());
     // Ordinary edits work as they did and leave no subcategory fields behind.
     let edited = act(legacy.clone(), json!({"type": "bulk", "ids": ["a4-cash"], "operation": "category", "value": "dining"})).unwrap();
     assert_eq!(Patch::diff(&legacy, &edited).transactions.unwrap().upsert.len(), 1);
     assert!(!serde_json::to_string(&edited).unwrap().contains(REFERENCE));
     let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "workflow", "params": {"action":
-        {"type": "bulk", "ids": ["a4-cash"], "operation": "memo", "value": "Kept"}}}))], "2026-10", Some("2026-10")).unwrap();
+        {"type": "bulk", "ids": ["a4-cash"], "operation": "memo", "value": "Kept"}}}))], "2026-10", Some("2026-10"), None).unwrap();
     assert!(edit.patch.extras.is_none());
     // The same figures as the labeled budget: detail never moves money.
     assert_eq!(serde_json::to_value(summary(&legacy, "2026-10")).unwrap(), serde_json::to_value(summary(&case("A4"), "2026-10")).unwrap());
@@ -317,7 +316,7 @@ fn a8_rename_archive_and_restore_a_child_used_by_a_schedule_then_post_it() {
     assert_eq!(Index::new(&archived).get("sc-coffee").map(|d| (d.name.as_str(), d.archived)), Some(("Coffee & Tea", true)));
     // Through the phone's edit path: the occurrence carries the archived choice, once.
     let (_dir, mut store, token) = store_with(&archived);
-    let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-20"}}))], "2026-10", Some("2026-10")).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-20"}}))], "2026-10", Some("2026-10"), None).unwrap();
     let posted = store.load().unwrap().budget;
     let occurrences: Vec<_> = posted.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).collect();
     assert_eq!(occurrences.len(), 1);
@@ -343,7 +342,7 @@ fn a8_rename_archive_and_restore_a_child_used_by_a_schedule_then_post_it() {
         assert_eq!(index.line_child(&lines, t, &t.splits[0]).map(|d| d.id.as_str()), Some("sc-coffee"), "{}", t.id);
     }
     assert_eq!(saved.extra["schedules"][0]["transaction"]["splits"][0][REFERENCE], "sc-coffee");
-    // Through the desktop's posting (`run_schedules`, a draft commit) the archived choice recurs too.
+    // Through the apps' posting (`run_schedules`) the archived choice recurs too.
     let (_dir, mut store, token) = store_with(&archived);
     let posted = store.run_schedules(&token, "2026-10-20").unwrap().budget;
     let occurrences: Vec<_> = posted.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).collect();
@@ -356,7 +355,7 @@ fn a26_status_taps_keep_the_fast_path_and_a_stale_choice_never_rides_a_new_categ
     let b = case("A2");
     let (_dir, mut store, token) = store_with(&b);
     let status = step(json!({"method": "workflow", "params": {"action": {"type": "bulk", "ids": ["a2-coffee"], "operation": "status", "value": "uncleared", "accountId": "all"}}}));
-    assert!(store.status_change(&token, std::slice::from_ref(&status), "2026-10", Some("2026-10")).unwrap().is_some(),
+    assert!(store.status_change(&token, std::slice::from_ref(&status), "2026-10", Some("2026-10"), None).unwrap().is_some(),
         "a labeled line still takes the status-only path");
     // A category or child change can't.
     let mut moved = tx_json(&b, "a2-coffee");
@@ -366,15 +365,15 @@ fn a26_status_taps_keep_the_fast_path_and_a_stale_choice_never_rides_a_new_categ
         json!({"method": "workflow", "params": {"action": {"type": "bulk", "ids": ["a2-coffee"], "operation": "category", "value": "food", "subcategoryId": "sc-groceries"}}}),
         json!({"method": "saveTransaction", "params": {"transaction": moved}}),
     ] {
-        assert!(store.status_change(&token, &[step(other)], "2026-10", Some("2026-10")).unwrap().is_none());
+        assert!(store.status_change(&token, &[step(other)], "2026-10", Some("2026-10"), None).unwrap().is_none());
     }
-    let (edit, _) = store.edit_steps(&token, vec![status], "2026-10", Some("2026-10")).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![status], "2026-10", Some("2026-10"), None).unwrap();
     let rows = edit.patch.transactions.unwrap().upsert;
     assert_eq!(rows.len(), 1);
     assert_eq!(child_of(&rows[0].splits[0]), Some("sc-coffee"));
     // An editor that kept the old child while the category changed saves the category alone.
     let token = edit.status.token;
-    let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "saveTransaction", "params": {"transaction": moved}}))], "2026-10", Some("2026-10")).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "saveTransaction", "params": {"transaction": moved}}))], "2026-10", Some("2026-10"), None).unwrap();
     let row = &edit.patch.transactions.unwrap().upsert[0];
     assert_eq!((row.splits[0].category_id.as_deref(), child_of(&row.splits[0])), (Some("dining"), None));
     assert_eq!(store.load().unwrap().budget.transactions[0].splits[0].extra.get(REFERENCE), None);
@@ -412,13 +411,11 @@ fn a36_ids_are_allocated_checked_and_retried_without_duplicates() {
     category["id"] = json!("sc-tea");
     let patch: Patch = serde_json::from_value(json!({"categories": {"upsert": [category], "delete": []}})).unwrap();
     let refused = t!("Category data is invalid or duplicated.");
-    assert_eq!(commands::apply(created.clone(), "applyPatch", &json!({"patch": patch})).map(|o| o.budget).unwrap_err(), refused);
     assert_eq!(commands::apply_steps(created.clone(), vec![Step::Patch { patch: patch.clone() }]).unwrap_err(), refused);
     let (_dir, mut store, token) = store_with(&created);
-    let mut draft = created.clone();
-    patch.clone().apply(&mut draft);
-    store.replace_draft(draft).unwrap();
-    assert_eq!(store.commit(&token).unwrap_err(), refused);
+    let mut whole = created.clone();
+    patch.clone().apply(&mut whole);
+    assert_eq!(store.edit_whole(&token, whole).unwrap_err(), refused);
     // A definition can't take a category's ID either, even through a raw patch.
     let mut list = created.extra[KEY].clone();
     list.as_array_mut().unwrap().push(json!({"id": "dining", "categoryId": "food", "name": "Clash"}));
@@ -671,7 +668,7 @@ fn category_deletion_payee_rules_and_templates_never_keep_another_parents_child(
 }
 
 #[test]
-fn the_desktop_draft_is_checked_at_commit_and_undo_may_bring_history_back() {
+fn undo_may_bring_history_back_and_a_whole_budget_is_checked() {
     let a4 = case("A4");
     // History: the refund was once labeled with the archived child. Undo brings that back.
     let mut saved = a4.clone();
@@ -679,20 +676,20 @@ fn the_desktop_draft_is_checked_at_commit_and_undo_may_bring_history_back() {
     let mut undone = a4.clone();
     undone.transactions[2].splits[0].extra.insert(REFERENCE.into(), json!("sc-old"));
     let (_dir, mut store, token) = store_with(&saved);
-    store.replace_draft(undone.clone()).unwrap();
-    let token = store.commit(&token).unwrap().token;
-    assert_eq!(child_of(&store.load().unwrap().budget.transactions[2].splits[0]), Some("sc-old"));
-    // A crossed pair is refused, and the draft is left as the window sent it.
+    let token = store.edit_patch(&token, Patch::diff(&saved, &undone)).unwrap().status.token;
+    // The first write upgraded the fixture's schema. A rejected edit
+    // must preserve that saved revision, including its format.
+    let undone = store.load().unwrap().budget;
+    assert_eq!(child_of(&undone.transactions[2].splits[0]), Some("sc-old"));
+    // A crossed pair is refused, and nothing is saved.
     let mut crossed = undone.clone();
     crossed.transactions[1].splits[0].extra.insert(REFERENCE.into(), json!("sc-lunch"));
-    store.replace_draft(crossed.clone()).unwrap();
-    assert_eq!(store.commit(&token).unwrap_err(), t!("This subcategory isn't available here. Choose another or clear it."));
-    assert_eq!(store.full_draft(None).unwrap(), crossed);
+    assert_eq!(store.edit_whole(&token, crossed).unwrap_err(), t!("This subcategory isn't available here. Choose another or clear it."));
+    assert_eq!(store.full_draft(None).unwrap(), undone);
     // A category change that kept the old child is stored as sent: it reads as plain.
     let mut carried = undone;
     carried.transactions[2].splits[0].category_id = Some("dining".into());
-    store.replace_draft(carried).unwrap();
-    store.commit(&token).unwrap();
+    store.edit_whole(&token, carried).unwrap();
     // A phone's whole budget may not bring back an archived child (its undo is a patch).
     let (_dir, mut store, token) = store_with(&saved);
     let mut whole = saved.clone();
@@ -701,7 +698,7 @@ fn the_desktop_draft_is_checked_at_commit_and_undo_may_bring_history_back() {
 }
 
 #[test]
-fn the_desktop_undo_of_a_deleted_line_brings_back_its_unknown_or_crossed_child() {
+fn an_undo_of_a_deleted_line_brings_back_its_unknown_or_crossed_child() {
     // The line was saved with a child that no longer holds (another parent's), then deleted.
     let a4 = case("A4");
     let mut kept = a4.clone();
@@ -711,28 +708,25 @@ fn the_desktop_undo_of_a_deleted_line_brings_back_its_unknown_or_crossed_child()
     let mut deleted = kept.clone();
     deleted.transactions.remove(2);
     deleted.transactions.remove(1);
-    store.replace_draft(deleted).unwrap();
-    let token = store.commit(&token).unwrap().token;
-    // The window's Undo is its history as it was: refused as a new choice, put back as history.
-    store.replace_draft(kept.clone()).unwrap();
-    assert_eq!(store.commit(&token).unwrap_err(), t!("This subcategory isn't available here. Choose another or clear it."));
-    let token = store.commit_history(&token).unwrap().token;
+    let edit = store.edit_whole(&token, deleted).unwrap();
+    // Sent again as a new choice, the lines are refused; the Undo puts them back as they were.
+    assert_eq!(store.edit_whole(&edit.status.token, kept.clone()).unwrap_err(), t!("This subcategory isn't available here. Choose another or clear it."));
+    let undone = store.edit_patch(&edit.status.token, edit.inverse).unwrap();
     let restored = store.load().unwrap();
-    assert_eq!(restored.token, token);
+    assert_eq!(restored.token, undone.status.token);
     assert_eq!(child_of(&restored.budget.transactions[1].splits[0]), Some("sc-lunch"));
     assert_eq!(child_of(&restored.budget.transactions[2].splits[0]), Some("sc-missing"));
-    // The next ordinary commit is checked again.
+    // The next ordinary edit is checked again.
     let mut crossed = restored.budget.clone();
     crossed.transactions[0].splits[0].extra.insert(REFERENCE.into(), json!("sc-lunch"));
-    store.replace_draft(crossed).unwrap();
-    assert!(store.commit(&token).is_err());
+    assert!(store.edit_whole(&restored.token, crossed).is_err());
 }
 
 #[test]
 fn undo_and_redo_replay_history_without_checks() {
     let (_dir, mut store, token) = store_with(&case("A2"));
     let (edit, _) = store.edit_steps(&token, vec![step(json!({"method": "workflow", "params": {"action":
-        {"type": "createSubcategory", "id": "sc-tea", "categoryId": "food", "name": "Tea"}}}))], "2026-10", Some("2026-10")).unwrap();
+        {"type": "createSubcategory", "id": "sc-tea", "categoryId": "food", "name": "Tea"}}}))], "2026-10", Some("2026-10"), None).unwrap();
     let created = store.load().unwrap();
     assert_eq!(definitions(&created.budget).len(), 5);
     let undone = store.edit_patch(&created.token, edit.inverse.clone()).unwrap();
@@ -789,7 +783,7 @@ fn a20_a_label_only_schedule_edit_persists_after_restart_and_posts_once() {
     let mut schedules = b.extra["schedules"].clone();
     schedules[0]["transaction"]["splits"][0][REFERENCE] = json!("sc-coffee");
     let patch: Patch = serde_json::from_value(json!({"extras": {"set": {"schedules": schedules}, "delete": []}})).unwrap();
-    let (edit, _) = store.edit_steps(&token, vec![Step::Patch { patch }], "2026-10", Some("2026-10")).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![Step::Patch { patch }], "2026-10", Some("2026-10"), None).unwrap();
     assert!(edit.patch.transactions.is_none(), "a label alone touches no transaction");
     let before = summary(&b, "2026-10");
     drop(store);
@@ -799,13 +793,13 @@ fn a20_a_label_only_schedule_edit_persists_after_restart_and_posts_once() {
     assert_eq!(reopened.budget.extra["schedules"][0]["transaction"]["splits"][0][REFERENCE], "sc-coffee");
     assert_eq!(serde_json::to_value(summary(&reopened.budget, "2026-10")).unwrap(), serde_json::to_value(&before).unwrap());
     // Posting it enters one occurrence with the label, and posting again adds nothing.
-    let (posted, _) = store.edit_steps(&reopened.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10")).unwrap();
+    let (posted, _) = store.edit_steps(&reopened.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10"), None).unwrap();
     assert_eq!(posted.patch.transactions.as_ref().unwrap().upsert.len(), 1);
     let saved = store.load().unwrap();
     let occurrences: Vec<_> = saved.budget.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).collect();
     assert_eq!(occurrences.len(), 1);
     assert_eq!(child_of(&occurrences[0].splits[0]), Some("sc-coffee"));
-    store.edit_steps(&saved.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10")).ok();
+    store.edit_steps(&saved.token, vec![step(json!({"method": "applySchedules", "params": {"through": "2026-10-25"}}))], "2026-10", Some("2026-10"), None).ok();
     assert_eq!(store.load().unwrap().budget.transactions.iter().filter(|t| t.id.starts_with("scheduled:")).count(), 1, "no duplicate payment");
 }
 

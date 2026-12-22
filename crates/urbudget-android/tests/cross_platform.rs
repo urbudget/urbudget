@@ -1,4 +1,5 @@
-//! The identical portable fixture is bundled in Android instrumentation tests.
+//! The identical portable fixture is bundled in Android instrumentation tests. A change to it, saved
+//! by the store, is urbudget-services' `edit_budget` test (`a_move_keeps_fields_from_newer_clients`).
 use serde_json::{json, Value};
 use urbudget_core::{domain::Budget, engine};
 
@@ -23,22 +24,4 @@ fn native_transport_and_desktop_share_credit_cash_and_tracking_results() {
     for account in desktop["accounts"].as_array().unwrap() {
         assert_eq!(account["balance"], expected["balances"][account["id"].as_str().unwrap()]);
     }
-}
-
-#[test]
-fn native_workflow_preserves_fields_from_newer_clients() {
-    let original: Value = serde_json::from_str(FIXTURE).unwrap();
-    let reply: Value = serde_json::from_str(&urbudget_android::invoke_json(&json!({
-        "version": 1, "method": "workflow", "budget": original,
-        "params": {"action": {"type": "moveMoney", "month": "2026-10", "from": "food", "to": "utilities", "amount": 1000}}
-    }).to_string())).unwrap();
-    assert_eq!(reply["ok"], true, "{reply}");
-    let updated = &reply["value"];
-    for pointer in ["/futureClientMetadata", "/accounts/0/futureAccountField", "/categories/0/futureCategoryField",
-        "/transactions/1/futureTransactionField", "/transactions/1/splits/0/futureSplitField",
-        "/assignments/0/futureAssignmentField"] {
-        assert_eq!(updated.pointer(pointer), original.pointer(pointer), "Lost field: {pointer}");
-    }
-    assert_eq!(updated["assignments"][0]["amount"], 19000);
-    assert_eq!(updated["assignments"][1]["amount"], 11000);
 }

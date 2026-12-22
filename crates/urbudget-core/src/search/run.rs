@@ -155,9 +155,9 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
         next_cursor: None,
         superseded: false,
     };
-    let offset = match &req.cursor {
+    let (cursor_group, offset) = match &req.cursor {
         Some(c) => cursor_offset(c, binding, req)?,
-        None => 0,
+        None => (None, 0),
     };
 
     // 1. What was asked: a selected link, or a recognized phrase.
@@ -227,7 +227,9 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
     }
 
     // 3. Literal matches in every source the scope covers.
-    let wanted = |g: GroupKind| match (req.group, req.scope) {
+    // The first page may have lifted the only hit in a different group.
+    // Subsequent pages belong to the group named in that cursor.
+    let wanted = |g: GroupKind| match (req.group.or(cursor_group), req.scope) {
         (Some(only), _) => only == g,
         (None, Scope::All) => true,
         (None, scope) => g.scope() == scope,
@@ -307,7 +309,8 @@ pub fn search(ctx: &SearchContext, req: &SearchRequest, src: &Sources, binding: 
             }
         }
     }
-    page.best = best;
+    page.best = if offset == 0 { best } else { None };
+    if let Some(only) = cursor_group { r.out.retain(|x| x.group == only); }
     let mut groups: BTreeMap<GroupKind, Vec<SearchHit>> = BTreeMap::new();
     let mut order: Vec<GroupKind> = vec![];
     for x in r.out {
@@ -348,7 +351,7 @@ fn as_of_day(ctx: &SearchContext) -> String {
     if ctx.calculation.has_day() {
         ctx.calculation.as_of_date.clone()
     } else {
-        last_day(&ctx.calculation.as_of_month).unwrap_or_else(|| ctx.calculation.as_of_date.clone())
+        crate::calendar::last_day(&ctx.calculation.as_of_month).unwrap_or_else(|| ctx.calculation.as_of_date.clone())
     }
 }
 
@@ -439,7 +442,7 @@ fn transactions(r: &mut Ranker, ix: &BudgetIndex, ctx: &SearchContext, q: &Resol
     if cancelled() {
         return false;
     }
-    let found = ix.register.query(q);
+    let found = crate::i18n::with_language(ctx.language(), || ix.register.query(q));
     if cancelled() {
         return false;
     }
@@ -621,7 +624,7 @@ fn destinations(r: &mut Ranker, ctx: &SearchContext, q: &[String], budget: Optio
     let catalogs = intents::catalogs(ctx.language());
     // Never one this platform opens only with an argument (registry::NEEDS_ON), and with no budget
     // open, never one that needs a budget (registry::WITHOUT_BUDGET).
-    let no_budget = ctx.access == Access::NoBudget;
+    let no_budget = !ctx.access.private_rows();
     // The budget's own attention groups by name only where the attention answer lists them: a
     // group the read found complete and empty has nothing to open (contract section 4), as a
     // client's group with nothing to review is never offered. Read once, and only when one matches.
@@ -974,14 +977,20 @@ fn suggestions(ctx: &SearchContext, ix: Option<&BudgetIndex>, l: &LearnIndex, ty
         for (range, word_units) in &free {
             let [u] = word_units.as_slice() else { continue };
             let limit = text::typo_limit(u);
-            if limit == 0 {
-                continue;
-            }
+            let typed_word = &typed[range.clone()];
+            let arabic = typed_word.chars().any(|ch| ('\u{0600}'..='\u{06ff}').contains(&ch));
+            if limit == 0 && !arabic { continue }
+            // Compare original spelling before folding, so أ and إ never lose an article.
+            let bare = arabic.then(|| text::without_article(typed_word));
             let mut best: Option<(usize, &str)> = None;
             for name in &names {
                 for word in name.split_whitespace() {
                     let w = normalize::discovery(word);
-                    if w.chars().count() < 5 {
+                    if w != *u && bare.as_ref().is_some_and(|b| *b == text::without_article(word)) {
+                        best = Some((0, word));
+                        break;
+                    }
+                    if limit == 0 || w.chars().count() < 5 {
                         continue;
                     }
                     let d = text::distance(u, &w, limit);
@@ -1036,7 +1045,12 @@ fn date_choice(word: &str, format: &str) -> Option<Suggestion> {
         ("dmy" | "dmmmy", 3) => (n[0], n[1], Some(n[2] as i32)),
         _ => return None,
     };
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || year.is_some_and(|y| !(1900..=2200).contains(&y)) {
+    if !(1..=12).contains(&month) || year.is_some_and(|y| !(1900..=2200).contains(&y)) {
+        return None;
+    }
+    // The day as the month has it: 31/02 is no day, and 29/02 only in a leap year (any year, when
+    // none was typed).
+    if !(1..=crate::calendar::days_in_month(year.unwrap_or(2000), month)).contains(&day) {
         return None;
     }
     Some(Suggestion::Date { day, month, year, phrase: word.to_owned(), date_format: format.to_owned() })
@@ -1054,22 +1068,18 @@ fn cursor(b: &Binding, req: &SearchRequest, group: GroupKind, offset: usize) -> 
 }
 
 /// A cursor holds only with the same session, context and query.
-fn cursor_offset(c: &str, b: &Binding, req: &SearchRequest) -> Result<usize, String> {
+fn cursor_offset(c: &str, b: &Binding, req: &SearchRequest) -> Result<(Option<GroupKind>, usize), String> {
     let parts: Vec<&str> = c.rsplitn(5, '.').collect();
     let stale = || format!("{} cursor", errors::STALE_REQUEST);
     if parts.len() != 5 {
         return Err(stale());
     }
     let (offset, group, print, context, session) = (parts[0], parts[1], parts[2], parts[3], parts[4]);
-    let wanted = req.group.and_then(|g| serde_json::to_value(g).ok()).and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
-    if session != b.session || context != b.context_key || print != fingerprint(req) || group != wanted {
+    let group: GroupKind = serde_json::from_value(serde_json::Value::String(group.to_owned())).map_err(|_| stale())?;
+    let matches = req.group.map_or_else(|| req.scope != Scope::All && group.scope() == req.scope, |g| g == group);
+    if session != b.session || context != b.context_key || print != fingerprint(req) || !matches {
         return Err(stale());
     }
-    offset.parse().map_err(|_| stale())
-}
-
-/// The last day of `month` ("YYYY-MM").
-fn last_day(month: &str) -> Option<String> {
-    let first = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d").ok()?;
-    Some((first.checked_add_months(chrono::Months::new(1))? - chrono::Duration::days(1)).to_string())
+    offset.parse::<usize>().ok().filter(|n| *n > 0 && n.checked_add(MAX_PAGE_SIZE as usize + 1).is_some())
+        .map(|n| (Some(group), n)).ok_or_else(stale)
 }

@@ -177,8 +177,7 @@ pub struct Scope {
 }
 
 fn month_after(month: &str) -> String {
-    let (y, m) = (month[..4].parse::<i32>().unwrap_or(2026), month[5..7].parse::<u32>().unwrap_or(1));
-    if m == 12 { format!("{}-01", y + 1) } else { format!("{y}-{:02}", m + 1) }
+    crate::calendar::shift_month(month, 1).unwrap_or_default()
 }
 
 impl Scope {

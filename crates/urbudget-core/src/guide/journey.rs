@@ -39,8 +39,9 @@ pub struct Milestone {
 
 /// The first month's milestones, or none on a budget that isn't new (`is_new`). `ticks` are
 /// what the app recorded itself: "accounts" when the person said every account is in, "moved"
-/// when they moved money between categories, and the id of every milestone it has seen done (it
-/// keeps them, so one never comes undone, and the summary follows what it shows).
+/// when they covered an overspent category (money moved between two categories the engine reads
+/// itself, `moved_between_categories`), and the id of every milestone it has seen done (it keeps
+/// them, so one never comes undone, and the summary follows what it shows).
 pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<Journey>, String> {
     if !is_new(budget, today) {
         return Ok(None);
@@ -84,7 +85,7 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
             "bent",
             tr("Move money between categories"),
             tr("When a category runs low or goes red, move money to it from one that has some left. Plans change; that's normal."),
-            ticked("moved"),
+            ticked("moved") || moved_between_categories(budget),
             action("learn", tr("How overspending works")),
             None,
             Some("overspend"),
@@ -102,6 +103,16 @@ pub fn journey(budget: &Budget, today: &str, ticks: &[String]) -> Result<Option<
     ];
     let all = milestones.iter().all(|m| m.done);
     Ok(Some(Journey { summary: if all { first_month(budget, &months, month, today)? } else { None }, milestones }))
+}
+
+/// Whether money went straight from one category to another (the first month's "The plan bent"),
+/// however it was moved (Move money, a tip's or the check-in's Cover, the assistant) and on
+/// whichever device: a "move" in the budget's record of money moves that took from one category
+/// and gave to another.
+fn moved_between_categories(budget: &Budget) -> bool {
+    crate::search::moves::read(budget).iter().any(|m| {
+        m.kind == crate::search::moves::MoveKind::Move && m.changes.iter().any(|c| c.amount < 0) && m.changes.iter().any(|c| c.amount > 0)
+    })
 }
 
 /// Spending is in the budget: something spent was added to a budget account, or a bank file was
@@ -127,11 +138,7 @@ fn first_month(budget: &Budget, months: &BTreeSet<&str>, today: &str, as_of: &st
     let spending = |id: &str| budget.categories.iter().any(|c| c.id == id && c.payment_account().is_none());
     let spent: i64 = (-s.categories.iter().filter(|c| spending(&c.id)).map(|c| c.activity).sum::<i64>() - s.uncategorized).max(0);
     let left = (s.assigned - spent).max(0);
-    let next = NaiveDate::parse_from_str(&format!("{first}-01"), "%Y-%m-%d")
-        .ok()
-        .and_then(|d| d.checked_add_months(chrono::Months::new(1)))
-        .map(|d| d.format("%Y-%m").to_string())
-        .unwrap_or_default();
+    let next = crate::calendar::shift_month(first, 1).unwrap_or_default();
     let text = if first >= today {
         t!("So far in {month} you've planned {amount} and spent {amount2}, leaving {amount3}.", month = "{month}", amount = "{amount}", amount2 = "{amount2}", amount3 = "{amount3}")
     } else {
@@ -196,7 +203,7 @@ pub fn waiting_categories(budget: &Budget) -> BTreeSet<&str> {
     budget
         .categories
         .iter()
-        .filter(|c| crate::workflows::placeholder(budget, &c.id))
+        .filter(|c| c.placeholder())
         .map(|c| c.id.as_str())
         .collect()
 }
@@ -291,7 +298,7 @@ pub fn checkin(budget: &Budget, today: &str) -> Result<Checkin, String> {
         }
     };
 
-    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && super::hidden(c));
+    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && c.hidden());
     let waiting_ids = waiting_categories(budget);
     let red: Vec<_> = summary.categories.iter().filter(|c| c.available < 0 && !hidden(&c.id) && !waiting_ids.contains(c.id.as_str())).collect();
     let cover = Step {
@@ -352,7 +359,7 @@ fn loans(budget: &Budget, today: &str) -> Result<Option<Step>, String> {
         category_id,
     };
 
-    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && super::hidden(c));
+    let hidden = |id: &str| budget.categories.iter().any(|c| c.id == id && c.hidden());
     let short: Vec<_> = summary
         .categories
         .iter()
@@ -403,7 +410,7 @@ fn loans(budget: &Budget, today: &str) -> Result<Option<Step>, String> {
 /// "Groceries has 75.80 left for the 9 days left this month": of the categories with money left,
 /// the one spent from most this month.
 fn closing(budget: &Budget, summary: &crate::domain::Summary, today: &str) -> Phrase {
-    let spending = |id: &str| budget.categories.iter().find(|c| c.id == id && c.payment_account().is_none() && !super::hidden(c));
+    let spending = |id: &str| budget.categories.iter().find(|c| c.id == id && c.payment_account().is_none() && !c.hidden());
     let most = summary.categories.iter().filter(|c| c.activity < 0 && c.available > 0).filter_map(|c| Some((spending(&c.id)?, c))).min_by_key(|(_, c)| c.activity);
     let left = NaiveDate::parse_from_str(today, "%Y-%m-%d").ok().and_then(|d| {
         let next = d.with_day(1)?.checked_add_months(chrono::Months::new(1))?;
@@ -536,6 +543,29 @@ mod tests {
         let summary = journey.summary.unwrap();
         assert_eq!(summary.months, ["2026-10", "2026-11"]);
         assert_eq!(summary.amounts[0], engine::calculate(&b, "2026-10").unwrap().assigned);
+    }
+
+    #[test]
+    fn money_moved_between_two_categories_bends_the_plan_without_a_tick() {
+        let bent = |moves: serde_json::Value| {
+            let mut b = sample();
+            b.extra.insert("moneyMoves".into(), moves);
+            done(&b, &[]).contains(&"bent")
+        };
+        // Taken from one category and given to another, however it was moved and on any device.
+        assert!(bent(serde_json::json!([{"kind": "move", "month": "2026-10", "changes": [{"categoryId": "fun", "amount": -4000}, {"categoryId": "food", "amount": 4000}]}])));
+        // A cover from Unassigned, an assign, a quick assign or nothing moved isn't (the app ticks a cover itself).
+        assert!(!bent(serde_json::json!([{"kind": "move", "month": "2026-10", "changes": [{"categoryId": "food", "amount": 4000}]},
+            {"kind": "assign", "month": "2026-10", "changes": [{"categoryId": "fun", "amount": -500}]}])));
+        assert!(!bent(serde_json::json!([{"kind": "quickAssign", "month": "2026-10", "changes": [{"categoryId": "a", "amount": -100}, {"categoryId": "b", "amount": 100}]}])));
+        assert!(!bent(serde_json::json!([])));
+        let reply = serde_json::to_value(journey(&{
+            let mut b = sample();
+            b.extra.insert("moneyMoves".into(), serde_json::json!([{"kind": "move", "month": "2026-10", "changes": [{"categoryId": "fun", "amount": -4000}, {"categoryId": "food", "amount": 4000}]}]));
+            b
+        }, TODAY, &[]).unwrap()).unwrap();
+        let bent = reply["milestones"].as_array().unwrap().iter().find(|m| m["id"] == "bent").unwrap();
+        assert_eq!(bent["done"], true);
     }
 
     #[test]

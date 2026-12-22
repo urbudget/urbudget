@@ -585,9 +585,8 @@ mod saving {
     fn an_edit_asks_once_reviewed_and_never_for_another_change() {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, token) = opened(dir.path());
-        let result = store.edit_steps(&token, save(groceries(-11_200)), "2026-11", None);
+        let result = store.edit_steps(&token, save(groceries(-11_200)), "2026-11", None, None);
         refused(&mut store, &token, result);
-        assert!(!store.has_unsaved_draft());
 
         let review = store.preview_steps(&token, save(groceries(-11_200)), None).unwrap();
         let impact = review.reconciled.clone().unwrap();
@@ -596,34 +595,32 @@ mod saving {
         assert_eq!((impact.changes[0].before.as_ref().unwrap().amount, impact.changes[0].after.as_ref().unwrap().amount), (-9_000, -11_200));
         let approval = key(review);
         // Reviewed at 112, saved at 113: the review is stale.
-        let other = store.approved(approval.clone(), |s| s.edit_steps(&token, save(groceries(-11_300)), "2026-11", None)).unwrap_err();
+        let other = store.approved(approval.clone(), |s| s.edit_steps(&token, save(groceries(-11_300)), "2026-11", None, None)).unwrap_err();
         assert!(other.starts_with(STALE_PREVIEW), "{other}");
         assert_eq!(amount(&mut store), Some(-9_000));
-        let (edit, _) = store.approved(approval.clone(), |s| s.edit_steps(&token, save(groceries(-11_200)), "2026-11", None)).unwrap();
+        let (edit, _) = store.approved(approval.clone(), |s| s.edit_steps(&token, save(groceries(-11_200)), "2026-11", None, None)).unwrap();
         assert_eq!(amount(&mut store), Some(-11_200));
         // Spent: the same key on the next revision is stale.
-        let again = store.approved(approval, |s| s.edit_steps(&edit.status.token, save(groceries(-9_000)), "2026-11", None)).unwrap_err();
+        let again = store.approved(approval, |s| s.edit_steps(&edit.status.token, save(groceries(-9_000)), "2026-11", None, None)).unwrap_err();
         assert!(again.starts_with(STALE_PREVIEW), "{again}");
 
         // Its label alone never asks.
         let mut labels = groceries(-11_200);
         labels.payee = "Corner market".into();
         labels.memo = "Weekly shop".into();
-        store.edit_steps(&edit.status.token, save(labels), "2026-11", None).unwrap();
+        store.edit_steps(&edit.status.token, save(labels), "2026-11", None, None).unwrap();
     }
 
     #[test]
-    fn commit_whole_saves_and_patches_ask_too() {
+    fn patch_steps_whole_saves_and_patches_ask_too() {
         let dir = tempfile::tempdir().unwrap();
         let (mut store, token) = opened(dir.path());
-        // The window's draft, committed.
-        store.load_light().unwrap();
-        store.apply_patch(upsert(groceries(-11_200))).unwrap();
-        let result = store.commit(&token);
+        // A patch step, as the window sends one.
+        let step = || vec![Step::Patch { patch: upsert(groceries(-11_200)) }];
+        let result = store.edit_steps(&token, step(), "2026-11", None, None);
         refused(&mut store, &token, result);
-        assert!(store.has_unsaved_draft(), "the draft is kept to review");
-        let review = store.preview_patch(&token, Patch::default(), true).unwrap();
-        let token = store.approved(key(review), |s| s.commit(&token)).unwrap().token;
+        let review = store.preview_steps(&token, step(), None).unwrap();
+        let token = store.approved(key(review), |s| s.edit_steps(&token, step(), "2026-11", None, None)).unwrap().0.status.token;
         assert_eq!(amount(&mut store), Some(-11_200));
 
         // A whole budget.
@@ -639,7 +636,7 @@ mod saving {
         let delete = Patch { transactions: Some(Collection { upsert: vec![], delete: vec!["groceries".into()], order: None }), ..Patch::default() };
         let result = store.edit_patch(&token, delete.clone());
         refused(&mut store, &token, result);
-        let review = store.preview_patch(&token, delete.clone(), false).unwrap();
+        let review = store.preview_patch(&token, delete.clone()).unwrap();
         assert_eq!(review.reconciled.as_ref().unwrap().accounts[0].balance_after, 28_500);
         let edit = store.approved(key(review), |s| s.edit_patch(&token, delete)).unwrap();
         assert_eq!(amount(&mut store), None);
@@ -664,23 +661,23 @@ mod saving {
         let status = |id: &str, value: &str| vec![Step::Command { method: "workflow".into(), params: json!({"action": {"type": "bulk", "ids": [id], "operation": "status", "value": value}}) }];
         // The cleared coffee takes the one-row path, which reviews it too: no reconciled entry, no ask.
         store.load_light().unwrap();
-        let (edit, _) = store.edit_steps(&token, status("coffee", "uncleared"), &month, Some(&month)).unwrap();
+        let (edit, _) = store.edit_steps(&token, status("coffee", "uncleared"), &month, Some(&month), None).unwrap();
         let token = edit.status.token;
         // Bulk status leaves reconciled entries as they are, so nothing asks.
-        let (edit, _) = store.edit_steps(&token, status("groceries", "cleared"), &month, Some(&month)).unwrap();
+        let (edit, _) = store.edit_steps(&token, status("groceries", "cleared"), &month, Some(&month), None).unwrap();
         assert!(edit.patch.is_empty());
         // Unreconciling the 90 itself changes a reconciled posting.
         let mut cleared = groceries(-9_000);
         cleared.status = Cleared::Cleared;
-        let result = store.edit_steps(&token, save(cleared.clone()), &month, Some(&month));
+        let result = store.edit_steps(&token, save(cleared.clone()), &month, Some(&month), None);
         refused(&mut store, &token, result);
         let review = store.preview_steps(&token, save(cleared.clone()), Some(&month)).unwrap();
         let impact = review.reconciled.clone().unwrap();
         assert_eq!(impact.changes[0].after.as_ref().unwrap().status, Cleared::Cleared);
         // The review binds its day: approved for one, it isn't for another.
-        let elsewhere = store.approved(key(review.clone()), |s| s.edit_steps(&token, save(cleared.clone()), &month, None)).unwrap_err();
+        let elsewhere = store.approved(key(review.clone()), |s| s.edit_steps(&token, save(cleared.clone()), &month, None, None)).unwrap_err();
         assert!(elsewhere.starts_with(STALE_PREVIEW), "{elsewhere}");
-        store.approved(key(review), |s| s.edit_steps(&token, save(cleared), &month, Some(&month))).unwrap();
+        store.approved(key(review), |s| s.edit_steps(&token, save(cleared), &month, Some(&month), None)).unwrap();
         assert_eq!(store.saved().unwrap().0.transactions[0].status, Cleared::Cleared);
     }
 }

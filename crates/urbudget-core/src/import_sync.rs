@@ -2,6 +2,7 @@
 //! edits then merge against that snapshot; competing edits never silently win.
 use crate::i18n::{language, tr, Language};
 use crate::{domain::*, t, ynab};
+use crate::ynab::cents;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -97,9 +98,6 @@ fn repeat(key: &str) -> &str {
         _ => key,
     };
     if language() == Language::English { key } else { word }
-}
-fn cents(n: i64) -> String {
-    format!("{}{}.{:02}", if n < 0 { "−" } else { "" }, n.abs() / 100, n.abs() % 100)
 }
 /// A conflict's value in words, for the records and split lists the review can't show plainly.
 fn value_text(path: &str, value: &Value, local: &Budget, remote: &Budget) -> Option<String> {
@@ -232,7 +230,52 @@ fn field(
     ) {
         let keys: BTreeSet<_> = a.keys().chain(l.keys()).chain(r.keys()).collect();
         let mut out = serde_json::Map::new();
+        // A category's target is its amount and its goal together, one choice: YNAB's new
+        // amount with this budget's weekly cadence would ask for it every week.
+        let category = path.starts_with("Category ") && !path.contains('.');
+        if category {
+            // What YNAB works out from the target and the month (how much is funded or left) changes
+            // with every refresh and is no part of the choice; YNAB's latest figures are kept.
+            const PROGRESS: [&str; 5] = ["goal_under_funded", "goal_overall_funded", "goal_overall_left",
+                "goal_percentage_complete", "goal_months_to_budget"];
+            let definition = |goal: Option<&Value>| goal.cloned().map(|mut g| {
+                if let Some(o) = g.as_object_mut() { o.retain(|k, _| !PROGRESS.contains(&k.as_str())); }
+                g
+            });
+            let pair = |o: &serde_json::Map<String, Value>| (o.get("target").cloned(), definition(o.get("goal")));
+            let (pa, pl, pr) = (pair(a), pair(l), pair(r));
+            let target = format!("{path}.target");
+            let chosen = match context.choices.get(&target).map(String::as_str) {
+                Some("local") => pl.clone(),
+                Some("remote") => pr.clone(),
+                Some(_) => return Err(t!("Choose Local or YNAB for each conflict.")),
+                None if pl == pa || pl == pr => pr.clone(),
+                None if pr == pa => pl.clone(),
+                None => {
+                    context.conflicts.push(Conflict {
+                        path: target,
+                        local: pl.0.clone(),
+                        remote: pr.0.clone(),
+                        about: None,
+                        field: None,
+                        local_text: None,
+                        remote_text: None,
+                    });
+                    pl.clone()
+                }
+            };
+            if let Some(v) = chosen.0 { out.insert("target".into(), v); }
+            if let Some(mut v) = chosen.1 {
+                if let (Some(goal), Some(theirs)) = (v.as_object_mut(), r.get("goal").and_then(Value::as_object)) {
+                    goal.extend(theirs.iter().filter(|(k, _)| PROGRESS.contains(&k.as_str())).map(|(k, n)| (k.clone(), n.clone())));
+                }
+                out.insert("goal".into(), v);
+            }
+        }
         for k in keys {
+            if category && (k == "target" || k == "goal") {
+                continue;
+            }
             if let Some(v) = field(
                 a.get(k),
                 l.get(k),
@@ -362,13 +405,6 @@ pub fn keep_name(local: &Budget, mut imported: Budget) -> Budget {
         imported.name = local.name.clone();
     }
     imported
-}
-pub fn merge_local(local: &Budget, remote: Budget) -> Result<Budget, String> {
-    let (budget, conflicts) = merge_review(local, remote, BTreeMap::new())?;
-    if !conflicts.is_empty() {
-        return Err(t!("IMPORT CONFLICT: {count} competing edits need review. Nothing was overwritten.", count = conflicts.len()));
-    }
-    Ok(budget)
 }
 pub fn merge_review(
     local: &Budget,
@@ -613,6 +649,13 @@ struct Labels {
     transactions: BTreeMap<String, Taken>,
     schedules: BTreeMap<String, Taken>,
 }
+/// A template's lines as the labels above read them, and back.
+fn line_values(lines: &[crate::stored::StoredLine]) -> Vec<Value> {
+    lines.iter().map(|l| json!(l)).collect()
+}
+fn stored_lines(lines: Vec<Value>) -> Option<Vec<crate::stored::StoredLine>> {
+    lines.into_iter().map(|l| serde_json::from_value(l).ok()).collect()
+}
 fn line_id(line: &Value) -> Option<String> {
     line.get("id").or_else(|| line.get("legId")).and_then(Value::as_str).map(str::to_owned)
 }
@@ -660,13 +703,19 @@ impl Labels {
             }
         }
         let mut schedules = BTreeMap::new();
-        for s in local.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten() {
-            let id = s.get("id").and_then(Value::as_str).map(str::to_owned);
-            let lines = s.pointer_mut("/transaction/splits").and_then(Value::as_array_mut);
-            if let (Some(id), Some(lines)) = (id, lines) {
-                if let Some(taken) = Taken::take(lines) {
-                    schedules.insert(id, taken);
+        // A list that doesn't read is left for the budget's own check to report.
+        if let Ok(Some(mut list)) = crate::stored::schedules(local) {
+            for s in &mut list {
+                let mut lines = line_values(&s.transaction.splits);
+                if let Some(taken) = Taken::take(&mut lines) {
+                    if let Some(lines) = stored_lines(lines) {
+                        s.transaction.splits = lines;
+                        schedules.insert(s.id.clone(), taken);
+                    }
                 }
+            }
+            if !schedules.is_empty() {
+                crate::stored::put_schedules(local, &list);
             }
         }
         Labels { transactions, schedules }
@@ -680,11 +729,19 @@ impl Labels {
                 t.splits = splits;
             }
         }
-        for s in merged.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten() {
-            let Some(taken) = s.get("id").and_then(Value::as_str).and_then(|id| self.schedules.get(id)) else { continue };
-            if let Some(lines) = s.pointer_mut("/transaction/splits").and_then(Value::as_array_mut) {
-                taken.reattach(lines);
+        if self.schedules.is_empty() {
+            return;
+        }
+        if let Ok(Some(mut list)) = crate::stored::schedules(merged) {
+            for s in &mut list {
+                let Some(taken) = self.schedules.get(&s.id) else { continue };
+                let mut lines = line_values(&s.transaction.splits);
+                taken.reattach(&mut lines);
+                if let Some(lines) = stored_lines(lines) {
+                    s.transaction.splits = lines;
+                }
             }
+            crate::stored::put_schedules(merged, &list);
         }
     }
     /// A conflict's local value from the budget as saved, labels included, for the review.
@@ -746,10 +803,13 @@ fn orphaned_subcategories(base: &Budget, local: &Budget, merged: &mut Budget, co
                         }
                     }
                 }
-                let schedule_lines = merged.extra.get_mut("schedules").and_then(Value::as_array_mut).into_iter().flatten()
-                    .filter_map(|s| s.pointer_mut("/transaction/splits").and_then(Value::as_array_mut)).flatten();
-                for line in schedule_lines.filter(|l| named(l)).filter_map(Value::as_object_mut) {
-                    line.remove(REFERENCE);
+                if let Ok(Some(mut list)) = crate::stored::schedules(merged) {
+                    for line in list.iter_mut().flat_map(|s| &mut s.transaction.splits) {
+                        if line.child().is_some_and(|c| children.contains(c)) {
+                            line.set_child(None);
+                        }
+                    }
+                    crate::stored::put_schedules(merged, &list);
                 }
                 for key in ["payees", "payeeRules"] {
                     let records = merged.extra.get_mut(key).and_then(Value::as_array_mut).into_iter().flatten();
@@ -969,6 +1029,52 @@ mod tests {
         assert_eq!(merged_food.extra[KEY], changes);
         assert_eq!((crate::targets::for_month(&merged_food, "2026-12").target, crate::targets::for_month(&merged_food, "2027-01").target), (155000, 165000));
         assert_eq!(merged.schema_version, 2);
+    }
+
+    /// A target's amount and its goal are one choice: YNAB's new monthly amount never lands on
+    /// the weekly cadence chosen here.
+    #[test]
+    fn a_target_changed_on_both_sides_is_one_choice_of_amount_and_kind() {
+        let with_goal = |milliunits: i64| {
+            let mut source = ynab_source();
+            let food = &mut source["data"]["plan"]["categories"][1];
+            for (k, v) in [("goal_type", json!("NEED")), ("goal_target", json!(milliunits)), ("goal_cadence", json!(1)),
+                ("goal_cadence_frequency", json!(1)), ("goal_needs_whole_amount", json!(true)), ("goal_creation_month", json!("2026-01-01"))] {
+                food[k] = v;
+            }
+            source
+        };
+        let base = ynab::import_unverified(&with_goal(1_500_000)).unwrap();
+        let mut local = base.clone();
+        let food = local.categories.iter_mut().find(|c| c.id == "food").unwrap();
+        food.target = 30000;
+        food.extra["goal"]["goal_cadence"] = json!(2);
+        food.extra["goal"]["goal_target"] = json!(300_000);
+        let remote = ynab::import_unverified(&with_goal(1_600_000)).unwrap();
+        let (_, conflicts) = merge_review(&local, remote.clone(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), ["Category food.target"]);
+        for (choice, target, cadence) in [("remote", 160000, 1), ("local", 30000, 2)] {
+            let choices = BTreeMap::from([("Category food.target".to_string(), choice.to_string())]);
+            let (merged, conflicts) = merge_review(&local, remote.clone(), choices).unwrap();
+            assert!(conflicts.is_empty());
+            let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+            assert_eq!((food.target, food.extra["goal"]["goal_cadence"].as_i64()), (target, Some(cadence)), "{choice}");
+        }
+        // YNAB's progress on an unchanged target is no conflict, and its latest figure is kept
+        // with the target changed here.
+        let mut progress = with_goal(1_500_000);
+        progress["data"]["plan"]["categories"][1]["goal_under_funded"] = json!(0);
+        let mut before = with_goal(1_500_000);
+        before["data"]["plan"]["categories"][1]["goal_under_funded"] = json!(500_000);
+        let base = ynab::import_unverified(&before).unwrap();
+        let mut local = base.clone();
+        let food = local.categories.iter_mut().find(|c| c.id == "food").unwrap();
+        food.target = 30000;
+        food.extra["goal"]["goal_target"] = json!(300_000);
+        let (merged, conflicts) = merge_review(&local, ynab::import_unverified(&progress).unwrap(), BTreeMap::new()).unwrap();
+        assert_eq!(conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>(), Vec::<&str>::new());
+        let food = merged.categories.iter().find(|c| c.id == "food").unwrap();
+        assert_eq!((food.target, food.extra["goal"]["goal_under_funded"].as_i64()), (30000, Some(0)));
     }
 
     /// L09 (brief 01 wave 3): subcategories whose category YNAB deleted are one repair choice,

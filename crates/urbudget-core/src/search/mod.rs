@@ -11,6 +11,7 @@
 //!   group and See all are this matcher's (`run`), and every name, phrase and Learn text is
 //!   folded by `normalize::discovery`.
 //! - `text`: the words names are matched by (units, prefixes, typo distance).
+//! - `views`: what stops a saved view opening as saved in a budget (`saved_view_problems`).
 //!
 //! The matcher agent owns `query`, `normalize` and `matcher` (transaction membership, amounts,
 //! saved views); the shared-reads agent owns the Needs-a-category and attention reads.
@@ -27,6 +28,7 @@ pub mod register;
 pub mod registry;
 pub mod run;
 pub mod text;
+pub mod views;
 #[cfg(test)]
 pub(crate) mod tests;
 #[cfg(test)]

@@ -1,4 +1,4 @@
-use crate::bank_csv::{self, Columns};
+use crate::bank_csv;
 use crate::t;
 use crate::{domain::*, ledger, workflows};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
@@ -23,6 +23,9 @@ pub struct Candidate {
 #[serde(rename_all = "camelCase")]
 pub struct Row {
     pub id: String,
+    /// Account-scoped evidence for distinguishing reused bank IDs across files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_key: Option<String>,
     pub date: String,
     pub payee: String,
     pub memo: String,
@@ -148,7 +151,17 @@ fn exact(near: &i64) -> bool {
 /// Whether `amount` could be the row's money: the row's amount, or for a row whose amount is
 /// another currency's worth, one within `near` of it going the same way.
 fn same(amount: i64, r: &Row) -> bool {
-    amount == r.amount || (r.near > 0 && (amount - r.amount).abs() <= r.near && amount.signum() == r.amount.signum())
+    amount_matches(amount, r.amount, r.near)
+}
+fn amount_matches(amount: i64, expected: i64, near: i64) -> bool {
+    amount == expected || (near > 0 && amount.abs_diff(expected) <= near as u64 && amount.signum() == expected.signum())
+}
+fn days_apart(date: &str, posted: &str) -> Result<i64, String> {
+    let parse = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").map_err(|_| t!("Invalid date"));
+    Ok((parse(date)? - parse(posted)?).num_days().abs())
+}
+pub(crate) fn eligible(amount: i64, date: &str, expected: i64, posted: &str, near: i64) -> bool {
+    amount_matches(amount, expected, near) && days_apart(date, posted).is_ok_and(|n| n <= MATCH_WINDOW_DAYS)
 }
 /// A purchase a row of money in may be a refund of.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -240,19 +253,18 @@ const SIGNS: [&str; 15] = [
 ];
 /// A three-letter currency code at the start or end of an amount, and the amount without it.
 fn code(t: &str) -> Option<(&str, &str)> {
-    let is_code = |c: &str| c.len() == 3 && c.bytes().all(|b| b.is_ascii_uppercase());
     let letter = |c: char| c.is_ascii_alphabetic();
     if let (Some(c), Some(rest)) = (t.get(..3), t.get(3..)) {
-        if is_code(c) && !rest.starts_with(letter) {
+        if crate::domain::currency_code(c) && !rest.starts_with(letter) {
             return Some((c, rest));
         }
     }
     let (rest, c) = t.split_at_checked(t.len().checked_sub(3)?)?;
-    (is_code(c) && !rest.ends_with(letter)).then_some((c, rest))
+    (crate::domain::currency_code(c) && !rest.ends_with(letter)).then_some((c, rest))
 }
 /// An amount in cents: "1,234.56", "1.234,56", "1 234,56", "(12.34)", "12.34-", "$12.34" or
 /// "12.34 USD". One that could be read two ways, such as "1.234", is refused, never guessed.
-pub(crate) fn money(s: &str, currency: &str) -> Result<i64, String> {
+pub fn money(s: &str, currency: &str) -> Result<i64, String> {
     let bad = || t!("Invalid amount: {amount}", amount = s.trim());
     let mut t = s.trim();
     let (mut negative, mut credit) = (false, false);
@@ -465,20 +477,6 @@ const NAMED: [&[&str]; 12] = [
     &["december", "dezember", "decembre", "diciembre", "dicembre", "dezembro", "grudnia", "grudzien", "desember"],
 ];
 const WEEKDAYS: [&str; 14] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun", "mo", "di", "mi", "do", "fr", "sa", "so"];
-/// A file's dates in the order chosen, or in the only order they all fit when some don't fit
-/// that one: a file that writes 31/10/2026 isn't month first, whatever was chosen.
-pub(crate) fn dates(raw: &[String], format: &str) -> Result<Vec<String>, String> {
-    let read = |f: &str| raw.iter().map(|s| date(s, f)).collect::<Result<Vec<_>, _>>();
-    let chosen = read(format);
-    if chosen.is_ok() {
-        return chosen;
-    }
-    let mut fits = ["ymd", "dmy", "mdy"].into_iter().filter(|f| *f != format).filter_map(|f| read(f).ok());
-    match (fits.next(), fits.next()) {
-        (Some(only), None) => Ok(only),
-        _ => chosen,
-    }
-}
 /// How a statement's dates read when some may not: each date in the order the dates themselves
 /// settle, else the chosen one, and whether that order still needs confirming.
 #[derive(Debug, Clone, PartialEq)]
@@ -546,67 +544,6 @@ pub(crate) fn date_order(raw: &[&str]) -> Option<&'static str> {
         _ => None,
     }
 }
-pub fn preview(
-    b: &Budget,
-    account: &str,
-    content: &str,
-    format: &str,
-    date_format: &str,
-    flip_signs: bool,
-) -> Result<Vec<Row>, String> {
-    preview_mapped(b, account, content, format, date_format, flip_signs, None)
-}
-/// A preview reading a CSV's columns as chosen (see `bank_csv::read`).
-pub fn preview_mapped(
-    b: &Budget,
-    account: &str,
-    content: &str,
-    format: &str,
-    date_format: &str,
-    flip_signs: bool,
-    columns: Option<&Columns>,
-) -> Result<Vec<Row>, String> {
-    review(b, account, parse_file(b, account, content, format, date_format, flip_signs, columns)?)
-}
-
-pub fn preview_compact(
-    b: &Budget,
-    account: &str,
-    content: &str,
-    format: &str,
-    date_format: &str,
-    flip_signs: bool,
-    columns: Option<&Columns>,
-) -> Result<CompactReview, String> {
-    review_compact(b, account, parse_file(b, account, content, format, date_format, flip_signs, columns)?)
-}
-
-fn parse_file(
-    b: &Budget,
-    account: &str,
-    content: &str,
-    format: &str,
-    date_format: &str,
-    flip_signs: bool,
-    columns: Option<&Columns>,
-) -> Result<Vec<BankTransaction>, String> {
-    validate(b)?;
-    if !b.accounts.iter().any(|a| a.id == account) {
-        return Err(t!("Choose an account."));
-    }
-    if content.len() > 20_000_000 {
-        return Err(t!("Import a file smaller than 20 MB."));
-    }
-    // A statement whose content says what it is reads as that, whatever it was chosen as.
-    let raw = match crate::bank_statements::sniff(content).unwrap_or(format) {
-        "csv" => bank_csv::read(b, account, content, date_format, flip_signs, columns)?,
-        format => crate::bank_statements::transactions(format, content, &b.currency, date_format)?,
-    };
-    if raw.is_empty() || raw.len() > 10000 {
-        return Err(t!("Choose a file containing 1–10,000 transactions."));
-    }
-    Ok(raw)
-}
 /// One transaction as the bank gave it, before the review.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BankTransaction {
@@ -628,11 +565,9 @@ pub(crate) fn validate_transfer(b: &Budget, account: &str, target: &str) -> Resu
     if !b.accounts.iter().any(|a| a.id == target) { return Err(t!("The transfer account no longer exists.")); }
     Ok(())
 }
-/// The review's rows for transactions bound for `account`, however they arrived (a file, bank
-/// sync, the assistant): an id that stays the same when the same transaction comes again, whether
-/// it already did, the existing transactions it could match (same amount, within ten days), and
-/// what the payee rules make of it.
-fn bank_id(account: &str, signature: &str) -> String {
+/// A bank transaction's id in `account`, from its signature: the same transaction coming again,
+/// from a file, bank sync or the assistant, gets the same id. Saved ids depend on it.
+pub(crate) fn bank_id(account: &str, signature: &str) -> String {
     format!("bank:{:x}", Sha256::digest(format!("{account}|{signature}").as_bytes()))
 }
 
@@ -661,6 +596,9 @@ struct Matches {
 }
 /// How many days apart banks book the two sides of money moved between your own accounts.
 const TRANSFER_DAYS: i64 = 5;
+/// An explicit transfer can match a posting in the other register within
+/// the same window as any other posted transaction.
+pub(crate) const MATCH_WINDOW_DAYS: i64 = 10;
 /// How many of the nearest a row weighs, so a file of one repeated amount stays quick.
 const TRANSFER_CHOICES: usize = 20;
 /// Whether a transaction in another account could be the other side of a transfer with
@@ -729,6 +667,12 @@ impl Matches {
                     content.extra.remove("transferStatus");
                     content.extra.remove("bankImportIds");
                     let key = match part.extra.get(crate::split_identity::LEG).and_then(Value::as_str).filter(|l| !l.is_empty()) {
+                        Some(leg) if leg.starts_with("lg-adopt-") => {
+                            // An older preview still identifies the same original line.
+                            // Retain its content and position checks across first adoption.
+                            content.extra.remove(crate::split_identity::LEG);
+                            json!([t.id, j, content]).to_string()
+                        }
                         Some(leg) => json!([t.id, "leg", leg, content]).to_string(),
                         None => json!([t.id, j, content]).to_string(),
                     };
@@ -784,12 +728,12 @@ impl Matches {
     /// Whether a transaction here that no bank row has been yet could be this row.
     fn unmatched(&self, amount: i64, near: i64, day: NaiveDate) -> bool {
         Self::around(&self.days, amount, near).into_iter()
-            .flat_map(|(_, days)| days.range(day - chrono::Duration::days(10)..=day + chrono::Duration::days(10)))
+            .flat_map(|(_, days)| days.range(day - chrono::Duration::days(MATCH_WINDOW_DAYS)..=day + chrono::Duration::days(MATCH_WINDOW_DAYS)))
             .any(|(_, ids)| ids.iter().any(|id| !self.previously_matched.contains(id)))
     }
     fn candidates(&self, amount: i64, near: i64, day: NaiveDate) -> Vec<String> {
         let mut ids: Vec<String> = Self::around(&self.days, amount, near).into_iter()
-            .flat_map(|(_, days)| days.range(day - chrono::Duration::days(10)..=day + chrono::Duration::days(10)))
+            .flat_map(|(_, days)| days.range(day - chrono::Duration::days(MATCH_WINDOW_DAYS)..=day + chrono::Duration::days(MATCH_WINDOW_DAYS)))
             .flat_map(|(_, ids)| ids.iter().cloned()).collect();
         ids.sort();
         ids
@@ -1230,7 +1174,7 @@ pub(crate) struct Identity {
     pub batch: Option<String>,
 }
 /// What a file's rows share, counted in the order they come: a bank ID given twice keeps each
-/// row's place (`fit:X`, then `fit:X:2`), and identical rows without one are told apart by theirs.
+/// row's place (`fit:X`, then `fit-repeat:v2:2:X`), and identical rows without one are told apart by theirs.
 #[derive(Default)]
 pub(crate) struct Counter {
     fits: HashMap<String, usize>,
@@ -1267,8 +1211,13 @@ impl Counter {
             // A bank that gives two transactions in one file the same ID: the second keeps its
             // place in the file too, so neither is taken for the other.
             let n = next(&mut self.fits, &t.fit);
-            let signature = if n == 1 { format!("fit:{}", t.fit) } else { format!("fit:{}:{n}", t.fit) };
-            Identity { signature, legacy: None, group: None, idless: false, aliases: vec![], batch: None }
+            // The counter cannot share a namespace with a literal bank ID ("X:2").
+            let (signature, legacy) = if n == 1 {
+                (format!("fit:{}", t.fit), None)
+            } else {
+                (format!("fit-repeat:v2:{n}:{}", t.fit), Some(format!("fit:{}:{n}", t.fit)))
+            };
+            Identity { signature, legacy, group: None, idless: false, aliases: vec![], batch: None }
         }
     }
 }
@@ -1280,10 +1229,10 @@ fn identified(raw: Vec<BankTransaction>) -> Vec<(BankTransaction, Identity)> {
         (t, who)
     }).collect()
 }
-pub(crate) fn bank_id_of(account: &str, signature: &str) -> String {
-    bank_id(account, signature)
-}
-
+/// The review's rows for transactions bound for `account`, however they arrived (a file, bank
+/// sync, the assistant): an id that stays the same when the same transaction comes again, whether
+/// it already did, the existing transactions it could match (same amount, within ten days), and
+/// what the payee rules make of it.
 pub fn review(b: &Budget, account: &str, raw: Vec<BankTransaction>) -> Result<Vec<Row>, String> {
     review_near(b, account, raw.into_iter().map(|t| (t, 0)).collect())
 }
@@ -1383,23 +1332,87 @@ fn review_each(
         .chain(crate::fresh_start::bank_import_ids(b))
         .collect();
     let matches = Matches::new(b, account);
+    // Keep a content key as well as the original FIT identity. Overlapping files
+    // may contain different subsets of a reused ID, or list them in reverse order.
+    let mut copies = HashMap::new();
+    let mut saved = HashMap::new();
+    let mut row_keys: HashMap<_, _> = crate::fresh_start::bank_import_rows(b)
+        .map(|(id, key)| (key, id)).collect();
+    let settled_rows: HashSet<_> = row_keys.values().copied().collect();
+    for t in &b.transactions {
+        for (id, key) in t.extra.get("bankImportRows").and_then(Value::as_object).into_iter().flatten() {
+            if let Some(key) = key.as_str() { row_keys.insert(key, id.as_str()); }
+        }
+        let ids = t.extra.get("bankImportIds").and_then(Value::as_array);
+        for id in std::iter::once(t.id.as_str()).chain(ids.into_iter().flatten().filter_map(Value::as_str)) {
+            saved.insert(id, t);
+        }
+    }
     let mut rows = Vec::with_capacity(raw.len());
-    for (index, (BankTransaction { date, payee, memo, amount, transfer_account_id, .. }, who)) in raw.into_iter().enumerate() {
+    for (index, (BankTransaction { date, payee, memo, amount, transfer_account_id, fit }, who)) in raw.into_iter().enumerate() {
         if let Some(target) = &transfer_account_id { validate_transfer(b, account, target)?; }
         let Identity { signature, legacy, group, idless, aliases, batch } = who;
         let legacy = legacy.map(|l| bank_id(account, &l));
         let group_id = group.map(|g| bank_id(account, &g));
-        let id = bank_id(account, &signature);
+        let mut id = bank_id(account, &signature);
+        let mut reused = false;
+        let mut fit_key = None;
+        // SMS source IDs survive corrections to the parsed amount. A broker
+        // transfer's two references can have different posting dates and rates.
+        let source_id = fit.starts_with("sms:") || fit.starts_with("ibkr:");
+        if !idless && !fit.is_empty() && batch.is_none() && !source_id {
+            let key = json!([fit, date, amount, payee]).to_string();
+            let n = copies.entry(key.clone()).or_insert(0usize);
+            *n += 1;
+            let detail = bank_id(account, &format!("fit-row:v2:{n}:{key}"));
+            // The line as saved: in this account on its date, or the other side of a transfer, which
+            // keeps the other account's date, up to TRANSFER_DAYS off (two brokers a day apart).
+            let near = |other: &str| NaiveDate::parse_from_str(other, "%Y-%m-%d").ok()
+                .zip(NaiveDate::parse_from_str(&date, "%Y-%m-%d").ok())
+                .is_some_and(|(a, b)| (a - b).num_days().abs() <= TRANSFER_DAYS);
+            // A line an earlier version saved keeps no copy of itself. The bank's own ID, with a
+            // date or an amount that still agrees, is that line with the other one corrected.
+            let evidence = |t: &Transaction| t.extra.get("bankImportRows").is_some_and(|keys| keys.get(&id).is_some());
+            let same = |t: &&Transaction| {
+                (t.date == date && t.account_id == account && t.amount == amount)
+                    || (!evidence(t) && t.account_id == account && (t.date == date || t.amount == amount))
+                    || (near(&t.date) && ((t.transfer_account_id.as_deref() == Some(account) && -t.amount == amount)
+                        || t.splits.iter().any(|p| ledger::transfer(p) == Some(account) && -p.amount == amount)))
+            };
+            let first = bank_id(account, &format!("fit:{fit}"));
+            let existing = saved.get(id.as_str());
+            if let Some(previous) = row_keys.get(detail.as_str()).filter(|id| imported.contains(**id)) {
+                // This exact line may be in a different position, or matched to
+                // a local transaction whose date and payee the user edited.
+                id = (*previous).to_owned();
+            } else if (existing.is_none() && imported.contains(id.as_str())
+                // A legacy provider match has only its stable, account-scoped ID.
+                // File IDs without row evidence are ambiguous and need review.
+                && (!fit.starts_with("simplefin:") || settled_rows.contains(id.as_str())))
+                || existing.is_some_and(|t| !same(t) ||
+                t.extra.get("bankImportRows").is_some_and(|keys| keys.get(&id).is_some())) {
+                id = detail.clone();
+                reused = true;
+            } else if let Some(old) = legacy.as_ref().filter(|old| saved.get(old.as_str()).is_some_and(|t|
+                same(t) && t.extra.get("bankImportRows").is_none_or(|keys| keys.get(old.as_str()).is_none()))) {
+                id = old.clone();
+            } else if *n == 1 && first != id && saved.get(first.as_str()).is_some_and(|t| same(t)
+                && t.extra.get("bankImportRows").is_none_or(|keys| keys.get(&first).is_none())) {
+                id = first;
+            }
+            fit_key = Some(detail);
+        }
         // A batch's payments once the whole entry is imported, or the entry once a payment is.
         let batch_taken = batch.as_ref().is_some_and(|whole| {
             if *whole == id { imported.contains(format!("camt-batch:{whole}").as_str()) } else { imported.contains(whole.as_str()) }
         });
         let duplicate = imported.contains(id.as_str()) || aliases.iter().any(|a| imported.contains(a.as_str())) || batch_taken;
-        let possible_duplicate = !duplicate && (legacy.is_some_and(|id| imported.contains(id.as_str()))
+        let possible_duplicate = !duplicate && (reused || legacy.is_some_and(|id| imported.contains(id.as_str()))
             || group_id.as_ref().is_some_and(|id| imported.contains(id.as_str())));
         let d = NaiveDate::parse_from_str(&date, "%Y-%m-%d").map_err(|_| t!("Invalid bank transaction date"))?;
         let mut row = Row {
             id,
+            fit_key,
             date,
             payee,
             memo,
@@ -1513,16 +1526,13 @@ fn schedule_links<'a>(b: &Budget, account: &str, rows: impl Iterator<Item = (&'a
         return none();
     }
     let linked = crate::loan_writes::linked_schedules(b);
-    let entered: HashSet<(&str, &str)> = b.transactions.iter().filter_map(|t| Some((
-        t.extra.get("scheduleId")?.as_str()?, t.extra.get("scheduledDate")?.as_str()?))).collect();
-    // Entries a schedule posted, by id: one set, not an id formatted against every transaction.
-    let scheduled_ids: HashSet<&str> = b.transactions.iter().map(|t| t.id.as_str()).filter(|id| id.starts_with("scheduled:")).collect();
+    let entered: HashSet<_> = crate::schedules::posted_occurrences(b).collect();
     let open: Vec<(&crate::schedules::Schedule, &str, NaiveDate)> = list.iter()
         .filter(|s| !s.paused && !linked.contains(&s.id) && s.transaction.account_id == account)
         .filter_map(|s| {
             let due = s.next_date.as_deref()?;
             let day = NaiveDate::parse_from_str(due, "%Y-%m-%d").ok()?;
-            let posted = entered.contains(&(s.id.as_str(), due)) || scheduled_ids.contains(format!("scheduled:{}:{due}", s.id).as_str());
+            let posted = entered.contains(&(s.id.as_str(), due));
             (!posted).then_some((s, due, day))
         })
         .collect();
@@ -1663,6 +1673,7 @@ fn more_ids(r: &Row) -> Vec<String> {
 fn new_transaction(b: &Budget, account: &str, r: &Row) -> Transaction {
     let mut extra = json!({"approved": false, "bankImportIds": [r.id], "bankImportMatches": {account: r.id}});
     extra["bankImportIds"].as_array_mut().unwrap().extend(more_ids(r).into_iter().map(Value::from));
+    if let Some(key) = &r.fit_key { extra["bankImportRows"] = json!({&r.id: key}); }
     if !r.payee.trim().is_empty() {
         extra["importedPayee"] = json!(r.payee);
     }
@@ -1698,9 +1709,9 @@ pub(crate) fn uncategorized(b: &mut Budget) -> String {
     let category = b
         .categories
         .iter()
-        .find(|c| c.name == "Uncategorized" || c.name == "Uncategorized Transactions")
+        .find(|c| crate::domain::PLACEHOLDER_NAMES.contains(&c.name.as_str()))
         .map(|c| c.id.clone())
-        .unwrap_or("local-uncategorized".into());
+        .unwrap_or(crate::domain::PLACEHOLDER_ID.into());
     if !b.categories.iter().any(|c| c.id == category) {
         b.categories.push(Category {
             id: category.clone(),
@@ -1756,14 +1767,40 @@ fn refunds_now(b: &Budget, account: &str, matches: &Matches, imported: &HashSet<
 /// can no longer carry (plan 3.6: a purchase joined to a broker transfer loses its subcategory). The
 /// phones' `bankApply`, the desktop, SimpleFIN, IBKR and the assistant all come through here.
 pub fn apply(b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, String> {
-    let touched = crate::subcategories::Touched::all();
-    let before = crate::subcategories::Before::capture(&b, &touched);
-    let mut b = apply_choices(b, account, choices)?;
-    crate::subcategories::settle(&before, &mut b, &touched)?;
+    apply_from(b, account, choices, Source::Statement)
+}
+
+/// Records a bank connection's account as synced through `through` (its `simplefin.lastSync`),
+/// after its rows came in (`bankApply` with `through`). An account no longer linked is refused.
+pub fn synced_through(mut b: Budget, account: &str, through: &str) -> Result<Budget, String> {
+    NaiveDate::parse_from_str(through, "%Y-%m-%d").map_err(|_| t!("Invalid sync date"))?;
+    let link = b
+        .accounts
+        .iter_mut()
+        .find(|a| a.id == account)
+        .and_then(|a| a.extra.get_mut("simplefin"))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| t!("This account isn't linked to SimpleFIN anymore."))?;
+    link.insert("lastSync".into(), json!(through));
     Ok(b)
 }
 
-fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<Budget, String> {
+/// An alert identifies a payment, but only a bank statement can clear it.
+/// Decide that at the write, before creating any evidence or projection.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Source { Statement, Alert }
+
+pub(crate) fn apply_from(b: Budget, account: &str, choices: Vec<Choice>, source: Source) -> Result<Budget, String> {
+    let touched = crate::subcategories::Touched::all();
+    let before = crate::subcategories::Before::capture(&b, &touched);
+    let mut b = apply_choices(b, account, choices, source)?;
+    crate::subcategories::settle(&before, &mut b, &touched)?;
+    crate::financial::local(&mut b, None)?;
+    Ok(b)
+}
+
+fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>, source: Source) -> Result<Budget, String> {
+    let settles = source == Source::Statement;
     validate(&b)?;
     if !b.accounts.iter().any(|a| a.id == account) {
         return Err(t!("Account not found"));
@@ -1820,6 +1857,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
         vec![]
     };
     let mut linked: Vec<ScheduleLink> = vec![];
+    let mut accepted = HashSet::new();
     for (i, c) in choices.into_iter().enumerate() {
         let offset = if newest_first { count - 1 - i } else { i };
         if c.action == "skip" {
@@ -1833,6 +1871,9 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             }
         }
         let identity = r.import_id.as_deref().unwrap_or(&r.id);
+        if !accepted.insert(identity.to_owned()) {
+            return Err(t!("The budget or this change is different from what you reviewed. Review it again."));
+        }
         if imported.contains(identity) {
             continue;
         }
@@ -1867,12 +1908,13 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             let same_side = on_budget(&b.transactions[index].account_id) == on_budget(account);
             let target_same_side = r.transfer_account_id.as_deref().is_some_and(|target| on_budget(target) == on_budget(account));
             let t = &mut b.transactions[index];
-            let date_a =
-                NaiveDate::parse_from_str(&t.date, "%Y-%m-%d").map_err(|_| t!("Invalid date"))?;
-            let date_b =
-                NaiveDate::parse_from_str(&r.date, "%Y-%m-%d").map_err(|_| t!("Invalid date"))?;
-            let apart = (date_a - date_b).num_days().abs();
-            if apart > 10 {
+            let previous = match split {
+                Some(i) => ledger::status(&t.splits[i]),
+                None if t.account_id == account => t.status,
+                None => t.transfer_status.unwrap_or(Cleared::Uncleared),
+            };
+            let apart = days_apart(&t.date, &r.date)?;
+            if apart > MATCH_WINDOW_DAYS {
                 return Err(t!("Matching transaction is more than ten days apart."));
             }
             if let Some(split) = split {
@@ -1880,13 +1922,13 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
                 if ledger::transfer(part) != Some(account) || !same(-part.amount, &r) {
                     return Err(t!("Matching account or amount changed. Preview again."));
                 }
-                if ledger::status(part) != Cleared::Reconciled {
+                if settles && ledger::status(part) != Cleared::Reconciled {
                     part.extra.insert("transferStatus".into(), json!("cleared"));
                 }
                 part.extra.entry("bankImportIds").or_insert(json!([]))
                     .as_array_mut().ok_or_else(|| t!("Invalid bank identifiers"))?.push(json!(r.id));
             } else if t.account_id == account && same(t.amount, &r) {
-                if t.status != Cleared::Reconciled {
+                if settles && t.status != Cleared::Reconciled {
                     t.status = Cleared::Cleared
                 }
                 if let Some(target) = &r.transfer_account_id {
@@ -1898,7 +1940,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
                     }
                 }
             } else if t.transfer_account_id.as_deref() == Some(account) && same(-t.amount, &r) {
-                if t.transfer_status != Some(Cleared::Reconciled) {
+                if settles && t.transfer_status != Some(Cleared::Reconciled) {
                     t.transfer_status = Some(Cleared::Cleared)
                 }
             } else if matches.transfer_targets.contains_key(id) && same(-t.amount, &r) && apart <= TRANSFER_DAYS {
@@ -1906,7 +1948,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
                 // transfer, so the move isn't counted as spending or income. Between budget
                 // accounts it needs no category; across the budget's edge it keeps its own.
                 t.transfer_account_id = Some(account.into());
-                t.transfer_status = Some(Cleared::Cleared);
+                t.transfer_status = Some(if settles { Cleared::Cleared } else { Cleared::Uncleared });
                 t.payee.clear();
                 if same_side {
                     t.splits.clear();
@@ -1914,12 +1956,12 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
                 if !r.memo.is_empty() {
                     t.extra.insert("transferSource".into(), json!({"memo": r.memo}));
                 }
-                // This side's bank text, which tells the next transfer between them apart.
-                if !r.payee.trim().is_empty() {
-                    t.extra.insert("transferImportedPayee".into(), json!(r.payee));
-                }
             } else {
                 return Err(t!("Matching account or amount changed. Preview again."));
+            }
+            if let Some(key) = &r.fit_key {
+                t.extra.entry("bankImportRows").or_insert(json!({}))
+                    .as_object_mut().ok_or_else(|| t!("Invalid bank identifiers"))?.insert(r.id.clone(), json!(key));
             }
             if split.is_none() {
                 t.extra.entry("bankImportMatches").or_insert(json!({}))
@@ -1934,6 +1976,9 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             let ids = t.extra.get_mut("bankImportIds").and_then(Value::as_array_mut).expect("checked above");
             for more in more_ids(&r) {
                 if !ids.iter().any(|id| id.as_str() == Some(more.as_str())) { ids.push(json!(more)); }
+            }
+            if settles && crate::posting_facts::enabled(b.schema_version) {
+                crate::posting_facts::matched(t, account, split, previous, &r, more_ids(&r))?;
             }
             if t.account_id == account && !r.payee.trim().is_empty() {
                 t.extra.entry("importedPayee").or_insert_with(|| json!(r.payee));
@@ -1955,6 +2000,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             };
             let mut t = new_transaction(&b, account, &r);
             t.id = identity.to_owned();
+            if !settles { t.status = Cleared::Uncleared; }
             if let Some(link) = &link {
                 link_occurrence(&b, &mut t, link);
                 linked.push(link.clone());
@@ -1966,7 +2012,8 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             let on_budget = |id: &str| b.accounts.iter().any(|a| a.id == id && a.on_budget());
             let spending = t.amount < 0 && on_budget(account)
                 || t.amount > 0 && !on_budget(account) && t.transfer_account_id.as_deref().is_some_and(on_budget);
-            if spending && t.splits.first().is_some_and(|s| s.category_id.is_none())
+            if spending && t.splits.len() == 1 && t.splits[0].category_id.is_none()
+                && crate::ledger::transfer(&t.splits[0]).is_none()
             {
                 t.splits[0].category_id = Some(uncategorized(&mut b));
             }
@@ -1975,6 +2022,10 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
             }
             if let Some(charge) = r.statement_charge.clone() {
                 statements.push((t.id.clone(), charge, statements_now.get_mut(i).and_then(Option::take)));
+            }
+            if settles && crate::posting_facts::enabled(b.schema_version) && c.action == "new" && r.import_id.is_none()
+                && r.id.starts_with("bank:") {
+                crate::posting_facts::matched(&mut t, account, None, Cleared::Uncleared, &r, more_ids(&r))?;
             }
             b.transactions.push(t);
         } else {
@@ -2013,7 +2064,7 @@ fn apply_choices(mut b: Budget, account: &str, choices: Vec<Choice>) -> Result<B
         }
         // A one-time schedule is done once its occurrence is in.
         list.retain(|s| s.next_date.is_some());
-        b.extra.insert("schedules".into(), json!(list));
+        crate::stored::save_read(&mut b, &list);
     }
     // The lender's charges first, each the statement's figure for its installment in place of the
     // estimates the review showed it replacing; a different reading now is a new review.
@@ -2040,6 +2091,14 @@ fn link_occurrence(b: &Budget, t: &mut Transaction, link: &ScheduleLink) {
     t.extra.insert("scheduleId".into(), json!(link.schedule_id));
     t.extra.insert("scheduledDate".into(), json!(link.scheduled_date));
     let Some(s) = crate::schedules::read(b).ok().and_then(|l| l.into_iter().find(|s| s.id == link.schedule_id)) else { return };
+    // Linking posts the template's distribution, including any internal transfers.
+    // Keep the bank's transaction identity and clearing status, but generate fresh
+    // line identities and reset peer statuses just as normal schedule posting does.
+    if s.transaction.splits.len() > 1 || s.transaction.splits.iter().any(|line| crate::ledger::transfer(line).is_some()) {
+        t.splits = crate::schedules::occurrence(&s, &link.scheduled_date, &t.date).splits;
+        crate::subcategories::keep_valid(&crate::subcategories::Index::new(b), &crate::subcategories::Lines::new(b), t);
+        return;
+    }
     let filled = match (t.splits.as_mut_slice(), s.transaction.splits.as_slice()) {
         ([line], [template]) if line.category_id.is_none() && template.category_id.is_some() && crate::ledger::transfer(template).is_none() => {
             crate::subcategories::set_pair(line, template.category_id.clone(), crate::subcategories::child_of(template).map(String::from));
@@ -2071,7 +2130,14 @@ fn loan_payments_added(b: &Budget, account: &str, saved: &HashSet<String>) -> Ha
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::bank_rows;
     use crate::domain::tests::*;
+    /// The review of a CSV as the apps read it, its choices shared between rows.
+    fn compact_review(b: &Budget, account: &str, content: &str) -> CompactReview {
+        use crate::bank_statement::{preview_statement, Session, Structure};
+        let structure = Structure { format: "csv".into(), ..Structure::default() };
+        preview_statement(b, account, content, &Session::new("test", "", account, content, structure)).unwrap().review
+    }
     fn add_rows(b: Budget, rows: Vec<Row>, account: &str) -> Budget {
         apply(b, account, rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect()).unwrap()
     }
@@ -2079,11 +2145,40 @@ mod tests {
         format!("Date,Payee,Memo,Amount\n2026-10-15,Shop,{memo},-50.00")
     }
     #[test]
+    fn legacy_repeat_is_recognized_but_does_not_hide_a_literal_suffixed_id() {
+        let b = sample();
+        let original = vec![bank_row("1001", "2026-10-10", "Cafe", -1000),
+                            bank_row("1001", "2026-10-22", "Groceries", -9000)];
+        let mut old = review(&b, "cash", original.clone()).unwrap();
+        old[1].id = bank_id("cash", "fit:1001:2");
+        for row in &mut old { row.fit_key = None; }
+        let b = add_rows(b, old, "cash");
+        let mut all = original;
+        all.push(bank_row("1001:2", "2026-10-23", "Fuel", -3000));
+        let checked = review(&b, "cash", all.clone()).unwrap();
+        assert!(checked[..2].iter().all(|r| r.duplicate));
+        assert!(!checked[2].duplicate && checked[2].possible_duplicate);
+        let b = add_rows(b, checked, "cash");
+        assert_eq!(b.transactions.len(), 3);
+        assert!(review(&b, "cash", all).unwrap().iter().all(|r| r.duplicate));
+    }
+
+    #[test]
+    fn duplicate_accepted_identities_in_a_single_file_require_a_new_review() {
+        let b = sample();
+        let mut rows = review(&b, "cash", vec![bank_row("1", "2026-10-10", "Cafe", -1000),
+                                                bank_row("2", "2026-10-22", "Groceries", -9000)]).unwrap();
+        rows[1].id = rows[0].id.clone();
+        let choices = rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect();
+        assert!(apply(b, "cash", choices).is_err());
+    }
+
+    #[test]
     fn bank_reviews_reject_unsupported_dates_and_invalid_ledgers_before_matching() {
         let b = sample();
         for date in ["+262142-12-31", "+10000-01-01", "not-a-date", "2026-02-30"] {
             let csv = format!("Date,Payee,Amount\n{date},Shop,-50.00");
-            assert!(preview(&b, "cash", &csv, "csv", "ymd", false).is_err(), "{date}");
+            assert!(bank_rows(&b, "cash", &csv, "csv", "ymd", false).unwrap().is_empty(), "{date}");
             let raw = BankTransaction { fit: "bank-id".into(), date: date.into(),
                 payee: "Shop".into(), memo: String::new(), amount: -5000, transfer_account_id: None };
             assert!(review(&b, "cash", vec![raw]).is_err(), "{date}");
@@ -2103,13 +2198,13 @@ mod tests {
         assert!(review(&b, "missing", vec![]).is_err());
         // A supported upper date remains safe when the matching window extends past year 9999.
         let csv = "Date,Payee,Amount\n9999-12-31,Shop,-50.00";
-        assert_eq!(preview(&b, "cash", csv, "csv", "ymd", false).unwrap()[0].date, "9999-12-31");
+        assert_eq!(bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap()[0].date, "9999-12-31");
     }
     #[test]
     fn idless_receipts_keep_distinct_memos_and_reimports_remain_idempotent() {
         let mut b = sample();
         for memo in ["Receipt A", "Receipt B"] {
-            let rows = preview(&b, "cash", &file(memo), "csv", "ymd", false).unwrap();
+            let rows = bank_rows(&b, "cash", &file(memo), "csv", "ymd", false).unwrap();
             assert!(!rows[0].duplicate && !rows[0].possible_duplicate);
             assert_eq!(rows[0].candidates, rows[0].previously_matched_candidates,
                 "an already imported payment must require an explicit choice before absorbing another receipt");
@@ -2117,7 +2212,7 @@ mod tests {
         }
         assert_eq!(b.transactions.len(), 2);
         let combined = "Date,Payee,Memo,Amount\n2026-10-15,Shop,Receipt B,-50.00\n2026-10-15,Shop,Receipt A,-50.00";
-        let rows = preview(&b, "cash", combined, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", combined, "csv", "ymd", false).unwrap();
         assert!(rows.iter().all(|r| r.duplicate));
         assert_eq!(add_rows(b.clone(), rows, "cash"), b);
     }
@@ -2125,14 +2220,14 @@ mod tests {
     fn csv_payments_can_explicitly_match_ofx_and_bank_sync_ids_without_duplicating() {
         let b = sample();
         let csv = file("Original receipt");
-        let rows = preview(&b, "cash", &csv, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", &csv, "csv", "ymd", false).unwrap();
         let mut b = add_rows(b, rows, "cash");
         let id = b.transactions[0].id.clone();
         b.transactions[0].status = Cleared::Reconciled;
         b.transactions[0].memo = "Keep my memo".into();
         b.transactions[0].splits[0].category_id = Some("food".into());
         let ofx = "<OFX><CURDEF>SAR<STMTTRN><TRNAMT>-50.00<DTPOSTED>20261015000000<FITID>ofx-id<NAME>Shop</STMTTRN></OFX>";
-        let ofx_row = preview(&b, "cash", ofx, "ofx", "ymd", false).unwrap().remove(0);
+        let ofx_row = bank_rows(&b, "cash", ofx, "ofx", "ymd", false).unwrap().remove(0);
         let sync_row = review(&b, "cash", vec![incoming("simplefin-id", -5000)]).unwrap().remove(0);
         for row in [ofx_row, sync_row] {
             assert!(!row.duplicate);
@@ -2146,8 +2241,8 @@ mod tests {
         assert_eq!(t.status, Cleared::Reconciled);
         assert_eq!(t.memo, "Keep my memo");
         assert_eq!(t.splits[0].category_id.as_deref(), Some("food"));
-        assert!(preview(&b, "cash", &csv, "csv", "ymd", false).unwrap()[0].duplicate);
-        assert!(preview(&b, "cash", ofx, "ofx", "ymd", false).unwrap()[0].duplicate);
+        assert!(bank_rows(&b, "cash", &csv, "csv", "ymd", false).unwrap()[0].duplicate);
+        assert!(bank_rows(&b, "cash", ofx, "ofx", "ymd", false).unwrap()[0].duplicate);
         assert!(review(&b, "cash", vec![incoming("simplefin-id", -5000)]).unwrap()[0].duplicate);
     }
     #[test]
@@ -2204,36 +2299,36 @@ mod tests {
         t.memo = "Receipt A".into();
         b.transactions.push(t);
         for memo in ["Receipt A", "Receipt B"] {
-            let row = preview(&b, "cash", &file(memo), "csv", "ymd", false).unwrap().remove(0);
+            let row = bank_rows(&b, "cash", &file(memo), "csv", "ymd", false).unwrap().remove(0);
             assert!(!row.duplicate && row.possible_duplicate);
         }
         // A deliberate add has a new identity, and cannot disappear behind the legacy alias.
-        let rows = preview(&b, "cash", &file("Receipt B"), "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", &file("Receipt B"), "csv", "ymd", false).unwrap();
         let b = add_rows(b, rows, "cash");
         assert_eq!(b.transactions.len(), 2);
-        assert!(preview(&b, "cash", &file("Receipt B"), "csv", "ymd", false).unwrap()[0].duplicate);
+        assert!(bank_rows(&b, "cash", &file("Receipt B"), "csv", "ymd", false).unwrap()[0].duplicate);
         let mut fresh = sample();
         fresh.extra.insert("freshStartHistory".into(), json!({"bankImportIds":[legacy_id]}));
-        assert!(preview(&fresh, "cash", &file("Receipt A"), "csv", "ymd", false).unwrap()[0].possible_duplicate);
+        assert!(bank_rows(&fresh, "cash", &file("Receipt A"), "csv", "ymd", false).unwrap()[0].possible_duplicate);
     }
     #[test]
     fn a_partial_import_of_identical_rows_is_ambiguous_when_exported_alone() {
         let b = sample();
         let csv = "Date,Payee,Memo,Amount\n2026-10-15,Shop,Receipt,-50.00\n2026-10-15,Shop,Receipt,-50.00";
-        let rows = preview(&b, "cash", csv, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap();
         // The first row was skipped. A later export contains only the second identical row,
         // numbered first again. It must not silently become another payment.
         let b = add_rows(b, vec![rows[1].clone()], "cash");
-        let row = preview(&b, "cash", &file("Receipt"), "csv", "ymd", false).unwrap().remove(0);
+        let row = bank_rows(&b, "cash", &file("Receipt"), "csv", "ymd", false).unwrap().remove(0);
         assert!(!row.duplicate && row.possible_duplicate);
-        assert!(preview(&b, "cash", csv, "csv", "ymd", false).unwrap()[1].duplicate);
+        assert!(bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap()[1].duplicate);
     }
     #[test]
     fn explicit_idless_duplicate_override_is_stable_on_retry_and_forbidden_for_bank_ids() {
         let b = sample();
-        let rows = preview(&b, "cash", &file("same receipt"), "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", &file("same receipt"), "csv", "ymd", false).unwrap();
         let b = add_rows(b, rows, "cash");
-        let mut row = preview(&b, "cash", &file("same receipt"), "csv", "ymd", false).unwrap().remove(0);
+        let mut row = bank_rows(&b, "cash", &file("same receipt"), "csv", "ymd", false).unwrap().remove(0);
         assert!(row.duplicate && row.idless);
         row.import_id = Some("bank:manual:explicit-stable-retry-id".into());
         let b = add_rows(b, vec![row.clone()], "cash");
@@ -2327,7 +2422,7 @@ mod tests {
             transaction
         }).collect();
         let content = format!("Date,Payee,Amount,Id\n{}", (0..1000).map(|i| format!("2026-10-15,Shop,-50.00,receipt-{i}\n")).collect::<String>());
-        let compact = preview_compact(&b, "card", &content, "csv", "ymd", false, None).unwrap();
+        let compact = compact_review(&b, "card", &content);
         assert_eq!(compact.items.len(), 1000);
         assert_eq!(compact.candidate_sets.len(), 1);
         assert_eq!(compact.candidate_sets[0].candidates.len(), 10_000);
@@ -2389,7 +2484,7 @@ mod tests {
     fn a_files_rows_on_one_day_are_added_in_the_files_order() {
         let b = sample();
         let csv = "Date,Payee,Amount\n2026-10-14,Other day,-9.00\n2026-10-15,First,-1.00\n2026-10-15,Second,-2.00\n2026-10-15,Third,-3.00";
-        let rows = preview(&b, "cash", csv, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap();
         let before = stamp_now();
         let choices = rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect();
         let b = apply(b, "cash", choices).unwrap();
@@ -2404,7 +2499,7 @@ mod tests {
     fn a_newest_first_files_rows_on_one_day_show_in_the_files_order() {
         let b = sample();
         let csv = "Date,Payee,Amount\n2026-10-16,Next day,-9.00\n2026-10-15,First,-1.00\n2026-10-15,Second,-2.00\n2026-10-15,Third,-3.00\n2026-10-14,Day before,-4.00";
-        let rows = preview(&b, "cash", csv, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap();
         let choices = rows.into_iter().map(|row| Choice { row, action: "new".into(), match_id: None }).collect();
         let b = apply(b, "cash", choices).unwrap();
         let mut list: Vec<&Transaction> = b.transactions.iter().collect();
@@ -2419,7 +2514,7 @@ mod tests {
         t.account_id = "cash".into();
         t.status = Cleared::Uncleared;
         b.transactions.push(t);
-        let rows = preview(
+        let rows = bank_rows(
             &b,
             "cash",
             "Date,Payee,Amount\n2026-10-15,Shop,-50.00",
@@ -2442,7 +2537,7 @@ mod tests {
         assert_eq!(b.transactions.len(), 1);
         assert_eq!(b.transactions[0].status, Cleared::Cleared);
         assert!(
-            preview(
+            bank_rows(
                 &b,
                 "cash",
                 "Date,Payee,Amount\n2026-10-15,Shop,-50.00",
@@ -2470,7 +2565,7 @@ mod tests {
 2026-10-15,SQ *BLUE BOTTLE 0042,-6.50
 2026-10-15,SHOP 12,-50.00
 2026-10-16,ELSEWHERE,-1.00";
-        let rows = preview(&b, "cash", file, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "cash", file, "csv", "ymd", false).unwrap();
         assert_eq!(rows[0].rename.as_deref(), Some("Blue Bottle"));
         assert_eq!(rows[0].category_id.as_deref(), Some("food"));
         assert_eq!((rows[2].rename.as_deref(), rows[2].category_id.as_deref()), (None, None));
@@ -2499,18 +2594,33 @@ mod tests {
         // A year that can only be read as the year 26 isn't one.
         assert!(date("26-10-17", "ymd").is_err());
         let b = sample();
-        let r = preview(&b, "cash", "!Type:Bank\nD10/17'26\nT-1.25\nPShop\n^", "qif", "mdy", false).unwrap();
+        let r = bank_rows(&b, "cash", "!Type:Bank\nD10/17'26\nT-1.25\nPShop\n^", "qif", "mdy", false).unwrap();
         assert_eq!(r[0].date, "2026-10-17");
-        let r = preview(&b, "cash", "Date,Payee,Amount\n10/17/26,Shop,-1.25", "csv", "mdy", false).unwrap();
+        let r = bank_rows(&b, "cash", "Date,Payee,Amount\n10/17/26,Shop,-1.25", "csv", "mdy", false).unwrap();
         assert_eq!(r[0].date, "2026-10-17");
+    }
+    #[test]
+    fn a_line_an_earlier_version_imported_stays_imported_after_one_correction() {
+        let file = "<OFX><CURDEF>SAR<STMTTRN><TRNAMT>-50.00<DTPOSTED>20261015000000<FITID>ofx-id<NAME>Shop</STMTTRN></OFX>";
+        let mut b = sample(); b.transactions.clear();
+        let id = bank_rows(&b, "cash", file, "ofx", "ymd", false).unwrap()[0].id.clone();
+        for (date, amount, same) in [("2026-10-15", -5000, true), ("2026-10-13", -5000, true), ("2026-10-15", -5500, true),
+            // Neither agrees: the bank may have given its ID to something else.
+            ("2026-09-02", -1200, false)] {
+            let mut b = b.clone();
+            b.transactions.push(serde_json::from_value(json!({"id":id,"date":date,"accountId":"cash","payee":"Shop","memo":"","amount":amount,
+                "status":"cleared","splits":[{"categoryId":null,"amount":amount}],"transferAccountId":null,"transferStatus":null})).unwrap());
+            let row = bank_rows(&b, "cash", file, "ofx", "ymd", false).unwrap().remove(0);
+            assert_eq!(row.duplicate, same, "{date} {amount}");
+        }
     }
     #[test]
     fn reads_sgml_ofx_and_qif_with_explicit_date_order() {
         let b = sample();
-        let r=preview(&b,"cash","<OFX><CURDEF>SAR<STMTTRN><TRNAMT>-1.25<DTPOSTED>20261015000000<FITID>abc<NAME>A &amp; B</STMTTRN></OFX>","ofx","ymd",false).unwrap();
+        let r=bank_rows(&b,"cash","<OFX><CURDEF>SAR<STMTTRN><TRNAMT>-1.25<DTPOSTED>20261015000000<FITID>abc<NAME>A &amp; B</STMTTRN></OFX>","ofx","ymd",false).unwrap();
         assert_eq!(r[0].amount, -125);
         assert_eq!(r[0].payee, "A & B");
-        let r = preview(
+        let r = bank_rows(
             &b,
             "cash",
             "!Type:Bank\nD15/10/2026\nT-1.25\nPShop\n^",
@@ -2593,7 +2703,7 @@ mod tests {
     fn reads_ofx_and_qif_the_way_banks_and_quicken_write_them() {
         let b = sample();
         let read = |content: &str, format: &str| -> Vec<(String, String, String, i64)> {
-            preview(&b, "cash", content, format, "mdy", false).unwrap().into_iter().map(|r| (r.date, r.payee, r.memo, r.amount)).collect()
+            bank_rows(&b, "cash", content, format, "mdy", false).unwrap().into_iter().map(|r| (r.date, r.payee, r.memo, r.amount)).collect()
         };
         let row = |d: &str, p: &str, m: &str, a: i64| (d.to_string(), p.to_string(), m.to_string(), a);
         // Two accounts in one download: the first one's. A zero line is passed over, a payee
@@ -2608,7 +2718,7 @@ mod tests {
         assert_eq!(read(ofx, "ofx"), [
             row("2026-10-14", "Cafe", "", -450), row("2026-10-14", "Cafe", "", -450), row("2026-10-16", "Refund 12", "", 10000),
         ]);
-        let ids: HashSet<_> = preview(&b, "cash", ofx, "ofx", "ymd", false).unwrap().into_iter().map(|r| r.id).collect();
+        let ids: HashSet<_> = bank_rows(&b, "cash", ofx, "ofx", "ymd", false).unwrap().into_iter().map(|r| r.id).collect();
         assert_eq!(ids.len(), 3);
         // A bank that writes every amount as positive: the type says which way it went.
         let positive = "<OFX><STMTTRN><TRNTYPE>POS<DTPOSTED>20261014<TRNAMT>4.50<FITID>a<NAME>Cafe</STMTTRN>\
@@ -2621,8 +2731,8 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         assert_eq!(read(qif, "qif"), [row("2026-10-14", "Rent", "", -123450), row("2026-10-15", "Interest", "", 1200)]);
         // The last record without its ^, and an amount only as U.
         assert_eq!(read("!Type:CCard\nD10/14/2026\nU-3.00\nPShop", "qif"), [row("2026-10-14", "Shop", "", -300)]);
-        let investments = preview(&b, "cash", "!Type:Invst\nD10/14/2026\nNBuy\nT-3.00\n^", "qif", "mdy", false);
-        assert!(investments.err().unwrap().contains("Only bank"));
+        // An investment account's records aren't read as a bank's.
+        assert!(bank_rows(&b, "cash", "!Type:Invst\nD10/14/2026\nNBuy\nT-3.00\n^", "qif", "mdy", false).unwrap().is_empty());
     }
 
     fn refunds_budget() -> Budget {
@@ -2874,7 +2984,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         }
         // Through a whole file: a European bank's CSV, and an OFX amount with a decimal comma.
         let b = sample();
-        let r = preview(
+        let r = bank_rows(
             &b,
             "cash",
             "Date;Payee;Amount\n15/10/2026;Shop;-1.234,56\n16/10/2026;Cafe;-12,34",
@@ -2884,7 +2994,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         )
         .unwrap();
         assert_eq!([r[0].amount, r[1].amount], [-123456, -1234]);
-        let r = preview(
+        let r = bank_rows(
             &b,
             "cash",
             "<OFX><STMTTRN><TRNAMT>-1,25<DTPOSTED>20261015<FITID>a</STMTTRN></OFX>",
@@ -2915,7 +3025,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         assert_eq!((money("12.34 DR", "USD"), money("$12.34CR", "USD"), money("-1,234.56 Cr", "USD")), (Ok(-1234), Ok(1234), Ok(123456)));
         let mut b = sample();
         b.currency = "USD".into();
-        let r = preview(
+        let r = bank_rows(
             &b,
             "cash",
             "Date,Payee,Amount\n2026-10-15,Shop,\"-$1,234.56\"",
@@ -2931,7 +3041,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let mut b = sample();
         b.currency = "USD".into();
         let read = |csv: &str| {
-            let r = preview(&b, "cash", csv, "csv", "mdy", false).unwrap();
+            let r = bank_rows(&b, "cash", csv, "csv", "mdy", false).unwrap();
             (r[0].date.clone(), r[0].payee.clone(), r[0].amount)
         };
         let shop = || ("2026-10-14".to_string(), "Shop".to_string(), -5000);
@@ -2964,28 +3074,19 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
             read("Date,Payee,Amount (EUR),Amount (USD)\n10/14/2026,Shop,-46.00,-50.00"),
             shop()
         );
-        let wrong = preview(
-            &b,
-            "cash",
-            "Date,Payee,Amount (EUR)\n10/14/2026,Shop,-46.00",
-            "csv",
-            "mdy",
-            false,
-        )
-        .err()
-        .unwrap();
-        assert!(wrong.contains("EUR") && wrong.contains("USD"), "{wrong}");
+        // A column only in another currency isn't read as the budget's.
+        assert!(bank_rows(&b, "cash", "Date,Payee,Amount (EUR)\n10/14/2026,Shop,-46.00", "csv", "mdy", false).unwrap().is_empty());
     }
     #[test]
     fn flips_signs_for_cards_that_write_purchases_as_positive() {
         let b = sample();
         let csv = "Date,Description,Amount\n2026-10-15,Shop,50.00\n2026-10-16,Payment,-20.00";
-        let r = preview(&b, "cash", csv, "csv", "ymd", true).unwrap();
+        let r = bank_rows(&b, "cash", csv, "csv", "ymd", true).unwrap();
         assert_eq!([r[0].amount, r[1].amount], [-5000, 2000]);
-        let r = preview(&b, "cash", csv, "csv", "ymd", false).unwrap();
+        let r = bank_rows(&b, "cash", csv, "csv", "ymd", false).unwrap();
         assert_eq!([r[0].amount, r[1].amount], [5000, -2000]);
         // Outflow and Inflow columns already say which way the money went.
-        let r = preview(
+        let r = bank_rows(
             &b,
             "cash",
             "Date,Payee,Outflow,Inflow\n2026-10-15,Shop,50.00,",
@@ -3012,7 +3113,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         b
     }
     fn import(b: Budget, account: &str, csv: &str) -> (Budget, Vec<Row>) {
-        let rows = preview(&b, account, csv, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, account, csv, "csv", "ymd", false).unwrap();
         let choices = rows.iter().map(|r| {
             let only = (r.candidates.len() == 1).then(|| r.candidates[0].clone());
             Choice { row: r.clone(), action: if only.is_some() { "match" } else { "new" }.into(), match_id: only }
@@ -3027,7 +3128,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let topup = b.transactions.iter().find(|t| t.payee == "REVOLUT**1234").unwrap().id.clone();
         // A day later in the other bank, and the same amount on a day too far away.
         let revolut = "Date,Description,Amount\n2026-10-02,Top-Up by *1234,200.00\n2026-10-20,Refund,50.00";
-        let rows = preview(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
         assert_eq!((rows[0].candidates.clone(), rows[0].transfer_candidates.clone()), (vec![topup.clone()], vec![topup.clone()]));
         assert!(rows[1].candidates.is_empty() && rows[1].transfer_candidates.is_empty());
         let (b, _) = import(b, "revolut", revolut);
@@ -3041,8 +3142,8 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let balance = |id: &str| balances.accounts.iter().find(|a| a.id == id).unwrap().balance;
         assert_eq!((balance("cash"), balance("revolut")), (100_000 - 20_000 - 5_000 + 300_000, 20_000 + 5_000));
         // Both files are known now, on both sides.
-        assert!(preview(&b, "revolut", revolut, "csv", "ymd", false).unwrap().iter().all(|r| r.duplicate));
-        assert!(preview(&b, "cash", main, "csv", "ymd", false).unwrap().iter().all(|r| r.duplicate));
+        assert!(bank_rows(&b, "revolut", revolut, "csv", "ymd", false).unwrap().iter().all(|r| r.duplicate));
+        assert!(bank_rows(&b, "cash", main, "csv", "ymd", false).unwrap().iter().all(|r| r.duplicate));
     }
     #[test]
     fn each_side_is_offered_once_to_the_nearest_row_and_never_over_a_match_here_or_a_category() {
@@ -3061,15 +3162,15 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         here.splits[0].amount = 10_000;
         here.splits[0].category_id = None;
         let revolut = "Date,Description,Amount\n2026-10-07,Top-up,100.00\n2026-10-02,Top-up,100.00\n2026-10-05,Card,30.00\n2026-10-05,Back,-40.00";
-        let rows = preview(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
         let offered = |r: &Row| b.transactions.iter().find(|t| r.transfer_candidates.first() == Some(&t.id)).map(|t| t.date.clone());
         assert_eq!(rows.iter().map(offered).collect::<Vec<_>>(), [Some("2026-10-08".into()), Some("2026-10-01".into()), None, None]);
         b.transactions.push(here);
-        let rows = preview(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
         assert_eq!((rows[0].candidates.clone(), rows[0].transfer_candidates.len()), (vec!["here".to_string()], 0));
         assert_eq!(rows[1].transfer_candidates.len(), 1);
         // The compact review a phone reads carries the same offers.
-        let compact = preview_compact(&b, "revolut", revolut, "csv", "ymd", false, None).unwrap();
+        let compact = compact_review(&b, "revolut", revolut);
         let sets: Vec<_> = compact.items.iter().map(|i| &compact.candidate_sets[i.candidate_set].transfer_candidates).collect();
         assert_eq!(sets.iter().map(|s| s.len()).collect::<Vec<_>>(), [0, 1, 0, 0]);
         // A stale choice can't make a transfer of something no longer loose, or too far away.
@@ -3100,7 +3201,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let (b, _) = import(b, "cash", main);
         let id = |b: &Budget, payee: &str| b.transactions.iter().find(|t| t.payee == payee).unwrap().id.clone();
         let revolut = "Date,Description,Amount\n2026-10-02,Top-up,100.00\n2026-10-01,Payment received,50.00\n2026-10-09,Payment from A. Example,70.00";
-        let rows = preview(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", revolut, "csv", "ymd", false).unwrap();
         // The side whose text names Revolut wins over the grocer's, and is chosen.
         assert_eq!((rows[0].transfer_candidates.clone(), rows[0].transfer_sure), (vec![id(&b, "Top-up REVOLUT**1234")], true));
         // Money sent "To Joint" isn't the other side of a Revolut payment, whatever the amount.
@@ -3110,14 +3211,14 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let (b, _) = import(b, "revolut", revolut);
         // Once they've been paired, the same wording between the same accounts is chosen next time.
         let (b, _) = import(b, "cash", "Date,Payee,Amount\n2026-11-08,A. Example,-80.00");
-        let rows = preview(&b, "revolut", "Date,Description,Amount\n2026-11-09,Payment from A. Example,80.00", "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", "Date,Description,Amount\n2026-11-09,Payment from A. Example,80.00", "csv", "ymd", false).unwrap();
         assert_eq!((rows[0].transfer_candidates.len(), rows[0].transfer_sure), (1, true));
     }
     #[test]
     fn an_earlier_bank_row_of_the_same_amount_does_not_hide_a_transfer() {
         let (b, _) = import(accounts(), "revolut", "Date,Description,Amount,ID\n2026-10-01,Weekly top-up,100.00,a1");
         let (b, _) = import(b, "cash", "Date,Payee,Amount\n2026-10-07,Revolut,-100.00");
-        let rows = preview(&b, "revolut", "Date,Description,Amount,ID\n2026-10-08,Weekly top-up,100.00,a2", "csv", "ymd", false).unwrap();
+        let rows = bank_rows(&b, "revolut", "Date,Description,Amount,ID\n2026-10-08,Weekly top-up,100.00,a2", "csv", "ymd", false).unwrap();
         // Last week's top-up, already a bank row, is still listed, so the row needs a choice; the transfer is there to choose.
         assert_eq!(rows[0].candidates.len(), 2);
         assert_eq!((rows[0].previously_matched_candidates.len(), rows[0].transfer_candidates.len()), (1, 1));
@@ -3133,7 +3234,7 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         };
         for (n, sure) in [(RECURRING, true), (RECURRING - 1, false)] {
             let (b, _) = import(accounts(), "cash", &weeks(n, "Weekly saving", "-", 1));
-            let rows = preview(&b, "revolut", &weeks(n, "From A. Example", "", 2), "csv", "ymd", false).unwrap();
+            let rows = bank_rows(&b, "revolut", &weeks(n, "From A. Example", "", 2), "csv", "ymd", false).unwrap();
             assert!(rows.iter().all(|r| r.transfer_candidates.len() == 1 && r.transfer_sure == sure), "{n} weeks");
         }
     }
@@ -3576,13 +3677,13 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         let mut store = crate::store::Store::open_budget(&dir.path().join("budget.sqlite3"), "b").unwrap();
         let token = store.status().unwrap().token;
         let token = store.save(&paid, &token).unwrap().token;
-        let refused = store.edit_steps(&token, steps(), "2027-01", None).unwrap_err();
+        let refused = store.edit_steps(&token, steps(), "2027-01", None, None).unwrap_err();
         assert!(refused.starts_with(CONFIRM_RECONCILED), "{refused}");
         assert_eq!(store.saved().unwrap().0.transactions.len(), paid.transactions.len(), "nothing saved");
         let reviewed = store.preview_steps(&token, steps(), None).unwrap();
         assert!(reviewed.reconciled.is_some() && !reviewed.approvals.is_empty());
         let approval = Approval { preview_key: reviewed.preview_key };
-        store.approved(Some(approval), |s| s.edit_steps(&token, steps(), "2027-01", None)).unwrap();
+        store.approved(Some(approval), |s| s.edit_steps(&token, steps(), "2027-01", None, None)).unwrap();
         let saved = store.saved().unwrap().0;
         assert!(!saved.transactions.iter().any(|t| t.id.starts_with(crate::loan_charges::CHARGE_PREFIX)));
         assert_eq!(crate::loan_timeline::for_loan(&saved, "car", "2027-01-25").unwrap().owed(), 1_161_000);
@@ -3618,11 +3719,11 @@ D10/15'26\nT12.00\nMInterest\n^\n!Account\nNSavings\nTBank\n^\n!Type:Bank\nD10/1
         cleared.status = Cleared::Cleared;
         let mut changing = steps(matched());
         changing.push(Step::Command { method: "saveTransaction".into(), params: json!({"transaction": cleared}) });
-        let refused = store.edit_steps(&token, changing, "2026-12", None).unwrap_err();
+        let refused = store.edit_steps(&token, changing, "2026-12", None, None).unwrap_err();
         assert!(refused.starts_with(CONFIRM_RECONCILED), "{refused}");
         assert!(store.saved().unwrap().0.transactions.iter().all(|t| t.transfer_account_id.is_none()));
         // Saved as reviewed: the payment is a transfer, still reconciled on Everyday's side.
-        store.edit_steps(&token, steps(matched()), "2026-12", None).unwrap();
+        store.edit_steps(&token, steps(matched()), "2026-12", None, None).unwrap();
         let saved = store.saved().unwrap().0;
         let joined = saved.transactions.iter().find(|t| t.id == "move").unwrap();
         assert_eq!((joined.transfer_account_id.as_deref(), joined.status, joined.amount), (Some("card"), Cleared::Reconciled, -50_000));

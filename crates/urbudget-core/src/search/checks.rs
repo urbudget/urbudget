@@ -179,18 +179,8 @@ fn s03_saved_views_read_as_written_with_their_bounds() {
         read += 1;
     }
     assert_eq!(read, 3);
-    // Schema 1, read as a query: inclusive bounds kept, "all" as no dates.
-    for view in doc["schema1"]["reads"].as_array().unwrap() {
-        let q: Query = serde_json::from_value(view["query"].clone()).unwrap_or_else(|e| panic!("{}: {e}", view["id"]));
-        let r = ResolvedQuery::resolve(&q, view["account"].as_str().unwrap(), "2026-12-17", index.format()).unwrap();
-        if view["id"] == "s1" {
-            assert!(r.terms.contains(&Term::Amount { op: AmountOp::Gte, value: 5000, scope: Default::default() }));
-            assert!(r.terms.contains(&Term::Amount { op: AmountOp::Lte, value: 9000, scope: Default::default() }));
-        }
-        if view["id"] == "s3" {
-            assert!(r.is_unrestricted());
-        }
-    }
+    // An older schema is no query at all: the apps keep it as found and read none of it.
+    assert_ne!(doc["older"]["stored"]["schema"], 2);
 }
 
 /// S10: a bare "Plan" offers billing, the loans' payoff plans and the plan export as separate
@@ -297,6 +287,27 @@ fn s13_every_script_and_number_form_reaches_the_same_receipt() {
         assert_eq!(register(&vnd, "", typed), vec!["tr"], "{typed}");
     }
     assert_eq!(register(&vnd, "", ">25.000"), Vec::<String>::new(), "strict");
+}
+
+/// S13, Japanese (Android's device check): a payee's katakana and kanji words and a memo's each
+/// find their receipt, alone or together, and half-width katakana as typed on some keyboards too.
+#[test]
+fn s13_japanese_words_find_their_receipt() {
+    let mut b = sample();
+    let template = b.transactions.iter().find(|t| t.id == "small").unwrap().clone();
+    for (id, payee, memo, amount) in [("ja", "カフェ 東京", "ランチ", -7000), ("ja2", "スーパー 大阪", "", -8000)] {
+        let mut t = template.clone();
+        (t.id, t.payee, t.memo, t.amount) = (id.into(), payee.into(), memo.into(), amount);
+        t.splits[0].amount = amount;
+        b.transactions.push(t);
+    }
+    crate::domain::validate(&b).unwrap();
+    let ids = |text: &str| register(&b, "", text);
+    for typed in ["カフェ", "東京", "ランチ", "カフェ ランチ", "東京 カフェ", "ｶﾌｪ"] {
+        assert_eq!(ids(typed), vec!["ja"], "{typed}");
+    }
+    assert_eq!(ids("大阪"), vec!["ja2"]);
+    assert_eq!(ids("東京 大阪"), Vec::<String>::new(), "every word on one receipt");
 }
 
 /// S13 and the S05 count check: a typed word matches what a receipt's fields say, never the

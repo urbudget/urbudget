@@ -46,11 +46,7 @@ pub fn now() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 /// Minor units as a plain decimal: -1240.50.
-pub fn money(x: i64) -> String {
-    let sign = if x < 0 { "-" } else { "" };
-    let a = x.unsigned_abs();
-    format!("{sign}{}.{:02}", a / 100, a % 100)
-}
+pub use urbudget_core::domain::decimal as money;
 /// An amount the model wrote, as a number or a string, in minor units.
 pub fn parse_money(v: &Value) -> Result<i64, String> {
     let text = match v {
@@ -1330,6 +1326,8 @@ pub fn assistant_stop(db: &Database, assistant: &Assistant, thread_id: String) -
 pub struct Applied {
     /// The change to apply to the window's budget; None when the proposal needs another look.
     patch: Option<Patch>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    funding: Option<Value>,
     proposal: Value,
 }
 
@@ -1366,14 +1364,15 @@ pub fn assistant_apply(
                 if settle {
                     applied(p);
                 }
-                Applied { patch: Some(patch), proposal: history::proposal_view(p) }
+                let funding = proposal.change.as_ref().and_then(|change| change.funding_steps(&patch));
+                Applied { patch: Some(patch), funding, proposal: history::proposal_view(p) }
             }
             Recheck::Changed(refreshed) => {
                 *p = refreshed;
                 if p.status == Status::Undone {
                     p.status = Status::Proposed;
                 }
-                Applied { patch: None, proposal: history::proposal_view(p) }
+                Applied { patch: None, funding: None, proposal: history::proposal_view(p) }
             }
         }
     })
@@ -1593,7 +1592,7 @@ pub(crate) mod testing {
     pub fn with_budget(directory: &Path) -> crate::runtime::Runtime {
         let runtime = crate::runtime::Runtime::new(directory).unwrap();
         let initial = runtime.load().unwrap();
-        crate::block_on(runtime.dispatch("save_budget", json!({ "budget": urbudget_core::test_support::sample(), "expectedToken": initial["token"] }))).unwrap();
+        runtime.call("save_budget", json!({ "budget": urbudget_core::test_support::sample(), "expectedToken": initial["token"] })).unwrap();
         runtime
     }
     /// The same, set to a model of the test's own, whose replies come from `llm::script`.
@@ -1813,7 +1812,7 @@ mod tests {
     fn a_waiting_card_is_brought_up_to_date_when_its_conversation_is_looked_at() {
         let directory = tempfile::tempdir().unwrap();
         let runtime = with_budget(directory.path());
-        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let call = |method: &str, p: Value| runtime.call(method, p);
         let folder = runtime.db.store().unwrap().folder().to_path_buf();
         let before = urbudget_core::test_support::sample();
         let give = proposals::build(proposals::Change::Moves {
@@ -1835,17 +1834,17 @@ mod tests {
         assert_eq!((now_card["card"]["rows"][0]["after"].as_i64(), now_card["message"]["tone"].as_str(), now_card["status"].as_str()), (Some(31000), Some("info"), Some("proposed")));
         // Applying it now applies it, rather than coming back changed.
         let applied = call("assistant_apply_commit", json!({ "threadId": thread.id, "proposalId": give.id })).unwrap();
-        assert_eq!((applied["proposal"]["status"].as_str(), applied["snapshot"]["budget"]["assignments"][0]["amount"].as_i64()), (Some("applied"), Some(31000)));
+        assert_eq!((applied["proposal"]["status"].as_str(), runtime.load().unwrap()["budget"]["assignments"][0]["amount"].as_i64()), (Some("applied"), Some(31000)));
         assert!(applied["proposal"]["appliedAt"].is_string() && applied["proposal"].get("message").is_none());
 
         // The budget's own Undo takes the card's change back, and Redo puts it in again; the
         // conversation says which of its cards Undo would take back.
         let looked = call("assistant_thread", json!({ "id": thread.id })).unwrap();
         assert_eq!(looked["undoable"], json!(give.id));
-        let undone = call("undo_budget", json!({ "expectedToken": applied["snapshot"]["token"] })).unwrap();
+        let undone = call("undo_budget", json!({ "expectedToken": applied["token"], "month": "2026-10" })).unwrap();
         assert_eq!(card()["status"], "undone");
         assert!(call("assistant_thread", json!({ "id": thread.id })).unwrap().get("undoable").is_none());
-        call("redo_budget", json!({ "expectedToken": undone["token"] })).unwrap();
+        call("redo_budget", json!({ "expectedToken": undone["token"], "month": "2026-10" })).unwrap();
         assert_eq!(card()["status"], "applied");
         assert_eq!(call("assistant_thread", json!({ "id": thread.id })).unwrap()["undoable"], json!(give.id));
     }
@@ -1963,7 +1962,7 @@ mod tests {
     fn a_proposal_that_needs_approval_comes_back_as_its_review_and_applies_with_its_key() {
         let directory = tempfile::tempdir().unwrap();
         let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
-        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let call = |method: &str, p: Value| runtime.call(method, p);
         // Schema 3 already, with the card protected and its purchase reconciled.
         let mut before = urbudget_core::test_support::sample();
         before.schema_version = 3;
@@ -2001,24 +2000,68 @@ mod tests {
         let applied = call("assistant_apply_commit", approved).unwrap();
         assert!(applied.get("review").is_none());
         assert_eq!(applied["proposal"]["status"], "applied");
-        assert_eq!(applied["snapshot"]["budget"]["transactions"][0]["amount"], -6000);
+        assert_eq!(runtime.load().unwrap()["budget"]["transactions"][0]["amount"], -6000);
         // Its Undo changes the reconciled entry back, so it is reviewed too, with nothing moved.
-        let undo = json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["snapshot"]["token"]});
+        let undo = json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["token"]});
         let review = call("assistant_undo_commit", undo.clone()).unwrap();
         assert_eq!(review["review"]["approvals"], json!(["reconciled"]));
-        assert_eq!(runtime.load().unwrap()["token"], applied["snapshot"]["token"]);
+        assert_eq!(runtime.load().unwrap()["token"], applied["token"]);
         let mut approved = undo;
         approved["approval"] = json!({"previewKey":review["review"]["previewKey"]});
         let undone = call("assistant_undo_commit", approved).unwrap();
         assert_eq!(undone["proposal"]["status"], "undone");
-        assert_eq!(undone["snapshot"]["budget"]["transactions"][0]["amount"], -5000);
+        assert_eq!(runtime.load().unwrap()["budget"]["transactions"][0]["amount"], -5000);
+        assert_eq!(undone["patch"]["transactions"]["upsert"][0]["amount"], -5000, "the Undo's reply");
+    }
+
+    #[test]
+    fn assistant_moves_keep_their_legs_on_desktop_and_native_commit() {
+        use urbudget_core::sync_storage::{Binding, RemoteIdentity};
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
+        let before = urbudget_core::test_support::sample();
+        let initial = runtime.load().unwrap();
+        runtime.call("save_budget", json!({"budget":before,"expectedToken":initial["token"]})).unwrap();
+        let proposal = proposals::build(proposals::Change::Moves {
+            month: "2026-10".into(),
+            moves: vec![proposals::Move { from: None, to: Some("food".into()), amount: 1000 }],
+        }, "Fund Food".into(), &before).unwrap();
+        let folder = {
+            let mut store = runtime.db.store().unwrap();
+            let (base, status) = store.saved().unwrap();
+            store.bind_sync(&Binding {
+                identity: RemoteIdentity { account_id:"me".into(), key_generation:"1".into(),
+                    catalog_epoch:"epoch".into(), budget_id:"home".into(), incarnation:"first".into() },
+                remote_version:"1".into(), acknowledged_local_revision:status.revision,
+                writers:Default::default(), base,
+            }).unwrap();
+            store.folder().to_path_buf()
+        };
+        let thread = Thread { id:"t_moves".into(), title:"Moves".into(), created:now(), updated:now(),
+            proposals:vec![proposal.clone()], ..Default::default() };
+        history::save(&folder, &thread).unwrap();
+        let request = json!({"threadId":thread.id, "proposalId":proposal.id, "settle":false});
+        let desktop = runtime.call("assistant_apply", request.clone()).unwrap();
+        assert_eq!(desktop["funding"]["steps"][0]["params"]["action"]["type"], "moveMoney");
+        let applied = runtime.call("assistant_apply_commit", request).unwrap();
+        assert_eq!(applied["proposal"]["status"], "applied");
+        let store = runtime.db.store().unwrap();
+        let page = store.ordered_publication().unwrap();
+        assert_eq!(page.as_array().unwrap().len(), 1);
+        assert_eq!(page[0]["funding"][0], json!({"kind":"move","month":"2026-10",
+            "from":"__rta","to":"food","amount":1000}));
+        assert!(page[0]["patch"].get("assignments").is_none());
+        let mut remote = store.sync_binding().unwrap().unwrap().base;
+        remote.assignments[0].amount += 400;
+        let replay = urbudget_core::store::Store::apply_actions(&remote, page).unwrap();
+        assert_eq!(replay.assignments[0].amount, 21400);
     }
 
     #[test]
     fn native_proposals_commit_and_undo_only_the_exact_latest_change() {
         let directory = tempfile::tempdir().unwrap();
         let runtime = crate::runtime::Runtime::new(directory.path()).unwrap();
-        let call = |method: &str, p: Value| crate::block_on(runtime.dispatch(method, p));
+        let call = |method: &str, p: Value| runtime.call(method, p);
         let before = urbudget_core::test_support::sample();
         let initial = runtime.load().unwrap();
         call("save_budget", json!({"budget":before,"expectedToken":initial["token"]})).unwrap();
@@ -2029,19 +2072,23 @@ mod tests {
         let mut thread = Thread { id: "t_commit".into(), title: "Synthetic proposal".into(), created: now(), updated: now(), instructions: String::new(), items: vec![], proposals: vec![proposal.clone()], ..Default::default() };
         history::save(&folder, &thread).unwrap();
         let request = json!({"threadId":thread.id,"proposalId":proposal.id});
+        // A stale `expectedToken` is a conflict, as for any save: nothing is saved, the card is
+        // still to apply.
+        let stale = call("assistant_apply_commit", json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":initial["token"]})).unwrap_err();
+        assert!(stale.starts_with("CONFLICT:"), "{stale}");
+        assert_eq!(runtime.load().unwrap()["budget"]["assignments"][0]["amount"], 20000);
+        assert_eq!(history::load(&folder, &thread.id).unwrap().proposals[0].status, Status::Proposed);
         let applied = call("assistant_apply_commit", request.clone()).unwrap();
         assert_eq!(applied["proposal"]["status"], "applied");
         assert_eq!(applied["undoAvailable"], true);
-        assert_eq!(applied["snapshot"]["budget"]["assignments"][0]["amount"], 21000);
-        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":"p_some_other_card","expectedToken":applied["snapshot"]["token"]})).is_err());
-        let undone = call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["snapshot"]["token"]})).unwrap();
+        assert_eq!(runtime.load().unwrap()["budget"]["assignments"][0]["amount"], 21000);
+        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":"p_some_other_card","expectedToken":applied["token"]})).is_err());
+        let undone = call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":applied["token"]})).unwrap();
         assert_eq!(undone["proposal"]["status"], "undone");
-        assert_eq!(undone["snapshot"]["budget"]["assignments"][0]["amount"], 20000);
+        assert_eq!(runtime.load().unwrap()["budget"]["assignments"][0]["amount"], 20000);
 
         let reapplied = call("assistant_apply_commit", request.clone()).unwrap();
-        let mut other: crate::domain::Budget = serde_json::from_value(reapplied["snapshot"]["budget"].clone()).unwrap();
-        other.name = "A later manual edit".into();
-        let edited = call("save_budget", json!({"budget":other,"expectedToken":reapplied["snapshot"]["token"]})).unwrap();
+        let edited = call("edit_budget", json!({"steps":[{"patch":{"name":"A later manual edit"}}],"expectedToken":reapplied["token"]})).unwrap();
         assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":proposal.id,"expectedToken":edited["token"]})).is_err());
         assert_eq!(runtime.load().unwrap()["budget"]["name"], "A later manual edit");
 
@@ -2056,8 +2103,8 @@ mod tests {
         thread.proposals = vec![noop.clone()];
         history::save(&folder, &thread).unwrap();
         let unchanged = call("assistant_apply_commit", json!({"threadId":thread.id,"proposalId":noop.id})).unwrap();
-        assert_eq!(unchanged["undoAvailable"], false);
-        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":noop.id,"expectedToken":unchanged["snapshot"]["token"]})).is_err());
+        assert_eq!((&unchanged["token"], &unchanged["patch"], &unchanged["proposal"]["status"]), (&edited["token"], &json!({}), &json!("applied")));
+        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":noop.id,"expectedToken":unchanged["token"]})).is_err());
 
         // A deleted conversation must be rejected before undo touches the saved budget.
         let current: crate::domain::Budget = serde_json::from_value(runtime.load().unwrap()["budget"].clone()).unwrap();
@@ -2067,8 +2114,9 @@ mod tests {
         thread.id = "t_deleted".into(); thread.proposals = vec![deletable.clone()];
         history::save(&folder, &thread).unwrap();
         let applied = call("assistant_apply_commit", json!({"threadId":thread.id,"proposalId":deletable.id})).unwrap();
+        let saved = runtime.load().unwrap()["budget"].clone();
         call("assistant_delete_thread", json!({"id":thread.id})).unwrap();
-        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":deletable.id,"expectedToken":applied["snapshot"]["token"]})).is_err());
-        assert_eq!(runtime.load().unwrap()["budget"], applied["snapshot"]["budget"]);
+        assert!(call("assistant_undo_commit", json!({"threadId":thread.id,"proposalId":deletable.id,"expectedToken":applied["token"]})).is_err());
+        assert_eq!(runtime.load().unwrap()["budget"], saved);
     }
 }

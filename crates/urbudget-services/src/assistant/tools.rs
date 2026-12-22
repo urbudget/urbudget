@@ -561,7 +561,7 @@ fn listed() -> Vec<Spec> {
                     "targets": { "type": "array", "items": object(json!({
                         "id": { "type": "string" },
                         "amount": { "type": "number", "description": "The target's amount. 0 removes the target." },
-                        "kind": { "type": "string", "enum": proposals::TARGETS },
+                        "kind": { "type": "string", "enum": proposals::TARGETS, "description": "Leave out to keep the target's own kind and how often it repeats, changing only the amount." },
                         "by": { "type": "string", "description": DATE }
                     }), &["id", "amount"]) },
                     "delete": { "type": "array", "items": object(json!({
@@ -1106,8 +1106,10 @@ fn get_month(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             "activity": money(r.activity),
             "available": money(r.available),
         });
-        // The month's target: the base, or a change from a later month (target_changes.rs).
-        let target = crate::targets::for_month(c, &month).target;
+        // The month's target: the base, or a change from a later month (target_changes.rs); a
+        // loan's payoff plan stores none, and its plan's amount for the month is the target.
+        let target = r.effective_target.as_ref().map(|e| e.amount)
+            .unwrap_or_else(|| crate::targets::for_month(c, &month).target);
         if target > 0 {
             row["target"] = json!(money(target));
         }
@@ -1877,7 +1879,8 @@ fn get_setup(args: &Value, ctx: &Context) -> Result<Outcome, String> {
             let mut g = serde_json::Map::new();
             for key in ["goal_type", "goal_target", "goal_target_date", "goal_cadence"] {
                 if let Some(v) = goal.get(key).filter(|v| !v.is_null()) {
-                    let v = if key == "goal_target" { json!(v.as_i64().map(money)) } else { v.clone() };
+                    // A goal's amount is stored in YNAB's milliunits, ten to a cent.
+                    let v = if key == "goal_target" { json!(v.as_i64().map(|n| money(n / 10))) } else { v.clone() };
                     g.insert(key.trim_start_matches("goal_").into(), v);
                 }
             }
@@ -2736,13 +2739,18 @@ fn target_arg(v: &Value, id: &str, month: &str) -> Result<CategoryOp, String> {
     if amount < 0 {
         return Err("A target's amount is positive, or 0 to remove it.".into());
     }
-    let kind = v["kind"].as_str().unwrap_or("setAside");
-    if !proposals::TARGETS.contains(&kind) {
+    // No kind keeps the target's own (a yearly bill stays yearly); a category without one sets aside.
+    let kind = v["kind"].as_str().unwrap_or("");
+    if !kind.is_empty() && !proposals::TARGETS.contains(&kind) {
         return Err("A target's kind is setAside, refill, balance or byDate.".into());
     }
     let by = date_arg(v, "by")?;
     if kind == "byDate" && by.is_none() && amount > 0 {
         return Err("A byDate target needs its date, as by.".into());
+    }
+    // With no kind too: a by-date target keeps its kind and takes the date.
+    if by.as_deref().is_some_and(|d| d.get(..7).is_some_and(|m| m < month)) {
+        return Err("A target's date (by) can't be before this month.".into());
     }
     Ok(CategoryOp::Target { id: id.to_owned(), amount: (amount > 0).then_some(amount), kind: kind.to_owned(), by, since: month.to_owned() })
 }
@@ -3064,7 +3072,7 @@ fn prepare_import(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         let id = arg(args, "attachmentId").ok_or("A mapping needs the attachmentId of the spreadsheet.")?;
         let mapping: attachments::Mapping =
             serde_json::from_value(mapping.clone()).map_err(|e| format!("The mapping is incomplete: {e}"))?;
-        let (rows, skipped) = attachments::convert(ctx.files, id, &mapping)?;
+        let (rows, skipped) = attachments::convert(ctx.files, id, &mapping, &ctx.budget.currency)?;
         (rows, ctx.files.get(id)?.name.clone(), skipped)
     } else if let Some(list) = args["rows"].as_array().filter(|l| !l.is_empty()) {
         let mut rows = vec![];
@@ -3888,8 +3896,11 @@ pub mod tests {
             c.extra.insert("goal".into(), json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true, "goal_creation_month": "2026-01-01" }));
             c.extra.insert(key.into(), changes);
         }
+        b.categories.iter_mut().find(|c| c.id == "groceries").unwrap().extra["goal"]["goal_target"] = json!(400000);
         let setup = call("get_setup", &json!({}), &ctx(&b, &files)).output.to_string();
         assert!(setup.contains(r#""targetChanges":[{"from":"2026-10","target":"450.00"},{"from":"2027-01","target":"500.00"}]"#), "{setup}");
+        // The goal's own amount is in milliunits: 400000 is 400.00, the same as the target.
+        assert!(setup.contains(r#""target":"400.00""#) && !setup.contains("4000.00"), "{setup}");
         // October's target is groceries' October change; dining's change starts in November.
         let month = call("get_month", &json!({}), &ctx(&b, &files)).output.to_string();
         assert!(month.contains(r#""id":"groceries","name":"Groceries","needed":"450.00","target":"450.00""#), "{month}");
@@ -3902,10 +3913,69 @@ pub mod tests {
         let months: Vec<(String, i64)> = groceries.extra[key].as_array().unwrap().iter()
             .map(|e| (e["from"].as_str().unwrap().to_owned(), e["target"].as_i64().unwrap())).collect();
         assert_eq!((groceries.target, months), (40000, vec![("2026-10".to_owned(), 47000), ("2027-01".to_owned(), 50000)]));
-        assert_eq!(groceries.extra[key][0]["goal"]["goal_creation_month"], "2026-10-01");
+        // That change was a plain amount each month, and stays one, as the apps' target editor keeps
+        // it (`target_changes::form`): no goal.
+        assert!(groceries.extra[key][0].get("goal").is_none(), "{}", groceries.extra[key][0]);
         // Removing a target removes its changes with it.
         let dining = cat("dining");
         assert_eq!((dining.target, dining.extra.get("goal"), dining.extra.get(key)), (0, None, None));
+    }
+
+    #[test]
+    fn a_new_amount_alone_keeps_the_targets_kind_and_how_often_it_repeats() {
+        let mut b = sample();
+        let files = Files::empty();
+        let goals = [("groceries", json!({ "goal_type": "NEED", "goal_cadence": 13, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true,
+                "goal_target_date": "2027-06-30", "goal_creation_month": "2026-07-01" })),
+            ("dining", json!({ "goal_type": "TB", "goal_creation_month": "2026-01-01" }))];
+        for (id, goal) in &goals {
+            let c = b.categories.iter_mut().find(|c| c.id == *id).unwrap();
+            c.target = 120000;
+            c.extra.insert("goal".into(), goal.clone());
+        }
+        let out = call("propose_category_changes", &json!({ "targets": [{ "id": "groceries", "amount": 1500 }, { "id": "dining", "amount": 2000 }] }), &ctx(&b, &files));
+        let after = out.proposal.unwrap().change.unwrap().run(b.clone()).unwrap();
+        for (id, goal) in goals {
+            let c = after.categories.iter().find(|c| c.id == id).unwrap();
+            let mut expected = goal.clone();
+            // Only the amount: set aside stays as it was, and a balance gains no set-aside field
+            // (`target_changes::form` writes it only when it changes).
+            expected["goal_target"] = json!(c.target * 10);
+            assert_eq!(c.extra["goal"], expected, "{id}");
+        }
+        // Set aside on the yearly bill keeps it yearly; a past date for a balance by a date is refused.
+        let out = call("propose_category_changes", &json!({ "targets": [{ "id": "groceries", "amount": 1500, "kind": "refill" }] }), &ctx(&b, &files));
+        let after = out.proposal.unwrap().change.unwrap().run(b.clone()).unwrap();
+        let groceries = after.categories.iter().find(|c| c.id == "groceries").unwrap();
+        assert_eq!((groceries.extra["goal"]["goal_cadence"].as_i64(), groceries.extra["goal"]["goal_needs_whole_amount"].as_bool()), (Some(13), Some(false)));
+        let past = call("propose_category_changes", &json!({ "targets": [{ "id": "dining", "amount": 100, "kind": "byDate", "by": "2026-09-30" }] }), &ctx(&b, &files));
+        assert!(past.proposal.is_none());
+        // Nor with no kind: the by-date target would keep its kind and take the past date.
+        let past = call("propose_category_changes", &json!({ "targets": [{ "id": "groceries", "amount": 100, "by": "2026-09-30" }] }), &ctx(&b, &files));
+        assert!(past.proposal.is_none());
+    }
+
+    /// The assistant fills in the apps' target editor (`target_changes::form`), so a target it sets
+    /// is the one a person would save there: a plain amount stays plain, a snooze ends, a new kind
+    /// starts in this month, and a balance by a date takes its date.
+    #[test]
+    fn a_target_the_assistant_sets_is_the_one_the_target_editor_saves() {
+        let mut b = sample();
+        let files = Files::empty();
+        let snoozed = json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_needs_whole_amount": true,
+            "goal_creation_month": "2026-01-01", "goal_target": 1000000, "goal_snoozed_at": "2026-10-01" });
+        b.categories.iter_mut().find(|c| c.id == "dining").unwrap().extra.insert("goal".into(), snoozed);
+        let out = call("propose_category_changes", &json!({ "targets": [
+            { "id": "coffee", "amount": 250 },
+            { "id": "dining", "amount": 1200, "kind": "refill" },
+            { "id": "groceries", "amount": 3000, "kind": "byDate", "by": "2027-03-31" }] }), &ctx(&b, &files));
+        let after = out.proposal.unwrap().change.unwrap().run(b.clone()).unwrap();
+        let cat = |id: &str| after.categories.iter().find(|c| c.id == id).unwrap();
+        assert_eq!((cat("coffee").target, cat("coffee").extra.get("goal")), (25000, None));
+        assert_eq!(cat("dining").extra["goal"], json!({ "goal_type": "NEED", "goal_cadence": 1, "goal_cadence_frequency": 1,
+            "goal_needs_whole_amount": false, "goal_creation_month": "2026-01-01", "goal_target": 1200000, "goal_snoozed_at": null }));
+        assert_eq!(cat("groceries").extra["goal"], json!({ "goal_type": "TBD", "goal_target": 3000000, "goal_creation_month": "2026-10-01",
+            "goal_target_date": "2027-03-31" }));
     }
 
     #[test]

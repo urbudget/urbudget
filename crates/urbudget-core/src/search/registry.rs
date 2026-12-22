@@ -231,7 +231,6 @@ pub static SPECS: &[Spec] = &[
     spec("imports.simplefin", GoTo, "imports", Page, ALL, &["bankSync"], NONE, NONE, "SimpleFIN"),
     spec("imports.ibkr", GoTo, "imports", Page, ALL, &["ibkr"], NONE, NONE, "Interactive Brokers"),
     spec("imports.ynab", GoTo, "imports", Action, ALL, NO_CAPS, NONE, NONE, "Import from YNAB"),
-    spec("imports.syncConflicts", GoTo, "imports", Page, ALL, NO_CAPS, NONE, NONE, "Sync conflicts"),
     spec("imports.bankMessages", GoTo, "imports", Page, ANDROID, &["bankMessages"], NONE, NONE, "Bank messages"),
     // Account and sync.
     spec("account.settings", GoTo, "account", Page, ALL, &["cloudAccount"], NONE, NONE, "Account"),

@@ -184,15 +184,29 @@
           "unmetRequired": 50000,
           "unscheduledExtra": 10000
         },
+        "eventually": 0,
+        "hasTarget": true,
         "id": "auto",
         "monthTarget": 45000,
+        "moveCount": 0,
+        "moved": false,
         "needed": 60000,
+        "removableSurplus": 0,
+        "scheduledGap": 0,
+        "status": "underfunded",
+        "stillNeeded": 60000,
         "targetDue": {
           "date": "2027-01-20",
           "monthly": false
         },
         "targetFundingFunded": 0,
         "targetFundingRequired": 45000,
+        "targetLine": {
+          "amount": 60000,
+          "date": "2027-01-20",
+          "kind": "needed",
+          "text": "{amount} more needed, past due since {date}"
+        },
         "targetPeriod": {
           "funded": 0,
           "total": 45000
@@ -404,15 +418,28 @@
           "unmetRequired": 50000,
           "unscheduledExtra": 10000
         },
+        "eventually": 0,
+        "hasTarget": true,
         "id": "auto",
         "monthTarget": 45000,
+        "moveCount": 0,
+        "moved": false,
         "needed": 60000,
+        "removableSurplus": 0,
+        "scheduledGap": 15000,
+        "status": "underfunded",
+        "stillNeeded": 60000,
         "targetDue": {
           "date": "2027-01-20",
           "monthly": false
         },
         "targetFundingFunded": 0,
         "targetFundingRequired": 45000,
+        "targetLine": {
+          "amount": 60000,
+          "kind": "needed",
+          "text": "{amount} more needed this month"
+        },
         "targetPeriod": {
           "funded": 0,
           "total": 45000
@@ -622,15 +649,28 @@
           "unmetRequired": 70000,
           "unscheduledExtra": 0
         },
+        "eventually": 0,
+        "hasTarget": true,
         "id": "auto",
         "monthTarget": 45000,
+        "moveCount": 0,
+        "moved": false,
         "needed": 70000,
+        "removableSurplus": 0,
+        "scheduledGap": 25000,
+        "status": "underfunded",
+        "stillNeeded": 70000,
         "targetDue": {
           "date": "2027-01-20",
           "monthly": false
         },
         "targetFundingFunded": 0,
         "targetFundingRequired": 45000,
+        "targetLine": {
+          "amount": 70000,
+          "kind": "needed",
+          "text": "{amount} more needed this month"
+        },
         "targetPeriod": {
           "funded": 0,
           "total": 45000
@@ -843,15 +883,28 @@
           "unmetRequired": 60000,
           "unscheduledExtra": 0
         },
+        "eventually": 0,
+        "hasTarget": true,
         "id": "auto",
         "monthTarget": 45000,
+        "moveCount": 0,
+        "moved": false,
         "needed": 60000,
+        "removableSurplus": 0,
+        "scheduledGap": 25000,
+        "status": "underfunded",
+        "stillNeeded": 60000,
         "targetDue": {
           "date": "2027-01-20",
           "monthly": false
         },
         "targetFundingFunded": 0,
         "targetFundingRequired": 45000,
+        "targetLine": {
+          "amount": 60000,
+          "kind": "needed",
+          "text": "{amount} more needed this month"
+        },
         "targetPeriod": {
           "funded": 0,
           "total": 45000

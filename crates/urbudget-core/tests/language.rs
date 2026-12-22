@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 use urbudget_core::domain::{self, Budget};
 use urbudget_core::i18n::{self, Language};
-use urbudget_core::{bank_import, loans, store::Store};
+use urbudget_core::bank_statement::{self, Session, Status, Structure};
+use urbudget_core::{loans, store::Store};
 
 static TURN: Mutex<()> = Mutex::new(());
 
@@ -38,11 +39,14 @@ fn error<T>(result: Result<T, String>) -> String {
         Err(e) => e,
     }
 }
+/// What a bank file's first line that doesn't read says about it.
 fn bank_file(content: &str) -> String {
-    error(bank_import::preview(&budget(), "cash", content, "csv", "ymd", false))
+    let session = Session::new("test", "", "cash", content, Structure::default());
+    let lines = bank_statement::statement(&budget(), "cash", content, &session).unwrap().lines;
+    lines.into_iter().find_map(|l| match l.status { Status::Attention { reason, .. } => Some(reason), _ => None }).expect("a line to fix")
 }
 fn no_account() -> String {
-    error(bank_import::preview(&budget(), "nowhere", "", "csv", "ymd", false))
+    error(bank_statement::statement(&budget(), "nowhere", "", &Session::new("test", "", "nowhere", "", Structure::default())))
 }
 
 #[test]

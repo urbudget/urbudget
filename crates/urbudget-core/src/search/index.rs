@@ -141,7 +141,7 @@ pub struct BudgetIndex {
     pub payees: Vec<PayeeEntry>,
     /// Transaction membership and matched lines: the matcher's index of this revision, in the
     /// copy's order (its receipt `i` is `budget.transactions[i]`).
-    pub register: RegisterIndex,
+    pub register: Arc<RegisterIndex>,
     pub schedules: Vec<ScheduleEntry>,
     /// The schedules couldn't be read: the Bills group is partial.
     pub schedules_incomplete: bool,
@@ -176,7 +176,7 @@ impl BudgetIndex {
                 name: c.name.clone(),
                 group: c.group.clone(),
                 folded: shared.get(&c.name),
-                hidden: c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false),
+                hidden: c.hidden(),
                 payment_account: c.payment_account().map(str::to_owned),
                 note: note(&c.extra),
                 ordinal: 1,
@@ -269,7 +269,7 @@ impl BudgetIndex {
             children,
             definitions,
             payees: vec![],
-            register: RegisterIndex::prepare(b),
+            register: Arc::new(RegisterIndex::prepare(b)),
             schedules,
             schedules_incomplete,
             holdings,
@@ -340,7 +340,7 @@ impl BudgetIndex {
             children: self.children.clone(),
             definitions: self.definitions.clone(),
             payees: vec![],
-            register: self.register.refreshed(&budget, &changed),
+            register: Arc::new(self.register.refreshed(&budget, &changed)),
             schedules: self.schedules.clone(),
             schedules_incomplete: self.schedules_incomplete,
             holdings: self.holdings.clone(),

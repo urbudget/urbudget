@@ -46,6 +46,7 @@ use std::collections::{HashMap, HashSet};
 pub const UNASSIGNED: &str = "__rta";
 
 /// A prepared, immutable index of one budget revision's receipts and schedule templates.
+#[derive(PartialEq)]
 pub struct RegisterIndex {
     ids: Vec<String>,
     entries: Vec<Entry>,
@@ -60,12 +61,12 @@ pub struct RegisterIndex {
     format: NumberFormat,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Name {
     folded: Box<str>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Entry {
     date: Box<str>,
     approved: bool,
@@ -78,7 +79,7 @@ struct Entry {
     sides: Vec<Side>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Side {
     account: u32,
     /// Split legs reaching this account: memo, flag and clearing are each leg's.
@@ -97,7 +98,7 @@ struct Side {
     lines: Vec<Line>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Line {
     /// The split's position in the saved receipt (`spending::Line::line_key` uses the same).
     ordinal: u32,
@@ -136,9 +137,6 @@ pub struct Matches {
 impl Matches {
     pub fn contains(&self, index: usize) -> bool {
         self.members.get(index / 64).is_some_and(|w| w & (1 << (index % 64)) != 0)
-    }
-    pub fn schedule_contains(&self, index: usize) -> bool {
-        self.schedule_members.get(index / 64).is_some_and(|w| w & (1 << (index % 64)) != 0)
     }
     /// The matching receipts' places in the index, in its order.
     pub fn indices(&self) -> impl Iterator<Item = usize> + '_ {
@@ -334,11 +332,6 @@ impl RegisterIndex {
     /// The matched receipts with their line keys, in the index's order.
     pub fn hits(&self, q: &ResolvedQuery, m: &Matches) -> Vec<Hit> {
         Self::collect(q, m.indices(), &m.partial, &self.entries, &self.ids, self.account_at.get(&q.account).copied())
-    }
-
-    /// The matched schedules' next occurrences, keyed by schedule id, in the index's order.
-    pub fn schedule_hits(&self, q: &ResolvedQuery, m: &Matches) -> Vec<Hit> {
-        Self::collect(q, m.schedule_indices(), &m.schedule_partial, &self.schedules, &self.schedule_ids, self.account_at.get(&q.account).copied())
     }
 
     fn collect(q: &ResolvedQuery, indices: impl Iterator<Item = usize>, partial: &[(u32, Vec<u32>)], entries: &[Entry], ids: &[String], scope: Option<u32>) -> Vec<Hit> {
@@ -554,7 +547,8 @@ impl Labels {
         let words = |own: &[&str], english: &str| {
             let mut out: Vec<String> = vec![];
             for text in own.iter().copied().chain([english]) {
-                let folded = fold(text).trim().to_owned();
+                // Without the amount, a label such as "Возмещено: {amount}" leaves its colon.
+                let folded = fold(text).trim().trim_end_matches([':', '：']).trim_end().to_owned();
                 if !folded.is_empty() && !out.contains(&folded) {
                     out.push(folded);
                 }
@@ -790,8 +784,12 @@ mod tests {
         let q = ResolvedQuery::resolve(&query, account, "2026-12-17", index.format()).unwrap();
         let m = index.query(&q);
         let hits = index.hits(&q, &m);
-        let schedules = index.schedule_hits(&q, &m);
+        let schedules = schedule_hits(&index, &q, &m);
         (m, hits, schedules)
+    }
+    /// The matched schedules' next occurrences, keyed by schedule id, in the index's order.
+    fn schedule_hits(index: &RegisterIndex, q: &ResolvedQuery, m: &Matches) -> Vec<Hit> {
+        RegisterIndex::collect(q, m.schedule_indices(), &m.schedule_partial, &index.schedules, &index.schedule_ids, index.account_at.get(&q.account).copied())
     }
     fn keys(hits: &[Hit]) -> Vec<(String, Vec<String>)> {
         hits.iter().map(|h| (h.id.clone(), h.lines.clone())).collect()
@@ -1021,7 +1019,7 @@ mod tests {
             let query: Query = serde_json::from_value(query).unwrap();
             let q = ResolvedQuery::resolve(&query, &account, "2026-12-17", fresh.format()).unwrap();
             let (a, b) = (refreshed.query(&q), fresh.query(&q));
-            assert_eq!((&a, refreshed.hits(&q, &a), refreshed.schedule_hits(&q, &a)), (&b, fresh.hits(&q, &b), fresh.schedule_hits(&q, &b)), "{account:?} {query:?}");
+            assert_eq!((&a, refreshed.hits(&q, &a), schedule_hits(&refreshed, &q, &a)), (&b, fresh.hits(&q, &b), schedule_hits(&fresh, &q, &b)), "{account:?} {query:?}");
         }
         assert!(run(&after, "", json!({"text": "reimbursed"})).1.is_empty());
     }

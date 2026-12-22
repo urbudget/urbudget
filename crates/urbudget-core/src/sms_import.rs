@@ -1,7 +1,7 @@
 //! SMS alerts use bank matching and stable import IDs, but are not proof of settlement.
 use crate::{
     bank_import,
-    domain::{Budget, Cleared, Split},
+    domain::{Budget, Split},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -329,8 +329,7 @@ fn transaction(
         || t.payee.trim().is_empty()
         || t.payee.len() > 500
         || t.memo.len() > 2000
-        || t.currency.len() != 3
-        || !t.currency.bytes().all(|c| c.is_ascii_uppercase())
+        || !crate::domain::currency_code(&t.currency)
         || !written(&t.written_amount)
     {
         return Err(crate::t!("Check the date, payee, currency and written amount."));
@@ -444,6 +443,10 @@ pub struct Review {
     /// added (see `rule_label`). Never in the analysis: the person accepts, changes or clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<RuleLabel>,
+    /// The transaction the text surely is, when the budget already has it (see `known`): the
+    /// review files the text as already there instead of asking.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known: Option<String>,
 }
 /// A payee rule's child category for an item's reviewed category.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -543,6 +546,7 @@ pub fn preview(
                 account_id: t.account_id.clone().unwrap(),
                 row,
                 suggestion,
+                known: None,
             });
         }
     }
@@ -556,7 +560,56 @@ pub fn preview(
             (r.row.suggested_action, r.row.suggested_match_id, r.row.match_reason) = ("review".into(), None, bank_import::reason::SHARED.into());
         }
     }
+    known(b, analysis, &imported, &mut result);
     Ok(result)
+}
+
+/// Marks each text for a purchase the budget already has (a bank file brought it in) with the one
+/// transaction the review offers that is surely it, even when that import claimed it or the same
+/// amount recurs on other days (the 8.00 laundry every few days). Surely it is in the text's
+/// account on the same day, or the same transfer entered from its other account (the card payment
+/// entered from the current account); and no text imported into that account already took it,
+/// which would make this a second purchase. A text that waits on a possible duplicate or a
+/// transfer, and two texts sure of the same transaction, still ask.
+fn known(b: &Budget, analysis: &Analysis, imported: &HashSet<String>, result: &mut [Review]) {
+    let asks = |row: &bank_import::Row| {
+        !row.duplicate && !row.possible_duplicate && row.transfer_candidates.is_empty()
+            && match row.suggested_action.as_str() {
+                "review" | "match" => true,
+                "new" | "skip" => false,
+                _ => !row.candidates.is_empty(),
+            }
+    };
+    if !result.iter().any(|r| asks(&r.row)) {
+        return;
+    }
+    let saved: HashMap<&str, &crate::domain::Transaction> = b.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
+    // The bank IDs the import gave the texts taken into each account.
+    let mut taken: HashMap<String, HashSet<String>> = HashMap::new();
+    for r in result.iter_mut().filter(|r| asks(&r.row)) {
+        let Some(text) = importable(&analysis.items[r.index]) else { continue };
+        let account = r.account_id.as_str();
+        let claimed = taken.entry(account.to_owned())
+            .or_insert_with(|| imported.iter().map(|id| bank_import::bank_id(account, &format!("fit:{id}"))).collect());
+        let mut sure = r.row.candidates.iter().filter(|id| saved.get(id.as_str()).is_some_and(|there| {
+            let side = there.account_id == account
+                || text.transfer_account_id.as_deref().is_some_and(|other| there.account_id == other && there.transfer_account_id.as_deref() == Some(account));
+            let ids = there.extra.get("bankImportIds").and_then(serde_json::Value::as_array);
+            side && there.date == text.date && !ids.into_iter().flatten().any(|id| id.as_str().is_some_and(|id| claimed.contains(id)))
+        }));
+        if let (Some(id), None) = (sure.next(), sure.next()) {
+            r.known = Some(id.clone());
+        }
+    }
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for id in result.iter().filter_map(|r| r.known.clone()) {
+        *count.entry(id).or_default() += 1;
+    }
+    for r in result.iter_mut() {
+        if r.known.as_ref().is_some_and(|id| count[id] > 1) {
+            r.known = None;
+        }
+    }
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -788,34 +841,5 @@ pub fn apply(
     account: &str,
     choices: Vec<bank_import::Choice>,
 ) -> Result<Budget, String> {
-    let before: HashMap<_, _> = budget
-        .transactions
-        .iter()
-        .map(|t| (t.id.clone(), t.clone()))
-        .collect();
-    let mut result = bank_import::apply(budget, account, choices)?;
-    for transaction in &mut result.transactions {
-        if let Some(old) = before.get(&transaction.id) {
-            transaction.status = old.status;
-            if transaction.transfer_account_id.is_some() {
-                transaction.transfer_status =
-                    Some(old.transfer_status.unwrap_or(Cleared::Uncleared));
-            }
-            // Matching a leg of a split transfer also must not mark that side cleared.
-            for (part, previous) in transaction.splits.iter_mut().zip(&old.splits) {
-                if let Some(status) = previous.extra.get("transferStatus") {
-                    part.extra.insert("transferStatus".into(), status.clone());
-                } else {
-                    part.extra.remove("transferStatus");
-                }
-            }
-        } else {
-            transaction.status = Cleared::Uncleared;
-            if transaction.transfer_account_id.is_some() {
-                transaction.transfer_status = Some(Cleared::Uncleared);
-            }
-        }
-    }
-    crate::domain::validate(&result)?;
-    Ok(result)
+    bank_import::apply_from(budget, account, choices, bank_import::Source::Alert)
 }

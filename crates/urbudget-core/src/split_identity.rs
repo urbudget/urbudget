@@ -6,8 +6,8 @@
 //!   line. Collapsing keeps the line that actually survives, wherever it was ([`rebuild`]).
 //! - A copy keeps what the line says (category, amount, memo, payee, transfer) and none of what
 //!   makes it this line ([`forget`]).
-//! - `legId` (`lg-` plus an opaque ID) is allocated once, for a line a durable reference needs
-//!   ([`ensure_leg_id`]). Nothing backfills it.
+//! - `legId` (`lg-` plus an opaque ID) is allocated once when a split is created or
+//!   extended, or a durable reference needs it. Loading a legacy file never backfills IDs.
 use crate::domain::{Split, Transaction};
 use crate::subcategories;
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ pub const LEG_PREFIX: &str = "lg-";
 /// A line's own identity and links: the provider's split ID, its `legId`, bank evidence, the
 /// expense a repayment line names and loan evidence. A copy or a new line never inherits them.
 pub const LINE_LINKS: &[&str] = &[
+    crate::posting_facts::DESTINATION_GENERATION,
     "id",
     LEG,
     "bankImportIds",
@@ -37,8 +38,11 @@ const UNIQUE_PER_TRANSACTION: &[&str] = &["id", LEG, "bankImportIds", "loanAlloc
 /// and occurrence metadata from duplicates"): it pays nothing until someone matches it, and a
 /// copied charge row is a charge whose period nobody has said.
 pub const MATCH_LINKS: &[&str] = &[
+    crate::posting_facts::SOURCE_GENERATION,
+    crate::posting_facts::DESTINATION_GENERATION,
     "scheduleId",
     "scheduledDate",
+    crate::posting_facts::KEY,
     crate::loan_records::keys::LOAN_ALLOCATIONS,
     crate::loan_records::keys::LOAN_CHARGE,
     "loanInterest",
@@ -170,9 +174,157 @@ pub fn new_leg_id(t: &Transaction) -> String {
     }
 }
 
+/// Name one legacy snapshot, once. Position is scoped to the immutable
+/// source line inside that snapshot. Never compare offsets across versions.
+pub(crate) fn legacy_id(post: &str, position: usize, line: &serde_json::Value) -> String {
+    format!(
+        "lg-origin-{}",
+        crate::financial::operation_id(&serde_json::json!([post, position, line]))
+    )
+}
+
+pub(crate) fn inherit_legacy(row: &mut Transaction, previous: &[Split]) {
+    let unidentified = |l: &Split| {
+        ![LEG, "id"].iter().any(|k| {
+            l.extra
+                .get(*k)
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+        })
+    };
+    if previous.is_empty() || !previous.iter().any(unidentified) {
+        return;
+    }
+    let mut used = HashSet::new();
+    // Use a unique key on both sides of every pass. An ambiguous pair
+    // cannot borrow a sibling's identity simply by appearing first.
+    for pass in 0..3 {
+        let signature = |line: &Split| match pass {
+            0 => json!(line),
+            1 => json!([line.amount, crate::ledger::transfer(line)]),
+            _ => json!([
+                line.category_id,
+                line.extra.get("memo"),
+                crate::ledger::transfer(line)
+            ]),
+        };
+        let index = |lines: &[Split], old: bool| {
+            let mut map = std::collections::HashMap::new();
+            for (i, line) in lines.iter().enumerate() {
+                if unidentified(line) && !(old && used.contains(&i)) {
+                    map.entry(signature(line))
+                        .and_modify(|index| *index = None)
+                        .or_insert(Some(i));
+                }
+            }
+            map
+        };
+        let original = index(previous, true);
+        if original.is_empty() {
+            break;
+        }
+        for (key, index) in index(&row.splits, false) {
+            if let (Some(index), Some(Some(i))) = (index, original.get(&key)) {
+                let id = legacy_id(&row.id, *i, &json!(previous[*i]));
+                row.splits[index]
+                    .extra
+                    .insert(LEG.into(), Value::String(id));
+                used.insert(*i);
+            }
+        }
+    }
+    // Equal historical occurrences have no content-based correspondence.
+    // Allocate their names once from the common, immutable source snapshot.
+    // Editors receive these names on the first write and keep them thereafter.
+    for (index,line) in row.splits.iter_mut().enumerate() {
+        if unidentified(line) && !used.contains(&index) {
+            if let Some(old) = previous.get(index).filter(|s| unidentified(s)) {
+                line.extra.insert(LEG.into(),json!(legacy_id(&row.id,index,&json!(old))));
+            }
+        }
+    }
+}
+
+pub(crate) fn identify_saved_splits(before: &[Transaction], after: &mut [Transaction]) {
+    let previous: std::collections::HashMap<_, _> = before.iter().map(|t| (&t.id, &t.splits)).collect();
+    for t in after {
+        if t.splits.is_empty() || t.extra.contains_key("scheduleId") {continue;}
+        if let Some(old) = previous.get(&t.id) {
+            if **old == t.splits {continue;}
+            inherit_legacy(t, old);
+        }
+        for n in 0..t.splits.len() {
+            if crate::sync_changes::split_key(&json!(t.splits[n])).is_none() { ensure_leg_id(t, n); }
+        }
+    }
+}
+
+/// A new or extended split needs durable line identities. Allocate only
+/// at commit, once for the patch and its saved copy. Undo, redo, previews
+/// and unrelated edits to legacy purchases leave the identities alone.
+pub(crate) fn identify_new_splits(
+    before: &[Transaction],
+    after: &mut [Transaction],
+    saved: &mut [Transaction],
+    linked: bool,
+) {
+    use std::collections::HashMap;
+    // Two peers can post one scheduled occurrence independently. It must
+    // keep the identities supplied by its shared template.
+    let eligible =
+        |row: &Transaction| (row.splits.len()>1 || (linked&&!row.splits.is_empty())) && !row.extra.contains_key("scheduleId");
+    if !saved.iter().any(eligible) {
+        return;
+    }
+    let old: HashMap<_, _> = before
+        .iter()
+        .map(|t| (t.id.as_str(), &t.splits))
+        .collect();
+    let mut expanded: HashMap<_, _> = saved
+        .iter_mut()
+        .filter(|t| eligible(t) && old.get(t.id.as_str()).is_none_or(|lines| {
+            let keyed = |s: &Split| [LEG, "id"].iter().any(|key| s.extra.get(*key)
+                .and_then(Value::as_str).is_some_and(|key| !key.is_empty()));
+            t.splits.len() > lines.len() || (t.splits != **lines && !lines.iter().all(keyed)) ||
+                (lines.iter().all(keyed) && !t.splits.iter().all(keyed))
+        }))
+        .map(|t| (t.id.clone(), t))
+        .collect();
+    if expanded.is_empty() {
+        return;
+    }
+    for row in after {
+        let Some(saved) = expanded.remove(&row.id) else {
+            continue;
+        };
+        if let Some(previous)=old.get(row.id.as_str()) { inherit_legacy(row,previous); }
+        for index in 0..row.splits.len() {
+            if !row.splits[index]
+                .extra
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|s| !s.is_empty())
+            {
+                // Two imports of the same source create one posting. Its original
+                // line must also have one identity, independent of device-local
+                // categorization. Lines added later still get fresh identities.
+                if linked && !old.contains_key(row.id.as_str())
+                    && (row.id.starts_with("bank:") || row.extra.contains_key("bankImportIds"))
+                    && !row.splits[index].extra.contains_key(LEG) {
+                    let id = crate::financial::operation_id(&json!(["bank-line", row.id, index]));
+                    row.splits[index].extra.insert(LEG.into(), json!(format!("{LEG_PREFIX}{id}")));
+                } else {
+                    ensure_leg_id(row, index);
+                }
+            }
+        }
+        saved.splits.clone_from(&row.splits);
+    }
+}
+
 /// The `legId` of `t`'s line at `index`, allocated now if it has none, for an edit whose new
-/// durable reference needs it (05's loan evidence). None when there's no such line. Never call it
-/// for lines nothing refers to: legacy lines keep no `legId` until one is needed.
+/// durable reference needs it (05's loan evidence). None when there's no such line. Existing lines keep
+/// their IDs. Never call this on load or while previewing an edit.
 pub fn ensure_leg_id(t: &mut Transaction, index: usize) -> Option<String> {
     if let Some(id) = t.splits.get(index)?.extra.get(LEG).and_then(Value::as_str).filter(|id| !id.is_empty()) {
         return Some(id.to_owned());

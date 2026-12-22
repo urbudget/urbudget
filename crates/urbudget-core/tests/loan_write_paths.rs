@@ -60,10 +60,8 @@ fn every_engine_path_refuses_new_cents_on_a_matched_payment() {
     assert_eq!(error.as_deref(), Some(REFUSED), "saveTransaction");
     let error = workflows::upsert_transaction(b.clone(), cut(&b)).err();
     assert_eq!(error.as_deref(), Some(REFUSED), "the desktop register's upsert");
-    // A patch, as a command and as an edit's step.
+    // A patch, as an edit's step.
     let patch = Patch::diff(&b, &cut_budget(&b));
-    let error = commands::apply(b.clone(), "applyPatch", &json!({"patch": patch})).err();
-    assert_eq!(error.as_deref(), Some(REFUSED), "applyPatch");
     let error = commands::apply_steps(b.clone(), vec![Step::Patch { patch: patch.clone() }]).err();
     assert_eq!(error.as_deref(), Some(REFUSED), "a patch step");
     // A step after an ordinary one is still checked against the budget before it.
@@ -92,7 +90,7 @@ fn every_store_save_refuses_it_and_keeps_what_was_saved() {
     };
     let bad = cut_budget(&b);
     // The phones: an edit's steps, a whole budget, a patch and a checked save.
-    let error = store.edit_steps(&token, vec![save_step(&cut(&b))], "2027-01", Some("2027-01")).err();
+    let error = store.edit_steps(&token, vec![save_step(&cut(&b))], "2027-01", Some("2027-01"), None).err();
     assert_eq!(error.as_deref(), Some(REFUSED), "edit_steps");
     unchanged(&mut store, "edit_steps");
     let error = store.edit_whole(&token, bad.clone()).err();
@@ -104,17 +102,10 @@ fn every_store_save_refuses_it_and_keeps_what_was_saved() {
     let error = store.save_checked(&bad, &token).err();
     assert_eq!(error.as_deref(), Some(REFUSED), "save_checked");
     unchanged(&mut store, "save_checked");
-    // The desktop: an engine change to its draft is refused before the draft takes it.
+    // The desktop: an engine change worked out for the window is refused before it gets there.
     let error = store.change_draft(None, |_| Ok(bad.clone())).err();
     assert_eq!(error.as_deref(), Some(REFUSED), "change_draft");
-    assert!(!store.has_unsaved_draft(), "the draft is as it was");
-    // A change made in the window alone is refused when it's committed, and stays in the draft
-    // for the person to put right or undo.
-    store.replace_draft(bad.clone()).unwrap();
-    let error = store.commit(&token).err();
-    assert_eq!(error.as_deref(), Some(REFUSED), "commit");
-    assert!(store.has_unsaved_draft(), "the window's edit is kept, not lost");
-    unchanged(&mut store, "commit");
+    unchanged(&mut store, "change_draft");
 }
 
 #[test]

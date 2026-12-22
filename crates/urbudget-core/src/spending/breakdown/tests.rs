@@ -261,6 +261,12 @@ fn the_reads_are_routed_and_malformed_requests_are_refused() {
     let short = read("reportDetails", json!({"from": "2026-10", "to": "2026-10", "dimension": "category", "key": "food",
         "subcategory": {"mode": "none"}})).unwrap();
     assert_eq!(short, narrowed);
+    // `reportDrill` adds the narrowed lines up and gives the whole category's total beside them.
+    let drill = read("reportDrill", json!({"from": "2026-10", "to": "2026-10", "dimension": "category", "key": "food",
+        "subcategory": {"mode": "none"}})).unwrap();
+    assert_eq!(drill["items"], narrowed);
+    assert_eq!(drill["total"], narrowed.as_array().unwrap().iter().map(|r| r["amount"].as_i64().unwrap()).sum::<i64>());
+    assert_eq!(drill["whole"], whole["total"]);
     let mut p = october(&[], &[]);
     p["subcategory"] = json!({"mode": "id", "id": "sc-coffee"});
     assert_eq!(read("subcategoryBreakdown", p).unwrap()["selected"]["amount"], 500);
@@ -307,4 +313,28 @@ fn labels_never_change_the_default_report_csv_or_the_ynab_register() {
     assert_eq!(crate::ynab::export_register(&labelled).unwrap(), crate::ynab::export_register(&plain).unwrap());
     let header = crate::ynab::export_register(&labelled).unwrap().lines().next().unwrap().to_owned();
     assert_eq!(header.split(',').count(), 11, "the fixed 11-column register");
+}
+
+#[test]
+fn an_unfiltered_breakdown_gives_the_parents_activity_its_excluded_part_and_its_own_row() {
+    let mut b = budget("A4");
+    let all = json!({"from": "2026-10", "to": "2026-10", "parentCategoryId": "food"});
+    let whole = breakdown(&b, &request(all.clone())).unwrap();
+    // Activity -55.00 is the spending; the subcategories spent 45.00, so 10.00 is the category's own.
+    assert_eq!((whole.activity, whole.excluded, whole.own), (Some(-5500), Some(0), Some(1000)));
+    // 20.00 moved from cash to an investment account under Food is Activity but not Spending.
+    b.accounts.push(serde_json::from_value(json!({"id": "broker", "name": "Broker", "kind": "tracking", "openingBalance": 0,
+        "archived": false, "accountType": "investment"})).unwrap());
+    let mut moved = line("a4-invest", "2026-10-09", "cash", "Broker", json!([{"categoryId": "food", "amount": -2000}]));
+    moved.transfer_account_id = Some("broker".into());
+    moved.transfer_status = Some(crate::domain::Cleared::Cleared);
+    b.transactions.push(moved);
+    let whole = breakdown(&b, &request(all)).unwrap();
+    assert_eq!(whole.total, 5500);
+    assert_eq!((whole.activity, whole.excluded, whole.own), (Some(-7500), Some(-2000), Some(3000)));
+    let plain = whole.rows.iter().find(|r| r.subcategory_id.is_none()).unwrap().amount;
+    assert_eq!(whole.own, Some(plain - whole.excluded.unwrap()));
+    // A filtered request can't be set beside Budget's Activity.
+    let filtered = breakdown(&b, &request(october(&["cash"], &[]))).unwrap();
+    assert_eq!((filtered.activity, filtered.excluded, filtered.own), (None, None, None));
 }

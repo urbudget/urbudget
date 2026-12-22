@@ -333,7 +333,8 @@ mod tests {
     /// Everything an app shows in English, as whole strings.
     fn labels(p: Platform) -> HashSet<String> {
         let root = repo();
-        let mut labels = HashSet::new();
+        // Names the engine gives a budget (the card payments group) show in every app as they are.
+        let mut labels = HashSet::from([urbudget_core::setup::CARD_PAYMENTS.to_owned()]);
         let mut code = vec![];
         match p {
             Platform::Android => {

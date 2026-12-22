@@ -183,6 +183,7 @@ impl Dates {
     /// Rolling months include this one and year to date runs to this month's end, as the
     /// registers have them (desktop `rangeFor`, iOS and Android `SavedViews.range`).
     pub fn bounds(&self, today: &str) -> Result<(Option<String>, Option<String>), String> {
+        if !crate::domain::valid_date(today) { return Err(format!("Invalid day {today}.")); }
         let day = NaiveDate::parse_from_str(today, "%Y-%m-%d").map_err(|_| format!("Invalid day {today}."))?;
         let first = |back: u32| day.with_day(1).unwrap().checked_sub_months(Months::new(back)).unwrap();
         let last = |back: u32| first(back).checked_add_months(Months::new(1)).unwrap().pred_opt().unwrap();
@@ -204,10 +205,40 @@ impl Dates {
         })
     }
 }
+/// A date preset and what it covers on a day, as every app's pickers list them (`presets`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetRange {
+    pub preset: &'static str,
+    /// Inclusive days, each None when that end is open (all dates; custom, which has none of its own).
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// The months of those days, for the reports.
+    pub from_month: Option<String>,
+    pub to_month: Option<String>,
+}
+
+/// Every preset in `PRESETS` order, with the days it covers on `today` (`Dates::bounds`).
+pub fn presets(today: &str) -> Result<Vec<PresetRange>, String> {
+    PRESETS
+        .iter()
+        .map(|&preset| {
+            let (from, to) = if preset == "custom" {
+                (None, None)
+            } else {
+                Dates { preset: preset.into(), from: None, to: None }.bounds(today)?
+            };
+            let month = |day: &Option<String>| day.as_ref().map(|d| d[..7].to_owned());
+            Ok(PresetRange { preset, from_month: month(&from), to_month: month(&to), from, to })
+        })
+        .collect()
+}
+
 /// A custom end as an inclusive day: a month ("2026-11") is its first or last day.
 fn day_of(value: Option<&str>, end: bool) -> Result<Option<String>, String> {
     let Some(value) = value.filter(|v| !v.is_empty()) else { return Ok(None) };
     if value.len() == 7 {
+        if !crate::domain::valid_month(value) { return Err(format!("Invalid month {value}.")); }
         let first = NaiveDate::parse_from_str(&format!("{value}-01"), "%Y-%m-%d").map_err(|_| format!("Invalid month {value}."))?;
         let day = if end { first.checked_add_months(Months::new(1)).unwrap().pred_opt().unwrap() } else { first };
         return Ok(Some(day.format("%Y-%m-%d").to_string()));
@@ -491,6 +522,21 @@ mod tests {
         assert!(Dates { preset: "fortnight".into(), from: None, to: None }.bounds("2026-12-17").is_err());
         // March's "last month" from the 31st is February, whole.
         assert_eq!(Dates { preset: "lastMonth".into(), from: None, to: None }.bounds("2026-03-31").unwrap(), some("2026-02-01", "2026-02-28"));
+    }
+
+    #[test]
+    fn every_preset_is_listed_with_its_days_and_months() {
+        let all = presets("2026-12-21").unwrap();
+        assert_eq!(all.iter().map(|p| p.preset).collect::<Vec<_>>(), PRESETS);
+        let last6 = &all[3];
+        assert_eq!((last6.from.as_deref(), last6.to.as_deref()), (Some("2026-07-01"), Some("2026-12-31")));
+        assert_eq!((last6.from_month.as_deref(), last6.to_month.as_deref()), (Some("2026-07"), Some("2026-12")));
+        for open in &all[7..] {
+            assert_eq!((&open.from, &open.to, &open.from_month, &open.to_month), (&None, &None, &None, &None));
+        }
+        let wire = serde_json::to_value(&all[1]).unwrap();
+        assert_eq!(wire, serde_json::json!({"preset": "lastMonth", "from": "2026-11-01", "to": "2026-11-30", "fromMonth": "2026-11", "toMonth": "2026-11"}));
+        assert!(presets("2026-13-01").is_err());
     }
 
     #[test]

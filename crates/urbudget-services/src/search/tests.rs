@@ -5,7 +5,7 @@ use super::*;
 use std::time::Duration;
 use urbudget_core::calendar::CalculationContext;
 
-const SAMPLE: &str = include_str!("../../../../docs/plans/2026-12-17-search-review/search-sample.json");
+const SAMPLE: &str = include_str!("../../../../shared/fixtures/search-sample.json");
 
 fn sample() -> Budget {
     serde_json::from_str(SAMPLE).unwrap()
@@ -41,6 +41,27 @@ fn ready(s: &Sessions, ctx: &SearchContext, b: Budget) -> String {
 
 fn spent(page: &SearchPage) -> Option<i64> {
     page.best.as_ref()?.answer.as_ref()?.figures.iter().find(|f| f.role == "spent")?.amount
+}
+
+#[test]
+fn register_and_search_share_only_identical_drafts_and_release_the_last_copy() {
+    let s = Sessions::default();
+    let mut b = sample();
+    let id = ready(&s, &context("token"), b.clone());
+    let read = |budget: &Budget| {
+        let receipt = s.register.prepare(budget, "token");
+        s.register.index(receipt["handle"].as_str().unwrap()).unwrap()
+    };
+    let shared = read(&b);
+    let session = s.get(&id).unwrap();
+    assert!(Arc::ptr_eq(&shared, &session.lock().index.as_ref().unwrap().register));
+    b.transactions[0].memo = "another draft".into();
+    assert!(!Arc::ptr_eq(&shared, &read(&b)));
+    let weak = Arc::downgrade(&shared);
+    drop(shared);
+    s.close(&id);
+    s.register.release(&serde_json::json!({"all":true}));
+    assert!(weak.upgrade().is_none());
 }
 
 #[test]
@@ -106,6 +127,24 @@ fn a_newer_request_supersedes_a_running_one() {
 }
 
 #[test]
+fn a_build_that_panics_leaves_the_worker_free_for_the_next_refresh() {
+    let s = Sessions::default();
+    let id = ready(&s, &context("t1"), sample());
+    let session = s.get(&id).unwrap();
+    let generation = session.lock().generation;
+    s.build(&session, generation, || panic!("an index that can't be built"));
+    let start = std::time::Instant::now();
+    while session.lock().building {
+        assert!(start.elapsed() < Duration::from_secs(10), "the worker stayed marked as building");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let mut after = sample();
+    after.transactions[1].memo = "Weekend shop".into();
+    s.refresh(&id, &context("t2"), None, None, || Ok(Some(after.clone()))).unwrap();
+    assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
+}
+
+#[test]
 fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
     let s = Sessions::default();
     let ctx = context("t1");
@@ -120,7 +159,7 @@ fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
     let patch = Patch::diff(&before, &after);
     let next = context("t2");
     let mut rebuilt = false;
-    let opened = s.refresh(&id, &next, Some(patch), Some("t1"), || { rebuilt = true; Ok(Some(after.clone())) }).unwrap();
+    let opened = s.refresh(&id, &next, Some(patch), Some(("t1", 0)), || { rebuilt = true; Ok(Some(after.clone())) }).unwrap();
     assert!(!rebuilt, "a patch on the prepared token never copies the budget again");
     assert_eq!(opened.context_key, next.key());
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
@@ -129,7 +168,7 @@ fn a_patch_relative_to_the_index_updates_it_and_a_gap_rebuilds_once() {
     assert_eq!(spent(&s.query(&next, &request(&id, 2, "How much did I spend on groceries in December 2026?")).unwrap()), Some(8420));
     // A patch against another token: one rebuild from a new copy.
     let mut rebuilt = 0;
-    s.refresh(&id, &context("t3"), Some(Patch::default()), Some("t1"), || { rebuilt += 1; Ok(Some(after.clone())) }).unwrap();
+    s.refresh(&id, &context("t3"), Some(Patch::default()), Some(("t1", 0)), || { rebuilt += 1; Ok(Some(after.clone())) }).unwrap();
     assert_eq!(rebuilt, 1);
     assert_eq!(s.wait(&id, Duration::from_secs(10)).unwrap(), SourceState::Complete);
 }

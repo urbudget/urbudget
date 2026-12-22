@@ -555,7 +555,7 @@ fn routes(b: &Budget, today: &str) -> Vec<Value> {
     }
     let mut list: Vec<_> = by.into_iter().collect();
     list.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(b.1 .1.cmp(a.1 .1)).then(a.0.cmp(&b.0)));
-    list.into_iter().take(ROUTES).map(|((from, to), (times, last, amount))| json!([from, to, times, last, format!("{}.{:02}", amount / 100, amount % 100)])).collect()
+    list.into_iter().take(ROUTES).map(|((from, to), (times, last, amount))| json!([from, to, times, last, money(amount)])).collect()
 }
 
 /// What the phone read from a review text, beside it for the model to check.
@@ -895,7 +895,7 @@ async fn run_analysis(
     // the model writes theirs; and the code texts that name what a payment text leaves out.
     let payees: Vec<Value> = KnownPayees::new(b).recent(PAYEES).iter().map(|p| {
         // Filed under more than one category: each with how often, and its price when it only ever had one.
-        let several: Vec<Value> = p.categories().into_iter().map(|(id, times, price)| json!([id, times, price.map(|a| format!("{}.{:02}", a / 100, a % 100))])).collect();
+        let several: Vec<Value> = p.categories().into_iter().map(|(id, times, price)| json!([id, times, price.map(money)])).collect();
         if several.is_empty() { json!([p.name, p.category_id, p.times]) } else { json!([p.name, p.category_id, p.times, several]) }
     }).collect();
     let bank_names: Vec<Value> = input.payees.iter().filter(|p| senders.contains(&p.sender)).take(PAYEES).map(|p| json!([p.raw, p.payee, p.category_id])).collect();

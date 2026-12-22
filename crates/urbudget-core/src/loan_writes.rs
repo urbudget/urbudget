@@ -16,12 +16,14 @@
 use crate::calendar::{self, parse_date};
 use crate::domain::*;
 use crate::loan_charges::{self, ChargeIndex};
+use crate::loan_reads::invalid;
 use crate::loan_records::{
     self as records, keys, Adjustment, AdjustmentComponent, AdjustmentKind, Allocation, AllocationKind, Charge,
     ChargeComponent, ChargeSource, LoanRecord, LoanState, PauseReason, PayoffPlan,
 };
 use crate::loan_timeline::{self, Repair, Timeline};
 use crate::schedules::{self, Schedule};
+use crate::stored::{self, Kept, StoredLoan};
 use crate::{loans, t};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -30,8 +32,9 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// The changing methods this module answers (`commands::apply`).
-pub const METHODS: [&str; 13] = [
+pub const METHODS: [&str; 14] = [
     "loanSavePlan",
+    "loanRemoveTerms",
     "loanRecordPayment",
     "loanAllocate",
     "loanRematch",
@@ -46,12 +49,29 @@ pub const METHODS: [&str; 13] = [
     "loanKeepCoverage",
 ];
 
+/// Runs one of [`METHODS`] on `b`.
+pub fn apply(b: Budget, method: &str, p: &Value) -> Result<Budget, String> {
+    match method {
+        "loanSavePlan" => save_plan(b, p),
+        "loanRemoveTerms" => remove_terms(b, p),
+        "loanRecordPayment" => record_payment(b, p),
+        "loanAllocate" => allocate(b, p),
+        "loanRematch" => rematch(b, p),
+        "loanWaive" => waive(b, p),
+        "loanRestoreWaiver" => restore_waiver(b, p),
+        "loanRepairCharge" => repair_charge(b, p),
+        "loanConfirmPayoff" => confirm_payoff(b, p),
+        "loanKeepCoverage" => keep_coverage(b, p),
+        "loanPause" => pause_schedule(b, p),
+        "loanResume" => resume_schedule(b, p),
+        "loanPostResidual" => post_residual(b, p),
+        "loanReshapePayment" => reshape(b, p),
+        _ => Err(format!("Unknown engine method: {method}")),
+    }
+}
+
 /// The payee of a generated charge: the same untranslated data text as the legacy rows.
 pub const CHARGE_PAYEE: &str = "Loan interest & fees";
-
-fn invalid() -> String {
-    t!("Invalid loan payoff details.")
-}
 
 fn params<T: DeserializeOwned>(method: &str, p: &Value) -> Result<T, String> {
     serde_json::from_value(p.clone()).map_err(|e| format!("Invalid {method}: {e}"))
@@ -86,7 +106,8 @@ impl Loan {
     }
 }
 
-fn name_of(b: &Budget, account: &str) -> String {
+/// An account's name, or its ID once it's gone.
+pub(crate) fn name_of(b: &Budget, account: &str) -> String {
     b.accounts.iter().find(|a| a.id == account).map_or_else(|| account.to_owned(), |a| a.name.clone())
 }
 
@@ -98,11 +119,6 @@ fn loan(b: &Budget, account: &str) -> Result<Loan, String> {
         (LoanState::Ready, Some(record)) => Ok(Loan { index: entry.index, record }),
         _ => Err(t!("The payoff plan for {name} is invalid.", name = name_of(b, account))),
     }
-}
-
-fn raw_loan(b: &mut Budget, index: usize) -> Result<&mut Map<String, Value>, String> {
-    b.extra.get_mut(keys::LOANS).and_then(Value::as_array_mut).and_then(|l| l.get_mut(index))
-        .and_then(Value::as_object_mut).ok_or_else(invalid)
 }
 
 fn timeline(b: &Budget, loan: &str, as_of: &str) -> Result<Timeline, String> {
@@ -119,7 +135,7 @@ fn schedules_of(b: &Budget) -> Result<Vec<Schedule>, String> {
 }
 
 fn save_schedules(b: &mut Budget, list: &[Schedule]) {
-    b.extra.insert("schedules".into(), json!(list));
+    stored::save_read(b, list);
 }
 
 /// A `legId` that a retry of the same payment gets again: `lg-` and a digest of the payment's ID
@@ -200,6 +216,25 @@ fn allocations_for(b: &Budget, loan: &str, m: &Match, gross: i64, date: &str, co
             Ok(out)
         }
     }
+}
+
+/// A payment that covered more than its first installment keeps doing so once its costs are
+/// split out: what `payment_transaction` left as extra principal goes back to `later` first.
+fn keep_credits(line: &mut Split, later: &[Allocation]) {
+    let mut list = records::split_allocations(line);
+    let Some(at) = list.iter().position(|a| a.kind == AllocationKind::PrincipalOnly) else { return };
+    let mut rest = list.remove(at);
+    for credit in later {
+        let amount = credit.amount.min(rest.amount);
+        if amount > 0 {
+            rest.amount -= amount;
+            list.push(Allocation { amount, ..credit.clone() });
+        }
+    }
+    if rest.amount > 0 {
+        list.push(rest);
+    }
+    line.extra.insert(keys::LOAN_ALLOCATIONS.into(), json!(list));
 }
 
 // ---------- Planned charges ----------
@@ -332,7 +367,7 @@ pub fn charge_row(loan: &str, due: &str, c: ChargeComponent, value: i64, date: &
 
 // ---------- loanSavePlan ----------
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TermsEdit {
     pub category_id: String,
@@ -402,52 +437,58 @@ pub fn save_plan(b: Budget, p: &Value) -> Result<Budget, String> {
             if req.terms.is_none() {
                 return Err(t!("Missing loan account"));
             }
-            let list = b.extra.entry(keys::LOANS).or_insert_with(|| json!([]));
-            let list = list.as_array_mut().ok_or_else(|| t!("Invalid loan terms"))?;
-            list.push(json!({"accountId": req.account_id, "categoryId": "", "annualRateBasisPoints": 0,
-                "monthlyPayment": 0, "monthlyFees": 0, "rateHistory": []}));
-            list.len() - 1
+            stored::push_loan(&mut b, &StoredLoan::new(&req.account_id)).ok_or_else(|| t!("Invalid loan terms"))?
         }
     };
-    if let Some(terms) = &req.terms {
-        let check = loans::Terms {
-            account_id: req.account_id.clone(),
-            category_id: terms.category_id.clone(),
-            annual_rate_basis_points: terms.annual_rate_basis_points,
-            monthly_payment: terms.monthly_payment,
-            monthly_fees: terms.monthly_fees,
-            rate_history: terms.rate_history.clone(),
-        };
-        loans::check_terms(&check)?;
-        let raw = raw_loan(&mut b, index)?;
-        raw.insert("categoryId".into(), json!(terms.category_id));
-        raw.insert("annualRateBasisPoints".into(), json!(terms.annual_rate_basis_points));
-        raw.insert("monthlyPayment".into(), json!(terms.monthly_payment));
-        raw.insert("monthlyFees".into(), json!(terms.monthly_fees));
-        raw.insert("rateHistory".into(), json!(terms.rate_history));
-    }
-    match &req.plan {
-        None => {}
-        Some(Value::Null) => {
-            raw_loan(&mut b, index)?.remove(keys::PAYOFF_PLAN);
-        }
-        Some(plan) => {
-            let mut plan = plan.clone();
-            if let Some(s) = &req.schedule {
-                plan["linkedScheduleId"] = json!(s.id);
-                plan["firstScheduleDate"] = json!(s.first_date);
+    if req.terms.is_some() || req.plan.is_some() {
+        let mut loan = match &req.terms {
+            Some(terms) => {
+                let check = loans::Terms {
+                    account_id: req.account_id.clone(),
+                    category_id: terms.category_id.clone(),
+                    annual_rate_basis_points: terms.annual_rate_basis_points,
+                    monthly_payment: terms.monthly_payment,
+                    monthly_fees: terms.monthly_fees,
+                    rate_history: terms.rate_history.clone(),
+                };
+                loans::check_terms(&check)?;
+                // The saved terms replace whatever terms were there, damaged ones included.
+                b.extra.get(keys::LOANS).and_then(|l| l.get(index)).and_then(|raw| StoredLoan::with_terms(raw, terms))
             }
-            if records::parse_versioned::<PayoffPlan>(&plan).valid().is_none() {
-                return Err(t!("The payoff plan for {name} is invalid.", name = name_of(&b, &req.account_id)));
-            }
-            raw_loan(&mut b, index)?.insert(keys::PAYOFF_PLAN.into(), plan);
+            None => stored::loan(&b, index),
         }
+        .ok_or_else(invalid)?;
+        match &req.plan {
+            None => {}
+            Some(Value::Null) => loan.payoff_plan = Kept::Absent,
+            Some(plan) => {
+                // The plan is saved as the app sent it, with the schedule it links.
+                let mut plan = plan.clone();
+                if let Some(s) = &req.schedule {
+                    plan["linkedScheduleId"] = json!(s.id);
+                    plan["firstScheduleDate"] = json!(s.first_date);
+                }
+                if records::parse_versioned::<PayoffPlan>(&plan).valid().is_none() {
+                    return Err(t!("The payoff plan for {name} is invalid.", name = name_of(&b, &req.account_id)));
+                }
+                loan.payoff_plan = Kept::Set(plan);
+            }
+        }
+        stored::put_loan(&mut b, index, &loan).ok_or_else(invalid)?;
     }
     if let Some(s) = &req.schedule {
         add_linked_schedule(&mut b, index, s)?;
     }
     follow_source(&before, &mut b, index)?;
     apply_funding(&before, &mut b, &req.funding)?;
+    // Keep the previous funding link on a move. A later replacement of
+    // the member set can then release this loan without losing its home.
+    if !req.funding.is_empty() {
+        if let Some(old)=before.extra.get(keys::LOANS).and_then(|a|a.get(index)).and_then(|l|l["categoryId"].as_str()){
+            let loan=&mut b.extra.get_mut(keys::LOANS).ok_or_else(invalid)?[index];
+            if loan["categoryId"]!=old{loan["previousFundingCategory"]=Value::String(old.to_owned());}
+        }
+    }
     finish(&before, b)
 }
 
@@ -480,10 +521,10 @@ fn follow_source(before: &Budget, b: &mut Budget, index: usize) -> Result<(), St
 /// The monthly transfer a plan links, from its source account, in the loan's category.
 fn add_linked_schedule(b: &mut Budget, index: usize, s: &NewSchedule) -> Result<(), String> {
     valid_day(&s.first_date)?;
-    let raw = Value::Object(raw_loan(b, index)?.clone());
-    let plan: PayoffPlan = raw.get(keys::PAYOFF_PLAN).and_then(|p| records::parse_versioned(p).valid()).ok_or_else(|| t!("Missing plan"))?;
-    let loan = raw["accountId"].as_str().unwrap_or_default().to_owned();
-    let category = raw["categoryId"].as_str().filter(|c| !c.is_empty()).map(str::to_owned);
+    let entry = stored::loan(b, index).ok_or_else(invalid)?;
+    let plan: PayoffPlan = entry.payoff_plan.get().and_then(|p| records::parse_versioned(p).valid()).ok_or_else(|| t!("Missing plan"))?;
+    let loan = entry.account_id;
+    let category = Some(entry.category_id).filter(|c| !c.is_empty());
     let source = plan.source_account_id.clone().ok_or_else(|| t!("Choose a cash account and payment category."))?;
     let amount = s.amount.unwrap_or(plan.accepted_monthly);
     if amount <= 0 || amount > records::MAX_MONEY {
@@ -521,7 +562,7 @@ fn add_linked_schedule(b: &mut Budget, index: usize, s: &NewSchedule) -> Result<
 
 /// The loans each category funds: every readable plan with `fundFromCategory`.
 /// Read from the raw entries: a plan whose goal isn't saved yet still says where it funds from.
-fn funded(b: &Budget) -> BTreeMap<String, BTreeSet<String>> {
+pub(crate) fn funded(b: &Budget) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for raw in b.extra.get(keys::LOANS).and_then(Value::as_array).into_iter().flatten() {
         let plan = raw.get(keys::PAYOFF_PLAN).and_then(|p| records::parse_versioned::<PayoffPlan>(p).valid());
@@ -534,10 +575,9 @@ fn funded(b: &Budget) -> BTreeMap<String, BTreeSet<String>> {
     out
 }
 
-fn goal_members(c: &Category) -> Option<BTreeSet<String>> {
-    let goal = c.extra.get("goal").filter(|g| g["goal_type"] == keys::GOAL_TYPE_LOAN)?;
-    Some(goal.get(keys::LOAN_ACCOUNT_IDS).and_then(Value::as_array)
-        .map(|ids| ids.iter().filter_map(Value::as_str).map(str::to_owned).collect()).unwrap_or_default())
+/// The loans a category's `LOAN` target lists; None for any other target.
+pub(crate) fn goal_members(c: &Category) -> Option<BTreeSet<String>> {
+    crate::funding::linked_loans(c).map(|ids| ids.into_iter().collect())
 }
 
 /// Brings every `LOAN` goal to the loans its category funds after the change, only where the
@@ -580,6 +620,48 @@ fn apply_funding(before: &Budget, b: &mut Budget, confirmed: &[Funding]) -> Resu
         }
     }
     Ok(())
+}
+
+// ---------- loanRemoveTerms ----------
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RemoveTerms {
+    pub account_id: String,
+    /// The `LOAN` targets that listed the loan, each with the loans it funds after the change, as
+    /// `loanSavePlan` takes them. Left out, they're the sets the change leaves.
+    #[serde(default)]
+    pub funding: Option<Vec<Funding>>,
+}
+
+/// `loanRemoveTerms`: takes a loan's saved details away, its payoff plan with them, as one change,
+/// as clearing the details in an account's form does. A loan with none saved is no change, so a
+/// retry is safe. Its payments, charges and schedules stay as they are.
+///
+/// A `LOAN` target can't list a loan that has no plan, and the person asked for the details to
+/// go, so every target that funded the loan lets it go in the same change: one left with no loan
+/// is removed, as when a plan stops funding from its category (`apply_funding`). The apps used to
+/// remove the record alone, which the loan record check then refused for a funded loan; nothing
+/// they could remove before is refused here. `funding`, when given, must be those same sets.
+pub fn remove_terms(b: Budget, p: &Value) -> Result<Budget, String> {
+    let req: RemoveTerms = params("loanRemoveTerms", p)?;
+    records::writable(&b)?;
+    let before = b.clone();
+    let mut b = b;
+    let Some(list) = b.extra.get_mut(keys::LOANS).and_then(Value::as_array_mut) else { return Ok(before) };
+    let count = list.len();
+    list.retain(|l| l.get("accountId").and_then(Value::as_str) != Some(req.account_id.as_str()));
+    if list.len() == count {
+        return Ok(before);
+    }
+    let confirmed = req.funding.unwrap_or_else(|| {
+        let now = funded(&b);
+        before.categories.iter().filter(|c| goal_members(c).is_some_and(|m| m.contains(&req.account_id)))
+            .map(|c| Funding { category_id: c.id.clone(), loan_account_ids: now.get(&c.id).into_iter().flatten().cloned().collect() })
+            .collect()
+    });
+    apply_funding(&before, &mut b, &confirmed)?;
+    finish(&before, b)
 }
 
 // ---------- loanRecordPayment ----------
@@ -630,6 +712,10 @@ pub struct RecordPayment {
     pub payee: Option<String>,
     #[serde(default)]
     pub memo: Option<String>,
+    /// For a loan without a plan whose saved category is gone (or was never chosen): this
+    /// payment's category becomes the loan's in the same change. A plan's category never moves.
+    #[serde(default)]
+    pub relink: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -639,26 +725,32 @@ pub struct OccurrenceRef {
     pub scheduled_date: String,
 }
 
+/// An ID the engine makes for scheduled and generated rows, which a client's new row can't take.
+fn reserved_id(id: &str) -> bool {
+    ["scheduled:", loan_charges::CHARGE_PREFIX, loan_charges::LEGACY_PREFIX].iter().any(|p| id.starts_with(p))
+}
+
 /// `loanRecordPayment`: a payment to a loan, as a whole transfer or (with `costs`) a transfer
 /// line and its cost lines, with its match saved only when it isn't the replay's own, and the
 /// charges for the installments it is the first to credit.
 pub fn record_payment(b: Budget, p: &Value) -> Result<Budget, String> {
     let req: RecordPayment = params("loanRecordPayment", p)?;
-    valid_day(&req.date)?;
-    valid_day(&req.as_of_date)?;
-    if !(1..=records::MAX_MONEY).contains(&req.amount) || !valid_id(&req.id)
-        || req.id.starts_with("scheduled:") || req.id.starts_with(loan_charges::CHARGE_PREFIX) || req.id.starts_with(loan_charges::LEGACY_PREFIX)
-    {
-        return Err(t!("Invalid or duplicate payment."));
+    validate_payment(&req)?;
+    let mut b = b;
+    if req.relink {
+        relink(&mut b, &req);
     }
     let loan = loan(&b, &req.loan_account_id)?;
+    let pending = schedules_of(&b)?;
+    let saved = b.transactions.iter().find(|t| t.id == req.id || schedules::from_future_request(t, &req.id))
+        .or_else(|| pending.iter().map(|s| &s.transaction).find(|t| t.id == req.id));
     // A loan without a plan keeps the calendar-month rule (`loans::record_through`).
     let Some(plan) = loan.record.payoff_plan.clone() else {
         if req.matched.is_some() || !req.costs.is_empty() || req.occurrence.is_some() {
             return Err(t!("Missing plan"));
         }
         let from = req.from_account_id.clone().ok_or_else(|| t!("Choose a cash account and payment category."))?;
-        if let Some(saved) = b.transactions.iter().find(|t| t.id == req.id) {
+        if let Some(saved) = saved {
             return if same_request(saved, &req, &from, &Match::Derived) { Ok(b) } else { Err(t!("Invalid or duplicate payment.")) };
         }
         let before = b.clone();
@@ -670,22 +762,80 @@ pub fn record_payment(b: Budget, p: &Value) -> Result<Budget, String> {
         loans::record_through(&mut b, &terms, &from, req.amount, &req.date, &req.id, &req.as_of_date)?;
         return finish(&before, b);
     };
+    let Some(payment) = planned_payment(&b, &loan, &req, &plan, saved)? else { return Ok(b) };
+    let future = req.date > req.as_of_date;
+    let before = b.clone();
+    let mut b = b;
+    b.transactions.push(payment);
+    let ids = HashSet::from([req.id.clone()]);
+    if future {
+        schedules::schedule_future_one(&mut b, &req.as_of_date, &req.id)?;
+    } else {
+        loans::apply_new_payments_through(&mut b, &ids, &req.as_of_date)?;
+    }
+    finish(&before, b)
+}
+
+/// `relink`: a loan without a plan whose saved category is empty or gone takes the payment's,
+/// before the loan is read, so a loan whose category was deleted reads again. Only an ordinary
+/// category is taken, so the change can't leave the record needing repair.
+fn relink(b: &mut Budget, req: &RecordPayment) {
+    let Some(category) = req.category_id.as_deref()
+        .filter(|id| b.categories.iter().any(|c| c.id == *id && c.payment_account().is_none())) else { return };
+    let Some(entry) = records::loan_for(b, &req.loan_account_id) else { return };
+    let saved = entry.raw.get("categoryId").and_then(Value::as_str).unwrap_or_default();
+    if entry.raw.get(keys::PAYOFF_PLAN).is_some_and(|p| !p.is_null()) || b.categories.iter().any(|c| c.id == saved) {
+        return;
+    }
+    if let Some(record) = b.extra.get_mut(keys::LOANS).and_then(|l| l.get_mut(entry.index)) {
+        record["categoryId"] = json!(category);
+    }
+}
+
+fn validate_payment(req: &RecordPayment) -> Result<(), String> {
+    valid_day(&req.date)?;
+    valid_day(&req.as_of_date)?;
+    if !(1..=records::MAX_MONEY).contains(&req.amount) || !valid_id(&req.id) || reserved_id(&req.id) {
+        return Err(t!("Invalid or duplicate payment."));
+    }
+    Ok(())
+}
+
+/// Preview the same allocations, installment eligibility and occurrence consumption as a new payment.
+pub(crate) fn preview_transaction(b: &Budget, req: RecordPayment) -> Result<Transaction, String> {
+    validate_payment(&req)?;
+    let loan = loan(b, &req.loan_account_id)?;
+    if b.transactions.iter().any(|t| t.id == req.id || schedules::from_future_request(t, &req.id))
+        || schedules_of(b)?.iter().any(|s| s.transaction.id == req.id) {
+        return Err(t!("Invalid or duplicate payment."));
+    }
+    planned_payment(b, &loan, &req, loan.plan()?, None)?.ok_or_else(invalid)
+}
+
+fn planned_payment(b: &Budget, loan: &Loan, req: &RecordPayment, plan: &PayoffPlan, saved: Option<&Transaction>) -> Result<Option<Transaction>, String> {
     let from = req.from_account_id.clone().or(plan.source_account_id.clone())
         .ok_or_else(|| t!("Choose a cash account and payment category."))?;
-    if from == req.loan_account_id || !b.accounts.iter().any(|a| a.id == from) {
-        return Err(t!("Choose a cash account and payment category."));
-    }
-    let m = parse_match(&plan, req.matched.as_deref())?;
+    let m = parse_match(plan, req.matched.as_deref())?;
     // A retry finds its payment saved (or scheduled, for a later day): the same request changes
     // nothing, a different one under the same ID is refused. Allocations are not recomputed: the
     // ledger may have moved on since the first attempt.
-    if let Some(saved) = b.transactions.iter().find(|t| t.id == req.id) {
-        return if same_request(saved, &req, &from, &m) { Ok(b) } else { Err(t!("Invalid or duplicate payment.")) };
+    if let Some(saved) = saved {
+        return if same_request(saved, req, &from, &m)
+            && saved.payee == req.payee.as_deref().unwrap_or_default()
+            && saved.memo == req.memo.as_deref().unwrap_or_default() { Ok(None) } else { Err(t!("Invalid or duplicate payment.")) };
     }
-    if schedules_of(&b)?.iter().any(|s| s.transaction.id == req.id) {
-        return Ok(b);
+    // A new payment uses only an open budget cash source and existing
+    // categories. Match exact retries first, even if that account has closed.
+    let valid_category = |id: Option<&str>| {
+        let id = id.unwrap_or(&loan.record.category_id);
+        b.categories.iter().any(|c| c.id == id)
+    };
+    if !b.accounts.iter().any(|a| a.id == from && crate::accounts::payment_source(a))
+        || !valid_category(req.category_id.as_deref())
+        || req.costs.iter().any(|cost| !valid_category(cost.category_id.as_deref())) {
+        return Err(t!("Choose a cash account and payment category."));
     }
-    let basis = &b;
+    let basis = b;
     let (m, occurrence) = match &req.occurrence {
         None => (m, None),
         Some(o) => {
@@ -712,17 +862,8 @@ pub fn record_payment(b: Budget, p: &Value) -> Result<Budget, String> {
         // A matched or itemized payment is entered when it is paid.
         return Err(t!("Invalid payment date"));
     }
-    let payment = payment_transaction(basis, &loan, &req, &from, &m, occurrence.as_ref())?;
-    let before = b.clone();
-    let mut b = b;
-    b.transactions.push(payment);
-    let ids = HashSet::from([req.id.clone()]);
-    if future {
-        schedules::schedule_future_one(&mut b, &req.as_of_date, &req.id)?;
-    } else {
-        loans::apply_new_payments_through(&mut b, &ids, &req.as_of_date)?;
-    }
-    finish(&before, b)
+    let payment = payment_transaction(basis, loan, req, &from, &m, occurrence.as_ref())?;
+    Ok(Some(payment))
 }
 
 /// Whether a saved payment is what `req` asks for: the same day, account, cash, loan, match,
@@ -733,7 +874,13 @@ fn same_request(t: &Transaction, req: &RecordPayment, from: &str, m: &Match) -> 
         .chain(t.splits.iter().flat_map(records::split_allocations))
         .filter(|a| a.loan_account_id == loan).collect();
     let pays = t.transfer_account_id.as_deref() == Some(loan) || t.splits.iter().any(|s| crate::ledger::transfer(s) == Some(loan));
-    let costs = t.splits.iter().filter(|s| records::split_charge(s).is_some()).count();
+    if t.splits.len() != req.costs.len() + 1 || req.category_id.as_ref().is_some_and(|c| t.splits[0].category_id.as_ref() != Some(c)) {
+        return false;
+    }
+    let costs_match = req.costs.iter().zip(t.splits.iter().skip(1)).all(|(cost, line)| {
+        cost.amount > 0 && line.amount == -cost.amount && cost.category_id.as_ref().is_none_or(|c| line.category_id.as_ref() == Some(c))
+            && records::split_charge(line).is_some_and(|charge| charge.component(cost.component) == cost.amount)
+    });
     let installment = |due: Option<&str>| list.iter().any(|a| a.kind == AllocationKind::Installment && due.is_none_or(|d| a.due_date.as_deref() == Some(d)));
     let matched = match m {
         Match::Derived if req.costs.is_empty() && req.occurrence.is_none() => list.is_empty(),
@@ -743,7 +890,7 @@ fn same_request(t: &Transaction, req: &RecordPayment, from: &str, m: &Match) -> 
     };
     let occurrence = req.occurrence.as_ref().is_none_or(|o| list.iter().any(|a|
         a.schedule_id.as_deref() == Some(o.schedule_id.as_str()) && a.scheduled_date.as_deref() == Some(o.scheduled_date.as_str())));
-    t.date == req.date && t.account_id == from && t.amount == -req.amount && pays && matched && occurrence && costs == req.costs.len()
+    t.date == req.date && t.account_id == from && t.amount == -req.amount && pays && matched && occurrence && costs_match
 }
 
 /// The transaction `loanRecordPayment` saves, before charges.
@@ -1000,10 +1147,13 @@ pub fn waive(b: Budget, p: &Value) -> Result<Budget, String> {
 }
 
 fn add_adjustment(b: &mut Budget, index: usize, a: &Adjustment) -> Result<(), String> {
-    let raw = raw_loan(b, index)?;
-    let list = raw.entry(keys::PERIOD_ADJUSTMENTS).or_insert_with(|| json!([]));
-    list.as_array_mut().ok_or_else(invalid)?.push(json!(a));
-    Ok(())
+    let mut loan = stored::loan(b, index).ok_or_else(invalid)?;
+    match loan.period_adjustments {
+        Kept::Set(ref mut list) => list.push(json!(a)),
+        Kept::Absent => loan.period_adjustments = Kept::Set(vec![json!(a)]),
+        Kept::Null => return Err(invalid()),
+    }
+    stored::put_loan(b, index, &loan).ok_or_else(invalid)
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -1022,13 +1172,14 @@ pub fn restore_waiver(b: Budget, p: &Value) -> Result<Budget, String> {
     }
     let before = b.clone();
     let mut b = b;
-    let raw = raw_loan(&mut b, l.index)?;
-    if let Some(list) = raw.get_mut(keys::PERIOD_ADJUSTMENTS).and_then(Value::as_array_mut) {
-        list.retain(|a| a["id"] != req.id.as_str());
-        if list.is_empty() {
-            raw.remove(keys::PERIOD_ADJUSTMENTS);
-        }
+    let mut loan = stored::loan(&b, l.index).ok_or_else(invalid)?;
+    if let Kept::Set(list) = &mut loan.period_adjustments {
+        list.retain(|a| a.get("id").and_then(Value::as_str) != Some(req.id.as_str()));
     }
+    if loan.period_adjustments.get().is_some_and(Vec::is_empty) {
+        loan.period_adjustments = Kept::Absent;
+    }
+    stored::put_loan(&mut b, l.index, &loan).ok_or_else(invalid)?;
     finish(&before, b)
 }
 
@@ -1410,6 +1561,10 @@ pub enum Linked {
     /// Automatic entry waits (plan 9.5): a question about this installment is open, so the
     /// schedule stays at this occurrence until the person answers it.
     Hold,
+    /// The loan's history can't be read, so what the occurrence still holds isn't known. Automatic
+    /// entry waits, as for `Hold`; the person's own Enter is refused with this reason rather than
+    /// doing nothing.
+    Unreadable(String),
 }
 
 /// The plan-linked loan a schedule pays, when automation may act on it.
@@ -1450,20 +1605,22 @@ pub fn linked_schedules(b: &Budget) -> HashSet<String> {
 pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portion: Portion, automatic: Option<&str>) -> Linked {
     let Some(record) = linked_loan(b, &s.id) else { return Linked::Full };
     let loan = record.account_id.as_str();
-    let Ok(t) = loan_timeline::for_loan(b, loan, date.max(due)) else { return Linked::Full };
+    // A late extra can already be queued for today. Looking back to the next nominal
+    // due date would forget that payment and its charge when computing the payoff cap.
+    let as_of = automatic.unwrap_or(date).max(due);
+    let t = match loan_timeline::for_loan(b, loan, as_of) {
+        Ok(t) => t,
+        Err(_) => return Linked::Unreadable(t!("This loan payment can't be entered until the loan can be read. Open the loan to see what it needs.")),
+    };
     let Some(inst) = t.installments.iter().find(|i| i.occurrence.as_ref().is_some_and(|o| o.scheduled_date == due)) else {
         return Linked::Full;
     };
     let Some(occ) = inst.occurrence.as_ref() else { return Linked::Full };
-    let mut owed = t.owed();
+    let owed = inst.payoff_limit(t.owed(), t.terms());
     if owed <= 0 {
         return Linked::PaidOff;
     }
-    // A posting that first credits its installment brings that period's charge with it.
-    if inst.credited() == 0 && inst.charge_posted == 0 {
-        owed = owed.saturating_add(loans::interest(owed, loans::rate_at(t.terms(), &inst.due_date)) + t.terms().monthly_fees);
-    }
-    let mut open = (occ.amount - occ.covered).max(0);
+    let mut open = occ.uncovered();
     let mut date = date;
     if let Some(today) = automatic {
         let asked = t.reviews.iter().any(|r| match r {
@@ -1485,6 +1642,12 @@ pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portio
         } else {
             open = open.min(required + if over { 0 } else { extra });
         }
+        // Preserve payment order when today's installment follows a backlogged extra.
+        // Replaying them in reverse would calculate interest on the wrong principal.
+        if t.applied.iter().any(|p| p.date.as_str() > date &&
+            p.installments.keys().any(|d| d < &inst.due_date)) {
+            date = today;
+        }
     }
     let amount = match portion {
         Portion::Residual => open,
@@ -1495,10 +1658,11 @@ pub fn linked_occurrence(b: &Budget, s: &Schedule, due: &str, date: &str, portio
     }
     let template = &s.transaction;
     let whole = template.transfer_account_id.is_some() && template.splits.len() <= 1;
-    if (amount == occ.amount || !whole) && automatic.is_none_or(|_| date == due) {
+    let amount = occ.posting_amount(amount, whole);
+    if amount == occ.amount && automatic.is_none_or(|_| date == due) {
         return Linked::Full;
     }
-    if amount == occ.amount || !whole {
+    if amount == occ.amount {
         // The whole occurrence, entered late on the day it's entered (A3-2).
         return Linked::Post(schedules::occurrence(s, due, date));
     }
@@ -1556,6 +1720,7 @@ pub fn post_residual(b: Budget, p: &Value) -> Result<Budget, String> {
         Linked::PaidOff => return Err(t!("This account has no loan balance to repay on the payment date.")),
         // Only automatic entry holds.
         Linked::Hold => return Err(invalid()),
+        Linked::Unreadable(e) => return Err(e),
         Linked::Covered => None,
         Linked::Post(t) => Some(t),
         Linked::Full if req.portion == Portion::Required => return Err(invalid()),
@@ -1591,8 +1756,8 @@ pub enum Shape {
         #[serde(default)]
         replaces: Vec<String>,
     },
-    /// A split payment becomes one transfer: its cost lines become one loan-side statement charge
-    /// under `chargeId` (kept as evidence), and the allocation moves to the header.
+    /// A split payment becomes one transfer. Its costs stay grouped by due date,
+    /// with the first statement charge under `chargeId` and later ones suffixed by date.
     Collapse { charge_id: String },
 }
 
@@ -1624,14 +1789,19 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
             }
             let gross = -t.amount;
             // The period: the saved match, or the replay's for this payment.
-            let saved = records::header_allocations(&t).into_iter().find(|a| a.kind == AllocationKind::Installment && a.loan_account_id == loan_id);
-            let due = match saved.as_ref().and_then(|a| a.due_date.clone()) {
-                Some(due) => due,
-                None => {
-                    let tl = timeline(&b, &loan_id, &horizon(&b, &t.date))?;
-                    tl.applied.iter().find(|a| a.transaction_id == t.id).and_then(|a| a.installments.keys().next().cloned()).ok_or_else(invalid)?
-                }
-            };
+            let mut credits: Vec<Allocation> = records::header_allocations(&t).into_iter()
+                .filter(|a| a.kind == AllocationKind::Installment && a.loan_account_id == loan_id && a.due_date.is_some()).collect();
+            let saved = credits.first().cloned();
+            if credits.is_empty() {
+                let tl = timeline(&b, &loan_id, &horizon(&b, &t.date))?;
+                let applied = tl.applied.iter().find(|a| a.transaction_id == t.id).ok_or_else(invalid)?;
+                credits = applied.installments.iter()
+                    .map(|(due, (required, extra))| allocation(&loan_id, AllocationKind::Installment, required + extra, Some(due), vec![])).collect();
+            }
+            if credits.is_empty() {
+                return Err(invalid());
+            }
+            let due = credits.remove(0).due_date.ok_or_else(invalid)?;
             let req = RecordPayment {
                 id: t.id.clone(),
                 loan_account_id: loan_id.clone(),
@@ -1646,6 +1816,7 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
                 occurrence: None,
                 payee: Some(t.payee.clone()),
                 memo: Some(t.memo.clone()),
+                relink: false,
             };
             let mut without = b.clone();
             without.transactions.remove(index);
@@ -1655,6 +1826,7 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
                 a.scheduled_amount?,
             )));
             let mut reshaped = payment_transaction(&without, &l, &req, &t.account_id, &parse_match(&plan, Some(&due))?, occurrence.as_ref())?;
+            keep_credits(&mut reshaped.splits[0], &credits);
             // The same transaction: its ID, status, bank evidence and other keys stay.
             let mut extra = t.extra.clone();
             extra.remove(keys::LOAN_ALLOCATIONS);
@@ -1682,7 +1854,9 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
         Shape::Collapse { charge_id } => {
             let t = b.transactions[index].clone();
             let at = t.splits.iter().position(|s| crate::ledger::transfer(s) == Some(loan_id.as_str())).ok_or_else(invalid)?;
+            // A payment: money leaves for the loan, and the new row's ID isn't one the engine makes.
             if t.transfer_account_id.is_some() || t.splits.iter().filter(|s| crate::ledger::transfer(s).is_some()).count() != 1
+                || t.splits[at].amount >= 0 || reserved_id(&charge_id)
                 || !valid_id(&charge_id) || b.transactions.iter().any(|x| x.id == charge_id)
             {
                 return Err(invalid());
@@ -1694,20 +1868,24 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
             if t.splits.len() != 1 + costs.len() {
                 return Err(invalid());
             }
-            let mut charge = Charge {
-                version: records::VERSION,
-                loan_account_id: loan_id.clone(),
-                due_date: String::new(),
-                source: ChargeSource::Statement,
-                interest: 0,
-                fees: 0,
-                escrow: 0,
-                unclassified: 0,
-                extra: Map::new(),
-            };
+            let mut by_due = BTreeMap::new();
             for s in &costs {
                 let ch = records::split_charge(s).ok_or_else(invalid)?;
-                charge.due_date = ch.due_date.clone();
+                // Each cost line is what its charge says it is, so the rows keep the same money.
+                if s.amount >= 0 || ch.total() != Some(-s.amount) {
+                    return Err(invalid());
+                }
+                let charge = by_due.entry(ch.due_date.clone()).or_insert_with(|| Charge {
+                    version: records::VERSION,
+                    loan_account_id: loan_id.clone(),
+                    due_date: ch.due_date.clone(),
+                    source: ChargeSource::Statement,
+                    interest: 0,
+                    fees: 0,
+                    escrow: 0,
+                    unclassified: 0,
+                    extra: Map::new(),
+                });
                 charge.interest += ch.interest;
                 charge.fees += ch.fees;
                 charge.escrow += ch.escrow;
@@ -1734,10 +1912,15 @@ pub fn reshape(b: Budget, p: &Value) -> Result<Budget, String> {
                 whole.extra.insert(keys::LOAN_ALLOCATIONS.into(), Value::Array(moved));
             }
             b.transactions[index] = whole;
-            if cost_total > 0 {
-                // The cost is kept as a distinct loan-side charge beside the gross transfer.
-                let mut row = charge_row(&loan_id, &charge.due_date, ChargeComponent::Interest, cost_total, &t.date, &loans::just_before(t.created_at().unwrap_or(&stamp_now())));
-                row.id = charge_id;
+            for (index, (due, charge)) in by_due.into_iter().enumerate() {
+                let amount = charge.total().ok_or_else(invalid)?;
+                // A user-supplied ID may already use all 100 bytes.
+                let id = if index == 0 { charge_id.clone() } else {
+                    format!("statement:{:x}:{due}", Sha256::digest(charge_id.as_bytes()))
+                };
+                if !valid_id(&id) || b.transactions.iter().any(|t| t.id == id) { return Err(invalid()); }
+                let mut row = charge_row(&loan_id, &due, ChargeComponent::Interest, amount, &t.date, &loans::just_before(t.created_at().unwrap_or(&stamp_now())));
+                row.id = id;
                 row.extra.insert(keys::LOAN_CHARGE.into(), json!(charge));
                 row.memo = t.memo.clone();
                 b.transactions.push(row);
@@ -1940,13 +2123,7 @@ pub fn section(before: &Budget, after: &Budget) -> Option<Value> {
     if plans.is_empty() && adjustments.is_empty() && transactions.is_empty() && schedules_changed.is_empty() && funding.is_empty() {
         return None;
     }
-    let owed = |b: &Budget, id: &str| -> Option<i64> {
-        let account = b.accounts.iter().find(|a| a.id == id)?;
-        let moved: i64 = crate::ledger::transactions(b).iter().map(|t| {
-            if t.account_id == id { t.amount } else if t.transfer_account_id.as_deref() == Some(id) { -t.amount } else { 0 }
-        }).sum();
-        Some(-(account.opening_balance + moved))
-    };
+    let owed = |b: &Budget, id: &str| loans::owed(b, id, |_| true);
     let mut balances = vec![];
     for id in was.keys().chain(now.keys()).collect::<BTreeSet<_>>() {
         let (x, y) = (owed(before, id), owed(after, id));
@@ -1963,11 +2140,6 @@ pub fn section(before: &Budget, after: &Budget) -> Option<Value> {
         "adjustments": adjustments,
         "owed": balances,
     }))
-}
-
-/// The repair list of a loan as of a day (`loanSummary` carries it too).
-pub fn repairs(b: &Budget, loan: &str, as_of: &str) -> Vec<Repair> {
-    loan_timeline::for_loan(b, loan, as_of).map(|t| t.repairs).unwrap_or_default()
 }
 
 #[cfg(test)]

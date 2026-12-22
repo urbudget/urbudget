@@ -189,11 +189,18 @@ impl Schedules {
 
 pub(crate) fn schedules(b: &Budget) -> Result<Schedules, String> {
     let mut out = Schedules { repeating: HashSet::new(), one_off: HashSet::new(), planned: crate::funding::planned_loans(b) };
+    let on_budget = |id: &str| b.accounts.iter().any(|a| a.id == id && a.on_budget());
     for s in crate::schedules::read(b)?.into_iter().filter(|s| !s.paused && s.next_date.is_some()) {
         if s.frequency == "never" {
             out.one_off.insert(s.id);
         } else {
-            out.repeating.extend(s.transaction.splits.into_iter().filter_map(|p| p.category_id));
+            // Only money the schedule takes out of the budget pays for a category: not a refund
+            // coming in, nor a move between tracking accounts (as upcoming reads it, schedules.rs).
+            let t = &s.transaction;
+            let from_budget = on_budget(&t.account_id);
+            let peer = t.transfer_account_id.as_deref().is_some_and(on_budget);
+            let out_of_budget = |amount: i64| if from_budget { amount < 0 } else { peer && amount > 0 };
+            out.repeating.extend(s.transaction.splits.into_iter().filter(|p| out_of_budget(p.amount)).filter_map(|p| p.category_id));
         }
     }
     Ok(out)
@@ -206,7 +213,7 @@ pub(crate) fn contribution(c: &Category, schedules: &Schedules, one_off: &HashMa
     let Some(shape) = shape(c) else { return Ok(None) };
     let (automatic, automatic_reason) = automatic(c, shape);
     let saved = saved(c);
-    let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+    let hidden = c.hidden();
     let suppressed = schedules.covers(&c.id).or(hidden.then_some("hidden"));
     let mut out = Contribution {
         category_id: c.id.clone(),
@@ -248,7 +255,7 @@ pub fn set(b: &mut Budget, action: &Value) -> Result<(), String> {
         if shape(c).is_none() {
             return Err(t!("This target can't change how the Forecast counts it."));
         }
-        let hidden = c.extra.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+        let hidden = c.hidden();
         if hidden || schedules(b)?.covers(id).is_some() {
             return Err(t!("The Forecast doesn't count this target right now. You can still reset its treatment to Automatic."));
         }
@@ -260,8 +267,15 @@ pub fn set(b: &mut Budget, action: &Value) -> Result<(), String> {
 /// After a sync merge: a choice that came together with a target it can't apply to (one side
 /// changed the choice, the other the target, to a dated bill or a loan, say) goes with the old
 /// target, as the target is merged as a unit. A version either side saved as it is stays as it is.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn after_merge(merged: &mut [Category], local: &[Category], remote: &[Category], notes: &mut Vec<String>) {
-    for c in merged.iter_mut().filter(|c| c.extra.contains_key(KEY) && shape(c).is_none()) {
+    for c in merged.iter_mut().filter(|c| c.extra.contains_key(KEY)) {
+        // A choice can be dormant between target changes. Merge only the saved
+        // versions so the same inputs agree across time zones and month ends.
+        if shape(c).is_some() || crate::target_changes::changes(c).iter()
+            .any(|change| shape(&crate::target_changes::apply(c, change)).is_some()) {
+            continue;
+        }
         let same = |side: &[Category]| side.iter().any(|s| s == &*c);
         if same(local) || same(remote) {
             continue;
@@ -584,6 +598,10 @@ mod tests {
         let mut paused = b.clone();
         paused.extra["schedules"][0]["paused"] = json!(true);
         assert_eq!(read_now(&paused, "plans").suppressed, None);
+        // Nor does a monthly refund into the category: it pays for nothing.
+        let mut refund = b.clone();
+        refund.extra.insert("schedules".into(), serde_json::to_value(vec![schedule("monthly", -40_000)]).unwrap());
+        assert_eq!(read_now(&refund, "plans").suppressed, None);
         // A one-off schedule is part of what the target plans for: 300 over the three months
         // comes off the 500 once, 100 a month, and the event itself stays.
         let mut once = rename(plan(), "Savings", "Future plans");

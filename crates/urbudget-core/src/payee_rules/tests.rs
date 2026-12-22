@@ -254,8 +254,10 @@ fn imports_and_shortcuts_get_configured_pairs_only() {
     b.extra.insert("payees".into(), json!([{"id":"p","name":"Market","categoryId":"food","subcategoryId":"sc-groceries"}]));
     let evidence = evidence(&b, "SQ *Blue-Bottle 12");
     assert_eq!((evidence.normalized.as_str(), evidence.rule_id.as_deref()), ("sq blue bottle 12", Some("r")));
-    let (id, got) = rule_pair(&b, "BLUE BOTTLE 1", "card").unwrap();
-    assert_eq!((id.as_str(), got.subcategory_id.as_deref()), ("r", Some("sc-coffee")));
+    // The winning rule's configured pair for a card line.
+    let rule = payee_rule(&b, "BLUE BOTTLE 1").unwrap();
+    let got = configured(&b, &Index::new(&b), &Lines::new(&b), rule, "card", None).unwrap();
+    assert_eq!((rule["id"].as_str(), got.subcategory_id.as_deref()), (Some("r"), Some("sc-coffee")));
     assert_eq!(usual_child(&b, "Blue Bottle", "food", "card").as_deref(), Some("sc-coffee"));
     assert_eq!(usual_child(&b, "Market", "food", "card").as_deref(), Some("sc-groceries"));
     // Only for exactly that parent, and never from history.

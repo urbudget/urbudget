@@ -323,7 +323,7 @@ fn a_second_sync_finds_what_the_first_imported() {
     let mut b = b;
     for r in &first {
         let choices = r.rows.iter().map(|row| Choice { row: row.clone(), action: "new".into(), match_id: None }).collect();
-        b = mark_synced(apply(b, &r.account_id, choices).unwrap(), &r.account_id, "2026-10-18").unwrap();
+        b = bank_import::synced_through(apply(b, &r.account_id, choices).unwrap(), &r.account_id, "2026-10-18").unwrap();
     }
     assert_eq!(b.transactions.len(), 4);
     let link = b.accounts[0].extra["simplefin"].clone();

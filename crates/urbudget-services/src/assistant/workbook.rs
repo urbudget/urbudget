@@ -533,8 +533,12 @@ fn budget(month: &str, b: &Budget) -> Result<Rows, String> {
                 Cell::Money(r.assigned),
                 Cell::Money(r.activity),
                 Cell::Money(r.available),
-                // The month's target: the base, or a change from a later month.
-                match crate::targets::for_month(c, month).target { n if n > 0 => Cell::Money(n), _ => Cell::Empty },
+                // The month's target: the base, or a change from a later month; for a loan's
+                // payoff plan, which stores none, the plan's amount for the month.
+                match r.effective_target.as_ref().map_or_else(|| crate::targets::for_month(c, month).target, |e| e.amount) {
+                    n if n > 0 => Cell::Money(n),
+                    _ => Cell::Empty,
+                },
             ])
         })
         .collect();

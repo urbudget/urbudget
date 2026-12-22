@@ -566,6 +566,22 @@ mod tests {
         let mut missing = vec![];
         for lang in std::iter::once(Language::English).chain(Language::ALL_TRANSLATED) {
             let c = catalog(lang);
+            let raw = &c.raw;
+            let filled = |v: &[String]| !v.is_empty() && v.iter().all(|s| !s.trim().is_empty());
+            if raw.status != "complete" { missing.push(format!("{}: status", lang.code())); }
+            for (part, required, given) in [
+                ("destinations", &english.raw.destinations, &raw.destinations),
+                ("periods", &english.raw.periods, &raw.periods),
+                ("slots", &english.raw.slots, &raw.slots),
+            ] {
+                if required.keys().any(|key| !given.get(key).is_some_and(|v| filled(v))) {
+                    missing.push(format!("{}: {part}", lang.code()));
+                }
+            }
+            if raw.months_short.len() != 12 || [&raw.months, &raw.months_short, &raw.month_templates, &raw.fillers,
+                &raw.period_prefixes, &raw.cues.learn, &raw.cues.open].iter().any(|v| !filled(v)) {
+                missing.push(format!("{}: month names or search vocabulary", lang.code()));
+            }
             for name in &intents {
                 let phrases = c.raw.intents.get(*name);
                 if phrases.is_none_or(|p| p.patterns.is_empty() || p.examples.positive.is_empty() || p.examples.ambiguous.is_empty()) {

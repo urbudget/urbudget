@@ -80,6 +80,7 @@ fn spent_by_category(t: &Transaction) -> Vec<(Option<String>, i64)> {
 
 /// Find combined repayments exceeding an expense without scanning the
 /// register separately for every expense. Inert links do not participate.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn overpaid(b: &Budget) -> std::collections::BTreeSet<String> {
     let mut paid = std::collections::HashMap::<&str, i64>::new();
     for t in &b.transactions {
@@ -807,6 +808,72 @@ pub fn details(b: &Budget, expense_id: &str) -> Result<Details, String> {
     })
 }
 
+/// How much of an expense has come back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BackState {
+    None,
+    Partial,
+    Full,
+}
+
+/// One expense in `reimbursements`: what it spent that can come back (its money-out lines that
+/// aren't transfers, positive), what has come back (the counting links' lines), and so its state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpenseBack {
+    pub spent: i64,
+    pub reimbursed: i64,
+    /// none while nothing has come back, full once it's at least `spent`, else partial.
+    pub state: BackState,
+}
+
+/// `reimbursements`: every register's money-back marks at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Overview {
+    /// Each expense with money back, by its ID; with `ids`, those expenses too when they can be
+    /// paid back, though nothing has come back yet. An expense left out can't be paid back or has
+    /// had nothing back.
+    pub expenses: std::collections::BTreeMap<String, ExpenseBack>,
+    /// Money in that pays something back (a "Reimbursement"), in register order.
+    pub deposits: Vec<String>,
+}
+
+/// `reimbursements {ids?}`: only links that count, as `marks` reads them.
+pub fn overview(b: &Budget, ids: Option<&std::collections::HashSet<String>>) -> Overview {
+    let by_id: std::collections::HashMap<&str, &Transaction> = b.transactions.iter().map(|t| (t.id.as_str(), t)).collect();
+    let mut alive = std::collections::HashMap::<&str, bool>::new();
+    let mut back = std::collections::HashMap::<&str, i64>::new();
+    let mut out = Overview::default();
+    for t in b.transactions.iter().filter(|t| can_return(b, t)) {
+        let mut pays = false;
+        for s in &t.splits {
+            let Some(id) = link(s).filter(|id| *id != t.id) else { continue };
+            let counts = *alive.entry(id).or_insert_with(|| by_id.get(id).is_some_and(|e| check(b, e).is_ok()));
+            if counts {
+                *back.entry(id).or_default() += s.amount;
+                pays = true;
+            }
+        }
+        if pays { out.deposits.push(t.id.clone()); }
+    }
+    let figures = |t: &Transaction, reimbursed: i64| {
+        let spent = spent_by_category(t).iter().map(|(_, n)| n).sum::<i64>();
+        let state = if reimbursed <= 0 { BackState::None } else if reimbursed >= spent { BackState::Full } else { BackState::Partial };
+        ExpenseBack { spent, reimbursed, state }
+    };
+    for (id, reimbursed) in back {
+        if let Some(t) = by_id.get(id) { out.expenses.insert(t.id.clone(), figures(t, reimbursed)); }
+    }
+    for id in ids.into_iter().flatten() {
+        if let Some(t) = by_id.get(id.as_str()).filter(|t| check(b, t).is_ok()) {
+            out.expenses.entry(id.clone()).or_insert_with(|| figures(t, 0));
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod detail_tests;
 #[cfg(test)]
@@ -870,6 +937,81 @@ mod tests {
         domain::calculate(b, "2026-10").unwrap().categories.iter().find(|c| c.id == "food").unwrap().activity
     }
 
+    /// A transaction on `account` with these lines (category, amount, the account a transfer line
+    /// moves money to), its amount their sum.
+    fn spending(id: &str, account: &str, lines: &[(Option<&str>, i64, Option<&str>)]) -> Transaction {
+        let mut t = purchase();
+        (t.id, t.account_id) = (id.into(), account.into());
+        t.splits = lines.iter().map(|&(category, amount, to)| {
+            let mut s = purchase().splits.remove(0);
+            (s.category_id, s.amount) = (category.map(Into::into), amount);
+            if let Some(to) = to { s.extra.insert("transferAccountId".into(), json!(to)); }
+            s
+        }).collect();
+        t.amount = t.splits.iter().map(|s| s.amount).sum();
+        t
+    }
+
+    /// What can come back is the person's own spending from a budget account: not a tracking or
+    /// off-budget account's, not a broker's entry or a starting balance the app wrote, not a
+    /// transfer or money out that's only transfer lines, and not money in.
+    #[test]
+    fn only_spending_from_a_budget_account_by_the_person_can_come_back() {
+        let mut b = budget();
+        for (id, kind, on_budget) in [("house", AccountKind::Tracking, true), ("aside", AccountKind::Cash, false)] {
+            let mut account = Account { extra: Default::default(), id: id.into(), name: id.into(), kind, opening_balance: 0, archived: false };
+            if !on_budget { account.extra.insert("onBudget".into(), json!(false)); }
+            b.accounts.push(account);
+        }
+        let mut moved = spending("move", "checking", &[(None, -2_000, None)]);
+        (moved.transfer_account_id, moved.transfer_status) = (Some("card".into()), Some(Cleared::Cleared));
+        let mut broker = spending("broker", "checking", &[(Some("food"), -300, None)]);
+        broker.extra.insert("investment".into(), json!({"kind": "fee"}));
+        let mut opening = spending("opening", "card", &[(None, -45_000, None)]);
+        opening.payee = "Starting Balance".into();
+        opening.extra.insert("startingBalance".into(), json!(true));
+        b.transactions.extend([
+            spending("lunch", "checking", &[(Some("food"), -1_500, None)]),
+            moved,
+            spending("valuation", "house", &[(Some("home"), -5_000, None)]),
+            spending("outside", "aside", &[(Some("food"), -900, None)]),
+            broker,
+            opening,
+            spending("pay", "checking", &[(None, 9_000, None)]),
+            spending("split-move", "checking", &[(None, -500, Some("card"))]),
+        ]);
+        domain::validate(&b).unwrap();
+        let ids: std::collections::HashSet<String> = b.transactions.iter().map(|t| t.id.clone()).collect();
+        let can: Vec<String> = overview(&b, Some(&ids)).expenses.into_keys().collect();
+        assert_eq!(can, ["dinner", "lunch"]);
+        for id in ["move", "valuation", "outside", "broker", "opening", "pay", "split-move"] {
+            assert!(check(&b, find(&b, id)).is_err(), "{id}");
+            assert!(preview(&b, &new_deposit(id, 100, "back")).is_err(), "{id}");
+        }
+        // A starting balance is the app's only when it's marked and named so.
+        b.transactions.iter_mut().find(|t| t.id == "opening").unwrap().extra.insert("startingBalance".into(), json!(false));
+        assert!(overview(&b, Some(&ids)).expenses.contains_key("opening"));
+    }
+
+    /// What an expense spent is its money-out lines that aren't transfers, by category in the order
+    /// its lines name them; money in on its own lines, even one paying itself back, isn't spent.
+    #[test]
+    fn what_an_expense_spent_leaves_transfer_lines_out() {
+        let mut b = budget();
+        let mixed = spending("mixed", "checking", &[(Some("food"), -5_000, None), (None, -3_000, Some("card")), (Some("home"), 1_000, None)]);
+        let mut itself = spending("itself", "checking", &[(Some("food"), -1_000, None), (Some("food"), 300, None)]);
+        itself.splits[1].extra.insert(LINK.into(), json!("itself"));
+        let split = spending("split", "checking", &[(Some("food"), -1_000, None), (Some("home"), -1_000, None), (Some("food"), -500, None), (None, -500, None)]);
+        assert_eq!(spent_by_category(&mixed), [(Some("food".into()), 5_000)]);
+        assert_eq!(spent_by_category(&split), [(Some("food".into()), 1_500), (Some("home".into()), 1_000), (None, 500)]);
+        b.transactions.extend([mixed, itself, split]);
+        domain::validate(&b).unwrap();
+        let ids = ["mixed", "itself", "split"].map(String::from).into_iter().collect();
+        let spent: Vec<i64> = ["itself", "mixed", "split"].iter().map(|id| overview(&b, Some(&ids)).expenses[*id].spent).collect();
+        assert_eq!(spent, [1_000, 5_000, 3_000]);
+        assert_eq!(details(&b, "mixed").unwrap().spent, 5_000);
+    }
+
     #[test]
     fn an_outflow_or_transfer_is_never_a_repayment_even_with_legacy_metadata() {
         let original = reimburse(budget(), new_deposit("dinner", 12_000, "back")).unwrap();
@@ -906,6 +1048,16 @@ mod tests {
         let mut cloud = reimburse(base.clone(), new_deposit("dinner", 12_000, "two")).unwrap();
         local.name = "Edited locally".into();
         cloud.transactions[0].memo = "Other edit".into();
+        for (later, earlier) in [(&local, &cloud), (&cloud, &local)] {
+            let automatic = crate::sync_merge::merge_automatic(Some(&base), later, earlier).unwrap();
+            assert!(automatic.conflicts.is_empty());
+            let result = &automatic.budget;
+            assert_eq!(result.name, "Edited locally");
+            assert_eq!(result.transactions[0].memo, "Other edit");
+            assert_eq!(find(result, "one").amount, 12_000);
+            assert_eq!(find(result, "two").amount, 12_000);
+            assert_eq!(details(result, "dinner").unwrap().reimbursed, 24_000);
+        }
         let pending = merge_reviewed(Some(&base), &local, &cloud, &Default::default()).unwrap();
         assert_eq!(pending.conflicts.len(), 1);
         let c = &pending.conflicts[0];
@@ -1133,6 +1285,7 @@ mod tests {
         assert!(reverse(b.clone(), "back", "dinner", Some(true)).is_err());
         let t = b.transactions.last_mut().unwrap();
         t.extra.remove("bankImportIds");
+        t.extra.remove("bankImportRows");
         t.amount += 500;
         t.splits.push(Split { extra: Default::default(), category_id: Some("home".into()), amount: 500 });
         assert!(reverse(b.clone(), "back", "dinner", Some(true)).is_err());

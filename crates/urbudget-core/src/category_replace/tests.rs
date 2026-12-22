@@ -336,7 +336,7 @@ fn a28_cancel_changes_nothing_and_undo_and_redo_move_the_whole_conversion() {
     let review = store.preview_steps(&token, vec![step.clone()], None).unwrap();
     assert!(review.approvals.is_empty());
     assert_eq!(review.upgrade.as_ref().map(|u| u.to), Some(3));
-    let (edit, _) = store.edit_steps(&token, vec![step], "2026-10", None).unwrap();
+    let (edit, _) = store.edit_steps(&token, vec![step], "2026-10", None, None).unwrap();
     assert_eq!(edit.patch.schema_version, Some(3));
     let converted = store.saved().unwrap().0;
     assert_eq!((child(&converted, "latte").as_deref(), row(&converted, "2026-10", "food")), (Some("sc-coffee"), (50000, 46000)));

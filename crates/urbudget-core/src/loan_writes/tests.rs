@@ -1,6 +1,7 @@
 use super::*;
 use crate::commands::{apply as run_method, read};
 use crate::loan_records::tests::{car_budget, plan, planned, transfer};
+use crate::test_support::run_step;
 use serde_json::json;
 
 // ---------- The shared fixture ----------
@@ -56,13 +57,13 @@ fn check_case(f: &Value, case: &Value) {
     let mut b = case_budget(f, case);
     assert_eq!(records::inspect(&b), vec![], "{name}: the starting budget reads");
     for step in case["steps"].as_array().unwrap() {
-        let method = step["method"].as_str().unwrap();
-        let result = run_method(b.clone(), method, &step["params"]);
+        let method = step["method"].as_str().unwrap_or("a patch");
+        let result = run_step(b.clone(), step);
         if step["fails"] == true {
             assert!(result.is_err(), "{name}: {method} should be refused");
             continue;
         }
-        b = result.unwrap_or_else(|e| panic!("{name}: {method}: {e}")).budget;
+        b = result.unwrap_or_else(|e| panic!("{name}: {method}: {e}"));
         assert_eq!(records::inspect(&b), vec![], "{name}: {method} left valid records");
     }
     let as_of = case["asOfDate"].as_str().unwrap();
@@ -217,6 +218,36 @@ fn a_payment_matched_to_a_covered_installment_or_off_the_calendar_is_refused() {
 // ---------- L04 / L07 / X08 · gross and split ----------
 
 #[test]
+fn collapse_keeps_each_installments_costs_on_its_own_date() {
+    let mut split = run(&base(json!({})), "loanRecordPayment", json!({
+        "id": "pay", "loanAccountId": "car", "fromAccountId": "cash",
+        "amount": 45000, "date": "2027-01-20", "asOfDate": "2027-01-20",
+        "costs": [{"component": "interest", "amount": 6000}]
+    })).unwrap();
+    let row = split.transactions.iter_mut().find(|t| t.id == "pay").unwrap();
+    let mut second = row.splits[1].clone();
+    second.amount = -5000;
+    second.extra.insert(keys::LEG_ID.into(), json!("lg-second"));
+    second.extra.get_mut(keys::LOAN_CHARGE).unwrap()["dueDate"] = json!("2027-02-20");
+    second.extra.get_mut(keys::LOAN_CHARGE).unwrap()["interest"] = json!(5000);
+    let mut next = records::split_allocations(&row.splits[0])[0].clone();
+    next.due_date = Some("2027-02-20".into());
+    next.cost_leg_ids = vec!["lg-second".into()];
+    row.splits[0].extra.get_mut(keys::LOAN_ALLOCATIONS).unwrap().as_array_mut().unwrap().push(json!(next));
+    row.splits[0].amount -= 40000;
+    row.amount -= 45000;
+    row.splits.push(second);
+    assert_eq!(records::inspect(&split), vec![]);
+    let collapsed = run(&split, "loanReshapePayment", json!({
+        "transactionId":"pay", "loanAccountId":"car", "shape":"collapse", "chargeId":"a".repeat(100)
+    })).unwrap();
+    let costs: BTreeMap<_, _> = collapsed.transactions.iter().filter_map(records::header_charge)
+        .map(|c| (c.due_date, c.interest)).collect();
+    assert_eq!(costs, BTreeMap::from([("2027-01-20".into(), 6000), ("2027-02-20".into(), 5000)]));
+    assert_eq!(tl(&collapsed, "2027-02-20").owed(), tl(&split, "2027-02-20").owed());
+}
+
+#[test]
 fn gross_and_split_payments_both_leave_11610_owed_and_keep_their_shape_through_reorder_and_label_edits() {
     let gross = pay(&base(json!({})), "pay", "2027-01-20", 45000);
     let split = run(&base(json!({})), "loanRecordPayment", json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash",
@@ -273,6 +304,32 @@ fn reshaping_moves_the_allocation_and_keeps_the_bank_evidence_and_the_consumed_o
     assert!(s["transactions"].as_array().unwrap().iter().any(|x| x["transactionId"] == JAN_INTEREST && x["after"].is_null()));
     // Collapsing needs a fresh ID for the kept cost.
     assert!(run(&split, "loanReshapePayment", json!({"transactionId": "pay", "loanAccountId": "car", "shape": "collapse", "chargeId": "pay"})).is_err());
+}
+
+#[test]
+fn splitting_out_interest_keeps_what_a_payment_covers_of_later_installments() {
+    let mut b = pay(&base(json!({})), "first", "2027-01-20", 35000);
+    b = pay(&b, "pay", "2027-03-20", 80000);
+    b.transactions.iter_mut().find(|t| t.id == "pay").unwrap().extra.remove(keys::LOAN_ALLOCATIONS);
+    let credited = |b: &Budget| tl(b, "2027-03-20").installments.iter().map(|i| i.credited()).collect::<Vec<_>>();
+    let before = credited(&b);
+    assert!(before.iter().filter(|n| **n > 0).count() > 2, "the payment covers more than one installment: {before:?}");
+    let split = run(&b, "loanReshapePayment", json!({"transactionId": "pay", "loanAccountId": "car", "shape": "split",
+        "costs": [{"component": "interest", "amount": 6000}]})).unwrap();
+    assert_eq!(credited(&split), before);
+    let t = split.transactions.iter().find(|t| t.id == "pay").unwrap();
+    assert_eq!(records::split_allocations(&t.splits[0]).iter().map(|a| a.amount).sum::<i64>(), 80000);
+}
+
+#[test]
+fn next_months_need_leaves_out_what_a_part_payment_already_covered() {
+    let needed = |b: &Budget| crate::engine::calculate_at(b, "2027-02", "2027-01").unwrap().categories.into_iter()
+        .find(|c| c.id == schedule(b, "car-transfer").transaction.splits[0].category_id.clone().unwrap()).unwrap();
+    let whole = linked("car-transfer", 35000);
+    let part = run(&whole, "loanRecordPayment", json!({"id": "pay", "loanAccountId": "car", "fromAccountId": "cash", "amount": 15000,
+        "date": "2027-01-17", "asOfDate": "2027-01-17", "occurrence": {"scheduleId": "car-transfer", "scheduledDate": "2027-01-18"}})).unwrap();
+    let (a, b) = (needed(&whole), needed(&part));
+    assert!(a.earlier_scheduled - b.earlier_scheduled <= 35000 && b.earlier_scheduled <= 20000, "{} then {}", a.earlier_scheduled, b.earlier_scheduled);
 }
 
 // ---------- X13 · partials, residuals and races ----------
@@ -750,6 +807,174 @@ fn a_linked_transfer_is_asked_about_only_from_its_date_and_held_for_the_answer_t
     assert!(!entered.transactions.iter().any(|t| t.id == "scheduled:car-transfer:2027-01-18"), "held for the question");
 }
 
-// ---------- Review area 3 (reviews/area3-loans.md) ----------
+// ---------- Loan details, payments and the payment target (second simplification pass) ----------
 
-mod review_area3;
+fn category(id: &str, name: &str) -> Category {
+    Category { extra: Map::new(), id: id.into(), name: name.into(), group: "Bills".into(), target: 0 }
+}
+
+fn auto(b: &Budget) -> &Category {
+    b.categories.iter().find(|c| c.id == "auto").unwrap()
+}
+
+#[test]
+fn save_plan_with_terms_only_keeps_plan_and_unknown_fields() {
+    let mut b = base(json!({}));
+    b.extra.get_mut("loans").unwrap()[0]["futureKey"] = json!({"kept": true});
+    let terms = json!({"categoryId": "auto", "annualRateBasisPoints": 700, "monthlyPayment": 40000, "monthlyFees": 0,
+        "rateHistory": [{"month": "2027-03", "annualRateMilliPercent": 6500, "note": "another app's"}]});
+    let saved = run(&b, "loanSavePlan", json!({"accountId": "car", "terms": terms})).unwrap();
+    let raw = &saved.extra["loans"][0];
+    assert_eq!(raw["payoffPlan"], b.extra["loans"][0]["payoffPlan"]);
+    assert_eq!(raw["futureKey"], json!({"kept": true}));
+    assert_eq!((raw["monthlyPayment"].clone(), raw["annualRateBasisPoints"].clone()), (json!(40000), json!(700)));
+    assert_eq!(raw["rateHistory"], json!([{"month": "2027-03", "annualRateMilliPercent": 6500}]), "a rate's unknown fields are dropped");
+    assert_eq!(auto(&saved).extra["goal"], auto(&b).extra["goal"]);
+}
+
+#[test]
+fn remove_terms_releases_a_funded_loan_from_its_target() {
+    let b = base(json!({}));
+    // The record taken away on its own, as the apps' patches did, was refused: the target would
+    // list a loan with no plan.
+    let mut alone = b.clone();
+    alone.extra.insert("loans".into(), json!([]));
+    let patch = crate::commands::Step::Patch { patch: crate::patch::Patch::diff(&b, &alone) };
+    assert_eq!(crate::commands::apply_steps(b.clone(), vec![patch]).unwrap_err(),
+        "The loans funded from Auto don't match the loans its target lists.");
+    let removed = run(&b, "loanRemoveTerms", json!({"accountId": "car"})).unwrap();
+    assert!(records::loan_for(&removed, "car").is_none());
+    assert_eq!((auto(&removed).extra.get("goal"), auto(&removed).target), (None, 0), "a target left with no loan goes");
+    assert_eq!(records::inspect(&removed), vec![]);
+    // Confirmed sets must be the ones the change leaves.
+    assert!(run(&b, "loanRemoveTerms", json!({"accountId": "car", "funding": [{"categoryId": "auto", "loanAccountIds": ["car"]}]})).is_err());
+    assert_eq!(run(&b, "loanRemoveTerms", json!({"accountId": "car", "funding": [{"categoryId": "auto", "loanAccountIds": []}]})).unwrap(), removed);
+    // A retry finds nothing to remove and changes nothing.
+    assert_eq!(run(&removed, "loanRemoveTerms", json!({"accountId": "car"})).unwrap(), removed);
+    // As before, payments that carry the plan's evidence keep the details from going.
+    let paid = pay(&b, "p1", "2027-01-20", 45000);
+    assert_eq!(run(&paid, "loanRemoveTerms", json!({"accountId": "car"})).unwrap_err(),
+        "The transaction on 2027-01-20 has invalid loan payment details.");
+
+    // A target shared with another loan keeps that one.
+    let mut shared = b.clone();
+    shared.accounts.push(Account { extra: Map::new(), id: "bike".into(), name: "Bike loan".into(), kind: AccountKind::Tracking,
+        opening_balance: -300_000, archived: false });
+    let mut bike_plan = plan();
+    bike_plan["acceptedMonthly"] = json!(15000);
+    bike_plan["mode"] = json!("required");
+    shared.extra.get_mut("loans").unwrap().as_array_mut().unwrap().push(json!({"accountId": "bike", "categoryId": "auto",
+        "annualRateBasisPoints": 500, "monthlyPayment": 15000, "monthlyFees": 0, "payoffPlan": bike_plan}));
+    shared.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra
+        .insert("goal".into(), json!({"goal_type": "LOAN", "loanAccountIds": ["bike", "car"]}));
+    assert_eq!(records::inspect(&shared), vec![]);
+    let left = run(&shared, "loanRemoveTerms", json!({"accountId": "car"})).unwrap();
+    assert_eq!(auto(&left).extra["goal"]["loanAccountIds"], json!(["bike"]));
+    assert!(records::loan_for(&left, "bike").is_some());
+}
+
+#[test]
+fn remove_terms_of_an_unfunded_loan() {
+    let mut b = car_budget();
+    b.transactions.push(transfer("dec-05", "2026-12-05", 35000));
+    let removed = run(&b, "loanRemoveTerms", json!({"accountId": "car"})).unwrap();
+    assert_eq!(removed.extra["loans"], json!([]));
+    assert_eq!((removed.categories.clone(), removed.transactions.clone()), (b.categories.clone(), b.transactions.clone()),
+        "its payments and categories stay");
+    // With an account edit, as the account form saves it: one change.
+    let steps: Vec<crate::commands::Step> = serde_json::from_value(json!([
+        {"method": "accountUpdate", "params": {"id": "car", "name": "Car"}},
+        {"method": "loanRemoveTerms", "params": {"accountId": "car"}},
+    ])).unwrap();
+    let both = crate::commands::apply_steps(b.clone(), steps).unwrap();
+    assert_eq!((both.accounts.iter().find(|a| a.id == "car").unwrap().name.as_str(), both.extra["loans"].clone()), ("Car", json!([])));
+    assert!(run(&b, "loanRemoveTerms", json!({"accountId": "car", "extra": 1})).is_err(), "unknown fields are refused");
+}
+
+#[test]
+fn record_payment_relink_sets_category_only_without_plan_and_category() {
+    let pay = |relink: bool| json!({"id": "p1", "loanAccountId": "car", "fromAccountId": "cash", "amount": 35000,
+        "date": "2026-12-05", "asOfDate": "2026-12-05", "categoryId": "debt", "relink": relink});
+    let mut b = car_budget();
+    b.categories.push(category("debt", "Debt"));
+    // A loan whose category is there keeps it.
+    let kept = run(&b, "loanRecordPayment", pay(true)).unwrap();
+    assert_eq!(kept.extra["loans"][0]["categoryId"], "auto");
+    assert_eq!(kept.transactions.iter().find(|t| t.id == "p1").unwrap().splits[0].category_id.as_deref(), Some("debt"));
+    // None chosen: only with `relink`, in the same change as the payment.
+    let mut none = b.clone();
+    none.extra.get_mut("loans").unwrap()[0]["categoryId"] = json!("");
+    assert_eq!(run(&none, "loanRecordPayment", pay(false)).unwrap().extra["loans"][0]["categoryId"], "");
+    let relinked = run(&none, "loanRecordPayment", pay(true)).unwrap();
+    assert_eq!(relinked.extra["loans"][0]["categoryId"], "debt");
+    assert!(relinked.transactions.iter().any(|t| t.id == "p1"));
+    // One deleted since: the loan reads again with the payment's.
+    let mut gone = b.clone();
+    gone.extra.get_mut("loans").unwrap()[0]["categoryId"] = json!("deleted");
+    assert!(run(&gone, "loanRecordPayment", pay(false)).is_err(), "a loan needing repair takes no payment");
+    assert_eq!(run(&gone, "loanRecordPayment", pay(true)).unwrap().extra["loans"][0]["categoryId"], "debt");
+    // A plan's category never moves.
+    let mut planned = base(json!({}));
+    planned.categories.push(category("debt", "Debt"));
+    planned.extra.get_mut("loans").unwrap()[0]["categoryId"] = json!("");
+    planned.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra.remove("goal");
+    let mut unfunded = plan();
+    unfunded["fundFromCategory"] = json!(false);
+    planned.extra.get_mut("loans").unwrap()[0]["payoffPlan"] = unfunded;
+    let mut b = planned.clone();
+    relink(&mut b, &serde_json::from_value(pay(true)).unwrap());
+    assert_eq!(b, planned);
+}
+
+#[test]
+fn payment_target_from_loan_terms_follows_start_rules() {
+    let set = |b: &Budget| crate::workflows::apply(b.clone(),
+        &json!({"type": "setTarget", "categoryId": "auto", "loanPayment": {"accountId": "car", "month": "2026-12"}}));
+    let debt = |b: &Budget| auto(b).extra["goal"].clone();
+    // None before: it starts in the month shown, without the changes an older app left.
+    let mut b = car_budget();
+    b.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra
+        .insert("targetChanges".into(), json!([{"from": "2027-03", "target": 9000}]));
+    let fresh = set(&b).unwrap();
+    assert_eq!((auto(&fresh).target, debt(&fresh)), (35000, json!({"goal_creation_month": "2026-12-01", "goal_type": "DEBT",
+        "goal_needs_whole_amount": null, "goal_target": 350000})));
+    assert!(auto(&fresh).extra.get("targetChanges").is_none());
+    // A plain amount stays without a start, and keeps its changes from later months.
+    let mut plain = b.clone();
+    plain.categories.iter_mut().find(|c| c.id == "auto").unwrap().target = 20000;
+    let made = set(&plain).unwrap();
+    assert_eq!(debt(&made), json!({"goal_type": "DEBT", "goal_needs_whole_amount": null, "goal_target": 350000}));
+    assert_eq!(auto(&made).extra["targetChanges"], json!([{"from": "2027-03", "target": 9000}]));
+    // Another kind keeps its start, and the fields another app keeps.
+    let mut need = plain.clone();
+    need.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra.insert("goal".into(), json!({"goal_type": "NEED",
+        "goal_cadence": 1, "goal_cadence_frequency": 1, "goal_creation_month": "2026-06-01", "providerNote": "kept"}));
+    assert_eq!(debt(&set(&need).unwrap()), json!({"goal_creation_month": "2026-06-01", "goal_type": "DEBT",
+        "goal_needs_whole_amount": null, "goal_target": 350000, "providerNote": "kept"}));
+    // A debt payment target keeps its goal, with the new amount.
+    let mut owed = plain.clone();
+    owed.categories.iter_mut().find(|c| c.id == "auto").unwrap().extra.insert("goal".into(), json!({"goal_type": "DEBT",
+        "goal_target": 200000, "goal_creation_month": "2026-01-01", "goal_snoozed_at": "2026-12-03"}));
+    assert_eq!(debt(&set(&owed).unwrap()), json!({"goal_type": "DEBT", "goal_target": 350000, "goal_creation_month": "2026-01-01",
+        "goal_snoozed_at": "2026-12-03", "goal_needs_whole_amount": null}));
+    // One change, which one Undo takes back.
+    assert_eq!(crate::patch::Patch::diff(&b, &fresh).categories.unwrap().upsert.len(), 1);
+}
+
+#[test]
+fn payment_target_refused_without_saved_payment() {
+    let action = |account: &str, month: &str| json!({"type": "setTarget", "categoryId": "auto", "loanPayment": {"accountId": account, "month": month}});
+    let b = car_budget();
+    assert_eq!(crate::workflows::apply(b.clone(), &action("checking", "2026-12")).unwrap_err(), "Enter the loan's monthly payment as a positive amount.");
+    assert_eq!(crate::workflows::apply(b.clone(), &action("car", "2026-13")).unwrap_err(), "Choose a valid month.");
+    let mut damaged = b.clone();
+    damaged.extra.get_mut("loans").unwrap()[0]["annualRateBasisPoints"] = json!("six");
+    assert!(crate::workflows::apply(damaged, &action("car", "2026-12")).is_err(), "terms that don't read");
+    // A linked goal's target is its plan's.
+    assert_eq!(crate::workflows::apply(base(json!({})), &action("car", "2026-12")).unwrap_err(),
+        "A loan's payoff plan sets this target. Change the plan instead.");
+}
+
+// ---------- Installments held for review (first shown in reviews/area3-loans.md) ----------
+
+mod installments_held_for_review;

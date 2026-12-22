@@ -1,0 +1,301 @@
+[
+  {
+    "name": "current patch",
+    "valid": true,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {
+        "name": "next"
+      }
+    },
+    "expectedName": "next"
+  },
+  {
+    "name": "stale patch",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "older"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "no predecessor",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "replay after another commit",
+    "valid": true,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "patch": {},
+      "budget": {
+        "name": "next"
+      }
+    },
+    "expectedName": "next"
+  },
+  {
+    "name": "snapshot without redundant patch",
+    "valid": true,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "budget": {
+        "name": "next"
+      }
+    },
+    "expectedName": "next"
+  },
+  {
+    "name": "missing replacement",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "ambiguous patch",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {},
+      "budget": {
+        "name": "next"
+      }
+    }
+  },
+  {
+    "name": "unchanged",
+    "valid": true,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "unchanged",
+        "baseToken": "a"
+      },
+      "token": "a",
+      "patch": {}
+    },
+    "expectedName": "before"
+  },
+  {
+    "name": "changed revision",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "unchanged",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "unchanged with writes",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "unchanged",
+        "baseToken": "a"
+      },
+      "token": "a",
+      "patch": {
+        "name": "changed"
+      }
+    }
+  },
+  {
+    "name": "unknown version",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 2,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "unknown result",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "unknown",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {}
+    }
+  },
+  {
+    "name": "patch is a string",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": "text"
+    }
+  },
+  {
+    "name": "patch is an array",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": []
+    }
+  },
+  {
+    "name": "empty array cannot acknowledge",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "unchanged",
+        "baseToken": "a"
+      },
+      "token": "a",
+      "patch": []
+    }
+  },
+  {
+    "name": "string snapshot",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "budget": "text"
+    }
+  },
+  {
+    "name": "array snapshot",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "budget": []
+    }
+  },
+  {
+    "name": "snapshot and nonempty patch",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "budget": {},
+      "patch": {
+        "name": "other"
+      }
+    }
+  },
+  {
+    "name": "snapshot with predecessor",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "budget": {}
+    }
+  },
+  {
+    "name": "null budget with patch",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": "b",
+      "patch": {},
+      "budget": null
+    }
+  },
+  {
+    "name": "nonstring token",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "patch",
+        "baseToken": "a"
+      },
+      "token": 1,
+      "patch": {}
+    }
+  },
+  {
+    "name": "null patch in snapshot",
+    "valid": false,
+    "reply": {
+      "editResult": {
+        "version": 1,
+        "kind": "snapshot"
+      },
+      "token": "b",
+      "patch": null,
+      "budget": {}
+    }
+  }
+]

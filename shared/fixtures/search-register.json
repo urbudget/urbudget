@@ -2,7 +2,7 @@
  "format": "urbudget-search-register",
  "version": 1,
  "today": "2026-12-17",
- "about": "Synthetic. The search review's sample budget (docs/plans/2026-12-17-search-review/search-sample.json), plus a Wallet with money back (Request 57: a dinner of 90.00 paid back in full and a hotel of 120.00 paid back 40.00, both by one deposit of 130.00, so the first two say Reimbursed and the deposit Reimbursement), and what the shared matcher returns for each query on 17 December 2026: matching receipts in the budget's order with their matched line keys, receiving rows on split-leg sides and schedule templates by their next date (Electricity, 45.00 out of Checking, uncleared and waiting for approval as the desktop lists upcoming entries). Checked by crates/urbudget-core/src/search/matcher.rs and desktop/src/registerQuery.test.ts.",
+ "about": "Synthetic. The search review's sample budget (shared/fixtures/search-sample.json), plus a Wallet with money back (Request 57: a dinner of 90.00 paid back in full and a hotel of 120.00 paid back 40.00, both by one deposit of 130.00, so the first two say Reimbursed and the deposit Reimbursement), and what the shared matcher returns for each query on 17 December 2026: matching receipts in the budget's order with their matched line keys, receiving rows on split-leg sides and schedule templates by their next date (Electricity, 45.00 out of Checking, uncleared and waiting for approval as the desktop lists upcoming entries). Checked by crates/urbudget-core/src/search/matcher.rs and desktop/src/registerQuery.test.ts.",
  "budget": {
   "schemaVersion": 2,
   "name": "Synthetic search review",

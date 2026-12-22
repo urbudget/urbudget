@@ -15,7 +15,7 @@
 //! See docs/plans/2026-11-24-sync-device-approval.md.
 use super::codes::{self, Code, Entry};
 use super::{crypto, v2, Cloud};
-use crate::{t, Library};
+use crate::{t, Database, Library};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as BASE64, Engine as _};
 use reqwest::Method;
 use serde_json::{json, Value};
@@ -180,13 +180,13 @@ pub(super) async fn accept(cloud: &Cloud, library: &Library, code: &Code) -> Res
 
 /// On the new device, while it shows the code it made with `request`: `{ready: false}` until a
 /// device that syncs has approved it, then `{ready: true}` with sync unlocked here.
-pub async fn wait(cloud: &Cloud, library: &Library, text: &str) -> Result<Value, String> {
+pub async fn wait(cloud: &Cloud, db: &Database, library: &Library, text: &str) -> Result<Value, String> {
     let (Entry::Device(code) | Entry::Request(code)) = codes::read(text)? else {
         return Err(used());
     };
     Ok(match collect(cloud, library, &code).await? {
         Some(key) => {
-            let mut unlocked = super::sync::install(cloud, library, key).await?;
+            let mut unlocked = super::sync::install(cloud, db, library, key).await?;
             unlocked["ready"] = json!(true);
             unlocked
         }

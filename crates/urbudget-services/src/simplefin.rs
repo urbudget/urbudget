@@ -899,29 +899,6 @@ async fn simplefin_sync_with<R>(
         daily_limit: DAILY_LIMIT,
     })
 }
-/// Imports the reviewed rows like a bank file, and records the account as synced through
-/// `through`, so the next sync starts from there.
-pub fn simplefin_import(
-    db: &Database,
-    patch: Option<Patch>,
-    account: String,
-    choices: Vec<bank_import::Choice>,
-    through: String,
-) -> Result<Patch, String> {
-    db.change(patch, |b| mark_synced(bank_import::apply(b, &account, choices)?, &account, &through))
-}
-fn mark_synced(mut b: Budget, account: &str, through: &str) -> Result<Budget, String> {
-    NaiveDate::parse_from_str(through, "%Y-%m-%d").map_err(|_| t!("Invalid sync date"))?;
-    let link = b
-        .accounts
-        .iter_mut()
-        .find(|a| a.id == account)
-        .and_then(|a| a.extra.get_mut("simplefin"))
-        .and_then(Value::as_object_mut)
-        .ok_or_else(|| t!("This account isn't linked to SimpleFIN anymore."))?;
-    link.insert("lastSync".into(), json!(through));
-    Ok(b)
-}
 /// Brings what the linked investment accounts hold into the budget, from the last download:
 /// the holdings and value a brokerage sends with its balance (see `with_holdings`). Nothing
 /// changes when no download is at hand or none of them sends holdings.
@@ -937,22 +914,19 @@ pub fn simplefin_open() -> Result<(), String> {
     crate::host::open_browser(CREATE)
 }
 
-/// Platform-independent command surface. Network credentials never cross this boundary.
+/// Platform-independent command surface. Network credentials never cross this boundary. A read
+/// or an import is of the saved budget with `patch`, the desktop window's copy, when it sends one.
 pub async fn dispatch(method: &str, p: Value, db: &Database, state: &SimpleFin) -> Result<Value, String> {
     let encode = |value| serde_json::to_value(value).map_err(|e| e.to_string());
+    let patch = crate::window_patch(&p)?;
     match method {
         "simplefin_status" => encode(simplefin_status(state)),
         "simplefin_connect" => encode(simplefin_connect(state, p["token"].as_str().unwrap_or_default().into()).await?),
         "simplefin_accounts" => encode(simplefin_accounts(state).await?),
         "simplefin_disconnect" => encode(simplefin_disconnect(state)?),
         "simplefin_open" => { simplefin_open()?; Ok(Value::Null) },
-        "simplefin_sync" => serde_json::to_value(simplefin_sync(db, state, None, p["refresh"].as_bool().unwrap_or(true)).await?).map_err(|e| e.to_string()),
-        "simplefin_holdings" => serde_json::to_value(simplefin_holdings(db, state, None)?).map_err(|e| e.to_string()),
-        "simplefin_import" => {
-            let choices = serde_json::from_value(p["choices"].clone()).map_err(|e| format!("Invalid bank import choices: {e}"))?;
-            let patch = simplefin_import(db, None, p["account"].as_str().unwrap_or_default().into(), choices, p["through"].as_str().unwrap_or_default().into())?;
-            serde_json::to_value(patch).map_err(|e| e.to_string())
-        },
+        "simplefin_sync" => serde_json::to_value(simplefin_sync(db, state, patch, p["refresh"].as_bool().unwrap_or(true)).await?).map_err(|e| e.to_string()),
+        "simplefin_holdings" => serde_json::to_value(simplefin_holdings(db, state, patch)?).map_err(|e| e.to_string()),
         _ => Err(format!("Unknown bank connection command: {method}")),
     }
 }

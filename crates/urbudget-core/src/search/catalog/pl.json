@@ -1,19 +1,1165 @@
 {
   "version": 1,
   "language": "pl",
-  "status": "pending",
-  "about": "Pending Gemini's localization pass (docs/plans/2026-12-17-search-review/inventory/engine.md). Same structure as en.json; budget names in examples stay as the fixture spells them. Until it is filled, requests in this language use the English phrases.",
-  "destinations": {},
-  "intents": {},
-  "periods": {},
-  "periodPrefixes": [],
-  "months": [],
-  "monthsShort": [],
-  "monthTemplates": [],
-  "fillers": [],
-  "slots": {},
+  "status": "complete",
+  "about": "Search UrBudget's phrase catalog for one language (Request 57). Phrases are matched after folding (lowercase, no accents or marks, punctuation removed). Slots: {subject} is a record or term the budget or Learn names; {period} is a phrase from `periods` or `monthTemplates`, optionally after a word from `periodPrefixes`; {any} is ignored text. Budget names in examples are the test fixture's (search/tests.rs) and stay in English in every language: they are the person's data, not app text.",
+  "destinations": {
+    "reports.overview": [
+      "raporty",
+      "raport",
+      "przegląd raportów",
+      "wykresy"
+    ],
+    "report.spending.categories": [
+      "gdzie poszły moje pieniądze",
+      "wydatki",
+      "raport wydatków",
+      "wydatki według kategorii",
+      "raport kategorii"
+    ],
+    "report.spending.payees": [
+      "wydatki według odbiorców",
+      "komu płacę najwięcej",
+      "najwięksi odbiorcy"
+    ],
+    "report.spending.trends": [
+      "wydatki w czasie",
+      "trend wydatków",
+      "miesięczne wydatki"
+    ],
+    "report.spending.calendar": [
+      "kalendarz wydatków",
+      "dzienne wydatki"
+    ],
+    "report.income.incomeExpense": [
+      "przychody a wydatki",
+      "przychody i wydatki",
+      "czy wydaję mniej niż zarabiam",
+      "bilans przychodów i wydatków"
+    ],
+    "report.income.sources": [
+      "źródła przychodów",
+      "skąd pochodzą moje przychody"
+    ],
+    "report.income.cashflow": [
+      "wpływy i wydatki",
+      "przepływy pieniężne",
+      "przepływ gotówki"
+    ],
+    "report.networth.networth": [
+      "wartość netto",
+      "wartość netto w czasie",
+      "mój majątek"
+    ],
+    "report.networth.balances": [
+      "wartość netto według kont",
+      "salda według kont",
+      "salda kont w czasie"
+    ],
+    "report.balance.balance": [
+      "bilans",
+      "aktywa i pasywa",
+      "co mam i ile jestem winien"
+    ],
+    "report.investments.performance": [
+      "wyniki inwestycji",
+      "jak radzą sobie moje inwestycje",
+      "zwroty z inwestycji"
+    ],
+    "report.investments.allocation": [
+      "alokacja",
+      "alokacja aktywów",
+      "podział portfela"
+    ],
+    "report.investments.earnings": [
+      "dywidendy",
+      "uzyskane odsetki",
+      "dochód z inwestycji"
+    ],
+    "report.forecast.forecast": [
+      "prognoza",
+      "co nadchodzi",
+      "przyszłe salda"
+    ],
+    "report.forecast.age": [
+      "wiek gotówki",
+      "wiek pieniędzy"
+    ],
+    "budget.month": [
+      "budżet",
+      "przejdź do miesiąca"
+    ],
+    "budget.unassigned": [
+      "do przypisania",
+      "nieprzypisane",
+      "środki do przypisania"
+    ],
+    "budget.moves": [
+      "historia przesunięć",
+      "przesunięcia środków",
+      "ostatnie zmiany"
+    ],
+    "budget.moveMoney": [
+      "przenieś środki",
+      "przesuń środki",
+      "pokryj przekroczenie"
+    ],
+    "budget.undo": [
+      "cofnij"
+    ],
+    "budget.redo": [
+      "ponów"
+    ],
+    "budget.quickAssign": [
+      "szybkie przypisanie",
+      "automatyczne przypisanie",
+      "sfinansuj cele"
+    ],
+    "budget.reduceOverfunding": [
+      "zmniejsz nadfinansowanie",
+      "nadfinansowane"
+    ],
+    "budget.onlyAvailable": [
+      "użyj tylko dostępnych środków",
+      "tylko dostępne środki"
+    ],
+    "budget.snooze": [
+      "odłóż",
+      "odłóż cel"
+    ],
+    "budget.newGroup": [
+      "nowa grupa",
+      "dodaj grupę"
+    ],
+    "budget.newCategory": [
+      "nowa kategoria",
+      "dodaj kategorię"
+    ],
+    "budget.subcategories": [
+      "podkategorie",
+      "zarządzaj podkategoriami",
+      "dodaj podkategorię"
+    ],
+    "budget.forecastTreatment": [
+      "sposób uwzględniania w prognozie",
+      "traktowanie w prognozie"
+    ],
+    "budget.hiddenGroup": [
+      "ukryte kategorie",
+      "ukryta grupa"
+    ],
+    "accounts.add": [
+      "dodaj konto",
+      "nowe konto"
+    ],
+    "accounts.closeReopen": [
+      "zamknij konto",
+      "otwórz ponownie konto",
+      "archiwizuj konto"
+    ],
+    "accounts.edit": [
+      "edytuj konto",
+      "zmień nazwę konta"
+    ],
+    "accounts.reconciledConfirm": [
+      "potwierdzaj zmiany uzgodnionych wpisów",
+      "chroń uzgodnione wpisy"
+    ],
+    "accounts.cardPayment": [
+      "spłata karty",
+      "spłata karty kredytowej",
+      "płatność kartą"
+    ],
+    "accounts.payCard": [
+      "spłać kartę",
+      "spłać kartę kredytową"
+    ],
+    "accounts.reconcile": [
+      "uzgodnij",
+      "porównaj z bankiem",
+      "uzgadnianie z bankiem"
+    ],
+    "transactions.add": [
+      "dodaj transakcję",
+      "dodaj wydatek",
+      "nowa transakcja",
+      "dodaj zakup",
+      "zapisz wydatek"
+    ],
+    "transactions.addIncome": [
+      "dodaj przychód",
+      "zapisz przychód",
+      "wypłata"
+    ],
+    "transactions.transfer": [
+      "przelew",
+      "przelej między kontami"
+    ],
+    "transactions.all": [
+      "transakcje",
+      "rejestr",
+      "wszystkie transakcje"
+    ],
+    "transactions.needsCategory": [
+      "wymaga kategorii",
+      "bez kategorii",
+      "nieskategoryzowane"
+    ],
+    "transactions.unapproved": [
+      "niezatwierdzone",
+      "do zatwierdzenia"
+    ],
+    "transactions.flagged": [
+      "oznaczone flagą",
+      "flagi"
+    ],
+    "transactions.splits": [
+      "podziały",
+      "transakcje podzielone"
+    ],
+    "transactions.inflow": [
+      "wpływ",
+      "wpływy"
+    ],
+    "transactions.outflow": [
+      "wypływ",
+      "wypływy"
+    ],
+    "transactions.transfers": [
+      "przelewy"
+    ],
+    "schedules.list": [
+      "zaplanowane",
+      "zaplanowane transakcje",
+      "harmonogram",
+      "cykliczne",
+      "rachunki"
+    ],
+    "loans.setup": [
+      "skonfiguruj plan spłaty",
+      "plan spłaty",
+      "plan pożyczki",
+      "plan"
+    ],
+    "loans.editPlan": [
+      "edytuj plan spłaty",
+      "zmień plan spłaty"
+    ],
+    "loans.recordPayment": [
+      "zarejestruj płatność",
+      "płatność pożyczki"
+    ],
+    "loans.changePayment": [
+      "zmień ratę miesięczną"
+    ],
+    "loans.scenario": [
+      "jednorazowa płatność",
+      "co jeśli zapłacę więcej",
+      "nadpłata pożyczki"
+    ],
+    "loans.compare": [
+      "porównaj pożyczki",
+      "porównaj długi",
+      "spłata długów",
+      "lawina",
+      "kula śnieżna"
+    ],
+    "payees.rules": [
+      "odbiorcy",
+      "reguły odbiorców",
+      "reguły",
+      "odbiorcy i reguły"
+    ],
+    "payees.bankNames": [
+      "nazwy bankowe",
+      "opisy z banku",
+      "zaimportowany odbiorca"
+    ],
+    "settings.flagNames": [
+      "nazwy flag",
+      "zmień nazwy flag"
+    ],
+    "imports.bankFile": [
+      "importuj plik bankowy",
+      "importuj wyciąg",
+      "importuj csv",
+      "importuj ofx",
+      "importuj"
+    ],
+    "imports.bankSync": [
+      "synchronizacja z bankiem",
+      "połączenia z bankiem",
+      "połącz bank",
+      "połączone konta"
+    ],
+    "imports.simplefin": [
+      "simplefin"
+    ],
+    "imports.ibkr": [
+      "interactive brokers",
+      "ibkr",
+      "inwestycje",
+      "broker"
+    ],
+    "imports.ynab": [
+      "ynab",
+      "importuj z ynab",
+      "import z ynab"
+    ],
+    "imports.bankMessages": [
+      "sms-y bankowe",
+      "wiadomości bankowe",
+      "sms"
+    ],
+    "account.settings": [
+      "konto",
+      "moje konto",
+      "zaloguj się",
+      "wyloguj się"
+    ],
+    "account.devices": [
+      "urządzenia",
+      "nowy telefon",
+      "dodaj urządzenie",
+      "sparuj urządzenie",
+      "kilka urządzeń"
+    ],
+    "account.recovery": [
+      "odzyskiwanie",
+      "klucz odzyskiwania",
+      "zgubione urządzenie"
+    ],
+    "account.moveSync": [
+      "przejdź na nową synchronizację",
+      "nowa synchronizacja"
+    ],
+    "account.sync": [
+      "synchronizacja",
+      "ustawienia synchronizacji"
+    ],
+    "account.billing": [
+      "plan",
+      "zarządzaj kontem",
+      "zarządzaj subskrypcją",
+      "subskrypcja",
+      "rozliczenia"
+    ],
+    "account.delete": [
+      "usuń konto",
+      "zamknij moje konto"
+    ],
+    "library.open": [
+      "budżety",
+      "zmień budżet",
+      "biblioteka budżetów",
+      "otwórz budżet"
+    ],
+    "library.create": [
+      "nowy budżet",
+      "utwórz budżet"
+    ],
+    "library.practice": [
+      "budżet ćwiczebny",
+      "ćwiczenia"
+    ],
+    "library.freshStart": [
+      "zacznij od nowa",
+      "nowy start"
+    ],
+    "library.trash": [
+      "kosz",
+      "przywróć budżet",
+      "usunięte budżety"
+    ],
+    "data.backups": [
+      "kopie zapasowe",
+      "historia kopii zapasowych",
+      "przywróć kopię zapasową"
+    ],
+    "data.backupRetention": [
+      "przechowywanie kopii zapasowych",
+      "ile kopii zapasowych",
+      "zachowuj kopie zapasowe"
+    ],
+    "export.register": [
+      "eksportuj transakcje",
+      "eksportuj csv",
+      "eksportuj rejestr"
+    ],
+    "export.report": [
+      "eksportuj raport"
+    ],
+    "export.ynabPlan": [
+      "eksportuj plan",
+      "plan csv",
+      "plan"
+    ],
+    "export.ynab": [
+      "eksportuj do ynab",
+      "eksportuj dla ynab",
+      "eksport ynab"
+    ],
+    "export.budget": [
+      "eksportuj budżet",
+      "pełna kopia zapasowa",
+      "plik kopii zapasowej",
+      "eksportuj wszystko"
+    ],
+    "settings.theme": [
+      "motyw",
+      "tryb ciemny",
+      "tryb jasny",
+      "wygląd"
+    ],
+    "settings.language": [
+      "język",
+      "zmień język"
+    ],
+    "settings.currency": [
+      "waluta",
+      "zmień walutę"
+    ],
+    "settings.numberFormat": [
+      "format liczb",
+      "separator dziesiętny"
+    ],
+    "settings.dateFormat": [
+      "format daty"
+    ],
+    "settings.hideAmounts": [
+      "ukryj kwoty",
+      "prywatność",
+      "prywatność i dane"
+    ],
+    "settings.feedback": [
+      "opinia",
+      "wyślij opinię",
+      "skontaktuj się z pomocą",
+      "zgłoś problem"
+    ],
+    "settings.shortcuts": [
+      "skróty klawiszowe",
+      "skróty"
+    ],
+    "settings.resetLayout": [
+      "zresetuj układ"
+    ],
+    "settings.updates": [
+      "aktualizacje",
+      "sprawdź aktualizacje"
+    ],
+    "settings.aiConnectors": [
+      "konektory ai",
+      "mcp",
+      "konektory"
+    ],
+    "settings.widgets": [
+      "widżety",
+      "widżet ekranu głównego"
+    ],
+    "settings.dueWithin": [
+      "termin w ciągu",
+      "ostrzeżenia o rachunkach",
+      "powiadomienia o rachunkach"
+    ],
+    "assistant.open": [
+      "asystent",
+      "zapytaj asystenta",
+      "czat"
+    ],
+    "assistant.settings": [
+      "ustawienia asystenta",
+      "klucz api"
+    ],
+    "learn.home": [
+      "nauka",
+      "lekcje",
+      "samouczek"
+    ],
+    "learn.startHere": [
+      "zacznij tutaj",
+      "pierwsze kroki"
+    ],
+    "learn.milestones": [
+      "pierwszy miesiąc",
+      "kamienie milowe"
+    ],
+    "learn.checkin": [
+      "tygodniowy przegląd",
+      "przegląd",
+      "przegląd tygodnia"
+    ],
+    "learn.checkinReminder": [
+      "przypomnienie o przeglądzie"
+    ],
+    "help.contextual": [
+      "pomoc",
+      "pomoc na tej stronie"
+    ],
+    "attention.overview": [
+      "co wymaga uwagi",
+      "wymaga uwagi"
+    ],
+    "budget.overspent": [
+      "przekroczono",
+      "przekroczone kategorie",
+      "przekroczenie"
+    ],
+    "budget.underfunded": [
+      "niedofinansowane",
+      "niedofinansowane kategorie"
+    ],
+    "schedules.missed": [
+      "pominięte płatności",
+      "zaległe rachunki",
+      "pominięte rachunki",
+      "zaległe"
+    ],
+    "loans.repairs": [
+      "pożyczki do przejrzenia",
+      "naprawa pożyczek",
+      "napraw pożyczkę"
+    ],
+    "bills.funding": [
+      "rachunki do opłacenia",
+      "niedofinansowane rachunki"
+    ],
+    "reports.forecast": [
+      "luki w prognozie",
+      "niekompletna prognoza"
+    ],
+    "sync.review": [
+      "synchronizacja do przejrzenia",
+      "problemy z synchronizacją"
+    ],
+    "imports.review": [
+      "importy do przejrzenia",
+      "problemy z importem"
+    ],
+    "savedViews.repair": [
+      "zapisane widoki do naprawy",
+      "uszkodzone zapisane widoki"
+    ],
+    "bankMessages.pending": [
+      "sms-y bankowe do przejrzenia",
+      "oczekujące sms-y bankowe"
+    ]
+  },
+  "intents": {
+    "spending": {
+      "patterns": [
+        "ile wydałem na {subject} {period}",
+        "ile wydałam na {subject} {period}",
+        "ile wydano na {subject} {period}",
+        "ile wydałem w {subject} {period}",
+        "ile wydałam w {subject} {period}",
+        "ile wydałem u {subject} {period}",
+        "ile wydałam u {subject} {period}",
+        "ile wydałem na {subject}",
+        "ile wydałam na {subject}",
+        "ile wydano na {subject}",
+        "ile wydałem w {subject}",
+        "ile wydałam w {subject}",
+        "ile wydałem u {subject}",
+        "ile wydałam u {subject}",
+        "ile wydałem {period}",
+        "ile wydałam {period}",
+        "ile wydano {period}",
+        "ile poszło na {subject} {period}",
+        "ile poszło na {subject}",
+        "wydatki na {subject} {period}",
+        "wydatki w {subject} {period}",
+        "wydano na {subject} {period}",
+        "{subject} wydatki {period}"
+      ],
+      "examples": {
+        "positive": [
+          "Ile wydałem na groceries w zeszłym miesiącu?",
+          "Ile wydałem na Groceries za grudzień 2026?"
+        ],
+        "ambiguous": [
+          "Ile wydałem na fuel w zeszłym miesiącu?"
+        ]
+      }
+    },
+    "available": {
+      "patterns": [
+        "ile zostało w {subject}",
+        "ile zostało na {subject}",
+        "ile mi zostało w {subject}",
+        "ile mi zostało na {subject}",
+        "ile mam jeszcze w {subject}",
+        "ile mam jeszcze na {subject}",
+        "ile mogę wydać na {subject}",
+        "ile jest dostępne w {subject}",
+        "ile jest dostępne na {subject}",
+        "ile jest dostępnych środków w {subject}",
+        "co jest dostępne w {subject}",
+        "dostępne w {subject}",
+        "{subject} dostępne"
+      ],
+      "examples": {
+        "positive": [
+          "Ile zostało w groceries?",
+          "Ile jest dostępne w groceries?"
+        ],
+        "ambiguous": [
+          "Ile zostało w fuel?"
+        ]
+      }
+    },
+    "explain": {
+      "patterns": [
+        "jak sumuje się {subject}",
+        "jak się sumuje {subject}",
+        "skąd się bierze {subject}",
+        "wyjaśnij {subject}",
+        "dlaczego {subject} ma przekroczenie",
+        "dlaczego przekroczono {subject}",
+        "dlaczego {subject} jest na minusie",
+        "jak {subject} doszło do {any}"
+      ],
+      "examples": {
+        "positive": [
+          "Jak sumuje się groceries?"
+        ],
+        "ambiguous": [
+          "Jak sumuje się fuel?"
+        ]
+      }
+    },
+    "define": {
+      "patterns": [
+        "co oznacza {subject}",
+        "co znaczy {subject}",
+        "co to jest {subject}",
+        "co to {subject}",
+        "zdefiniuj {subject}",
+        "definicja {subject}",
+        "znaczenie {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Co oznacza dostępne?"
+        ],
+        "ambiguous": [
+          "Co oznacza maple?"
+        ]
+      }
+    },
+    "howTo": {
+      "patterns": [
+        "jak mogę {subject}",
+        "jak działa {subject}",
+        "w jaki sposób {subject}",
+        "jak zrobić {subject}",
+        "jak {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Jak podzielić transakcję?",
+          "Jak działa transakcja podzielona?"
+        ],
+        "ambiguous": [
+          "Jak zrobić xyzzy?"
+        ]
+      }
+    },
+    "open": {
+      "patterns": [
+        "otwórz {subject}",
+        "przejdź do {subject}",
+        "pokaż mi {subject}",
+        "pokaż {subject}",
+        "idź do {subject}",
+        "zabierz mnie do {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Otwórz raporty"
+        ],
+        "ambiguous": [
+          "Otwórz plan"
+        ]
+      }
+    },
+    "payeeCategory": {
+      "patterns": [
+        "jaką kategorię dostanie {subject} dzisiaj i dlaczego",
+        "jaką kategorię dostałoby {subject} dzisiaj i dlaczego",
+        "do jakiej kategorii trafi {subject} dzisiaj i dlaczego",
+        "jaką kategorię dostanie {subject} dzisiaj",
+        "jaką kategorię dostałoby {subject} dzisiaj",
+        "jaką kategorię dostanie {subject}",
+        "jaką kategorię dostałoby {subject}",
+        "do jakiej kategorii trafi {subject}",
+        "dlaczego {subject} trafiło do {any}",
+        "dlaczego {subject} jest w {any}",
+        "dlaczego {subject} poszło do {any}"
+      ],
+      "examples": {
+        "positive": [
+          "Jaką kategorię dostanie Maple Market dzisiaj i dlaczego?",
+          "Dlaczego Maple Market trafiło do Groceries?"
+        ],
+        "ambiguous": [
+          "Jaką kategorię dostanie Maple dzisiaj?"
+        ]
+      }
+    },
+    "refunds": {
+      "patterns": [
+        "gdzie trafił ten zwrot",
+        "gdzie trafił mój zwrot",
+        "gdzie trafił zwrot",
+        "gdzie poszedł ten zwrot",
+        "gdzie poszedł mój zwrot",
+        "gdzie poszedł zwrot",
+        "gdzie trafiły zwroty",
+        "gdzie trafiły moje zwroty",
+        "gdzie poszły zwroty"
+      ],
+      "examples": {
+        "positive": [
+          "Gdzie trafił ten zwrot?"
+        ],
+        "ambiguous": [
+          "Gdzie poszły te pieniądze?"
+        ]
+      }
+    },
+    "cardPayment": {
+      "patterns": [
+        "dlaczego spłata {subject} jest za mała",
+        "dlaczego płatność {subject} jest za mała",
+        "dlaczego brakuje na spłatę {subject}",
+        "dlaczego brakuje mi na spłatę {subject}",
+        "dlaczego brakuje na {subject}",
+        "za mała spłata {subject}",
+        "brakuje na spłatę {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Dlaczego spłata Visa jest za mała?"
+        ],
+        "ambiguous": [
+          "Dlaczego spłata karty jest za mała?"
+        ]
+      }
+    },
+    "billsDue": {
+      "patterns": [
+        "co jest do zapłaty {period}",
+        "jakie rachunki są do zapłaty {period}",
+        "rachunki do zapłaty {period}",
+        "do zapłaty {period}",
+        "co przypada {period}",
+        "jakie rachunki przypadają {period}",
+        "co jest do zapłaty",
+        "jakie rachunki są do zapłaty",
+        "nadchodzące rachunki"
+      ],
+      "examples": {
+        "positive": [
+          "Co jest do zapłaty w ciągu najbliższych 7 dni?",
+          "do zapłaty przez najbliższe 7 dni"
+        ],
+        "ambiguous": [
+          "Co jest do zapłaty 03/04?"
+        ]
+      }
+    },
+    "shortBills": {
+      "patterns": [
+        "na które rachunki brakuje",
+        "na jakie rachunki brakuje",
+        "które rachunki są niedofinansowane",
+        "jakie rachunki są niedofinansowane",
+        "brakujące rachunki",
+        "rachunki na które nie wystarczy",
+        "których rachunków nie mogę opłacić"
+      ],
+      "examples": {
+        "positive": [
+          "Na które rachunki brakuje?"
+        ],
+        "ambiguous": [
+          "brakuje"
+        ]
+      }
+    },
+    "billPaid": {
+      "patterns": [
+        "czy zapłaciłem za {subject}",
+        "czy zapłaciłam za {subject}",
+        "czy zapłaciłem {subject}",
+        "czy zapłaciłam {subject}",
+        "czy opłaciłem {subject}",
+        "czy opłaciłam {subject}",
+        "czy {subject} jest opłacone",
+        "czy {subject} jest opłacony",
+        "czy {subject} jest opłacona",
+        "czy {subject} zostało opłacone"
+      ],
+      "examples": {
+        "positive": [
+          "Czy zapłaciłem za rent?"
+        ],
+        "ambiguous": [
+          "Czy zapłaciłem za insurance?"
+        ]
+      }
+    },
+    "loanPayoff": {
+      "patterns": [
+        "kiedy skończę spłacać {subject}",
+        "kiedy spłacę {subject}",
+        "kiedy {subject} zostanie spłacony",
+        "kiedy {subject} zostanie spłacona",
+        "kiedy {subject} będzie spłacony",
+        "kiedy {subject} będzie spłacona",
+        "data spłaty {subject}",
+        "termin spłaty {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Kiedy spłacę mój mortgage?"
+        ],
+        "ambiguous": [
+          "Kiedy spłacę moją pożyczkę?"
+        ]
+      }
+    },
+    "loanOwed": {
+      "patterns": [
+        "ile mam do spłaty na {subject} {period}",
+        "ile jestem winien za {subject} {period}",
+        "ile jestem winna za {subject} {period}",
+        "ile mam do spłaty {period}",
+        "ile jestem winien {period}",
+        "ile jestem winna {period}",
+        "co mam do spłaty {period}",
+        "ile mam do spłaty na {subject}",
+        "ile mam do spłaty za {subject}",
+        "ile jestem winien za {subject}",
+        "ile jestem winna za {subject}",
+        "ile zostało do spłaty na {subject}"
+      ],
+      "examples": {
+        "positive": [
+          "Ile mam do spłaty w tym miesiącu?"
+        ],
+        "ambiguous": [
+          "Ile mam do spłaty na pożyczce?"
+        ]
+      }
+    },
+    "extraPayment": {
+      "patterns": [
+        "zrób nadpłatę na {subject}",
+        "dodatkowa płatność na {subject}",
+        "wpłać dodatkowo na {subject}",
+        "nadpłata na {subject}",
+        "dopłać do {subject}",
+        "nadpłata {subject}",
+        "zrób nadpłatę",
+        "dodatkowa płatność",
+        "nadpłata"
+      ],
+      "examples": {
+        "positive": [
+          "Nadpłata na mój mortgage"
+        ],
+        "ambiguous": [
+          "Nadpłata na moją pożyczkę"
+        ]
+      }
+    },
+    "holding": {
+      "patterns": [
+        "ile jest warte {subject}",
+        "ile jest wart {subject}",
+        "ile jest warta {subject}",
+        "ile są warte {subject}",
+        "wartość {subject}",
+        "{subject} wartość"
+      ],
+      "examples": {
+        "positive": [
+          "Ile jest warte AAPL?"
+        ],
+        "ambiguous": [
+          "Ile jest warte VTI?"
+        ]
+      }
+    },
+    "attention": {
+      "patterns": [
+        "co wymaga mojej uwagi",
+        "co wymaga uwagi dzisiaj",
+        "co wymaga uwagi",
+        "czy coś wymaga uwagi",
+        "co powinienem przejrzeć",
+        "co powinnam przejrzeć",
+        "co jest do przejrzenia",
+        "co sprawdzić"
+      ],
+      "examples": {
+        "positive": [
+          "Co wymaga uwagi?"
+        ],
+        "ambiguous": [
+          "uwaga"
+        ]
+      }
+    },
+    "balance": {
+      "patterns": [
+        "jakie jest saldo {subject}",
+        "stan konta {subject}",
+        "ile jest na {subject}",
+        "ile mam na {subject}",
+        "ile jest w {subject}",
+        "ile mam w {subject}",
+        "co jest na {subject}",
+        "saldo {subject}",
+        "{subject} saldo"
+      ],
+      "examples": {
+        "positive": [
+          "Ile jest na checking?"
+        ],
+        "ambiguous": [
+          "Ile jest na brokerage?"
+        ]
+      }
+    }
+  },
+  "periods": {
+    "today": [
+      "dzisiaj",
+      "dziś"
+    ],
+    "yesterday": [
+      "wczoraj"
+    ],
+    "thisWeek": [
+      "ten tydzień",
+      "tym tygodniu",
+      "bieżący tydzień",
+      "bieżącym tygodniu"
+    ],
+    "lastWeek": [
+      "zeszły tydzień",
+      "zeszłym tygodniu",
+      "poprzedni tydzień",
+      "poprzednim tygodniu",
+      "ubiegły tydzień",
+      "ubiegłym tygodniu",
+      "ostatni tydzień",
+      "ostatnim tygodniu"
+    ],
+    "thisMonth": [
+      "ten miesiąc",
+      "tym miesiącu",
+      "bieżący miesiąc",
+      "bieżącym miesiącu"
+    ],
+    "lastMonth": [
+      "zeszły miesiąc",
+      "zeszłym miesiącu",
+      "poprzedni miesiąc",
+      "poprzednim miesiącu",
+      "ubiegły miesiąc",
+      "ubiegłym miesiącu",
+      "ostatni miesiąc",
+      "ostatnim miesiącu"
+    ],
+    "next7Days": [
+      "najbliższe 7 dni",
+      "najbliższych 7 dni",
+      "kolejne 7 dni",
+      "kolejnych 7 dni",
+      "następne 7 dni",
+      "następnych 7 dni",
+      "najbliższe siedem dni",
+      "najbliższych siedem dni",
+      "przyszły tydzień",
+      "przyszłym tygodniu",
+      "następny tydzień",
+      "następnym tygodniu"
+    ],
+    "next3Days": [
+      "najbliższe 3 dni",
+      "najbliższych 3 dni",
+      "kolejne 3 dni",
+      "kolejnych 3 dni",
+      "następne 3 dni",
+      "następnych 3 dni",
+      "najbliższe trzy dni",
+      "najbliższych trzy dni"
+    ],
+    "next14Days": [
+      "najbliższe 14 dni",
+      "najbliższych 14 dni",
+      "kolejne 14 dni",
+      "kolejnych 14 dni",
+      "następne 14 dni",
+      "następnych 14 dni",
+      "najbliższe dwa tygodnie",
+      "najbliższych dwóch tygodni",
+      "kolejne dwa tygodnie",
+      "następne dwa tygodnie"
+    ],
+    "last30Days": [
+      "ostatnie 30 dni",
+      "ostatnich 30 dni",
+      "poprzednie 30 dni",
+      "minione 30 dni"
+    ],
+    "thisYear": [
+      "ten rok",
+      "tym roku",
+      "bieżący rok",
+      "bieżącym roku"
+    ],
+    "lastYear": [
+      "zeszły rok",
+      "zeszłym roku",
+      "poprzedni rok",
+      "poprzednim roku",
+      "ubiegły rok",
+      "ubiegłym roku",
+      "ostatni rok",
+      "ostatnim roku"
+    ]
+  },
+  "periodPrefixes": [
+    "w",
+    "we",
+    "za",
+    "przez",
+    "w ciągu",
+    "na",
+    "od",
+    "w okresie"
+  ],
+  "months": [
+    "styczeń",
+    "luty",
+    "marzec",
+    "kwiecień",
+    "maj",
+    "czerwiec",
+    "lipiec",
+    "sierpień",
+    "wrzesień",
+    "październik",
+    "listopad",
+    "grudzień"
+  ],
+  "monthsShort": [
+    "sty",
+    "lut",
+    "mar",
+    "kwi",
+    "maj",
+    "cze",
+    "lip",
+    "sie",
+    "wrz",
+    "paź",
+    "lis",
+    "gru"
+  ],
+  "monthTemplates": [
+    "{month}",
+    "{month} {year}",
+    "{year} {month}",
+    "{month} {year} r",
+    "{month} {year} roku"
+  ],
+  "fillers": [
+    "mój",
+    "moja",
+    "moje",
+    "moją",
+    "mojego",
+    "mojej",
+    "moim",
+    "moich",
+    "nasz",
+    "nasza",
+    "nasze",
+    "ten",
+    "ta",
+    "to",
+    "tę",
+    "tego",
+    "tej",
+    "tym",
+    "na",
+    "w",
+    "we",
+    "do",
+    "z",
+    "ze",
+    "za",
+    "dla",
+    "od",
+    "o",
+    "u"
+  ],
+  "slots": {
+    "loan": [
+      "pożyczka",
+      "pożyczki",
+      "pożyczkę",
+      "pożyczce",
+      "pożyczek",
+      "kredyt",
+      "kredytu",
+      "kredycie",
+      "kredyty",
+      "dług",
+      "długu",
+      "długi",
+      "długów"
+    ],
+    "card": [
+      "karta",
+      "karty",
+      "kartę",
+      "karcie",
+      "kart",
+      "karta kredytowa",
+      "karty kredytowej",
+      "kartę kredytową",
+      "kart kredytowych"
+    ]
+  },
   "cues": {
-    "learn": [],
-    "open": []
+    "learn": [
+      "jak",
+      "jak mogę",
+      "jak działa",
+      "w jaki sposób",
+      "co oznacza",
+      "co znaczy",
+      "co to jest",
+      "co to",
+      "zdefiniuj",
+      "definicja",
+      "znaczenie",
+      "wyjaśnij"
+    ],
+    "open": [
+      "otwórz",
+      "przejdź do",
+      "pokaż mi",
+      "pokaż",
+      "idź do",
+      "zabierz mnie do"
+    ]
   }
 }

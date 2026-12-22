@@ -762,14 +762,29 @@ fn check_plan(c: &Checker, record: &LoanRecord, plan: &PayoffPlan, schedules: &[
     out
 }
 
-fn check_goals(c: &mut Checker) {
-    // Exact membership: the loans whose readable plan funds from each category.
-    let mut members: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (account, record) in &c.loans {
+/// The declared membership is separate from eligibility to quote a payment.
+/// A broken funding account still belongs to the plan until the user repairs it.
+pub(crate) fn funding_members<'a>(records: impl Iterator<Item = &'a LoanRecord>) -> BTreeMap<String, BTreeSet<String>> {
+    let mut members = BTreeMap::<String, BTreeSet<String>>::new();
+    for record in records {
         if record.payoff_plan.as_ref().is_some_and(|p| p.fund_from_category) {
-            members.entry(record.category_id.clone()).or_default().insert(account.clone());
+            members.entry(record.category_id.clone()).or_default().insert(record.account_id.clone());
         }
     }
+    members
+}
+
+impl LoanEntry {
+    pub(crate) fn declared_record(&self) -> Option<std::borrow::Cow<'_, LoanRecord>> {
+        if self.plan_state == Some(LoanState::Repair) {
+            return read_record(&self.raw, true).map(std::borrow::Cow::Owned);
+        }
+        self.record.as_ref().map(std::borrow::Cow::Borrowed)
+    }
+}
+
+fn check_goals(c: &mut Checker) {
+    let members = funding_members(c.loans.values());
     let unknown = c.unknown_plans.clone();
     let mut checked = HashSet::new();
     for cat in &c.b.categories {
@@ -1199,11 +1214,6 @@ pub fn validate_merge(sides: [&Budget; 2], after: &Budget) -> Result<(), String>
         Some(issue) => Err(message(after, issue)),
         None => Ok(()),
     }
-}
-
-/// Issues for one loan account, for the repair view and for read results.
-pub fn issues_for(b: &Budget, account: &str) -> Vec<Issue> {
-    inspect(b).into_iter().filter(|i| i.loan_account_id.as_deref() == Some(account)).collect()
 }
 
 #[cfg(test)]

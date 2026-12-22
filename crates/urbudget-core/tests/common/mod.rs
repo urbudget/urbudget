@@ -1,7 +1,14 @@
-//! The bank files in `shared/fixtures/bank-files`, and what each holds, for the tests that read them.
+//! Helpers the integration tests share: the bank files in `shared/fixtures/bank-files` and what
+//! each holds, a bank file's rows as an import reviews them, and a January budget (`january`).
 #![allow(dead_code)]
 use urbudget_core::bank_csv;
 use urbudget_core::domain::{Account, AccountKind, Budget, Category};
+
+/// A bank file's review, row by row, as an import reads it (defined once, in `test_support`).
+#[allow(unused_imports)]
+pub use urbudget_core::test_support::bank_rows;
+
+pub mod january;
 
 /// A budget in a currency, with a cash account ("main") and a credit card ("card").
 pub fn budget(currency: &str) -> Budget {
@@ -129,7 +136,7 @@ pub const STATEMENTS: &[(&str, &str, &str, &str, usize, i64, &str)] = &[
 
 pub fn text(file: &str) -> String {
     let path = format!("{}/../../shared/fixtures/bank-files/{file}", env!("CARGO_MANIFEST_DIR"));
-    bank_csv::read_statement(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).unwrap().text
+    bank_csv::read_sheet(&std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}")), None).unwrap().text
 }
 pub fn csv_name(file: &str) -> String {
     if file.contains('.') { file.to_string() } else { format!("{file}.csv") }

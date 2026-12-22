@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{action, Phrase, TipAction};
 use crate::calendar::CalculationContext;
-use crate::domain::{AccountKind, Budget, Category, Summary};
+use crate::domain::{Budget, Category, Summary};
 use crate::engine;
 use crate::funding::{EffectiveTarget, Review};
 use crate::i18n::tr;
@@ -55,27 +55,17 @@ pub fn explain(budget: &Budget, context: &CalculationContext, subject: &Subject)
     context.validate()?;
     let month = context.view_month.as_str();
     let summary = engine::calculate_in(budget, month, context)?;
-    explained(budget, month, &summary, subject)
+    explained(budget, &summary, subject)
 }
 
-/// The same for `month`, seen on the local day `today` when it's given, as Budget's figures are:
-/// day rules apply too, such as a loan minimum past due (funding.rs). Without one, month rules
-/// alone, from the budget's own reference month.
-pub fn explain_on(budget: &Budget, month: &str, subject: &Subject, today: Option<&str>) -> Result<Explanation, String> {
-    match today {
-        Some(day) => explain(budget, &CalculationContext::new(month, day)?, subject),
-        None => explained(budget, month, &engine::calculate(budget, month)?, subject),
-    }
-}
-
-fn explained(budget: &Budget, month: &str, summary: &Summary, subject: &Subject) -> Result<Explanation, String> {
+fn explained(budget: &Budget, summary: &Summary, subject: &Subject) -> Result<Explanation, String> {
     match subject {
         Subject::Unassigned => Ok(unassigned(summary)),
         Subject::Category { id } => {
             let category = budget.categories.iter().find(|c| &c.id == id).ok_or_else(|| t!("Category not found."))?;
             let row = summary.categories.iter().find(|c| &c.id == id).ok_or_else(|| t!("Category not found."))?;
             Ok(match category.payment_account() {
-                Some(card) => payment(budget, month, summary, category, row, card),
+                Some(card) => payment(budget, summary, category, row, card),
                 None => spending(category, row),
             })
         }
@@ -250,27 +240,10 @@ fn loan_plan(e: &EffectiveTarget, available: i64) -> Vec<Phrase> {
     says
 }
 
-/// What was paid to `card` in `month` from the budget's other accounts, by the engine's payment
-/// rules: each transfer and each split transfer leg (`ledger::transactions`) between two budget
-/// accounts that moves money into the card. Card-to-card transfers move debt, not money, so they
-/// aren't payments (engine.rs).
-fn paid(budget: &Budget, month: &str, card: &str) -> i64 {
-    let account = |id: &str| budget.accounts.iter().find(|a| a.id == id);
-    let on_card = account(card).is_some_and(|a| a.on_budget());
-    crate::ledger::transactions(budget)
-        .iter()
-        .filter(|t| on_card && t.date.starts_with(month))
-        .filter_map(|t| {
-            let other = t.transfer_account_id.as_deref()?;
-            let (into, from) = if t.account_id == card { (t.amount, other) } else if other == card { (-t.amount, t.account_id.as_str()) } else { return None };
-            let from = account(from)?;
-            (into > 0 && from.on_budget() && from.kind != AccountKind::Credit).then_some(into)
-        })
-        .sum()
-}
-
-fn payment(budget: &Budget, month: &str, summary: &Summary, category: &Category, row: &crate::domain::CategorySummary, card: &str) -> Explanation {
-    let paid = paid(budget, month, card);
+fn payment(budget: &Budget, summary: &Summary, category: &Category, row: &crate::domain::CategorySummary, card: &str) -> Explanation {
+    // What the engine took out of the category for payments: each up to what the card owed then,
+    // so a payment past the debt, which leaves the card holding cash, isn't counted as one.
+    let paid = row.paid;
     let card_name = budget.accounts.iter().find(|a| a.id == card).map_or(category.name.as_str(), |a| a.name.as_str());
     let owed = summary.accounts.iter().find(|a| a.id == card).map_or(0, |a| (-a.balance).max(0));
     let mut lines = base_lines(row);
@@ -420,6 +393,15 @@ mod tests {
         // Owed: 100.00 before, + 50.00, − 30.00 = 120.00; 20.00 is set aside.
         assert_eq!(e.says[0].amounts, vec![2_000, 12_000, 10_000]);
         assert_eq!(e.lesson, "cardPay");
+        // Paying 300.00 on a card that owes 100.00 pays 100.00 from the category; the rest is
+        // cash on the card, and there are no purchases to show.
+        let mut b = sample();
+        b.assignments.push(Assignment { extra: Default::default(), month: "2026-10".into(), category_id: "payment".into(), amount: 10_000 });
+        transfer(&mut b, "cash", "card", 30_000);
+        let e = of(&b, category("payment"));
+        let purchases = e.lines.iter().find(|l| l.label == tr("Card purchases set aside")).map_or(0, |l| l.amount);
+        assert_eq!(purchases, 0, "{e:#?}");
+        assert!(e.lines.iter().any(|l| l.amount == -10_000), "{e:#?}");
     }
 
     /// The plan's car loan (loan_records::tests): 12,000.00 at 6%, a 350.00 minimum due on the
@@ -430,8 +412,13 @@ mod tests {
         b.assignments = vec![Assignment { extra: Default::default(), month: "2027-01".into(), category_id: "auto".into(), amount: assigned_in_january }];
         b
     }
+    /// `month` seen on the local day `today` when it's given, as Budget's figures are: day rules
+    /// apply too, such as a loan minimum past due. Without one, month rules alone.
     fn auto_on(b: &Budget, month: &str, today: Option<&str>) -> Explanation {
-        let e = explain_on(b, month, &category("auto"), today).unwrap();
+        let e = match today {
+            Some(day) => explain(b, &CalculationContext::new(month, day).unwrap(), &category("auto")),
+            None => explained(b, &engine::calculate(b, month).unwrap(), &category("auto")),
+        }.unwrap();
         sums(&e);
         e
     }

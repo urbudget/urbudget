@@ -1,8 +1,5 @@
 //! Identity-specific invalidations derived from committed state, including a partial failed pass.
-use super::{
-    sync::{ChangedBudget, Report},
-    Cloud,
-};
+use super::sync::{ChangedBudget, Report};
 use crate::{store::Store, Database, Library};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +12,7 @@ pub(super) struct Snapshot {
 pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, String> {
     let (entries, version) = {
         let catalog = library.lock();
-        (catalog.try_list_all()?, catalog.version()?)
+        (catalog.sync_entries()?, catalog.version()?)
     };
     let mut states = BTreeMap::new();
     for entry in entries {
@@ -48,7 +45,6 @@ pub(super) fn capture(db: &Database, library: &Library) -> Result<Snapshot, Stri
 }
 
 pub(super) fn finish(
-    cloud: &Cloud,
     db: &Database,
     library: &Library,
     before: Snapshot,
@@ -60,7 +56,7 @@ pub(super) fn finish(
             return result.map(|mut report| {
                 report.state = "error";
                 report.message = Some(error);
-                cloud.sync.finish(report)
+                report
             })
         }
     };
@@ -85,15 +81,7 @@ pub(super) fn finish(
     let mut report = match result {
         Ok(report) => report,
         Err(error) if changed.is_empty() => return Err(error),
-        Err(error) => Report {
-            at: super::sync::now(),
-            state: "error",
-            message: Some(error),
-            budgets: vec![],
-            open_changed: false,
-            changed_budgets: None,
-            library_version: None,
-        },
+        Err(error) => Report::new("error", Some(error)),
     };
     // Compatibility boolean reflects the identity open now, not a window captured before HTTP.
     report.open_changed |= db
@@ -102,7 +90,7 @@ pub(super) fn finish(
         .is_some_and(|s| changed.iter().any(|c| c.id == s.id()));
     report.changed_budgets = Some(changed);
     report.library_version = Some(after.version);
-    Ok(cloud.sync.finish(report))
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -165,7 +153,6 @@ mod tests {
         );
         let token = call(&runtime, "load_budget", json!({}))["token"].clone();
         let report = finish(
-            &runtime.cloud,
             &runtime.db,
             &runtime.library,
             before,
@@ -192,7 +179,6 @@ mod tests {
         let before = capture(&runtime.db, &runtime.library).unwrap();
         call(&runtime, "library_trash", json!({"id":id}));
         let report = finish(
-            &runtime.cloud,
             &runtime.db,
             &runtime.library,
             before,
@@ -208,7 +194,6 @@ mod tests {
         let runtime = Runtime::new(dir.path()).unwrap();
         let before = capture(&runtime.db, &runtime.library).unwrap();
         let error = finish(
-            &runtime.cloud,
             &runtime.db,
             &runtime.library,
             before,
