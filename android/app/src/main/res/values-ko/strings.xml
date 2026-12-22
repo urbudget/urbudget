@@ -572,7 +572,6 @@
     <string name="target_reach_by">목표 기한</string>
     <string name="target_starts">시작일</string>
     <string name="target_snooze">이번 달 일시 중지</string>
-    <string name="target_snooze_detail">다음 달까지 필요 금액을 요청하지 않아요</string>
     <string name="note_add">노트 추가</string>
     <string name="note_label">노트</string>
     <string name="show_all_count">%1$s개 모두 보기</string>
@@ -3829,9 +3828,9 @@
     <string name="plan_everyday_spending">일상 지출 계획 방식</string>
     <string name="plan_later_months_planned">이후 월은 계획입니다. 모든 목표에 자금을 배정하고, 예정된 거래와 목표의 청구서, 일상 지출을 예측에 따라 반영합니다.</string>
     <string name="plan_several_months">여러 달</string>
-    <string name="plan_tap_a_square">칸을 탭하면 해당 월을 보고 목표를 변경할 수 있습니다. 위쪽의 월을 탭하면 일별로 볼 수 있습니다.</string>
+    <string name="plan_tap_a_square">칸을 탭하면 해당 월을 보고 목표를 변경하거나 일시 중지할 수 있습니다. 위쪽의 월을 탭하면 일별로 볼 수 있습니다.</string>
     <string name="plan_tap_income">이번 달 수입을 탭하면 매달 예상 수입을 추가할 수 있습니다.</string>
-    <string name="plan_tap_later_month">이후 월을 탭하면 목표를 변경할 수 있습니다.</string>
+    <string name="plan_tap_later_month">이후 월을 탭하면 목표를 변경하거나 일시 중지할 수 있습니다. 이번 달도 일시 중지할 수 있습니다.</string>
     <string name="planned_funded">계획상 배정 완료</string>
     <string name="planned_runs_short">계획상 부족</string>
     <string name="planned_underfunded">계획상 부족 배정</string>
@@ -3848,8 +3847,6 @@
     <string name="show_categories">카테고리 표시</string>
     <string name="show_in_each_square">각 칸에 표시</string>
     <string name="show_month_day_by_day">%1$s 일별 보기</string>
-    <string name="skip_these_months">선택한 달 건너뛰기</string>
-    <string name="skip_this_month">이번 달 건너뛰기</string>
     <string name="spending_in_later_months">다음 달부터의 지출</string>
     <string name="spread_evenly_over_the_days">날짜별로 고르게 배분</string>
     <string name="spread_over_the_months_until_then_and_back_after">그때까지의 여러 달에 걸쳐 나누어 늘리고, 이후 원래대로 돌아가요.</string>
@@ -3983,4 +3980,15 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">월 필요 금액은 %1$s이며, 카드 미납액 %2$s이(가) 있어요. 보유 자금은 %3$s이에요.</string>
     <string name="your_month_costs_cost_you_have_have">월 예상 지출은 %1$s이고, 보유 자금은 %2$s이에요.</string>
     <string name="change">변경</string>
+    <string name="end_snooze">일시 중지 해제</string>
+    <string name="extra_payment_snoozed_until_month">추가 납부액 일시 중지됨 · %1$s에 다시 시작</string>
+    <string name="name_is_no_longer_snoozed_for_month">%2$s의 %1$s 일시 중지를 해제했어요.</string>
+    <string name="name_is_snoozed_for_month">%2$s의 %1$s 목표를 일시 중지했어요.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">그때까지 최소 납부액만 요청해요.</string>
+    <string name="snooze">일시 중지</string>
+    <string name="snooze_extra_payment">추가 납부액 일시 중지</string>
+    <string name="snooze_these_months">선택한 달 일시 중지</string>
+    <string name="snoozed_until_month">일시 중지됨 · %1$s에 다시 시작</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$s의 %1$s 추가 납부액을 일시 중지했어요.</string>
+    <string name="the_target_asks_for_nothing_until_then">그때까지 목표가 금액을 요청하지 않아요.</string>
 </resources>

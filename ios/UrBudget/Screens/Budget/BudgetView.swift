@@ -989,6 +989,11 @@ struct BudgetView: View {
                 Label("Move money", systemImage: "arrow.left.arrow.right")
             }
             Button { show(.categoryPage(row.id, .target)) } label: { Label("Target…", systemImage: "target") }
+            // Its month's Snooze, or End snooze: the category sheet's own.
+            if let total = store.summary?.rows("categories").first(where: { $0.text("id") == row.id }), let on = Snooze.isOn(total),
+               let category = store.budget?.row("categories", id: row.id) {
+                Button { Snooze.toggle(store, category: category, row: total) } label: { Label(Snooze.label(total), systemImage: Snooze.symbol(on: on)) }
+            }
             if !row.payment {
                 Button { show(.categoryPage(row.id, .details)) } label: { Label("Name, group & note…", systemImage: "pencil") }
                 Button { sheet = .moveToGroup(row.id) } label: { Label("Move to group…", systemImage: "folder") }

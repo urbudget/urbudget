@@ -950,7 +950,7 @@ fn a_plans_extra_is_snoozed_for_a_month() {
         let on = snooze(&b, month, true);
         let after = row(&on, month, "2027-01", None);
         assert_eq!((after.snooze, effective(&after).snoozed, before.needed - after.needed), (Some(Snooze::On), true, extra), "{month}");
-        assert!(after.needed > 0, "{month}: the minimum");
+        assert!(after.needed > 0 && after.snoozed_until.is_some(), "{month}: the minimum");
         assert_eq!(row(&snooze(&on, month, false), month, "2027-01", None).needed, before.needed, "{month}");
     }
 }

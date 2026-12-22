@@ -689,7 +689,6 @@
     <string name="target_reach_by">Reach it by</string>
     <string name="target_starts">Starts</string>
     <string name="target_snooze">Snooze this month</string>
-    <string name="target_snooze_detail">It asks for nothing until next month</string>
     <string name="note_add">Add a note</string>
     <string name="note_label">Note</string>
     <string name="show_all_count">Show all %1$s</string>
@@ -4524,9 +4523,9 @@
     <string name="plan_everyday_spending">Plan everyday spending</string>
     <string name="plan_later_months_planned">Later months are planned: each target funded, with what\'s scheduled, bills from targets and everyday spending as the Forecast expects them.</string>
     <string name="plan_several_months">Several months</string>
-    <string name="plan_tap_a_square">Tap a square to see its month and change its target. Tap a month at the top to see it day by day.</string>
+    <string name="plan_tap_a_square">Tap a square to see its month, change its target or snooze it. Tap a month at the top to see it day by day.</string>
     <string name="plan_tap_income">Tap this month\'s Income to add what you expect to earn each month.</string>
-    <string name="plan_tap_later_month">Tap a later month to change its target.</string>
+    <string name="plan_tap_later_month">Tap a later month to change its target or snooze it. You can snooze this month too.</string>
     <string name="planned_funded">Planned: funded</string>
     <string name="planned_runs_short">Planned: runs short</string>
     <string name="planned_underfunded">Planned: underfunded</string>
@@ -4543,8 +4542,6 @@
     <string name="show_categories">Show categories</string>
     <string name="show_in_each_square">Show in each square</string>
     <string name="show_month_day_by_day">Show %1$s day by day</string>
-    <string name="skip_these_months">Skip these months</string>
-    <string name="skip_this_month">Skip this month</string>
     <string name="spending_in_later_months">Spending in later months</string>
     <string name="spread_evenly_over_the_days">spread evenly over the days</string>
     <string name="spread_over_the_months_until_then_and_back_after">Spread over the months until then, and back after.</string>
@@ -4684,4 +4681,15 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
     <string name="change">Change</string>
+    <string name="end_snooze">End snooze</string>
+    <string name="extra_payment_snoozed_until_month">Extra payment snoozed until %1$s</string>
+    <string name="name_is_no_longer_snoozed_for_month">%1$s is no longer snoozed for %2$s.</string>
+    <string name="name_is_snoozed_for_month">%1$s is snoozed for %2$s.</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">Only the minimum payment is asked for until then.</string>
+    <string name="snooze">Snooze</string>
+    <string name="snooze_extra_payment">Snooze extra payment</string>
+    <string name="snooze_these_months">Snooze these months</string>
+    <string name="snoozed_until_month">Snoozed until %1$s</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">The extra payment for %1$s is snoozed for %2$s.</string>
+    <string name="the_target_asks_for_nothing_until_then">The target asks for nothing until then.</string>
 </resources>

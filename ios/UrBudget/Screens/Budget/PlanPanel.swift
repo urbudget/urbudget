@@ -66,7 +66,7 @@ struct PlannerPanelView: View {
     private func finish() {
         let amount = panel.amount
         switch panel {
-        case .month(let edit) where !edit.can: planner.cancel()
+        case .month(let edit) where !edit.can || edit.asleep: planner.cancel()
         case .tool(let edit) where edit.value == 0: amount.problem = String(localized: "Enter an amount.")
         case .tool(let edit) where edit.value != nil && edit.refusal != nil: amount.problem = edit.refusal
         case .income: amount.keypad = false
@@ -97,7 +97,7 @@ private struct PlanPanelActions: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .lockedWhileSaving(saving)
-        } else if case .month(let edit) = panel, !edit.can {
+        } else if case .month(let edit) = panel, !edit.can || edit.asleep {
             Button { planner.cancel() } label: { wide(Text("Close")) }
                 .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
         } else {
@@ -152,7 +152,13 @@ private struct PlanMonthEditor: View {
                           close: planner.cancel) {
                 if !several, let row { StatePill(state: row.state, planned: edit.from > current) }
             }
-            if edit.can {
+            if edit.asleep, let until = edit.row?.snoozedUntil {
+                SnoozeNote(until: until, loan: edit.row?.loan == true) {
+                    SnoozeButton(label: String(localized: "End snooze"), on: true) { snooze(false) }
+                }
+                .padding(12)
+                .background(Color.urSnooze.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            } else if edit.can {
                 PlanAmountField(label: several ? String(localized: "Target each month") : String(localized: "Target"), amount: edit, base: edit.base)
                 if several, let low = edit.targets.min(), let high = edit.targets.max(), low != high {
                     Text(amounts: String(localized: "Now from \(money(low, store.currency)) to \(money(high, store.currency))"))
@@ -179,11 +185,18 @@ private struct PlanMonthEditor: View {
                     .font(.footnote).foregroundStyle(Color.secondary)
             }
             if !edit.keypad {
+                if edit.snoozable {
+                    SnoozeButton(label: edit.row?.loan == true ? String(localized: "Snooze extra payment")
+                        : several ? String(localized: "Snooze these months") : String(localized: "Snooze this month"), on: false, wide: true) { snooze(true) }
+                }
                 if !several, let row { figures(category, row, month: month, current: current) }
                 links(category, current: current)
             }
         }
     }
+
+    /// Among the changes not applied yet at once, as the calendar behind then shows.
+    private func snooze(_ on: Bool) { planner.snooze(edit.category, from: edit.from, through: edit.span.through, on: on) }
 
     private func monthsCount(_ count: Int) -> String { String(localized: "\(count) months", locale: .app) }
 
@@ -370,7 +383,10 @@ struct StatePill: View {
     var planned: Bool
 
     var body: some View {
-        Text(state.words(planned: planned))
+        HStack(spacing: 4) {
+            if state == .snoozed { Image(systemName: "moon.zzz.fill").accessibilityHidden(true) }
+            Text(state.words(planned: planned))
+        }
             .font(.caption.weight(.semibold))
             .foregroundStyle(state == .none || state == .empty ? Color.secondary : state.color)
             .lineLimit(2).multilineTextAlignment(.trailing)

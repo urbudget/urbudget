@@ -51,6 +51,14 @@ pub fn months(c: &Category, from: &str) -> Vec<String> {
     out
 }
 
+/// The first month after `month` that `c` isn't snoozed in.
+pub(crate) fn until(c: &Category, month: &str) -> String {
+    let next = |month: &str| crate::calendar::shift_month(month, 1).unwrap_or_default();
+    let mut at = next(month);
+    while crate::targets::snoozed_in(&target_changes::for_month(c, &at), &at) { at = next(&at); }
+    at
+}
+
 /// The month of a goal's own `goal_snoozed_at`, whatever form it has.
 fn stamped(goal: Option<&Value>) -> Option<String> {
     goal?.get("goal_snoozed_at")?.as_str()?.get(..7).filter(|month| valid_month(month)).map(str::to_owned)

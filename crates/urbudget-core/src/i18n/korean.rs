@@ -2041,6 +2041,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Kept the subcategory “{name}”: one device deleted it while the other still used it.", "한 기기에서 삭제했지만 다른 기기에서 아직 사용 중이어서 하위 카테고리 “{name}”을(를) 유지했어요."),
     ("A loan's plan sets this target, so it can't change from a later month.", "대출 플랜이 이 목표를 설정하므로 이후 달부터 변경할 수 없어요."),
     ("This category has no target to change from a later month.", "이 카테고리에는 이후 달부터 변경할 목표가 없어요."),
+    ("This category has no target to snooze.", "이 카테고리에는 일시 중지할 목표가 없어요."),
     ("A change due once can't be due before the month it starts.", "일회성 변경의 마감일은 시작 달보다 앞설 수 없어요."),
     ("Choose an interval from 1 to 100.", "1에서 100 사이의 간격을 선택하세요."),
     ("Choose a due date.", "납부 기한을 선택하세요."),

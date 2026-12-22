@@ -496,11 +496,13 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                 // plan's optional extra: what the row's Snooze button does (snooze.rs).
                 let snooze = if m.as_str() < as_of || payment_account[c].is_some() { None } else {
                     let (on, can) = match &linked {
-                        Some(loan) => (loan.effective.snoozed, loan.effective.unscheduled_extra > 0),
+                        Some(loan) => (loan.effective.snoozed && loan.effective.unscheduled_extra > 0, loan.effective.unscheduled_extra > 0),
                         None => (snoozed, cat.target > 0 && crate::ahead::asks_in(cat, &m)),
                     };
                     if on { Some(crate::snooze::Snooze::On) } else { can.then_some(crate::snooze::Snooze::Can) }
                 };
+                let snoozed_until = (snoozed || snooze == Some(crate::snooze::Snooze::On))
+                    .then(|| crate::snooze::until(&b.categories[c], &m));
                 let linked_goal = linked.is_some() || crate::funding::linked_loans(cat).is_some()
                     || crate::funding::linked_loans(&b.categories[c]).is_some();
                 let available_indicator = if available < 0 {
@@ -553,6 +555,7 @@ fn calculate_range_at(b: &Budget, month: &str, as_of: &str, day: Option<&str>, r
                     } else { 0 },
                     snoozed,
                     snooze,
+                    snoozed_until,
                     has_target: cat.target > 0 || linked_goal,
                     move_count: 0,
                     moved: false,

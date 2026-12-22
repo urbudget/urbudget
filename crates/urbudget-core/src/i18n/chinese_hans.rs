@@ -2041,6 +2041,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Kept the subcategory “{name}”: one device deleted it while the other still used it.", "已保留子分类“{name}”：一台设备将其删除，但另一台设备仍在使用。"),
     ("A loan's plan sets this target, so it can't change from a later month.", "此目标由贷款方案设定，无法设置从之后月份起变更。"),
     ("This category has no target to change from a later month.", "此分类没有可设置从之后月份起变更的目标。"),
+    ("This category has no target to snooze.", "此分类没有可暂停提醒的目标。"),
     ("A change due once can't be due before the month it starts.", "一次性到期变更的到期日不能早于其生效月份。"),
     ("Choose an interval from 1 to 100.", "请选择 1 到 100 之间的间隔。"),
     ("Choose a due date.", "请选择到期日。"),

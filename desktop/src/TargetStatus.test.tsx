@@ -165,7 +165,7 @@ it("waits for the engine's fields before the editor can save, and says when they
     expect(screen.queryByLabelText("Target behavior")).toBeNull();
     expect(screen.getByRole("button", { name: "Save target" })).toHaveProperty("disabled", true);
     const fields = { behaviour: "TB" as const, cadence: 1, interval: 1, weekday: 0, monthDay: 0, due: `${month}-28`, start: month };
-    await act(async () => answer({ fields, amount: 10000, snoozed: false, defaultFrom: "2026-11", kindWords: "Balance target", ahead: [] }));
+    await act(async () => answer({ fields, amount: 10000, defaultFrom: "2026-11", kindWords: "Balance target", ahead: [] }));
     expect(screen.getByLabelText("Target behavior")).toHaveProperty("value", "TB");
     expect(screen.getByRole("button", { name: "Save target" })).toHaveProperty("disabled", false);
     view.unmount();
@@ -179,28 +179,18 @@ it("waits for the engine's fields before the editor can save, and says when they
   }
 });
 
-// A new category's dialog opens on a new target as the engine opens one, and its snooze switch as
-// the engine reads it for a category that has a target.
-it("opens a new category's target and an editor's snooze switch as the engine reads them", async () => {
+// A new category's dialog opens on a new target as the engine opens one.
+it("opens a new category's target as the engine reads it", async () => {
   standInTargetFields(null);
   const fields = { behaviour: "set" as const, cadence: 1, interval: 1, weekday: 0, monthDay: 0, due: `${month}-28`, start: month };
-  const engineRead = vi.spyOn(api, "engineRead").mockResolvedValue({ fields, amount: 0, snoozed: false } as never);
+  const engineRead = vi.spyOn(api, "engineRead").mockResolvedValue({ fields, amount: 0 } as never);
   try {
-    const view = render(<CategoryForm budget={demoBudget()} groups={["Bills"]} month={month} currentMonth={month} close={noop} transform={async () => {}} />);
+    render(<CategoryForm budget={demoBudget()} groups={["Bills"]} month={month} currentMonth={month} close={noop} transform={async () => {}} />);
     expect(engineRead).toHaveBeenCalledWith(expect.anything(), "targetFields", { month, newCategory: true }, expect.anything(), undefined);
     expect(await screen.findByLabelText("Target behavior")).toHaveProperty("value", "set");
-    view.unmount();
-    engineRead.mockResolvedValue({ fields, amount: 10000, snoozed: true } as never);
-    render(<TargetEditor category={category} budget={{ ...demoBudget(), categories: [category] }} month={month} currentMonth={month} open onOpenChange={noop} onSaved={noop} transform={async () => {}} />);
-    expect(await screen.findByRole("checkbox", { name: "Snooze target this month" })).toHaveProperty("checked", true);
   } finally {
     engineRead.mockRestore();
   }
-});
-
-it("the inspector passes the viewed month into its target editor", () => {
-  inspector([category], [row], [category], true, "2026-11");
-  expect(screen.queryByLabelText(/Snooze target/)).toBeNull();
 });
 
 describe.each(["inspector", "dialog"] as const)("%s target editing", (editor) => {
@@ -215,22 +205,18 @@ describe.each(["inspector", "dialog"] as const)("%s target editing", (editor) =>
   }
 
   // The engine keeps the stored goal (an old snooze, an import's fields) when only the amount
-  // changes (target_changes/form.rs): the editor sends the fields as they opened, and no snooze.
-  it("sends a changed amount with the fields as they opened, and no snooze outside the current month", async () => {
+  // changes (target_changes/form.rs): the editor sends the fields as they opened. Snoozing is a
+  // button of its own (Snooze.tsx), so the form has no switch for it in any month.
+  it.each([month, "2026-11"])("sends a changed amount with the fields as they opened, and nothing of a snooze (%s)", async (shown) => {
     const c = { ...category, goal: { goal_type: "NEED", goal_snoozed_at: "2026-09-01", imported: "retained" } };
-    const sent = renderEditor(c, "2026-11");
-    expect(screen.queryByLabelText(/Snooze target/)).toBeNull();
+    const sent = renderEditor(c, shown);
+    expect(screen.queryByRole("checkbox", { name: /snooze/i })).toBeNull();
     const amount = screen.getByLabelText(editor === "inspector" ? "Amount" : "Target amount");
     fireEvent.change(amount, { target: { value: "125" } });
     await act(async () => void fireEvent.submit(amount.closest("form")!));
     const save = sent.find((a) => a.type === "setTarget") as { form: TargetForm };
-    expect(save.form).toMatchObject({ amount: 12500, month: "2026-11", from: null, newChange: false });
+    expect(save.form).toMatchObject({ amount: 12500, month: shown, from: null, newChange: false });
     expect(save.form.fields).toEqual(save.form.opened);
     expect(save.form).not.toHaveProperty("snoozed");
-  });
-
-  it("never offers snooze for a card payment target", () => {
-    renderEditor({ ...category, paymentAccountId: "card" }, month);
-    expect(screen.queryByLabelText(/Snooze target/)).toBeNull();
   });
 });

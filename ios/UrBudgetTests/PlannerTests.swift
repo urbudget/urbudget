@@ -52,14 +52,65 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(edit.edits.isEmpty)
     }
 
-    func testAChangeStartingThereOpensFromThenOnAndSkippingIsForSomeMonthsOnly() {
+    func testAChangeStartingThereOpensFromThenOn() {
         let changed = plan(["changes": ["food": [["from": "2027-02", "through": .null, "froms": ["2027-02"], "amount": 50_000, "pending": false, "removed": false, "saved": true]]]])
         let edit = PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-02", before: changed)
         XCTAssertTrue(edit.starts)
         XCTAssertEqual(edit.reach, .on)
-        XCTAssertFalse(edit.choices.contains { $0.value == 0 }, "no skipping every month from then on")
-        edit.reach = .only
-        XCTAssertTrue(edit.choices.contains { $0.value == 0 })
+        XCTAssertFalse(edit.choices.contains { $0.value == 0 }, "a month is left out by snoozing it, not by asking for nothing")
+    }
+
+    /// What each month's row says of its snooze: `asleep` months are snoozed, each until the first
+    /// month after it that isn't.
+    private func sleeping(_ asleep: Set<String>, snoozes: JSON = [:]) -> Plan {
+        let months = (0...6).map { i -> JSON in
+            let month = Dates.addMonths("2026-12", i), on = asleep.contains(month)
+            var row: JSON = ["id": "food", "monthTarget": .int(on ? 0 : 50_000), "hasTarget": true, "snooze": on ? "on" : "can", "snoozed": .bool(on)]
+            if on { row["snoozedUntil"] = .string((1...).lazy.map { Dates.addMonths(month, $0) }.first { !asleep.contains($0) } ?? "") }
+            return ["month": .string(month), "planned": .bool(i > 0), "expected": [], "ending": [:], "categories": [row]]
+        }
+        return plan(["months": .array(months), "snoozes": snoozes])
+    }
+
+    func testAMonthOrSeveralAreSnoozedAndWoken() {
+        let awake = sleeping([]), asleep = sleeping(["2027-02", "2027-03"])
+        // This month too, though its target is changed on the Budget page.
+        let now = PlanMonthEdit(category: groceries, from: "2026-12", through: "2026-12", before: awake)
+        XCTAssertTrue(now.snoozable)
+        XCTAssertFalse(now.can)
+        let month = PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-02", before: asleep)
+        XCTAssertTrue(month.asleep, "nothing to change in a month that asks for nothing")
+        XCTAssertFalse(month.snoozable)
+        XCTAssertEqual(month.row?.snoozedUntil, "2027-04")
+        XCTAssertEqual(month.row?.state, .snoozed)
+        XCTAssertEqual(PlanState.snoozed.words(planned: true), String(localized: "Snoozed"), "never No target")
+        // Several with one of them awake can still be snoozed together.
+        XCTAssertTrue(PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-04", before: asleep).snoozable)
+        XCTAssertTrue(PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-03", before: asleep).asleep)
+    }
+
+    /// Ending a snooze made here takes it back, rather than adding a change that undoes it; one the
+    /// budget has takes a change of its own.
+    func testASnoozeMadeHereIsTakenBackAndASavedOneEnded() {
+        let planner = Planner(current: "2026-12", start: "2026-01")
+        planner.take(saved: loaded(sleeping([])), tried: Loaded())
+        planner.open(groceries, from: "2027-02", through: "2027-02")
+        planner.snooze("food", from: "2027-02", through: "2027-02", on: true)
+        XCTAssertNil(planner.panel, "the square behind shows it, over what's to apply")
+        XCTAssertEqual(planner.draft.edits, [.snooze(category: "food", from: "2027-02", through: "2027-02", on: true)])
+        planner.snooze("food", from: "2027-02", through: "2027-02", on: false)
+        XCTAssertTrue(planner.draft.isEmpty)
+
+        let saved = sleeping(["2027-02"], snoozes: ["food": [["from": "2027-02", "through": "2027-02", "pending": false, "removed": false]]])
+        planner.take(saved: loaded(saved, stamp: 2), tried: Loaded())
+        planner.snooze("food", from: "2027-02", through: "2027-02", on: false)
+        XCTAssertEqual(planner.draft.edits, [.snooze(category: "food", from: "2027-02", through: "2027-02", on: false)])
+        planner.snooze("food", from: "2027-02", through: "2027-02", on: true)
+        XCTAssertTrue(planner.draft.isEmpty)
+        // A step that isn't the whole of it stays: March is woken alone, after two were snoozed.
+        planner.snooze("food", from: "2027-02", through: "2027-03", on: true)
+        planner.snooze("food", from: "2027-03", through: "2027-03", on: false)
+        XCTAssertEqual(planner.draft.steps.count, 2)
     }
 
     func testAMonthThatHappenedOrATargetThatDoesntAddUpChangesNothing() {
@@ -67,10 +118,11 @@ final class PlannerTests: XCTestCase {
         var card = groceries
         card["paymentAccountId"] = "visa"
         XCTAssertFalse(PlanMonthEdit(category: card, from: "2027-02", through: "2027-02", before: plan()).can)
-        // One that saves up by a date changes from a month on, and never for several.
-        let dated = PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-04", before: plan(addsUp: false))
+        // One that saves up by a date changes from a month on, and never for several, which can only be snoozed.
+        let dated = PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-02", before: plan(addsUp: false))
         XCTAssertTrue(dated.can)
         XCTAssertEqual(dated.reach, .on)
+        XCTAssertFalse(PlanMonthEdit(category: groceries, from: "2027-02", through: "2027-04", before: plan(addsUp: false)).can)
     }
 
     func testTheToolsAskForMoreOrSaySoWhereTheyCant() {
@@ -194,6 +246,13 @@ final class PlannerTests: XCTestCase {
         XCTAssertTrue(filtered.groups.isEmpty)
         XCTAssertEqual(CalendarModel(plan: plan(), original: nil, budget: budget, show: .target, only: .attention, keeping: "food").groups.count, 1,
                        "the one being changed stays listed")
+        // A snoozed month shows the moon, in its own colour, not an amount or No target.
+        let asleep = CalendarModel(plan: sleeping(["2027-02"]), original: sleeping([]), budget: budget, show: .target, only: .all, keeping: nil)
+        XCTAssertEqual(asleep.groups[0].rows[0].cells.map(\.asleep), [false, false, true, false, false, false, false])
+        XCTAssertEqual(asleep.groups[0].rows[0].cells[2].state, .snoozed)
+        XCTAssertTrue(asleep.groups[0].rows[0].cells[2].changed)
+        XCTAssertTrue(asleep.anySnoozed)
+        XCTAssertFalse(model.anySnoozed)
         // Two amounts that read the same in short are told apart.
         XCTAssertEqual(CalendarModel.compact(2_180_000, was: 2_200_000), "21.8K")
         XCTAssertEqual(CalendarModel.compact(2_200_000), "22K")
@@ -253,6 +312,29 @@ final class PlannerTests: XCTestCase {
         let undone = try await store.plan(from: current, to: Dates.addMonths(current, 6))
         XCTAssertEqual(undone.row(id, next)?.target, saved.row(id, next)?.target)
         XCTAssertEqual(undone.changes[id] ?? [], saved.changes[id] ?? [])
+
+        // Snoozed next month: its target asks for nothing then, and goes on the month after.
+        let asleep = try await store.plan(from: current, to: after, edits: [PlanEdit.snooze(category: id, from: next, through: next, on: true).json])
+        XCTAssertEqual(asleep.row(id, next)?.snoozedUntil, after)
+        XCTAssertEqual(asleep.row(id, next)?.target, 0)
+        XCTAssertEqual(asleep.row(id, after)?.target, saved.row(id, after)?.target)
+        XCTAssertEqual(asleep.snoozes[id]?.map(\.when), [Plan.only(Dates.monthLabel(next))])
+        XCTAssertEqual(asleep.snoozes[id]?.first?.pending, true)
+        try await store.committing(asleep.steps.map { ($0.text("method"), $0["params"]) })
+        let slept = try await store.plan(from: current, to: after)
+        XCTAssertEqual(slept.row(id, next)?.snooze, true)
+        XCTAssertEqual(slept.snoozes[id]?.first?.pending, false)
+
+        // This month from its own button, and back again.
+        func row() -> JSON? { store.summary?.rows("categories").first { $0.text("id") == id } }
+        XCTAssertEqual(Snooze.isOn(row()), false)
+        Snooze.toggle(store, category: category, row: row())
+        await withCheckedContinuation { done in store.afterPending { done.resume() } }
+        XCTAssertEqual(Snooze.isOn(row()), true)
+        XCTAssertEqual(row()?.text("snoozedUntil"), after, "next month is snoozed too")
+        Snooze.toggle(store, category: category, row: row())
+        await withCheckedContinuation { done in store.afterPending { done.resume() } }
+        XCTAssertEqual(Snooze.isOn(row()), false)
 
         // Expected income, saved at once.
         let income = try await store.plan(from: current, to: next, edits: [PlanEdit.income(month: next, amount: 500_000, only: true)])

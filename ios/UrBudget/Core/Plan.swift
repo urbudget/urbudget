@@ -14,12 +14,14 @@ enum PlanEdit: Hashable, Sendable {
     case raise(category: String, from: String, through: String?, extra: Int64, savesFor: Int64? = nil)
     /// Takes away the change that starts in `from`, with the one that puts the target back.
     case remove(category: String, from: String)
+    /// Snoozes the months from `from` through `through`, or ends their snoozes.
+    case snooze(category: String, from: String, through: String, on: Bool)
     /// How the Forecast counts the target: "automatic", "everyday" or "setAside".
     case treatment(category: String, String)
 
     var category: String {
         switch self {
-        case .target(let id, _, _, _), .raise(let id, _, _, _, _), .remove(let id, _), .treatment(let id, _): id
+        case .target(let id, _, _, _), .raise(let id, _, _, _, _), .remove(let id, _), .snooze(let id, _, _, _), .treatment(let id, _): id
         }
     }
 
@@ -27,7 +29,7 @@ enum PlanEdit: Hashable, Sendable {
     var from: String? {
         switch self {
         case .target(_, let from, _, _), .raise(_, let from, _, _, _): from
-        case .remove, .treatment: nil
+        case .remove, .snooze, .treatment: nil
         }
     }
 
@@ -41,6 +43,8 @@ enum PlanEdit: Hashable, Sendable {
                     "savesFor": savesFor.map(JSON.int) ?? .null]
         case .remove(let id, let from):
             return ["type": "remove", "categoryId": .string(id), "from": .string(from)]
+        case .snooze(let id, let from, let through, let on):
+            return ["type": "snooze", "categoryId": .string(id), "from": .string(from), "through": .string(through), "on": .bool(on)]
         case .treatment(let id, let treatment):
             return ["type": "treatment", "categoryId": .string(id), "treatment": .string(treatment)]
         }
@@ -53,17 +57,17 @@ enum PlanEdit: Hashable, Sendable {
     }
 }
 
-/// How a category stands in a month, by the budget's own rules (its Overspent, Underfunded and
-/// Overfunded views), worst first: a group shows its categories' worst.
+/// How a category stands in a month, by the budget's own rules (its Overspent, Underfunded,
+/// Overfunded and Snoozed views), worst first: a group shows its categories' worst.
 enum PlanState: Int, CaseIterable, Sendable {
-    case overspent, underfunded, overfunded, funded, none, empty
+    case overspent, underfunded, overfunded, funded, snoozed, none, empty
 
     init(row: JSON) {
         let s = CategoryStatus(summary: row)
         if s.status == "negative" || s.status == "credit" { self = .overspent }
         else if row.long("removableSurplus") > 0 { self = .overfunded }
         else if s.status == "underfunded" { self = .underfunded }
-        else { self = row.flag("hasTarget") && !s.snoozed ? .funded : .none }
+        else { self = s.snoozed ? .snoozed : row.flag("hasTarget") ? .funded : .none }
     }
 
     /// In the Budget page's words. A later month below zero "runs short": what the plan expects,
@@ -74,6 +78,7 @@ enum PlanState: Int, CaseIterable, Sendable {
         case .underfunded: planned ? String(localized: "Planned: underfunded") : String(localized: "Underfunded")
         case .overspent: planned ? String(localized: "Planned: runs short") : String(localized: "Overspent")
         case .overfunded: String(localized: "Overfunded")
+        case .snoozed: String(localized: "Snoozed")
         case .none: String(localized: "No target")
         case .empty: String(localized: "Not in the budget yet")
         }
@@ -88,6 +93,12 @@ struct PlanRow: Hashable, Sendable {
     var activity: Int64
     var available: Int64
     var state: PlanState
+    /// What its Snooze button does: true to end its snooze, false to snooze it, nil for neither.
+    var snooze: Bool?
+    /// While it's snoozed, the month it asks again.
+    var snoozedUntil: String?
+    /// Its target is a linked loan's plan, of which only the extra payment can be snoozed.
+    var loan: Bool
 
     init(_ json: JSON) {
         target = json.long("monthTarget")
@@ -96,6 +107,9 @@ struct PlanRow: Hashable, Sendable {
         activity = json.long("activity")
         available = json.long("available")
         state = PlanState(row: json)
+        snooze = Snooze.isOn(json)
+        snoozedUntil = json["snoozedUntil"].isNull ? nil : json.text("snoozedUntil")
+        loan = json["effectiveTarget"].isObject
     }
 }
 
@@ -207,6 +221,25 @@ struct PlanChange: Equatable, Sendable {
     }
 }
 
+/// Months of a category snoozed, a run of them that are alike (plan/edits.rs `Snoozed`).
+struct PlanSnooze: Equatable, Sendable {
+    var from: String
+    var through: String
+    /// Snoozed, or woken, by the edits, so not saved yet.
+    var pending: Bool
+    var removed: Bool
+
+    init(_ json: JSON) {
+        from = json.text("from")
+        through = json.text("through")
+        pending = json.flag("pending")
+        removed = json.flag("removed")
+    }
+
+    /// "Only March 2027" or "Mar 2027 to May 2027".
+    var when: String { through == from ? Plan.only(Dates.monthLabel(from)) : Plan.span(from, through) }
+}
+
 /// The plan `budget_plan` answers, with the steps that save the edits it was asked with.
 struct Plan: Sendable {
     /// This answer, apart from any other: what's worked out from it is worked out again for another.
@@ -219,6 +252,7 @@ struct Plan: Sendable {
     var targets: [String: [PlanTarget]]
     var steps: [JSON]
     var changes: [String: [PlanChange]]
+    var snoozes: [String: [PlanSnooze]]
     var incomeChanges: [PlanChange]
 
     init(_ json: JSON) {
@@ -249,6 +283,7 @@ struct Plan: Sendable {
         }
         steps = json["steps"].array
         changes = json["changes"].object.mapValues { $0.array.map(PlanChange.init) }
+        snoozes = json["snoozes"].object.mapValues { $0.array.map(PlanSnooze.init) }
         incomeChanges = json.rows("incomeChanges").map(PlanChange.init)
     }
 
@@ -418,6 +453,24 @@ struct PlanDraft: Equatable, Sendable {
             step.contains { $0.category == category && $0.from.map(change.froms.contains) == true }
         }
         if change.saved { steps.append([.remove(category: category, from: change.from)]) }
+    }
+
+    /// Snoozes months, or ends their snoozes, as a step of its own. Where taking away the step that
+    /// did the opposite is enough, that's all it does, rather than adding one that undoes it.
+    /// `saved`: the months the saved budget has snoozed.
+    mutating func snooze(_ category: String, from: String, through: String, on: Bool, saved: Set<String>) {
+        let without = steps.filter { $0 != [.snooze(category: category, from: from, through: through, on: !on)] }
+        if without.count < steps.count {
+            var asleep = saved
+            for case .snooze(category, let first, let last, let on) in without.flatMap({ $0 }) {
+                if on { asleep.formUnion(Plan.each(first, last)) } else { asleep.subtract(Plan.each(first, last)) }
+            }
+            if Plan.each(from, through).allSatisfy({ asleep.contains($0) == on }) {
+                steps = without
+                return
+            }
+        }
+        steps.append([.snooze(category: category, from: from, through: through, on: on)])
     }
 
     /// How the Forecast counts a category's target: the last choice alone, and none when it's what's saved.

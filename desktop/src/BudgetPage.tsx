@@ -12,10 +12,12 @@ import {
   History,
   Info,
   ListPlus,
+  MoonStar,
   Pencil,
   Plus,
   Rows2,
   Rows3,
+  Sun,
   Target,
   Trash2,
   TriangleAlert,
@@ -30,6 +32,7 @@ import { useNeedsCategory } from "./needsCategory";
 import { CategoryRow, GroupRow, NameInput, UncategorizedRow, categoryState, noFigures, type CategorySummary, type Dnd, type Drop } from "./CategoryRow";
 import { BudgetInspector } from "./BudgetInspector";
 import { Planner, type PlanFocus, type PlannerDrafts } from "./Planner";
+import { snoozeTarget } from "./Snooze";
 import { SetupCard, setupCardKind, useSetupMark } from "./SetupWalkthrough";
 import { GuideTipCard, PageHelpButton, useBudgetActions, type BudgetAction, type BudgetPageState, type BudgetView } from "./Guide";
 import { JourneyCard } from "./GuideHabit";
@@ -470,6 +473,18 @@ export function BudgetPage({
   );
   const undoRef = useRef(undo);
   undoRef.current = undo;
+  // Snoozes a category's target for the month shown, or ends that: its card's button and its menu.
+  const snooze = async (c: Category, on: boolean) => {
+    if (!(await act(() => snoozeTarget(c.id, month, on)))) return;
+    toast({
+      message: !on ? t("{name} is no longer snoozed for {month}.", { name: c.name, month: monthName(month) })
+        : summariesRef.current.get(c.id)?.effectiveTarget ? t("The extra payment for {name} is snoozed for {month}.", { name: c.name, month: monthName(month) })
+        : t("{name} is snoozed for {month}.", { name: c.name, month: monthName(month) }),
+      action: undoRef.current ? { label: t("Undo"), onClick: undoRef.current } : undefined,
+    });
+  };
+  const snoozeRef = useRef(snooze);
+  snoozeRef.current = snooze;
   const categoryMenu = useCallback(
     (c: Category, x: number, y: number) => {
       const withUndo = (message: string) =>
@@ -488,6 +503,13 @@ export function BudgetPage({
             setTargetFor(c.id);
           },
         },
+        ...(s?.snooze
+          ? [{
+              label: s.snooze === "on" ? t("End snooze") : s.effectiveTarget ? t("Snooze extra payment") : t("Snooze this month"),
+              icon: s.snooze === "on" ? <Sun size={14} /> : <MoonStar size={14} />,
+              onSelect: () => snoozeRef.current(c, s.snooze !== "on"),
+            }]
+          : []),
         // Request 35: how a category gets its first subcategory from the budget, and more after it.
         ...(!c.hidden && subcategoryIndex(budgetRef.current).canHaveChildren(c.id)
           ? [{ label: t("Add subcategory…"), icon: <ListPlus size={14} />, onSelect: () => startAddingSubcategory(c.id) }]
@@ -1247,6 +1269,7 @@ export function BudgetPage({
           onTargetOpen={(open) => setTargetFor(open && selected.length === 1 ? selected[0] : null)}
           onSaved={undoToast}
           onPlan={(id) => setPlanner({ categoryId: id, month })}
+          onSnooze={(c, on) => void snooze(c, on)}
           onShowView={(next) => {
             setMembers(null);
             setView(next);

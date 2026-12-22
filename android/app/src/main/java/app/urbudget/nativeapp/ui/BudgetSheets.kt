@@ -22,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.sp
 import app.urbudget.nativeapp.AmountPrivacy
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.Snooze
 import app.urbudget.nativeapp.EffectiveTargets
 import app.urbudget.nativeapp.Money
 import app.urbudget.nativeapp.fillPhrase
@@ -157,6 +159,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     val state = remember(total) { CategoryStatuses.of(total) }
     // The month's version of the target (Request 59): a change's, when its row says one is in effect.
     val shownTarget = remember(category, total) { TargetChanges.inMonth(category, total) }
+    // Whether the month has a target to show and edit: an amount, a goal, or a linked loan's plan.
+    val hasTarget = shownTarget.optLong("target") > 0 || shownTarget.optJSONObject("goal") != null || EffectiveTargets.linked(category, total)
     // The row's target in the engine's words, every kind of it (the budget row leaves out some).
     val line = remember(total) { CategoryStatuses.line(total) }
     // Where it starts is taken again each time it's asked for ([ask] counts them): docked beside the budget
@@ -273,7 +277,7 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     }
                     TargetBar(state.progress, state.status, Modifier.padding(top = 6.dp).fillMaxWidth(.7f), state.eventually > 0 && state.needed == 0L)
                 } else if (state.indicator == "snoozed") {
-                    Text(stringResource(R.string.category_snoozed), Modifier.padding(top = 6.dp), color = ur.muted, style = MaterialTheme.typography.bodySmall)
+                    SnoozedPill(Modifier.padding(top = 8.dp))
                 }
             }
             ListCard(Modifier.padding(horizontal = Gutter)) {
@@ -296,13 +300,11 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                 val (from, through) = monthBounds(month)
                 ListRow(stringResource(R.string.budget_activity), value = money(total?.optLong("activity") ?: 0, currency),
                     onClick = { transactions(if (payment) RegisterTarget(account = paymentAccount, from = from, through = through) else RegisterTarget(category = id, from = from, through = through)) },
-                    divider = (total?.optLong("upcoming") ?: 0) > 0 || total?.optBoolean("hasTarget") == true)
-                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency), divider = total.optBoolean("hasTarget"))
-                val linked = EffectiveTargets.of(total)
-                if (linked != null) LinkedTargetRows(linked, currency, editPlan)
-                else if (shownTarget.optLong("target") > 0) ListRow(stringResource(R.string.target_label), subtitle = rememberTargetWords(vm, budget, id, month),
-                    value = money(shownTarget.optLong("target"), currency), onClick = { page = "target" })
+                    divider = (total?.optLong("upcoming") ?: 0) > 0)
+                if ((total?.optLong("upcoming") ?: 0) > 0) ListRow(stringResource(R.string.category_upcoming), subtitle = stringResource(R.string.category_upcoming_detail), value = money(total!!.optLong("upcoming"), currency))
             }
+            if (hasTarget) TargetCard(category, total, shownTarget.optLong("target"), rememberTargetWords(vm, budget, id, month), currency, editPlan,
+                snooze = { toggleSnooze(category, total, month, budget, vm, toast) }, buttons = !editingAssigned)
             // Request 35: this month's Spending by subcategory, beside Activity (which stays as the budget counts it).
             if (!editingAssigned && !payment) ActivityByChild(vm, budget, total, id, month, currency) { choice ->
                 val (from, through) = monthBounds(month)
@@ -322,12 +324,8 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
                     PrimaryButton(stringResource(R.string.card_make_payment), { payCard(paymentAccount) }, Modifier.fillMaxWidth().padding(horizontal = Gutter).padding(top = 14.dp), icon = Icons.Outlined.CreditCard)
                 Row(Modifier.fillMaxWidth().padding(horizontal = Gutter, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton(stringResource(R.string.move_money), { move(if (available < 0) "from" else "to") }, Modifier.weight(1f), icon = Icons.Outlined.SwapHoriz)
-                    SecondaryButton(when {
-                        EffectiveTargets.linked(category, total) -> stringResource(R.string.target_edit_plan)
-                        shownTarget.optLong("target") > 0 || shownTarget.optJSONObject("goal") != null -> stringResource(R.string.target_edit)
-                        else -> stringResource(R.string.target_create)
-                    }, editPlan,
-                        Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
+                    // A target is edited on its own card above; without one, this makes it.
+                    if (!hasTarget) SecondaryButton(stringResource(R.string.target_create), editPlan, Modifier.weight(1f), icon = Icons.Outlined.TrackChanges)
                 }
                 ListCard(Modifier.padding(horizontal = Gutter)) {
                     if (openPlan != null) ListRow(stringResource(R.string.open_its_plan), icon = Icons.Outlined.CalendarMonth, onClick = openPlan, divider = true)
@@ -390,6 +388,26 @@ internal fun CategorySheet(category: JSONObject, budget: JSONObject, total: JSON
     // As Hide does, a move closes the sheet: the list shows where it went, with Undo in reach.
     if (regrouping) CompositionLocalProvider(LocalSheetPane provides false) {
         MoveCategoryToGroup(category, budget, vm, arrange, close = { regrouping = false }, moved = close)
+    }
+}
+
+/**
+ * The month's target in one place: whether it's snoozed, what it asks for ([words] and [target], or a
+ * linked loan's plan), and what can be done with it. The [buttons] step aside while an amount is typed.
+ */
+@Composable
+private fun TargetCard(category: JSONObject, total: JSONObject?, target: Long, words: String?, currency: String, edit: () -> Unit, snooze: () -> Unit, buttons: Boolean) {
+    val linked = EffectiveTargets.of(total)
+    val on = Snooze.isOn(total)
+    Text(stringResource(R.string.target_label), Modifier.padding(start = Gutter + 4.dp, top = 16.dp, bottom = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, color = ur.text)
+    ListCard(Modifier.padding(horizontal = Gutter).testTag("target-card")) {
+        Snooze.until(total)?.let { SnoozeNote(it, loan = linked != null) }
+        if (linked != null) LinkedTargetRows(linked, currency, edit)
+        else if (target > 0) ListRow(words ?: stringResource(R.string.target_label), value = money(target, currency))
+        if (buttons) EvenOrStacked(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = if (linked == null && target > 0) 0.dp else 10.dp, bottom = 12.dp)) {
+            SecondaryButton(stringResource(if (EffectiveTargets.linked(category, total)) R.string.target_edit_plan else R.string.target_edit), edit, icon = Icons.Outlined.Edit)
+            if (on != null) SnoozeButton(stringResource(Snooze.label(on, linked != null, short = true)), on, snooze)
+        }
     }
 }
 
@@ -606,8 +624,8 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, total: JSONOb
         val versions = remember(total) { TargetChanges.of(total) }
         val version = open
         // The fields as the engine reads them from the version's stored target (target_changes/form.rs
-        // `targetFields`): the category's own, a change's, or for a new change the one in effect then, less its
-        // snooze. Read afresh for each opening (its own scope), so one from before a save never fills the form.
+        // `targetFields`): the category's own, a change's, or for a new change the one in effect then.
+        // Read afresh for each opening (its own scope), so one from before a save never fills the form.
         val opening = remember { java.util.UUID.randomUUID().toString() }
         val fields = rememberPage(vm, "target:fields", opening) {
             suspend fun read(from: String?) = vm.await("targetFields", JSONObject().put("categoryId", category.text("id")).put("month", month).put("from", from)
@@ -631,7 +649,7 @@ private fun TargetEditor(category: JSONObject, budget: JSONObject, total: JSONOb
 
 /**
  * One version of a target, as the desktop's editor edits it: the four behaviours, the amount on the
- * keypad, how often it repeats and from when, and snoozing for this month. Its tour (the amount, the
+ * keypad, how often it repeats and from when. Its tour (the amount, the
  * kinds, how often, when it's due) is its ?'s, and starts by itself once on the practice budget.
  * The version in effect in the month shown ([home]) also lists the changes ahead; a change's month is
  * its start, so it has no Starts field, and only the category's own target says how the Forecast counts it.
@@ -661,15 +679,6 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
     var weekday by remember { mutableStateOf(f.optInt("weekday").toString()) }
     var monthDay by remember { mutableStateOf(f.optInt("monthDay").toString()) }
     var start by remember { mutableStateOf(f.text("start").ifBlank { month }) }
-    // Whether it's snoozed for the month shown, as the engine opened it (`targetFields` snoozed). Beside a docked
-    // sheet the month can change: it's read again for that month, and until it's read (null) a save leaves the
-    // snooze as it is, so saving in a month never clears a snooze the switch didn't show.
-    val openedMonth = remember { month }
-    var snoozed by remember(month) { mutableStateOf(if (month == openedMonth) opened.optBoolean("snoozed") else null) }
-    if (month != openedMonth) LaunchedEffect(month) {
-        vm.await("targetFields", JSONObject().put("categoryId", id).put("month", month).put("from", openedFrom)
-            .put("newChange", version == TargetVersion.New)).getOrNull()?.let { snoozed = it.optBoolean("snoozed") }
-    }
     var error by remember { mutableStateOf<String?>(null) }
     // A save or removal on its way: Save waits, and the form stays until it's saved (C-14).
     var saving by remember { mutableStateOf(false) }
@@ -684,26 +693,23 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
     // A target due once can't be due before the month it starts (its Starts, or a change's From): the date picker begins there.
     val earliestDue = earliestTargetDue(if (version == TargetVersion.Base) start else from, targetDueOnce(behaviour, cadence))
     val payment = category.text("paymentAccountId").isNotBlank()
-    // Snoozing is for the month shown (this one), so only the version in effect then has it; the switch once there's a target.
-    val snoozeMonth = home && month == YearMonth.now().toString() && !payment
-    val snoozable = snoozeMonth && saved
     val options = targetBehaviours + listOfNotNull(
         if (openedBehaviour == "MF") Triple("MF", R.string.target_kind_monthly_funding, R.string.target_behaviour_monthly_funding_hint) else null,
         if (openedBehaviour == "DEBT") Triple("DEBT", R.string.target_behaviour_debt, R.string.target_behaviour_debt_hint) else null,
     )
     retainEditorDraft(vm, "target", openedBudget, JSONObject().put("categoryId", id).put("behaviour", behaviour)
         .put("amountExpression", pad.text).put("due", due).put("cadence", cadence).put("interval", interval).put("weekday", weekday)
-        .put("monthDay", monthDay).put("start", start).put("snoozed", snoozed)
+        .put("monthDay", monthDay).put("start", start)
         .apply { if (version != TargetVersion.Base) put("from", from) })
     // The fields as the form opened: the engine rewrites only the timing that changed from them.
     val openedFields = remember { TargetFields(behaviour, cadence, interval, weekday, monthDay, due, start) }
     /** The form as it would be saved for [amount]: the engine builds the goal from it (target_changes/form.rs). */
     fun formFor(amount: Long): JSONObject = targetForm(TargetFields(behaviour, cadence, interval, weekday, monthDay, due, start), openedFields,
-        amount, month, from.takeIf { version != TargetVersion.Base }, version == TargetVersion.New, snoozed.takeIf { snoozeMonth })
+        amount, month, from.takeIf { version != TargetVersion.Base }, version == TargetVersion.New)
     // The engine's word on the treatment, for the category's own target alone: a change doesn't say how the Forecast counts it.
     val forecast = if (version == TargetVersion.Base) {
         // One the engine can't save yet (no amount, a date it refuses) previews the saved target.
-        val draft = remember(forecastAmount, behaviour, due, cadence, interval, weekday, monthDay, start, snoozed, month) { formFor(forecastAmount).toString() }
+        val draft = remember(forecastAmount, behaviour, due, cadence, interval, weekday, monthDay, start, month) { formFor(forecastAmount).toString() }
         rememberPage(vm, "target:forecastTreatment", id to draft, budget) {
             vm.await("forecastTreatment", forecastTreatmentParams(id, LocalDate.now().toString(), JSONObject(draft))).getOrThrow()
         }.value
@@ -853,7 +859,6 @@ private fun TargetForm(category: JSONObject, budget: JSONObject, month: String, 
                         // A target due once moves its date along when it would be due before it starts (Request 65).
                         if (behaviour != "TB" && version == TargetVersion.Base) MonthField(start, { start = it; due = targetDueFrom(due, it, targetDueOnce(behaviour, cadence)) },
                             stringResource(R.string.target_starts), startLimits)
-                        if (snoozable) ListCard { SwitchRow(stringResource(R.string.target_snooze), snoozed == true, { snoozed = it }, subtitle = stringResource(R.string.target_snooze_detail)) }
                         forecast?.let { read -> ForecastTreatmentField(read, treatment, currency) { treatment = it } }
                         // The month's own version lists what changes after it, and plans another (not for a target of no ordinary kind).
                         if (home && saved && TargetChanges.ordinary(category)) TargetChangesAhead(changes.filter { it.from > month }, aheadWords, currency,

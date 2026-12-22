@@ -212,6 +212,7 @@ internal fun BudgetScreen(budget: JSONObject, summary: JSONObject?, month: Strin
             CategoryAction.Assign -> showCategory(row.id, assign = true)
             CategoryAction.MoveMoney -> moving = MoveRequest(row.id, if (row.available < 0) "from" else "to")
             CategoryAction.Target -> showCategory(row.id, start = "target")
+            CategoryAction.Snooze -> budget.row("categories", row.id)?.let { toggleSnooze(it, summary?.rows("categories")?.firstOrNull { total -> total.text("id") == row.id }, month, budget, vm, toast) }
             CategoryAction.NameGroupNote -> showCategory(row.id, start = "details")
             CategoryAction.MoveToGroup -> regrouping = row.id
             CategoryAction.AddSubcategory -> addingChild = row.id
@@ -1095,7 +1096,7 @@ private fun GroupBand(name: String, open: Boolean, rows: List<CategoryRowModel>,
 }
 
 /** What a category's long press can do (Request 71), each as the app already does it elsewhere. */
-internal enum class CategoryAction { Details, Assign, MoveMoney, Target, NameGroupNote, MoveToGroup, AddSubcategory, Hide, Show, Arrange, ReorderGroups, Delete }
+internal enum class CategoryAction { Details, Assign, MoveMoney, Target, Snooze, NameGroupNote, MoveToGroup, AddSubcategory, Hide, Show, Arrange, ReorderGroups, Delete }
 
 /**
  * A category: its name over what it needs (only when there's something to do), Assigned, and the pill.
@@ -1135,7 +1136,7 @@ private fun CategoryLine(row: CategoryRowModel, assignedWidth: Dp, availableWidt
                 }
                 if (detail != null) {
                     Text(detail, Modifier.spokenAmounts(detail), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp,
-                        color = when (tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted })
+                        color = when (tone) { Tone.Negative -> ur.negative; Tone.Warning -> ur.warning; Tone.Positive -> ur.positive; Tone.Muted -> ur.muted; Tone.Snoozed -> ur.snooze })
                 }
                 if (row.progress != null && LocalPreferences.current.showTargetBars) {
                     TargetBar(row.progress, row.status, Modifier.fillMaxWidth().padding(top = 3.dp), row.optionalBalance)
@@ -1170,6 +1171,8 @@ private fun CategoryActionsMenu(open: Boolean, close: () -> Unit, row: CategoryR
             add(Triple(CategoryAction.Assign, R.string.assign_action, Icons.Outlined.Exposure))
             add(Triple(CategoryAction.MoveMoney, R.string.move_money, Icons.Outlined.SwapHoriz))
             add(Triple(CategoryAction.Target, if (row.hasTarget) R.string.target_edit else R.string.target_create, Icons.Outlined.TrackChanges))
+            // Its month's Snooze, or End snooze: its sheet's own.
+            if (row.snooze != null) add(Triple(CategoryAction.Snooze, app.urbudget.nativeapp.Snooze.label(row.snooze, row.loan), snoozeIcon(row.snooze)))
             if (!row.payment) {
                 add(Triple(CategoryAction.NameGroupNote, R.string.category_details, Icons.Outlined.Edit))
                 add(Triple(CategoryAction.MoveToGroup, R.string.move_to_group, Icons.AutoMirrored.Outlined.DriveFileMove))

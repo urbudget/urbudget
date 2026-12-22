@@ -2489,6 +2489,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Kept the subcategory “{name}”: one device deleted it while the other still used it.", "أُبقي على الفئة الفرعية «{name}»: حذفها أحد الجهازين بينما كان الآخر لا يزال يستخدمها."),
     ("A loan's plan sets this target, so it can't change from a later month.", "خطة القرض هي التي تحدّد هذا الهدف، لذا لا يمكن تغييره من شهر لاحق."),
     ("This category has no target to change from a later month.", "ليس لهذه الفئة هدف لتغييره من شهر لاحق."),
+    ("This category has no target to snooze.", "ليس لهذه الفئة هدف لتأجيله."),
     ("A change due once can't be due before the month it starts.", "التغيير المستحق لمرة واحدة لا يمكن أن يستحق قبل الشهر الذي يبدأ فيه."),
     ("Choose an interval from 1 to 100.", "اختر فاصلًا من 1 إلى 100."),
     ("Choose a due date.", "اختر تاريخ الاستحقاق."),

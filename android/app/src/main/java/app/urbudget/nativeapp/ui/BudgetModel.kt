@@ -3,6 +3,7 @@ package app.urbudget.nativeapp.ui
 import androidx.compose.runtime.Immutable
 import app.urbudget.nativeapp.BudgetViewModel
 import app.urbudget.nativeapp.CategoryStatuses
+import app.urbudget.nativeapp.Snooze
 import app.urbudget.nativeapp.R
 import app.urbudget.nativeapp.Words
 import app.urbudget.nativeapp.Uncategorized
@@ -10,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** How a category's line under its name reads: muted, amber, red or green. */
-internal enum class Tone { Muted, Warning, Negative, Positive }
+internal enum class Tone { Muted, Warning, Negative, Positive, Snoozed }
 
 /**
  * One category as the budget list draws it. Plain values with value equality, so after an edit
@@ -33,6 +34,9 @@ internal data class CategoryRowModel(
     val spare: String? = null,
     /** It has a target (a linked loan goal too): its long press offers Edit target, else Create target (Request 71). */
     val hasTarget: Boolean = false,
+    /** What its long press does for the month: true to end its snooze, false to snooze it, null for neither; and whether that's a linked loan's extra payment. */
+    val snooze: Boolean? = null,
+    val loan: Boolean = false,
 )
 
 /**
@@ -137,7 +141,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             tone = when (state.status) {
                 "negative", "credit" -> Tone.Negative
                 "underfunded" -> Tone.Warning
-                else -> if (line?.kind == "onTrack") Tone.Positive else Tone.Muted
+                else -> if (line?.kind == "onTrack") Tone.Positive else if (state.snoozed && words == null && spare == null) Tone.Snoozed else Tone.Muted
             },
             snoozed = state.snoozed, progress = state.progress, status = state.status, indicator = state.indicator,
             optionalBalance = state.eventually > 0,
@@ -147,6 +151,7 @@ internal fun buildBudgetModel(budget: JSONObject, summary: JSONObject, month: St
             // as "more than needed" does (Request 69).
             needs = state.status != "credit" && state.status != "negative" && words != null,
             spare = spare, hasTarget = total?.optBoolean("hasTarget") == true,
+            snooze = Snooze.isOn(total), loan = Snooze.isLoan(total),
         )
     }
     val byGroup = rows.filterNot { it.hidden }.groupBy { it.group }

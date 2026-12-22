@@ -61,6 +61,9 @@ fn later_months_are_snoozed_one_by_one() {
             assert_eq!(row(&on, month).snoozed, snoozed, "{month}");
             assert_eq!(row(&on, month).month_target, if snoozed { 0 } else { 50_000 }, "{month}");
         }
+        // What the snooze runs until: the next month that asks.
+        assert_eq!([NOW, "2027-01", "2027-02"].map(|m| row(&on, m).snoozed_until), [Some("2027-01".into()), None, Some("2027-03".into())]);
+        assert_eq!(row(&act(&on, "2027-01", true).unwrap(), NOW).snoozed_until.as_deref(), Some("2027-03"));
         assert_eq!((food(&on).target, crate::target_changes::changes(food(&on)).len()), (50_000, 0));
         let off = act(&on, "2027-02", false).unwrap();
         assert_eq!(months(food(&off), NOW), ["2026-12", "2027-04"]);

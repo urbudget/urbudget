@@ -182,10 +182,11 @@ const select = (a: DestinationArgs): BudgetAction | undefined => (a.categoryId ?
 /**
  * A category's own control, for a key the desktop has only on a category (the registry's
  * `requiredOn.desktop`): search never offers it bare here, and one that comes bare anyway is missing.
- * Snoozing and forecast treatment open the category's target editor on their own field.
+ * Snoozing lands on the category's own Snooze button, and forecast treatment opens its target
+ * editor on its own field.
  */
 const onCategory =
-  (anchor: string, kind: "moves" | "target"): Open =>
+  (anchor: string, kind: "moves" | "target" | "select"): Open =>
   (a, nav) =>
     a.categoryId ? nav.budget({ month: monthOf(a), anchor, action: { kind, categoryId: a.categoryId } }) : { kind: "missing" };
 
@@ -251,7 +252,7 @@ export const HANDLERS: Record<string, Handler> = {
   "budget.quickAssign": { title: msg("Quick assign"), breadcrumb: [BUDGET], open: budgetAnchor("quickAssign") },
   "budget.reduceOverfunding": { title: msg("Reduce overfunding"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign") },
   "budget.onlyAvailable": { title: msg("Only use available money"), breadcrumb: [BUDGET, msg("Quick assign")], open: budgetAnchor("quickAssign", select) },
-  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "target") },
+  "budget.snooze": { title: msg("Snooze a target"), breadcrumb: [BUDGET], open: onCategory("snooze", "select") },
   "budget.newGroup": { title: msg("New group"), breadcrumb: [BUDGET], open: budgetAnchor("newGroup") },
   "budget.newCategory": { title: msg("New category"), breadcrumb: [BUDGET], open: budgetAnchor("newCategory") },
   "budget.subcategories": { title: msg("Manage subcategories"), breadcrumb: [BUDGET], open: budgetAnchor("subcategories", select) },

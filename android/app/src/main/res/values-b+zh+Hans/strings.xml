@@ -572,7 +572,6 @@
     <string name="target_reach_by">达成期限</string>
     <string name="target_starts">开始时间</string>
     <string name="target_snooze">本月暂停提醒</string>
-    <string name="target_snooze_detail">下个月前不会再提醒需补足</string>
     <string name="note_add">添加笔记</string>
     <string name="note_label">笔记</string>
     <string name="show_all_count">显示全部 %1$s 项</string>
@@ -3829,9 +3828,9 @@
     <string name="plan_everyday_spending">日常支出的计划方式</string>
     <string name="plan_later_months_planned">之后的月份为计划：每个目标都已拨款，并按预测计入已安排的交易、目标中的账单和日常支出。</string>
     <string name="plan_several_months">多个月</string>
-    <string name="plan_tap_a_square">轻点方格可查看该月并更改其目标。轻点顶部的月份可按天查看。</string>
+    <string name="plan_tap_a_square">轻点方格可查看该月、更改目标或暂停提醒。轻点顶部的月份可按天查看。</string>
     <string name="plan_tap_income">轻点本月的收入，可添加您每月的预期收入。</string>
-    <string name="plan_tap_later_month">轻点之后的月份可更改其目标。</string>
+    <string name="plan_tap_later_month">轻点之后的月份可更改其目标或暂停提醒。本月也可以暂停提醒。</string>
     <string name="planned_funded">计划资金充足</string>
     <string name="planned_runs_short">计划资金不足</string>
     <string name="planned_underfunded">计划分配不足</string>
@@ -3848,8 +3847,6 @@
     <string name="show_categories">显示分类</string>
     <string name="show_in_each_square">每格显示内容</string>
     <string name="show_month_day_by_day">按日查看%1$s</string>
-    <string name="skip_these_months">跳过这些月份</string>
-    <string name="skip_this_month">跳过本月</string>
     <string name="spending_in_later_months">以后各月支出</string>
     <string name="spread_evenly_over_the_days">平均分摊到每一天</string>
     <string name="spread_over_the_months_until_then_and_back_after">平均分摊到该月前的各个月份，之后恢复原值。</string>
@@ -3983,4 +3980,15 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">您每月的开支为 %1$s，加上信用卡欠款 %2$s。目前手头有 %3$s。</string>
     <string name="your_month_costs_cost_you_have_have">您每月的开支为 %1$s，目前手头有 %2$s。</string>
     <string name="change">更改</string>
+    <string name="end_snooze">恢复提醒</string>
+    <string name="extra_payment_snoozed_until_month">额外还款已暂缓，%1$s恢复</string>
+    <string name="name_is_no_longer_snoozed_for_month">已恢复 %1$s 在 %2$s 的提醒。</string>
+    <string name="name_is_snoozed_for_month">已暂停 %1$s 在 %2$s 的目标提醒。</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">在此之前，只需支付最低还款额。</string>
+    <string name="snooze">暂停提醒</string>
+    <string name="snooze_extra_payment">暂缓额外还款</string>
+    <string name="snooze_these_months">这些月份暂停提醒</string>
+    <string name="snoozed_until_month">已暂停提醒，%1$s恢复</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">已暂缓 %1$s 在 %2$s 的额外还款。</string>
+    <string name="the_target_asks_for_nothing_until_then">在此之前，该目标不会提醒需补足。</string>
 </resources>

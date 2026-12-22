@@ -80,8 +80,8 @@ it("points ANCHORS only at classes and attributes the pages set", () => {
   }
 });
 
-it("lands snoozing and forecast treatment on their own fields in the category's target editor (window follow-up 1)", () => {
-  // Their handlers open the target editor (an action) and name the field to bring into view.
+it("lands snoozing on the category's Snooze button and forecast treatment on its target editor's field (window follow-up 1)", () => {
+  // Their handlers select the category or open its target editor (an action) and name what to bring into view.
   for (const key of ["budget.snooze", "budget.forecastTreatment"]) {
     let anchor: string | undefined;
     const nav = new Proxy({} as Record<string, unknown>, {

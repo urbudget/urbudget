@@ -600,13 +600,76 @@
 .inspector > .reveal {
   --reveal-gap: 12px;
 }
-/* The target's sentence sits closer to the figures above it (.target-status's own -4px, which
-   the reveal's clipping would cut off). */
-.inspector > .reveal.target-reveal.open {
-  margin-block-start: -4px;
+/* The category's target: what it is and how far along, what it still asks for, and its buttons, in
+   one card. While the month is snoozed the card opens with that, in the snooze's own colour. */
+.target-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
 }
-.inspector > .reveal.target-reveal > div > .target-status {
+/* No target yet: just the way to give it one. */
+.target-card.bare {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+/* What comes and goes in the card folds with the gap above it, as in the inspector. */
+.target-card > .reveal {
+  --reveal-gap: 10px;
+}
+.target-card .target-status {
+  margin: 0;
+}
+.target-buttons {
   margin-top: 0;
+}
+.target-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.target-buttons > button {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.snooze-button svg {
+  color: var(--snooze);
+}
+.snooze-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: var(--radius);
+  background: var(--snooze-soft);
+}
+.snooze-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--snooze) 16%, transparent);
+  color: var(--snooze);
+}
+.snooze-words {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.snooze-words strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
 }
 .inspector .notice {
   margin: 0;
@@ -780,18 +843,16 @@
 .row-status.later b {
   color: var(--text);
 }
-.snoozed {
+.category-name .snoozed {
   display: inline-flex;
   flex: none;
   align-items: center;
   gap: 3px;
   padding: 0 6px;
   border-radius: 8px;
-  background: var(--zero-soft);
-  color: var(--muted);
+  background: var(--snooze-soft);
+  color: var(--snooze);
   font-size: 11px;
-}
-.category-name .snoozed {
   justify-self: end;
 }
 /* A narrow name column: the meter goes under the name, and the status stays on the name's line.

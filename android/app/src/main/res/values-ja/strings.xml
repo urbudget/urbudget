@@ -572,7 +572,6 @@
     <string name="target_reach_by">達成期日</string>
     <string name="target_starts">開始</string>
     <string name="target_snooze">今月はスヌーズ</string>
-    <string name="target_snooze_detail">来月まで必要額に表示されません</string>
     <string name="note_add">ノートを追加</string>
     <string name="note_label">ノート</string>
     <string name="show_all_count">全%1$s件を表示</string>
@@ -3829,9 +3828,9 @@
     <string name="plan_everyday_spending">日常の支出の見込み方</string>
     <string name="plan_later_months_planned">以降の月は計画です。各目標を満たし、予測に従って取引予定、目標に基づく請求、日常の支出を反映しています。</string>
     <string name="plan_several_months">複数の月</string>
-    <string name="plan_tap_a_square">マスをタップすると、その月を確認して目標を変更できます。上の月をタップすると、日ごとに表示します。</string>
+    <string name="plan_tap_a_square">マスをタップすると、その月の確認、目標の変更、スヌーズができます。上の月をタップすると、日ごとに表示します。</string>
     <string name="plan_tap_income">今月の収入をタップすると、毎月の見込み収入を追加できます。</string>
-    <string name="plan_tap_later_month">以降の月をタップすると、目標を変更できます。</string>
+    <string name="plan_tap_later_month">以降の月をタップすると、目標の変更やスヌーズができます。今月もスヌーズできます。</string>
     <string name="planned_funded">計画では資金充足</string>
     <string name="planned_runs_short">計画では不足</string>
     <string name="planned_underfunded">計画では資金不足</string>
@@ -3848,8 +3847,6 @@
     <string name="show_categories">カテゴリを表示</string>
     <string name="show_in_each_square">各マスの表示</string>
     <string name="show_month_day_by_day">%1$sを日別に表示</string>
-    <string name="skip_these_months">選択した月をスキップ</string>
-    <string name="skip_this_month">今月をスキップ</string>
     <string name="spending_in_later_months">翌月以降の支出</string>
     <string name="spread_evenly_over_the_days">各日に均等に配分</string>
     <string name="spread_over_the_months_until_then_and_back_after">その月までの各月に均等に上乗せし、その後元に戻します。</string>
@@ -3983,4 +3980,15 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">1か月の費用は%1$s、さらにカード利用残高が%2$sあります。手元資金は%3$sです。</string>
     <string name="your_month_costs_cost_you_have_have">1か月の費用は%1$s、手元資金は%2$sです。</string>
     <string name="change">変更</string>
+    <string name="end_snooze">スヌーズを解除</string>
+    <string name="extra_payment_snoozed_until_month">追加支払いはスヌーズ中（%1$sに再開）</string>
+    <string name="name_is_no_longer_snoozed_for_month">%2$sの%1$sのスヌーズを解除しました。</string>
+    <string name="name_is_snoozed_for_month">%2$sの%1$sの目標をスヌーズしました。</string>
+    <string name="only_the_minimum_payment_is_asked_for_until_then">それまでは最低支払額のみが必要です。</string>
+    <string name="snooze">スヌーズ</string>
+    <string name="snooze_extra_payment">追加支払いをスヌーズ</string>
+    <string name="snooze_these_months">選択した月をスヌーズ</string>
+    <string name="snoozed_until_month">スヌーズ中（%1$sに再開）</string>
+    <string name="the_extra_payment_for_name_is_snoozed_for_month">%2$sの%1$sの追加支払いをスヌーズしました。</string>
+    <string name="the_target_asks_for_nothing_until_then">それまで、この目標に必要額はありません。</string>
 </resources>

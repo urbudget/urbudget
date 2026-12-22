@@ -2041,6 +2041,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Kept the subcategory “{name}”: one device deleted it while the other still used it.", "Unterkategorie „{name}“ behalten: Ein Gerät hat sie gelöscht, während das andere sie noch verwendet hat."),
     ("A loan's plan sets this target, so it can't change from a later month.", "Der Plan eines Kredits legt dieses Ziel fest, daher lässt es sich nicht ab einem späteren Monat ändern."),
     ("This category has no target to change from a later month.", "Diese Kategorie hat kein Ziel, das ab einem späteren Monat geändert werden kann."),
+    ("This category has no target to snooze.", "Diese Kategorie hat kein Ziel, das pausiert werden kann."),
     ("A change due once can't be due before the month it starts.", "Eine einmalig fällige Änderung kann nicht vor ihrem Startmonat fällig sein."),
     ("Choose an interval from 1 to 100.", "Wähle ein Intervall von 1 bis 100."),
     ("Choose a due date.", "Wähle ein Fälligkeitsdatum."),

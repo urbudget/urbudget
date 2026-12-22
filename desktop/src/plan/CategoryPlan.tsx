@@ -2,7 +2,7 @@
 // target. Every change made here (a cell, a form, covering a shortfall) is a draft first: the page
 // shows the plan with it, against the saved plan, until Apply saves them all (Planner.tsx). What's
 // being typed, or a way to cover a shortfall under the pointer, is in the plan shown as it changes.
-import { CalendarDays, Pencil, PiggyBank, Repeat, Sparkles } from "lucide-react";
+import { CalendarDays, MoonStar, Pencil, PiggyBank, Repeat, Sparkles } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ColumnChart, Legend } from "../charts/Charts";
 import { editableAmount, evaluateAmount, formatDate, monthName, plusMoney, shiftMonth } from "../format";
@@ -16,7 +16,7 @@ import { MonthInput, usePageData } from "../ui";
 import { useMasked, useMoney } from "../ui/privacy";
 import type { Trying } from "./BudgetCalendar";
 import { AmountStepper, Change, Outcome, QuickAmounts, tenPercent } from "./EditorParts";
-import { addsUpIn, changeAt, changeEntries, changesWith, drafted, expectedWords, monthly, notPlanned, perMonthFor, raise, rowOf, type Draft, type Plan, type PlanMonth, type Row, type Span, type Spending } from "./model";
+import { addsUpIn, changeAt, changeEntries, changesWith, drafted, expectedWords, monthly, notPlanned, perMonthFor, raise, rowOf, snoozeEntries, type Draft, type Plan, type PlanMonth, type Row, type Span, type Spending } from "./model";
 import { Recent } from "./Recent";
 import { showMonth, useMonthsBox } from "./monthsBox";
 import { sameSpan, useSpans } from "./spans";
@@ -173,12 +173,14 @@ export function CategoryPlan({
   const raiseFrom = shortfall ? versionIn(c, shortfall.from) : null;
   // The engine offers a raise only where its target adds up month to month (plan.rs `accumulates`).
   const covers = !!shortfall && shortfall.perMonth > 0 && !!raiseFrom && plannable;
-  // The target cells, for the arrows: later months only.
+  /** Whether a month's target opens: a later month's to change, and this one's to snooze. */
+  const opens = (m: Month) => plannable && (m.month > current || (m.month === current && !!m.row?.snooze));
+  // The target cells, for the arrows: this month's and later ones'.
   const targetKeys = (e: KeyboardEvent<HTMLButtonElement>, i: number) => {
     if (e.key !== "ArrowRight" && e.key !== "ArrowLeft" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
     const step = (e.key === "ArrowRight" ? 1 : -1) * (getDirection() === "rtl" ? -1 : 1);
-    const first = keys.findIndex((m) => m > current);
+    const first = months.findIndex(opens);
     const to = e.key === "Home" ? first : e.key === "End" ? keys.length - 1 : Math.min(keys.length - 1, Math.max(first, i + step));
     spans.key(category.id, i, to, e.shiftKey && e.key !== "Home" && e.key !== "End");
     table.current?.querySelector<HTMLButtonElement>(`[data-cell][data-i="${to}"]`)?.focus();
@@ -387,8 +389,9 @@ export function CategoryPlan({
               {months.map((m, i) => {
                 const value = m.row ? m.row.monthTarget : null;
                 const was = m.was ? m.was.monthTarget : null;
+                const asleep = m.row?.snooze === "on";
                 const changes = (c.targetChanges ?? []).some((x) => x.from === m.month);
-                const edited = was !== null && value !== was;
+                const edited = was !== null && (value !== was || asleep !== (m.was?.snooze === "on"));
                 const marked = spans.inSpan(spans.mark, category.id, m.month) || spans.inSpan(editing?.span ?? null, category.id, m.month);
                 return (
                   <td
@@ -398,15 +401,21 @@ export function CategoryPlan({
                   >
                     {value === null ? (
                       "—"
-                    ) : plannable && m.month > current ? (
+                    ) : opens(m) ? (
                       <button
                         {...spans.cell(category.id, i, true)}
                         className={`cell-edit${marked ? " marked" : ""}${edited ? " edited" : ""}`}
                         aria-haspopup="dialog"
-                        aria-label={t("Target for {month}: {amount}. Change it", { month: monthName(m.month), amount: money(value) })}
+                        aria-label={asleep ? t("Target for {month}: snoozed. Change it", { month: monthName(m.month) }) : t("Target for {month}: {amount}. Change it", { month: monthName(m.month), amount: money(value) })}
                         onKeyDown={(e) => targetKeys(e, i)}
                       >
-                        <Tick text={money(value)} />
+                        {asleep ? (
+                          <span className="cell-snoozed">
+                            <MoonStar size={12} aria-hidden /> {t("Snoozed")}
+                          </span>
+                        ) : (
+                          <Tick text={money(value)} />
+                        )}
                         {changes ? <i className="change-mark" aria-hidden /> : <Pencil size={11} aria-hidden className="cell-pencil" />}
                       </button>
                     ) : (
@@ -455,9 +464,22 @@ export function CategoryPlan({
             setEditing(null);
             spans.clear();
           }}
+          onSnooze={(on) => {
+            const { from, through } = editing.span;
+            editing.anchor.focus({ preventScroll: true });
+            close(true);
+            trying.onSnooze(category.id, { from, through, on });
+          }}
+          onEditTarget={
+            onEditTarget &&
+            (() => {
+              close(false);
+              onEditTarget(current);
+            })
+          }
         />
       )}
-      {plannable && <ChangesAhead category={category} drafted={c} plan={steady.current} current={current} pending={mine} onRemove={(froms) => trying.onRemove(category.id, froms)} />}
+      {plannable && <ChangesAhead category={category} drafted={c} plan={steady.current} current={current} pending={mine} onRemove={(froms) => trying.onRemove(category.id, froms)} onWake={(from, through) => trying.onSnooze(category.id, { from, through, on: false })} />}
       {usual && (
         <Recent
           usual={usual}
@@ -751,7 +773,8 @@ function PlanTools({
 /**
  * The changes from later months, saved and not applied yet, each with Remove: a change for some
  * months only is one entry with the change that puts the target back (changeEntries), removed
- * together. One not applied yet carries the calendar's mark for it.
+ * together. The months it's snoozed in are listed first, each run of them with End snooze. What
+ * isn't applied yet carries the calendar's mark for it.
  */
 function ChangesAhead({
   category,
@@ -760,7 +783,10 @@ function ChangesAhead({
   current,
   pending,
   onRemove,
+  onWake,
 }: {
+  /** Ends the snooze of these months. */
+  onWake: (from: string, through: string) => void;
   category: Category;
   drafted: Category;
   /** The plan with the drafts in it: whether each change's target adds up month to month. */
@@ -774,7 +800,8 @@ function ChangesAhead({
   const removing = new Set(pending.flatMap((d) => ("remove" in d ? [d.remove] : [])));
   // Saved entries a draft takes away, all their months gone from the plan.
   const removed = changeEntries(category, current).filter((e) => e.froms.every((from) => removing.has(from) && !entries.some((x) => x.froms.includes(from))));
-  if (!entries.length && !removed.length) return null;
+  const snoozes = snoozeEntries(c, category, current);
+  if (!entries.length && !removed.length && !snoozes.length) return null;
   const saved = (from: string) => (category.targetChanges ?? []).find((x) => x.from === from);
   const fresh = (e: ReturnType<typeof changeEntries>[number]) =>
     e.froms.some((from) => {
@@ -792,6 +819,22 @@ function ChangesAhead({
     <section className="plan-section">
       <h3>{t("Changes ahead")}</h3>
       <ul className="plan-list">
+        {snoozes.map((e) => (
+          <li key={`snoozed${e.from}`} className={e.removed ? "drafted removed" : e.pending ? "drafted" : undefined}>
+            <span>{e.through === e.from ? t("Only {month}", { month: monthName(e.from) }) : t("{from} to {through}", { from: monthName(e.from, "short"), through: monthName(e.through, "short") })}</span>
+            <span className={e.removed ? undefined : "cell-snoozed"}>
+              {!e.removed && <MoonStar size={13} aria-hidden />} {t("Snoozed")}
+              {e.pending && <span className="sr-only">{` · ${t("Not applied")}`}</span>}
+            </span>
+            {e.removed ? (
+              <span />
+            ) : (
+              <button className="link-button" onClick={() => onWake(e.from, e.through)}>
+                {t("End snooze")}
+              </button>
+            )}
+          </li>
+        ))}
         {entries.map((e) => {
           const pending = fresh(e);
           return (

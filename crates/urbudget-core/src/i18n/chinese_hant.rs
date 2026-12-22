@@ -2041,6 +2041,7 @@ pub(super) const MESSAGES: &[(&str, &str)] = &[
     ("Kept the subcategory “{name}”: one device deleted it while the other still used it.", "已保留子類別「{name}」：一部裝置刪除了它，但另一部裝置仍在使用中。"),
     ("A loan's plan sets this target, so it can't change from a later month.", "此目標由貸款的還款計畫決定，因此無法從較晚月份起變更。"),
     ("This category has no target to change from a later month.", "此類別沒有可從較晚月份起變更的目標。"),
+    ("This category has no target to snooze.", "此類別沒有可暫停提醒的目標。"),
     ("A change due once can't be due before the month it starts.", "單次到期目標的變更，其到期日不能早於起始月份。"),
     ("Choose an interval from 1 to 100.", "請選擇 1 到 100 之間的間隔。"),
     ("Choose a due date.", "請選擇到期日。"),

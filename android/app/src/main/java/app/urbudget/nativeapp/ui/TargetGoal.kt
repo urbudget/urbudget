@@ -21,12 +21,12 @@ internal data class TargetFields(val behaviour: String, val cadence: String, val
 /**
  * The target editor's form, from which the engine builds the goal it saves (target_changes/form.rs):
  * the [fields] now and as they [opened], the [amount], the [month] shown, a change's month ([from], null
- * for the category's own target), whether it's a [newChange], and the snooze switch ([snoozed], null
- * where the form has none). `setTarget`, `setTargetChange` and the `forecastTreatment` read take it.
+ * for the category's own target), and whether it's a [newChange]. A snooze isn't the form's
+ * (Snooze.kt): it stays as stored. `setTarget`, `setTargetChange` and the `forecastTreatment` read take it.
  */
-internal fun targetForm(fields: TargetFields, opened: TargetFields?, amount: Long, month: String, from: String?, newChange: Boolean, snoozed: Boolean?): JSONObject =
+internal fun targetForm(fields: TargetFields, opened: TargetFields?, amount: Long, month: String, from: String?, newChange: Boolean): JSONObject =
     JSONObject().put("fields", fields.json()).put("opened", opened?.json()).put("amount", amount).put("month", month)
-        .put("from", from ?: JSONObject.NULL).put("newChange", newChange).put("snoozed", snoozed)
+        .put("from", from ?: JSONObject.NULL).put("newChange", newChange)
 
 /**
  * Due once: a balance by a date ("TBD"), or a need due once by a date (cadence "0"). Such a target can't
