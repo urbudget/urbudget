@@ -597,6 +597,7 @@ struct JoinBudgetSheet: View {
     var account: String
     /// They joined; or, `true`, joining waits until sync is set up here (`SyncCoordinator.heldInvitation`).
     var joined: (Bool) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(BudgetStore.self) private var store
     @Environment(SyncCoordinator.self) private var sync
     @Environment(\.dismiss) private var dismiss
@@ -645,23 +646,33 @@ struct JoinBudgetSheet: View {
         }
     }
 
+    private var pasteButton: some View {
+        PasteButton(payloadType: String.self) { pasted in
+            Task { @MainActor in
+                guard let text = pasted.first else { return }
+                code = text
+                review()
+            }
+        }
+        .buttonBorderShape(.capsule)
+    }
+
+    private var scanButton: some View {
+        Button { error = nil; scanning = true } label: { Label("Scan a code", systemImage: "qrcode.viewfinder") }
+            .buttonStyle(.borderless)
+    }
+
     @ViewBuilder private var entry: some View {
         Section {
             TextField("Invitation", text: $code, prompt: Text("Paste the invitation you were sent"), axis: .vertical)
                 .lineLimit(3...6)
                 .plainTextEntry()
-            HStack {
-                PasteButton(payloadType: String.self) { pasted in
-                    Task { @MainActor in
-                        guard let text = pasted.first else { return }
-                        code = text
-                        review()
-                    }
-                }
-                .buttonBorderShape(.capsule)
-                Spacer()
-                Button { error = nil; scanning = true } label: { Label("Scan a code", systemImage: "qrcode.viewfinder") }
-                    .buttonStyle(.borderless)
+            // Side by side, or a line each at the text sizes where the two don't fit one.
+            if typeSize.isAccessibilitySize {
+                pasteButton
+                scanButton
+            } else {
+                HStack { pasteButton; Spacer(); scanButton }
             }
         } footer: {
             Text("The whole message is fine. You'll see who it's from before you join.")
