@@ -314,7 +314,9 @@ function ColumnChartView({
         {average && (
           <g className="chart-average">
             <line x1={PAD.left} x2={width - PAD.right} y1={y(average.value)} y2={y(average.value)} />
-            <text x={width - PAD.right} y={y(average.value) - 5} textAnchor="end">
+            {/* Its figure over the plot, beside a key for the line: on the line it would cover the columns. */}
+            <line x1={width - PAD.right - 14} x2={width - PAD.right} y1={6.5} y2={6.5} />
+            <text x={width - PAD.right - 20} y={10} textAnchor="end">
               {rtlRun(`${average.label} ${format(average.value)}`)}
             </text>
           </g>
@@ -913,21 +915,7 @@ const addDays = (iso: string, n: number) => {
   return d.toLocaleDateString("en-CA");
 };
 
-/**
- * Days as a grid of weeks (columns) by weekday (rows), shaded in five steps of one hue by how
- * much was spent; days with nothing spent stay empty. Hover a day for its date and amount. Every
- * day from `from` to `to` is drawn: the engine's calendar keeps them to about ten years.
- */
-export function HeatCalendar({
-  from,
-  to,
-  values,
-  format,
-  formatDay,
-  weekStart,
-  label,
-  onSelect,
-}: {
+type DaysProps = {
   from: string;
   to: string;
   values: Record<string, number>;
@@ -937,7 +925,78 @@ export function HeatCalendar({
   label: string;
   /** Clicking a day with spending. */
   onSelect?: (day: string) => void;
-}) {
+};
+
+/** What was spent on each day: one month as a calendar page, a longer range as a grid of weeks. */
+export function HeatCalendar(props: DaysProps) {
+  return props.from.slice(0, 7) === props.to.slice(0, 7) ? <MonthDays {...props} /> : <WeeksGrid {...props} />;
+}
+
+/** The shades' key, in the colours the days are drawn in. */
+function HeatLegend({ month = false }: { month?: boolean }) {
+  return (
+    <div className={`heat-legend${month ? " month" : ""}`} aria-hidden>
+      <i className="heat-cell level-0" /> {t("No spending")}
+      <span className="heat-scale">
+        {t("Less")} {[1, 2, 3, 4, 5].map((l) => <i key={l} className={`heat-cell level-${l}`} />)} {t("More")}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * One month as a calendar page: every day with its date and, where there's room, what was spent,
+ * shaded in the treemap's five steps so both read on it. Days past `to` haven't come yet.
+ */
+function MonthDays({ from, to, values, format, formatDay, weekStart, label, onSelect }: DaysProps) {
+  const masked = useMasked();
+  const month = from.slice(0, 7);
+  const lead = (new Date(`${month}-01T12:00:00`).getDay() - weekStart + 7) % 7;
+  const count = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+  const days = Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`);
+  const spent = (d: string) => (d >= from && d <= to ? (values[d] ?? 0) : 0);
+  const level = heatLevels(days.map(spent));
+  return (
+    <div className="spend-days">
+      <div className="spend-days-head" aria-hidden>
+        {Array.from({ length: 7 }, (_, i) => <span key={i}>{WEEKDAY((i + weekStart) % 7)}</span>)}
+      </div>
+      <ol aria-label={label}>
+        {days.map((d, i) => {
+          const value = spent(d);
+          const text = `${formatDay(d)}: ${value ? format(value) : t("nothing spent")}`;
+          const face = (
+            <>
+              <span>{i + 1}</span>
+              {value !== 0 && !masked && <strong className="num">{format(value)}</strong>}
+            </>
+          );
+          return (
+            <li key={d} style={i === 0 && lead ? { gridColumnStart: lead + 1 } : undefined}>
+              {d < from || d > to ? (
+                <div className="spend-day ahead">{face}</div>
+              ) : onSelect && value !== 0 ? (
+                <button className={`spend-day level-${level(value)}`} aria-label={text} title={text} onClick={() => onSelect(d)}>
+                  {face}
+                </button>
+              ) : (
+                <div className={`spend-day level-${level(value)}`} role="img" aria-label={text} title={text}>{face}</div>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <HeatLegend month />
+    </div>
+  );
+}
+
+/**
+ * Days as a grid of weeks (columns) by weekday (rows), shaded in five steps of one hue by how
+ * much was spent; days with nothing spent stay empty. Hover a day for its date and amount. Every
+ * day from `from` to `to` is drawn: the engine's calendar keeps them to about ten years.
+ */
+function WeeksGrid({ from, to, values, format, formatDay, weekStart, label, onSelect }: DaysProps) {
   const [ref, width] = useWidth();
   const [hover, setHover] = useState<{ day: string; x: number; y: number } | null>(null);
   const lead = (new Date(`${from}T12:00:00`).getDay() - weekStart + 7) % 7;
@@ -1002,12 +1061,7 @@ export function HeatCalendar({
           ]}
         />
       )}
-      <div className="heat-legend" aria-hidden>
-        <i className="heat-cell level-0" /> {t("No spending")}
-        <span className="heat-scale">
-          {t("Less")} {[1, 2, 3, 4, 5].map((l) => <i key={l} className={`heat-cell level-${l}`} />)} {t("More")}
-        </span>
-      </div>
+      <HeatLegend />
     </div>
   );
 }
@@ -1042,7 +1096,10 @@ export function Treemap({
     <div className="treemap" ref={ref} style={{ height }}>
       <div role="list" aria-label={label}>
         {tiles.map((tile) => {
-          const roomy = tile.w > 76 && tile.h > 40,
+          const value = format(tile.value);
+          // A small tile gives its padding to its figure, which shows whole on its line or not at all.
+          const tight = tile.w < 100;
+          const roomy = tile.h > 40 && tile.w - 2 - (tight ? 12 : 16) >= textWidth(value, 12.5, 400, true),
             labelled = tile.w > 44 && tile.h > 22;
           const text = list(
             [t("{label}: {value}", { label: tile.label, value: format(tile.value) }), tile.detail, tile.more].filter(
@@ -1053,7 +1110,7 @@ export function Treemap({
             <button
               key={tile.key}
               role="listitem"
-              className={`tm-tile level-${level(tile.value)}${hover?.key === tile.key ? " active" : ""}`}
+              className={`tm-tile level-${level(tile.value)}${tight ? " tight" : ""}${hover?.key === tile.key ? " active" : ""}`}
               style={{ left: tile.x + 1, top: tile.y + 1, width: Math.max(0, tile.w - 2), height: Math.max(0, tile.h - 2) }}
               aria-label={text}
               tabIndex={onSelect ? 0 : -1}
@@ -1070,7 +1127,7 @@ export function Treemap({
               onBlur={() => setHover(null)}
             >
               {labelled && <span className="tm-label">{tile.label}</span>}
-              {roomy && <span className="tm-value">{format(tile.value)}</span>}
+              {roomy && <span className="tm-value">{value}</span>}
             </button>
           );
         })}

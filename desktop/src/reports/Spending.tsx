@@ -490,6 +490,7 @@ export function OverTime({ scope }: { scope: Scope }) {
   const averageOf = new Map(series.map((s) => [s.key, s.average]));
   const shown = series.filter((s) => s.values.some((v) => v !== 0));
   const totals = data.months.map((m) => m.spending);
+  const nothing = !shown.length && totals.every((v) => v === 0);
   const picked = point.selected
     ? Object.entries(data.months[point.index].categories).filter(([, value]) => value !== 0).sort((a, b) => b[1] - a[1])
     : [];
@@ -529,7 +530,7 @@ export function OverTime({ scope }: { scope: Scope }) {
       />
       <Panel
         title={t("Spending by month")}
-        aside={
+        aside={!nothing &&
           <Tabs<"groups" | "total">
             label={t("Show")}
             value={mode}
@@ -541,92 +542,98 @@ export function OverTime({ scope }: { scope: Scope }) {
           />
         }
       >
-        <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
-        {/* The pinned month's categories, largest first, each opening its transactions that month. */}
-        {picked.length > 0 && (
-          <div className="point-breakdown" key={point.selected}>
-            <BarList
-              label={t("Spending by category")}
-              signed={hasRefund}
-              color={SERIES(0)}
-              format={fmt}
-              rows={(allPicked || picked.length < FOLD_AT ? picked : picked.slice(0, FOLDED)).map(([id, value]) => {
-                const group = groupOf.get(id) ?? "";
-                return {
-                  key: id,
-                  label: scope.nameOf.get(id) ?? id,
-                  sub: group ? groupLabel(group) : undefined,
-                  value,
-                  color: colorOf(group),
-                  detail: hasRefund ? undefined : share(value, totals[point.index]),
-                  onSelect: () => scope.show({ title: scope.nameOf.get(id) ?? id, categoryId: id, from: firstDay(point.selected!), to: lastDay(point.selected!) }),
-                };
-              })}
-            />
-            {picked.length >= FOLD_AT && (
-              <button className="link-button" onClick={() => setAllPicked(!allPicked)}>
-                {allPicked ? t("Show fewer") : t("Show all {count}", { count: picked.length })}
-              </button>
+        {nothing ? (
+          <p className="empty-state compact">{t("No spending in these months.")}</p>
+        ) : (
+          <>
+            <PointControls point={point}>{point.selected && <>{t("Spending")} {money(totals[point.index])}</>}</PointControls>
+            {/* The pinned month's categories, largest first, each opening its transactions that month. */}
+            {picked.length > 0 && (
+              <div className="point-breakdown" key={point.selected}>
+                <BarList
+                  label={t("Spending by category")}
+                  signed={hasRefund}
+                  color={SERIES(0)}
+                  format={fmt}
+                  rows={(allPicked || picked.length < FOLD_AT ? picked : picked.slice(0, FOLDED)).map(([id, value]) => {
+                    const group = groupOf.get(id) ?? "";
+                    return {
+                      key: id,
+                      label: scope.nameOf.get(id) ?? id,
+                      sub: group ? groupLabel(group) : undefined,
+                      value,
+                      color: colorOf(group),
+                      detail: hasRefund ? undefined : share(value, totals[point.index]),
+                      onSelect: () => scope.show({ title: scope.nameOf.get(id) ?? id, categoryId: id, from: firstDay(point.selected!), to: lastDay(point.selected!) }),
+                    };
+                  })}
+                />
+                {picked.length >= FOLD_AT && (
+                  <button className="link-button" onClick={() => setAllPicked(!allPicked)}>
+                    {allPicked ? t("Show fewer") : t("Show all {count}", { count: picked.length })}
+                  </button>
+                )}
+              </div>
             )}
-          </div>
-        )}
-        <ColumnChart selection={point}
-          months={months}
-          series={mode === "total" ? [{ key: "total", label: t("Spending"), color: SERIES(0), values: totals }] : shown}
-          average={{ label: t("Average"), value: average }}
-          label={mode === "groups" ? t("Spending by month, stacked by category group") : t("Spending by month")}
-          format={fmt}
-        />
-        {mode === "groups" && <Legend items={shown.map((s) => ({ label: s.label, color: s.color }))} />}
-        <ReportTable>
-          <table className="fixed" style={table.style}>
-            {table.cols}
-            <thead>
-              <tr>
-                <th>{t("Month")}{table.grip("label", "Month")}</th>
-                {mode === "groups" &&
-                  shown.map((s) => (
-                    <th key={s.key} className="num">
-                      {s.label}
-                      {table.grip("value", "amount")}
-                    </th>
-                  ))}
-                <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
-                <th aria-hidden />
-              </tr>
-            </thead>
-            <tbody>
-              {data.months.map((m, i) => (
-                <tr key={m.month} data-picked={point.selected === m.month}>
-                  <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
-                  {mode === "groups" &&
-                    shown.map((s) => (
-                      <td key={s.key} className="num">
-                        {money(s.values[i])}
+            <ColumnChart selection={point}
+              months={months}
+              series={mode === "total" ? [{ key: "total", label: t("Spending"), color: SERIES(0), values: totals }] : shown}
+              average={{ label: t("Average"), value: average }}
+              label={mode === "groups" ? t("Spending by month, stacked by category group") : t("Spending by month")}
+              format={fmt}
+            />
+            {mode === "groups" && <Legend items={shown.map((s) => ({ label: s.label, color: s.color }))} />}
+            <ReportTable>
+              <table className="fixed" style={table.style}>
+                {table.cols}
+                <thead>
+                  <tr>
+                    <th>{t("Month")}{table.grip("label", "Month")}</th>
+                    {mode === "groups" &&
+                      shown.map((s) => (
+                        <th key={s.key} className="num">
+                          {s.label}
+                          {table.grip("value", "amount")}
+                        </th>
+                      ))}
+                    <th className="num">{t("Total")}{table.grip("value", "amount")}</th>
+                    <th aria-hidden />
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.months.map((m, i) => (
+                    <tr key={m.month} data-picked={point.selected === m.month}>
+                      <td><button className="link-button" onClick={() => point.onSelect(m.month)}>{monthName(m.month, "short")}</button></td>
+                      {mode === "groups" &&
+                        shown.map((s) => (
+                          <td key={s.key} className="num">
+                            {money(s.values[i])}
+                          </td>
+                        ))}
+                      <td className="num">
+                        <strong>{money(m.spending)}</strong>
                       </td>
-                    ))}
-                  <td className="num">
-                    <strong>{money(m.spending)}</strong>
-                  </td>
-                  <td aria-hidden />
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <th>{t("Average")}</th>
-                {mode === "groups" &&
-                  shown.map((s) => (
-                    <th key={s.key} className="num">
-                      {money(averageOf.get(s.key) ?? 0)}
-                    </th>
+                      <td aria-hidden />
+                    </tr>
                   ))}
-                <th className="num">{money(average)}</th>
-                <th aria-hidden />
-              </tr>
-            </tfoot>
-          </table>
-        </ReportTable>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th>{t("Average")}</th>
+                    {mode === "groups" &&
+                      shown.map((s) => (
+                        <th key={s.key} className="num">
+                          {money(averageOf.get(s.key) ?? 0)}
+                        </th>
+                      ))}
+                    <th className="num">{money(average)}</th>
+                    <th aria-hidden />
+                  </tr>
+                </tfoot>
+              </table>
+            </ReportTable>
+          </>
+        )}
       </Panel>
     </>
   );

@@ -53,6 +53,36 @@ it("says what the weekday averages count, and what below zero means only when a 
   expect(screen.getByText(below)).toBeTruthy();
 });
 
+it("draws one month as a calendar page whose days open their transactions, and more as a grid of weeks", () => {
+  const show = vi.fn();
+  const calendar = (from: string, to: string) =>
+    render(<SpendingCalendar scope={{ data: { ...noFigures, days: { "2026-09-08": 5000, "2026-09-09": -700 }, calendar: { ...noFigures.calendar, from, to, days: 20 } }, from: "2026-09", to: "2026-09", show } as unknown as Scope} />);
+  calendar("2026-09-01", "2026-09-20");
+  const page = screen.getByRole("list", { name: "Spending on each day, darker for more" });
+  const days = within(page).getAllByRole("listitem");
+  expect(days).toHaveLength(30);
+  expect(days[7].textContent).toMatch(/^8.*50\.00/);
+  // Only days with something on them open, a day of refunds among them; the 21st hasn't come yet.
+  expect(within(page).getAllByRole("button")).toHaveLength(2);
+  expect(within(days[9]).getByRole("img").getAttribute("aria-label")).toMatch(/nothing spent$/);
+  expect(days[20].textContent).toBe("21");
+  expect(within(days[20]).queryByRole("img")).toBeNull();
+  fireEvent.click(within(days[7]).getByRole("button"));
+  expect(show).toHaveBeenCalledWith(expect.objectContaining({ from: "2026-09-08", to: "2026-09-08" }));
+  cleanup();
+  calendar("2026-08-01", "2026-09-20");
+  expect(screen.queryByRole("list", { name: "Spending on each day, darker for more" })).toBeNull();
+  expect(screen.getByRole("img", { name: "Spending on each day, darker for more" })).toBeTruthy();
+});
+
+it("says there's no spending over time instead of drawing empty months", () => {
+  const months = ["2026-08", "2026-09"].map((month) => ({ month, spending: 0, income: 0, categories: {} }));
+  render(<OverTime scope={{ ...categoryScope(), data: { ...noFigures, months } } as unknown as Scope} />);
+  expect(screen.getByText("No spending in these months.")).toBeTruthy();
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.queryByRole("tab", { name: "By group" })).toBeNull();
+});
+
 /** Two groups in the budget's order, Bills then Food, with two categories each. */
 function categoryScope(show = vi.fn()): Scope {
   const names = { c1: "Groceries", c2: "Takeaway", c3: "Rent", c4: "Power" };

@@ -483,27 +483,31 @@ export function Forecast({
           ]}
         />
         <div className="forecast-assumption">
-          <div className="forecast-assumed">
-            <AssumedAmount label={t("Everyday spending a month")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
-            {typed && monthly !== assumed.suggested && (
-              <button className="link-button" onClick={() => saveEveryday(null)}>
-                {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
-              </button>
-            )}
+          <div>
+            <div className="forecast-assumed">
+              <AssumedAmount label={t("Everyday spending a month")} amount={monthly} disabled={!assumed.wholeBudget} onSave={saveEveryday} />
+              {typed && monthly !== assumed.suggested && (
+                <button className="link-button" onClick={() => saveEveryday(null)}>
+                  {t("Use the suggested {amount}", { amount: money(assumed.suggested) })}
+                </button>
+              )}
+            </div>
+            {(typed || everydayHelp(assumed)) && <p className="help">{typed ? t("Typed by you, and kept with the budget.") : everydayHelp(assumed)}</p>}
           </div>
-          {(typed || everydayHelp(assumed)) && <p className="help">{typed ? t("Typed by you, and kept with the budget.") : everydayHelp(assumed)}</p>}
-          <div className="forecast-assumed">
-            <AssumedAmount label={t("Income a month")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
-            <label className="field inline">
-              <span>{t("Payday")}</span>
-              <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
-                onChange={(e) => savePayday(Number(e.target.value))}>
-                <option value={0}>{t("Spread over the month")}</option>
-                {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{dayName(i + 1)}</option>)}
-              </select>
-            </label>
+          <div>
+            <div className="forecast-assumed">
+              <AssumedAmount label={t("Income a month")} amount={incomeShown} disabled={!assumed.wholeBudget} onSave={saveIncome} />
+              <label className="field inline">
+                <span>{t("Payday")}</span>
+                <select aria-label={t("Payday")} value={assumed.payday ?? 0} disabled={!assumed.wholeBudget}
+                  onChange={(e) => savePayday(Number(e.target.value))}>
+                  <option value={0}>{t("Spread over the month")}</option>
+                  {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{dayName(i + 1)}</option>)}
+                </select>
+              </label>
+            </div>
+            {incomeHelp(assumed) && <p className="help">{incomeHelp(assumed)}</p>}
           </div>
-          {incomeHelp(assumed) && <p className="help">{incomeHelp(assumed)}</p>}
           {!assumed.wholeBudget && (
             <p className="help">{t("What you type here, expected income and targets count only when the forecast shows all budget accounts.")}</p>
           )}

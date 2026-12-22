@@ -1192,6 +1192,10 @@ button.available:hover {
 .target-status svg {
   flex: none;
 }
+.target-status strong,
+.row-status b {
+  white-space: nowrap;
+}
 .target-status strong {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -2004,14 +2008,16 @@ button.available:hover {
 .funding-bar.full > span {
   background: color-mix(in srgb, var(--positive) 50%, transparent);
 }
+/* The button beside the figure where both fit whole, or across the card under it. */
 .funding-need {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
   gap: 10px;
 }
 .funding-need p {
   display: grid;
+  flex: 999 1 auto;
   min-width: 0;
   margin: 0;
 }
@@ -2027,7 +2033,7 @@ button.available:hover {
   font-size: 12px;
 }
 .funding-need button {
-  flex: none;
+  flex: 1 0 auto;
 }
 .funding-note {
   display: flex;
