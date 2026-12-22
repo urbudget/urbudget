@@ -4212,4 +4212,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Dein Monat kostet %1$s, plus %2$s Schulden auf deinen Karten. Du hast %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
+    <string name="report_biggest_subcategory">Größte Unterkategorie</string>
+    <string name="report_subcategories_help">Wähle eine Unterkategorie, um ihre Buchungen zu sehen.</string>
+    <string name="report_subcategories_help_refunds">Rückerstattungen verringern Ausgaben, daher kann eine Unterkategorie negativ sein. Der Ring zeigt nur Unterkategorien mit Nettoausgaben; Summe und Liste enthalten Rückerstattungen.</string>
+    <string name="report_subcategories_with_spending">Unterkategorien mit Ausgaben</string>
+    <string name="report_categories_help_detail">Wähle eine Kategorie, um ihre Unterkategorien zu sehen, oder ihre Buchungen, wenn sie keine hat.</string>
 </resources>

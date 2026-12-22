@@ -20,14 +20,14 @@ import { BudgetPage } from "./BudgetPage";
 import { engineRead } from "./bridge";
 import { byMethod, runSteps, stepsOf } from "./engineSteps.fixture";
 import type { Transform, Work } from "./useBudget";
-import type { MonthBreakdown } from "./ActivityPopover";
+import type { CategorySpending, MonthSpending } from "./ActivityPopover";
 import { budgetSubcategoryRows } from "./SubcategoryRows";
 import { subcategoryIndex } from "./categories";
 import { demoBudget } from "./demo.fixture";
 import { money } from "./format";
 import { ToastProvider, forgetPages } from "./ui";
 import { BIG, SMALL, expectNoFigures, freshPrivacy, hideAmounts, resetPrivacy } from "./privacySweep.fixture";
-import type { SubcategoryBreakdown, SubcategoryRequest, SubcategoryRow } from "./reports/subcategoryBreakdown";
+import type { SubcategoryRow } from "./reports/subcategoryBreakdown";
 import { today, type Budget, type Subcategory, type Summary } from "./types";
 
 // The engine's subcategory actions, stood in for each test (beforeEach).
@@ -73,10 +73,10 @@ const row = (subcategoryId: string | null, amount: number, extra: Partial<Subcat
   subcategoryId, amount, transactionCount: 1, lineCount: 1, ...extra,
 });
 /**
- * The engine's breakdowns, its rows in its own order (children by spending, then No subcategory).
+ * The engine's spending for the month, its rows in its own order (children by spending, then No subcategory).
  * Groceries' No subcategory is 5.00 short of its own lines: money moved to an investment account,
- * which Spending leaves out and Activity counts. With the budget, the category's Activity beside
- * it as the engine adds it (breakdown.rs `activity`, `excluded`, `own`), here from its lines.
+ * which Spending leaves out and Activity counts. The category's Activity is beside it as the
+ * engine adds it (breakdown.rs `CategoryActivity`), here from its lines.
  */
 let breakdowns: Record<string, SubcategoryRow[]> = {};
 const groceryRows = () => [
@@ -84,24 +84,25 @@ const groceryRows = () => [
   row("sc-pantry", 1500, { name: "Pantry" }),
   row(null, 18725),
 ];
-function breakdown(parent: string, b?: Budget): MonthBreakdown {
+function spending(parent: string, b: Budget): CategorySpending {
   const rows = breakdowns[parent] ?? [];
   const total = rows.reduce((n, r) => n + r.amount, 0);
-  const read: SubcategoryBreakdown = { parentCategoryId: parent, from: month, to: month, total, transactionCount: rows.length, lineCount: rows.length, rows, lines: [] };
-  if (!b) return read;
   const activity = activityOf(b, parent);
   const children = rows.reduce((n, r) => n + (r.subcategoryId === null ? 0 : r.amount), 0);
-  return { ...read, activity, excluded: activity + total, own: -activity - children };
+  return { total, rows, activity, excluded: activity + total, own: -activity - children };
 }
+const monthSpending = (b: Budget): MonthSpending => ({
+  month, categories: Object.fromEntries([...new Set((b.subcategories ?? []).map((s) => s.categoryId))].map((id) => [id, spending(id, b)])),
+});
 
 beforeEach(() => {
   localStorage.clear();
   forgetPages();
   breakdowns = { groceries: groceryRows(), coffee: [row("sc-beans", 2600, { name: "Beans", archived: true })], dining: [] };
   vi.mocked(engineRead).mockReset();
-  vi.mocked(engineRead).mockImplementation((async (b: Budget, method: string, request: SubcategoryRequest) => {
-    expect(method).toBe("subcategoryBreakdown");
-    return breakdown(request.parentCategoryId, b);
+  vi.mocked(engineRead).mockImplementation((async (b: Budget, method: string) => {
+    expect(method).toBe("subcategoryActivity");
+    return monthSpending(b);
   }) as never);
   engine.workflow.mockReset();
   engine.workflow.mockImplementation((async (b: Budget, action: Record<string, unknown>) =>
@@ -201,9 +202,8 @@ describe("the rows under a category", () => {
     // Add subcategory ends them.
     const all = [...category("groceries").querySelectorAll(".budget-subrow")];
     expect(all.at(-1)!.textContent!.trim()).toBe("Add subcategory");
-    // Read once, for the budget month, every account and no report's exclusions.
-    expect(engineRead).toHaveBeenCalledWith(expect.anything(), "subcategoryBreakdown",
-      { from: month, to: month, accountIds: [], categoryIds: [], parentCategoryId: "groceries" }, expect.anything());
+    // Read once for the budget month, however many categories are open.
+    expect(vi.mocked(engineRead).mock.calls.map((c) => [c[1], c[2]])).toEqual([["subcategoryActivity", { month }]]);
   });
 
   it("adds up to the category's Activity, refunds signed as Activity signs them", async () => {
@@ -213,13 +213,14 @@ describe("the rows under a category", () => {
     const figures = [...category("groceries").querySelectorAll<HTMLElement>(".budget-subrow .num")].map((n) => n.textContent);
     const activity = activityOf(b, "groceries");
     // No subcategory is the engine's `own`, so the rows add up to the category's Activity.
-    const rows = budgetSubcategoryRows(subcategoryIndex(b), "groceries", breakdown("groceries", b));
+    const rows = budgetSubcategoryRows(subcategoryIndex(b), "groceries", spending("groceries", b));
     expect(rows.reduce((n, r) => n + r.activity, 0)).toBe(activity);
     expect(figures).toEqual(rows.map((r) => money(r.activity)));
     // A refund (negative Spending) is positive Activity, as the category's own figure shows it.
     const refund = budgetSubcategoryRows(subcategoryIndex(b), "groceries", {
-      ...breakdown("groceries"),
+      ...spending("groceries", b),
       rows: [row("sc-pantry", -800), row(null, 300)],
+      own: 300,
     });
     expect(refund.map((r) => r.activity)).toEqual([0, 800, -300]);
   });
@@ -228,16 +229,15 @@ describe("the rows under a category", () => {
     const b = budget();
     const index = subcategoryIndex(b);
     const kinds = (rows: SubcategoryRow[], own: number) =>
-      budgetSubcategoryRows(index, "groceries", { ...breakdown("groceries"), rows, own }).map((r) => (r.kind === "none" ? "none" : r.id));
+      budgetSubcategoryRows(index, "groceries", { ...spending("groceries", b), rows, own }).map((r) => (r.kind === "none" ? "none" : r.id));
     // Everything has a subcategory: no No subcategory row.
     expect(kinds([row("sc-pantry", 1500)], 0)).toEqual(["sc-produce", "sc-pantry"]);
     expect(kinds([row("sc-pantry", 1500), row(null, 400)], 400)).toEqual(["sc-produce", "sc-pantry", "none"]);
     // A category with no subcategory rows to show has no rows at all, No subcategory included.
-    const plainOnly = budgetSubcategoryRows(index, "coffee", { ...breakdown("coffee"), parentCategoryId: "coffee", rows: [row(null, 400)], own: 400 });
+    const plainOnly = budgetSubcategoryRows(index, "coffee", { ...spending("coffee", b), rows: [row(null, 400)], own: 400 });
     expect(plainOnly).toEqual([]);
-    // Another category's breakdown, or none yet, is no rows: never a guess.
+    // Spending that isn't in yet is no rows: never a guess.
     expect(budgetSubcategoryRows(index, "groceries", undefined)).toEqual([]);
-    expect(budgetSubcategoryRows(index, "groceries", { ...breakdown("coffee"), parentCategoryId: "coffee", own: 400 })).toEqual([]);
   });
 
   it("shows no rows when the read fails, only Add subcategory", async () => {
@@ -384,16 +384,16 @@ describe("open or closed, on this device", () => {
     expect(JSON.parse(localStorage.getItem(CLOSED)!)).toEqual([]);
   });
 
-  it("reads a category once per revision: typing an amount reads nothing again, a new transaction does", async () => {
+  it("reads the month once per revision for every open category: typing an amount reads nothing again, a new transaction does", async () => {
     const { edit } = setup();
     await settle();
-    const reads = () => vi.mocked(engineRead).mock.calls.filter(([, , request]) => (request as SubcategoryRequest).parentCategoryId === "groceries").length;
+    const reads = () => vi.mocked(engineRead).mock.calls.length;
     expect(reads()).toBe(1);
     act(() => edit((d) => void (d.assignments.find((a) => a.categoryId === "groceries")!.amount = 99900)));
     await settle();
     expect(reads()).toBe(1);
-    // Closed, it isn't read at all.
-    fireEvent.click(screen.getByRole("button", { name: "Hide subcategories of Groceries" }));
+    // With every category closed, it isn't read at all.
+    for (const hide of screen.getAllByRole("button", { name: /^Hide subcategories of/ })) fireEvent.click(hide);
     act(() => edit((d) => void d.transactions.push({ ...d.transactions.find((t) => t.id === "t8")!, id: "t9" })));
     await settle();
     expect(reads()).toBe(1);

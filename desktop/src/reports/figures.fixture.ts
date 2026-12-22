@@ -50,6 +50,7 @@ export const noFigures: ReportFigures = {
   changes: null,
   cashAge: { change: null, highest: null, lowest: null },
   incomeLead: "nothing",
+  subcategories: {},
   folds: { groups: { parts: [], other: null }, incomeSources: { parts: [], other: null } },
 };
 

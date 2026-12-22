@@ -4259,4 +4259,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Votre mois coûte %1$s, plus %2$s dus sur vos cartes. Vous disposez de %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Votre mois coûte %1$s. Vous disposez de %2$s.</string>
     <string name="change">Changer</string>
+    <string name="report_biggest_subcategory">Plus grosse sous-catégorie</string>
+    <string name="report_subcategories_help">Sélectionnez une sous-catégorie pour voir ses transactions.</string>
+    <string name="report_subcategories_help_refunds">Les remboursements réduisent les dépenses, une sous-catégorie peut donc être négative. L\'anneau n\'affiche que celles ayant des dépenses nettes ; le total et la liste incluent les remboursements.</string>
+    <string name="report_subcategories_with_spending">Sous-catégories avec dépenses</string>
+    <string name="report_categories_help_detail">Sélectionnez une catégorie pour voir ses sous-catégories, ou ses transactions si elle n\'en a pas.</string>
 </resources>

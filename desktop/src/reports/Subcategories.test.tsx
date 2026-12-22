@@ -50,7 +50,6 @@ const breakdown = (coffee = 500) => ({
     { subcategoryId: "sc-coffee", name: "Coffee", amount: coffee, transactionCount: 1, lineCount: 1 },
     { subcategoryId: null, amount: 1000, transactionCount: 1, lineCount: 1 },
   ],
-  lines: [],
 });
 const figures = { ...noFigures, months: [], categories: { food: 5500 }, incomeSources: {}, income: 0, spending: 5500, ageOfMoney: null, ageOfMoneyByMonth: {} };
 /**
@@ -84,7 +83,7 @@ it("A4/X11: shows Food's rows above its lines, narrows to Coffee, keeps the choi
   expect(asked[0][2]).toMatchObject({ from: "2026-10", to: "2026-10", accountIds: [], categoryIds: [], parentCategoryId: "food" });
   expect(asked[0][2].subcategory).toBeUndefined();
   const labels = within(rows()).getAllByRole("button").map((b) => b.textContent);
-  expect(labels.slice(0, 4)).toEqual(["All transactions$55.003", "Groceries$40.002", "Coffee$5.001", "No subcategory$10.001"]);
+  expect(labels).toEqual(["All transactions$55.00", "Groceries$40.00", "Coffee$5.00", "No subcategory$10.00"]);
   expect(within(rows()).getByRole("button", { name: /All transactions/ }).getAttribute("aria-pressed")).toBe("true");
   // All four lines, each with its path.
   await waitFor(() => expect(within(dialog()).getAllByText(subcategoryPath("Food & Drinks", "Groceries"))).toHaveLength(2));
@@ -119,7 +118,7 @@ it("A4/X11: shows Food's rows above its lines, narrows to Coffee, keeps the choi
   // Export saves the chosen rows by month.
   api.exportSubcategories.mockResolvedValue(null);
   fireEvent.click(within(rows()).getByRole("button", { name: /No subcategory/ }));
-  fireEvent.click(within(rows()).getByRole("button", { name: /Export CSV/ }));
+  fireEvent.click(within(dialog()).getByRole("button", { name: /Export CSV/ }));
   await act(async () => {});
   expect(api.exportSubcategories.mock.calls[0][1]).toMatchObject({ parentCategoryId: "food", subcategory: { mode: "none" } });
 });

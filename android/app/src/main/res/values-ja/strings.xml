@@ -3983,4 +3983,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">1か月の費用は%1$s、さらにカード利用残高が%2$sあります。手元資金は%3$sです。</string>
     <string name="your_month_costs_cost_you_have_have">1か月の費用は%1$s、手元資金は%2$sです。</string>
     <string name="change">変更</string>
+    <string name="report_biggest_subcategory">最大のサブカテゴリ</string>
+    <string name="report_subcategories_help">サブカテゴリを選択すると取引が表示されます。</string>
+    <string name="report_subcategories_help_refunds">返金は支出から差し引かれるため、サブカテゴリがマイナスになることがあります。ドーナツグラフは純支出があるもののみを表示し、合計と一覧には返金が含まれます。</string>
+    <string name="report_subcategories_with_spending">支出のあるサブカテゴリ</string>
+    <string name="report_categories_help_detail">カテゴリを選択するとサブカテゴリが、サブカテゴリがない場合は取引が表示されます。</string>
 </resources>

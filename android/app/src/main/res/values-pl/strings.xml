@@ -4670,4 +4670,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Twój miesiąc kosztuje %1$s, plus %2$s zadłużenia na kartach. Masz %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Twój miesiąc kosztuje %1$s. Masz %2$s.</string>
     <string name="change">Zmień</string>
+    <string name="report_biggest_subcategory">Największa podkategoria</string>
+    <string name="report_subcategories_help">Wybierz podkategorię, aby zobaczyć jej transakcje.</string>
+    <string name="report_subcategories_help_refunds">Zwroty zmniejszają wydatki, więc podkategoria może być ujemna. Pierścień pokazuje tylko te z wydatkami netto; suma i lista uwzględniają zwroty.</string>
+    <string name="report_subcategories_with_spending">Podkategorie z wydatkami</string>
+    <string name="report_categories_help_detail">Wybierz kategorię, aby zobaczyć jej podkategorie, a jeśli ich nie ma, jej transakcje.</string>
 </resources>

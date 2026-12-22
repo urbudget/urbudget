@@ -4212,4 +4212,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Bir ayınız %1$s, ayrıca kartlarınızda %2$s borç var. Elinizde %3$s var.</string>
     <string name="your_month_costs_cost_you_have_have">Bir ayınız %1$s tutuyor. Elinizde %2$s var.</string>
     <string name="change">Değiştir</string>
+    <string name="report_biggest_subcategory">En büyük alt kategori</string>
+    <string name="report_subcategories_help">İşlemlerini görmek için bir alt kategori seçin.</string>
+    <string name="report_subcategories_help_refunds">İadeler harcamayı düşürür, bu yüzden bir alt kategori negatif olabilir. Halka yalnızca net harcaması olanları gösterir; toplam ve liste iadeleri de içerir.</string>
+    <string name="report_subcategories_with_spending">Harcama yapılan alt kategoriler</string>
+    <string name="report_categories_help_detail">Alt kategorilerini görmek için bir kategori seçin; alt kategorisi yoksa işlemleri gösterilir.</string>
 </resources>

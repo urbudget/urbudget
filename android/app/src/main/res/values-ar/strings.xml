@@ -5267,4 +5267,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">تكلفة شهرك \u2068%1$s\u2069، إضافةً إلى \u2068%2$s\u2069 مستحقة على بطاقاتك. لديك \u2068%3$s\u2069.</string>
     <string name="your_month_costs_cost_you_have_have">تكلفة شهرك \u2068%1$s\u2069. لديك \u2068%2$s\u2069.</string>
     <string name="change">تغيير</string>
+    <string name="report_biggest_subcategory">أكبر فئة فرعية</string>
+    <string name="report_subcategories_help">اختر فئة فرعية لعرض معاملاتها.</string>
+    <string name="report_subcategories_help_refunds">تُنقص المبالغ المستردة الإنفاق، لذا قد تكون الفئة الفرعية سالبة. لا تعرض الحلقة إلا الفئات الفرعية ذات صافي الإنفاق؛ أما الإجمالي والقائمة فيشملان المبالغ المستردة.</string>
+    <string name="report_subcategories_with_spending">فئات فرعية فيها إنفاق</string>
+    <string name="report_categories_help_detail">اختر فئة لعرض فئاتها الفرعية، أو معاملاتها إن لم تكن لها فئات فرعية.</string>
 </resources>

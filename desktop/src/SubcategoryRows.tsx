@@ -1,20 +1,18 @@
 // Request 35 (docs/plans/2026-12-17-implementation/subcategory-budget-rows.md): a category's
 // subcategories as rows under it in the budget. They describe spending and nothing else: only the
 // category is funded, so a row has its name and its Activity this month, never Assigned,
-// Available, a target, a status or a selection box. The figures are the engine's breakdown for
-// the budget month, the one the Activity popover reads (one read per category, month and
-// revision, shared with it); a read that fails or isn't in yet shows no rows, never a guess.
+// Available, a target, a status or a selection box. The figures are the engine's for the budget
+// month, one read for every category's rows and the Activity popover (`useMonthSpending`); a read
+// that fails or isn't in yet shows no rows, never a guess.
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { MoreHorizontal, Plus } from "lucide-react";
-import { engineRead } from "./bridge";
-import { BREAKDOWN_PAGE, breakdownDeps, monthBreakdownRequest, type MonthBreakdown } from "./ActivityPopover";
+import { useMonthSpending, type CategorySpending } from "./ActivityPopover";
 import { NameInput } from "./CategoryRow";
 import { ReviewDeclined } from "./EditReview";
 import { subcategoryIndex, subcategoryName, type SubcategoryIndex, type SubcategorySelector } from "./categories";
 import { errorText, money, monthName } from "./format";
 import { rowName } from "./reports/subcategoryBreakdown";
 import { startEdge } from "./ui/Popover";
-import { usePageData } from "./ui";
 import { useAmountsHidden } from "./ui/privacy";
 import { t } from "./i18n";
 import type { Budget, Category, Subcategory } from "./types";
@@ -33,14 +31,14 @@ export type SubcategoryBudgetRow =
     }
   | { kind: "none"; activity: number };
 
-/** A breakdown's Spending (positive) as Activity (spending negative): `0 -` keeps a zero unsigned. */
+/** Spending (positive) as Activity (spending negative): `0 -` keeps a zero unsigned. */
 const asActivity = (spending: number) => 0 - spending;
 
 /**
  * The rows under an open category, in order (section 2): its active subcategories as the
  * Subcategories section lists them (creation order), even with nothing spent; then archived ones
  * with spending this month, marked Archived; then No subcategory, when the category has spending of
- * its own and a row above shows. None without a breakdown of this category.
+ * its own and a row above shows. None without the category's spending.
  *
  * No subcategory is the engine's `own`: the category's Activity less what its subcategories spent,
  * so it also takes what Spending leaves out (money moved to or from investments, which only the
@@ -49,9 +47,9 @@ const asActivity = (spending: number) => 0 - spending;
 export function budgetSubcategoryRows(
   index: SubcategoryIndex,
   categoryId: string,
-  data: MonthBreakdown | undefined,
+  data: CategorySpending | undefined,
 ): SubcategoryBudgetRow[] {
-  if (!data || data.parentCategoryId !== categoryId) return [];
+  if (!data) return [];
   const spent = new Map(data.rows.flatMap((r) => (r.subcategoryId === null ? [] : [[r.subcategoryId, r] as const])));
   const children = index.children(categoryId);
   const child = (s: Subcategory): SubcategoryBudgetRow => ({
@@ -66,15 +64,13 @@ export function budgetSubcategoryRows(
     ...children.filter((s) => !s.archived).map(child),
     ...children.filter((s) => s.archived && spent.has(s.id)).map(child),
   ];
-  // A child the breakdown counted that the index doesn't place (a revision apart) still counts.
+  // A child the engine counted that the index doesn't place (a revision apart) still counts.
   const placed = new Set(children.map((s) => s.id));
   for (const [id, r] of spent)
     if (!placed.has(id)) rows.push({ kind: "child", id, name: rowName(r), archived: !!r.archived, activity: asActivity(r.amount), subcategory: null });
   if (!rows.length) return [];
   const plain = data.rows.find((r) => r.subcategoryId === null);
-  // A breakdown with an account or category filter has no `own`: its plain row is the same less
-  // what Spending leaves out.
-  const none = asActivity(data.own ?? plain?.amount ?? 0);
+  const none = asActivity(data.own);
   if ((plain && plain.lineCount > 0) || none !== 0) rows.push({ kind: "none", activity: none });
   return rows;
 }
@@ -123,17 +119,12 @@ export function SubcategoryRows({
   onMenu,
 }: SubcategoryRowsProps) {
   useAmountsHidden();
-  const request = open ? monthBreakdownRequest(category.id, month) : null;
-  const spending = usePageData<MonthBreakdown>(
-    BREAKDOWN_PAGE,
-    JSON.stringify(request),
-    request ? (signal) => engineRead<MonthBreakdown>(budget, "subcategoryBreakdown", request, signal) : null,
-    breakdownDeps(budget),
-  );
+  const spending = useMonthSpending(budget, open ? month : null);
+  const spent = spending.data?.categories[category.id];
   const index = subcategoryIndex(budget);
-  const rows = open ? budgetSubcategoryRows(index, category.id, spending.data) : [];
+  const rows = open ? budgetSubcategoryRows(index, category.id, spent) : [];
   // Add subcategory waits for the rows it ends (or a read that failed), so they don't arrive above it.
-  const settled = open && (spending.data !== undefined || !!spending.error);
+  const settled = open && (spent !== undefined || !!spending.error);
   // Once one is added, the keyboard goes back to Add subcategory (when it's there again) for the next.
   const addButton = useRef<HTMLButtonElement>(null);
   const [refocus, setRefocus] = useState(false);

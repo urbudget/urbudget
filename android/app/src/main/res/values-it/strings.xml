@@ -4258,4 +4258,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Il tuo mese costa %1$s, più %2$s dovuti sulle tue carte. Hai %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Il tuo mese costa %1$s. Hai %2$s.</string>
     <string name="change">Cambia</string>
+    <string name="report_biggest_subcategory">Sottocategoria principale</string>
+    <string name="report_subcategories_help">Seleziona una sottocategoria per vedere le sue transazioni.</string>
+    <string name="report_subcategories_help_refunds">I rimborsi riducono la spesa, quindi una sottocategoria può essere negativa. L\'anello mostra solo quelle con spesa netta; il totale e l\'elenco includono i rimborsi.</string>
+    <string name="report_subcategories_with_spending">Sottocategorie con spese</string>
+    <string name="report_categories_help_detail">Seleziona una categoria per vedere le sue sottocategorie, o le sue transazioni se non ne ha.</string>
 </resources>

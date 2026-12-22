@@ -4258,4 +4258,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Tu mes cuesta %1$s, más %2$s adeudados en tus tarjetas. Tienes %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Tu mes cuesta %1$s. Tienes %2$s.</string>
     <string name="change">Cambiar</string>
+    <string name="report_biggest_subcategory">Mayor subcategoría</string>
+    <string name="report_subcategories_help">Selecciona una subcategoría para ver sus transacciones.</string>
+    <string name="report_subcategories_help_refunds">Las devoluciones reducen el gasto, por lo que una subcategoría puede ser negativa. El anillo muestra solo las que tienen gasto neto; el total y la lista incluyen devoluciones.</string>
+    <string name="report_subcategories_with_spending">Subcategorías con gasto</string>
+    <string name="report_categories_help_detail">Selecciona una categoría para ver sus subcategorías, o sus transacciones si no tiene.</string>
 </resources>

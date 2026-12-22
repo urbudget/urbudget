@@ -3983,4 +3983,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">您每月的開銷為 %1$s，加上信用卡欠款 %2$s。目前手邊有 %3$s。</string>
     <string name="your_month_costs_cost_you_have_have">您每月的開銷為 %1$s，目前手邊有 %2$s。</string>
     <string name="change">變更</string>
+    <string name="report_biggest_subcategory">最大支出子類別</string>
+    <string name="report_subcategories_help">選取子類別以查看其交易。</string>
+    <string name="report_subcategories_help_refunds">退款會抵減支出，因此子類別可能呈負數。環狀圖僅顯示有淨支出的子類別；總計與列表則包含退款。</string>
+    <string name="report_subcategories_with_spending">有支出的子類別</string>
+    <string name="report_categories_help_detail">選取類別以查看其子類別；沒有子類別時則顯示其交易。</string>
 </resources>

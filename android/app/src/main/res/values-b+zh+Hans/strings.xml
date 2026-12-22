@@ -3983,4 +3983,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">您每月的开支为 %1$s，加上信用卡欠款 %2$s。目前手头有 %3$s。</string>
     <string name="your_month_costs_cost_you_have_have">您每月的开支为 %1$s，目前手头有 %2$s。</string>
     <string name="change">更改</string>
+    <string name="report_biggest_subcategory">最大支出子分类</string>
+    <string name="report_subcategories_help">选择一个子分类以查看其交易。</string>
+    <string name="report_subcategories_help_refunds">退款会抵减支出，因此子分类可能显示为负数。环形图仅展示有净支出的子分类；总计和列表则包含退款。</string>
+    <string name="report_subcategories_with_spending">有支出的子分类</string>
+    <string name="report_categories_help_detail">选择一个分类以查看其子分类；没有子分类时显示其交易。</string>
 </resources>

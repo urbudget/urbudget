@@ -1112,7 +1112,7 @@ export function DivergingList({
       {rows.map((r) => (
         <li key={r.key}>
           <span className="bar-list-label" title={r.label}>
-            {r.label}
+            <span>{r.label}</span>
           </span>
           <span className="diverging-track" aria-hidden>
             <span className="half less">

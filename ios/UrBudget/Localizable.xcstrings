@@ -334480,6 +334480,416 @@
           }
         }
       }
+    },
+    "Biggest subcategory": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "أكبر فئة فرعية"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Größte Unterkategorie"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mayor subcategoría"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Plus grosse sous-catégorie"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sottocategoria principale"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大のサブカテゴリ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "최대 지출 하위 카테고리"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Największa podkategoria"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Maior subcategoria"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Крупнейшая подкатегория"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En büyük alt kategori"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大支出子分类"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大支出子類別"
+          }
+        }
+      }
+    },
+    "Select a subcategory to see its transactions.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر فئة فرعية لعرض معاملاتها."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle eine Unterkategorie, um ihre Buchungen zu sehen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecciona una subcategoría para ver sus transacciones."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sélectionnez une sous-catégorie pour voir ses transactions."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seleziona una sottocategoria per vedere le sue transazioni."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サブカテゴリを選択すると取引が表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "거래를 보려면 하위 카테고리를 선택하세요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz podkategorię, aby zobaczyć jej transakcje."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecione uma subcategoria para ver suas transações."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите подкатегорию, чтобы увидеть её транзакции."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İşlemlerini görmek için bir alt kategori seçin."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择一个子分类以查看其交易。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取子類別以查看其交易。"
+          }
+        }
+      }
+    },
+    "Refunds reduce spending, so a subcategory can be negative. The ring shows only those with net spending; the total and list include refunds.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تُنقص المبالغ المستردة الإنفاق، لذا قد تكون الفئة الفرعية سالبة. لا تعرض الحلقة إلا الفئات الفرعية ذات صافي الإنفاق؛ أما الإجمالي والقائمة فيشملان المبالغ المستردة."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rückerstattungen verringern Ausgaben, daher kann eine Unterkategorie negativ sein. Der Ring zeigt nur Unterkategorien mit Nettoausgaben; Summe und Liste enthalten Rückerstattungen."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las devoluciones reducen el gasto, por lo que una subcategoría puede ser negativa. El anillo muestra solo las que tienen gasto neto; el total y la lista incluyen devoluciones."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les remboursements réduisent les dépenses, une sous-catégorie peut donc être négative. L'anneau n'affiche que celles ayant des dépenses nettes ; le total et la liste incluent les remboursements."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "I rimborsi riducono la spesa, quindi una sottocategoria può essere negativa. L'anello mostra solo quelle con spesa netta; il totale e l'elenco includono i rimborsi."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返金は支出から差し引かれるため、サブカテゴリがマイナスになることがあります。ドーナツグラフは純支出があるもののみを表示し、合計と一覧には返金が含まれます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "환불은 지출을 줄이므로 하위 카테고리가 음수가 될 수 있어요. 링 차트에는 순지출이 있는 하위 카테고리만 표시되며, 합계와 목록에는 환불이 포함돼요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zwroty zmniejszają wydatki, więc podkategoria może być ujemna. Pierścień pokazuje tylko te z wydatkami netto; suma i lista uwzględniają zwroty."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estornos reduzem os gastos, então uma subcategoria pode ficar negativa. O anel mostra apenas as que têm gasto líquido; o total e a lista incluem estornos."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Возвраты уменьшают расходы, поэтому подкатегория может быть отрицательной. Кольцо показывает только подкатегории с чистыми расходами; итог и список включают возвраты."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İadeler harcamayı düşürür, bu yüzden bir alt kategori negatif olabilir. Halka yalnızca net harcaması olanları gösterir; toplam ve liste iadeleri de içerir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退款会抵减支出，因此子分类可能显示为负数。环形图仅展示有净支出的子分类；总计和列表则包含退款。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退款會抵減支出，因此子類別可能呈負數。環狀圖僅顯示有淨支出的子類別；總計與列表則包含退款。"
+          }
+        }
+      }
+    },
+    "Subcategories with spending": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فئات فرعية فيها إنفاق"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unterkategorien mit Ausgaben"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subcategorías con gasto"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sous-catégories avec dépenses"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sottocategorie con spese"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "支出のあるサブカテゴリ"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "지출이 있는 하위 카테고리"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Podkategorie z wydatkami"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Subcategorias com gastos"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Подкатегории с расходами"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Harcama yapılan alt kategoriler"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有支出的子分类"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有支出的子類別"
+          }
+        }
+      }
+    },
+    "Select a category to see its subcategories, or its transactions when it has none.": {
+      "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اختر فئة لعرض فئاتها الفرعية، أو معاملاتها إن لم تكن لها فئات فرعية."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wähle eine Kategorie, um ihre Unterkategorien zu sehen, oder ihre Buchungen, wenn sie keine hat."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecciona una categoría para ver sus subcategorías, o sus transacciones si no tiene."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sélectionnez une catégorie pour voir ses sous-catégories, ou ses transactions si elle n'en a pas."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seleziona una categoria per vedere le sue sottocategorie, o le sue transazioni se non ne ha."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カテゴリを選択するとサブカテゴリが、サブカテゴリがない場合は取引が表示されます。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "하위 카테고리를 보려면 카테고리를 선택하세요. 하위 카테고리가 없으면 거래가 표시돼요."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wybierz kategorię, aby zobaczyć jej podkategorie, a jeśli ich nie ma, jej transakcje."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecione uma categoria para ver suas subcategorias, ou suas transações quando não houver nenhuma."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выберите категорию, чтобы увидеть её подкатегории, а если их нет — её транзакции."
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alt kategorilerini görmek için bir kategori seçin; alt kategorisi yoksa işlemleri gösterilir."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择一个分类以查看其子分类；没有子分类时显示其交易。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "選取類別以查看其子類別；沒有子類別時則顯示其交易。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

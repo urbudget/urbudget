@@ -4684,4 +4684,9 @@
     <string name="your_month_costs_cost_plus_owed_owed_on_your">Your month costs %1$s, plus %2$s owed on your cards. You have %3$s.</string>
     <string name="your_month_costs_cost_you_have_have">Your month costs %1$s. You have %2$s.</string>
     <string name="change">Change</string>
+    <string name="report_biggest_subcategory">Biggest subcategory</string>
+    <string name="report_subcategories_help">Select a subcategory to see its transactions.</string>
+    <string name="report_subcategories_help_refunds">Refunds reduce spending, so a subcategory can be negative. The ring shows only those with net spending; the total and list include refunds.</string>
+    <string name="report_subcategories_with_spending">Subcategories with spending</string>
+    <string name="report_categories_help_detail">Select a category to see its subcategories, or its transactions when it has none.</string>
 </resources>

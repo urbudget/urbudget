@@ -52,6 +52,28 @@ export type Month = {
 /** One row of the last month against the months before it: the change, and the average it is against. */
 export type Change = { change: number; average: number };
 /**
+ * A category's spending by subcategory over the range (reports/figures.rs `Subcategories`), most
+ * spent first and No subcategory last; they add up to the category's. `slot` is its colour, kept
+ * from one period to the next: null for one folded into Other, and for No subcategory.
+ */
+export type SubcategoryFigures = {
+  rows: {
+    subcategoryId: string | null;
+    name?: string;
+    archived?: boolean;
+    ordinal?: number;
+    slot: number | null;
+    amount: number;
+    /** In the report's months' order, and a month over them. */
+    months: number[];
+    average: number;
+    /** `changes`' month against the average before it, when it changed. */
+    change?: Change;
+  }[];
+  averagePerDay: number | null;
+  other: { keys: string[]; amount: number; months: number[]; average?: number } | null;
+};
+/**
  * The figures the engine works out beside a report's totals (reports/figures.rs `Figures`). Money
  * in cents, rates in thousandths of a percent (25000 is 25%), averages rounded half up.
  */
@@ -127,6 +149,8 @@ export type ReportFigures = {
   /** The spending groups and income sources as the charts show them: the first seven each with a
    * colour `slot`, the rest folded into one Other (figures.rs `folds`). */
   folds: { groups: Fold; incomeSources: Fold };
+  /** The categories with subcategories and spending in the range, by id. */
+  subcategories: Record<string, SubcategoryFigures>;
 };
 /**
  * A list folded for the charts (figures.rs `Fold`): every part, in its order (the groups' budget
@@ -201,6 +225,11 @@ export type Scope = {
  * category's can keep a subcategory chosen in its dialog, by id, for Back to return to.
  */
 export type Figure = { title: string; payee?: string; categoryId?: string; income?: boolean; from?: string; to?: string; subcategory?: SubcategorySelector };
+
+/** What is open on the Category view: a group, a category with subcategories in it, or a category
+ * from the list of every category (`group` null). */
+export type Opened = { group: string | null; category: string | null };
+export const NOTHING_OPEN: Opened = { group: null, category: null };
 
 export const SERIES = (i: number) => `var(--series-${i + 1})`;
 export const OTHER = "var(--series-other)";

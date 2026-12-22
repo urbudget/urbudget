@@ -569,15 +569,21 @@
   gap: 8px;
   min-width: 0;
 }
-.bar-list-label > span,
-.diverging-list .bar-list-label {
+.bar-list-label > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .bar-list-label small {
   display: block;
+  overflow: hidden;
   font-size: 11.5px;
+  text-overflow: ellipsis;
+}
+/* A row of two lines keeps them apart from the next's. */
+.bar-list li > :is(button, div):has(small) {
+  height: auto;
+  padding-block: 5px;
 }
 .bar-list-track {
   display: block;
@@ -832,8 +838,10 @@
     grid-template-columns: minmax(0, 1fr);
     justify-items: center;
   }
+  /* Not sticky, but still what its centre's total is placed in. */
   .donut-layout > .donut {
-    position: static;
+    position: relative;
+    top: auto;
   }
   .donut-layout .bar-list,
   .donut-layout > .donut-list {
@@ -1226,47 +1234,45 @@ td.positive {
 .txn-dialog .modal-actions {
   margin-top: 0;
 }
-/* A category's spending by subcategory, above its lines: rows chosen like tabs. */
+.txn-dialog .modal-actions > .start {
+  margin-inline-end: auto;
+}
+/* A category's spending by subcategory, above its lines: chosen like tabs, side by side so the
+   lines stay in view. */
 .subcategory-rows {
   display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  overflow: hidden;
-  min-height: 40px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 30px;
 }
 .subcategory-row {
-  display: grid;
-  /* The count's column as wide as the longest count (SubcategoryRows), so every row's line up. */
-  grid-template-columns: minmax(0, 1fr) auto var(--count-width, 3ch);
-  gap: 12px;
+  display: inline-flex;
   align-items: baseline;
-  padding: 8px 12px;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  border-radius: 0;
-  background: none;
-  color: inherit;
-  text-align: start;
+  gap: 8px;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 15px;
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition:
+    background-color 0.12s var(--ease),
+    border-color 0.12s var(--ease),
+    color 0.12s var(--ease);
 }
 .subcategory-row:hover:not(:disabled) {
-  background: var(--surface-2);
+  border-color: var(--accent);
+  color: var(--text);
 }
-.subcategory-row.selected {
-  background: var(--surface-2);
-  font-weight: 600;
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-/* The bar marks the row's start: on the right in Arabic. */
-[dir="rtl"] .subcategory-row.selected {
-  box-shadow: inset -3px 0 0 var(--accent);
+.subcategory-row[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .subcategory-row:disabled {
   opacity: 0.6;
-}
-/* The ring inside the row: the box's `overflow: hidden` would cut one drawn outside it. */
-.subcategory-row:focus-visible {
-  outline-offset: -2px;
 }
 /* Scoped to the report's rows: CSS is global, and the inspector's subcategory list wraps its names
    in full (subcategories.css, A6-F35). */
@@ -1275,20 +1281,25 @@ td.positive {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.subcategory-amount,
-.subcategory-count {
+.subcategory-amount {
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-.subcategory-amount.negative {
-  color: var(--negative);
 }
 .subcategory-rows > p {
-  margin: 8px 12px;
+  margin: 0;
+  align-self: center;
 }
-.subcategory-export {
-  align-self: flex-end;
-  margin: 8px 12px;
+/* The way back from an open category: every group, its group, itself. */
+.report-path {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  min-width: 0;
+}
+.report-path-end {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 rect.heat-cell.selectable {
   cursor: pointer;
