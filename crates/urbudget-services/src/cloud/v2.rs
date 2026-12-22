@@ -2103,11 +2103,12 @@ fn is_sample(budget: &Budget) -> bool {
     older || budget.extra.get("sample").is_some_and(|sample| sample.is_object() || sample == true)
 }
 
-/// Whether the account's own budgets sync here: it's on, and there's a plan for them. A guest
-/// needs none for a budget someone shares, and their own then stay on the device, not marked as
-/// failing to sync, until a pass finds a plan and takes them in.
+/// Whether the account's own budgets sync here: it's on, and the account isn't known to have no
+/// plan for them (`bootstrap` is the server's last answer). A guest needs none for a budget
+/// someone shares, and their own then stay on the device, not marked as failing to sync, until a
+/// pass finds a plan and takes them in.
 fn takes_private(state: &Value) -> bool {
-    state["enabled"] == true && state["protocol"] == 2 && state["bootstrap"]["entitlement"]["active"] == true
+    state["enabled"] == true && state["protocol"] == 2 && state["bootstrap"]["entitlement"]["active"] != false
 }
 
 /// Budgets sync unless someone says otherwise: every budget kept on this device with no

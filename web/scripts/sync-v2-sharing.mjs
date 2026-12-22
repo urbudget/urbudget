@@ -837,7 +837,11 @@ export async function sharingChecks(kit) {
       const b = await join(e, "first-editor", { setup: false });
       const { invitation } = await member(a, uid, "invite", { role: "editor", email: e.email });
       assert.deepEqual(await b.call("sync_membership", { action: "accept", invitation }), { needsSync: true });
+      // Their own budgets need a plan they don't have: made before sync or after, those stay here,
+      // and nothing says sync needs a subscription.
+      const own = [await b.call("create_budget", { budget: starting() })];
       await b.call("sync_setup", { passphrase: secret });
+      own.push(await b.call("create_budget", { budget: starting() }));
       await b.call("sync_membership", { action: "accept", invitation });
       await settled(a, b);
       const r = await resource(b, uid);
@@ -845,6 +849,8 @@ export async function sharingChecks(kit) {
       await clear(b, "existing-2");
       await settled(b, a);
       assert.equal((await row(a, "existing-2")).status, "cleared");
+      const kept = (await b.call("library_snapshot")).entries.filter(x => own.includes(x.id));
+      assert.deepEqual(kept.map(x => [x.scope, x.status]), [["local", "local_only"], ["local", "local_only"]]);
       await assert.rejects(b.call("sync_membership", { action: "accept", invitation: invitation.slice(0, -9) }), /isn't complete/);
     });
   }
