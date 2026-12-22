@@ -909,7 +909,7 @@ struct LoanPlanForm: View {
         guard e.isObject else { return "—" }
         let month = Dates.monthLabel(String(e.text("payoffDate").prefix(7)))
         let count = e.long("paymentsLeft"), last = money(e.long("lastAmount"), currency), interest = money(e.long("remainingInterest"), currency)
-        let text = String(localized: "Paid off \(month): \(count) payments, the last \(last), with \(interest) of interest.")
+        let text = String(localized: "Paid off \(month): \(count) payments, the last \(last), with \(interest) of interest.", locale: .app)
         guard e.has("solvedMonthly") else { return text }
         return text + " " + String(localized: "That takes \(money(e.long("regularMonthly"), currency)) a month.")
     }
@@ -1289,7 +1289,7 @@ struct LoanReshapeSheet: View {
                         let lines = setup.rows("costLines")
                         let amount = money(setup.long("costTotal"), currency)
                         Section {
-                            Text(amounts: String(localized: "Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer."))
+                            Text(amounts: String(localized: "Its \(lines.count) cost lines (\(amount)) become one charge on the loan, kept as the statement's record; the payment becomes one transfer.", locale: .app))
                                 .font(.subheadline)
                         }
                     }

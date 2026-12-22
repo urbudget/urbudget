@@ -304,8 +304,8 @@
     <string name="filters_amount_help">金額會同時比對流出與流入。</string>
     <string name="dates_title">日期</string>
     <string name="date_any">任何日期</string>
-    <string name="date_from">來源帳戶</string>
-    <string name="date_through">結束日期</string>
+    <string name="date_from">起始</string>
+    <string name="date_through">結束</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">自 %1$s 起</string>
     <string name="date_range_through">截至 %1$s</string>
@@ -337,7 +337,7 @@
     <string name="register_empty_detail">新增一筆消費、收入或轉帳，看看您的資金流動。</string>
     <string name="register_pane_title">未開啟交易</string>
     <string name="register_pane_detail">點一下清單中的項目即可在此檢視或修改。</string>
-    <string name="sheet_pane">表單</string>
+    <string name="sheet_pane">面板</string>
     <string name="fold_side_title">此側顯示您開啟的內容</string>
     <string name="fold_side_detail">類別、助理或新交易會在此開啟，避開螢幕摺疊處。</string>
     <string name="transaction_unsaved_title">要捨棄變更嗎？</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">未列出明細</string>
     <string name="move_money">移動資金</string>
     <string name="move_swap">對調</string>
-    <string name="move_to_label">至</string>
+    <string name="move_to_label">目標</string>
     <string name="move_action">移動</string>
     <string name="move_choose_both">請選擇資金的來源與去處。</string>
     <string name="move_choose_different">請選擇兩個不同的項目。</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">退回金額</string>
     <string name="quick_assigns">預計分配</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">共 %2$s 個類別中有 %1$s 個會變更。</string>
     <string name="quick_over_assigns">這將分配超過現有資金：未分配金額會變為 %1$s。</string>
     <string name="quick_nothing_to_change">%1$s 沒有可變更項目。</string>
     <string name="quick_row_detail">%1$s → %2$s · 可用餘額 %3$s</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">找不到檔案</string>
     <string name="library_on_device">在此裝置上</string>
     <string name="library_kept_copy">已保留副本。長按即可復原。</string>
-    <string name="library_open_chip">開啟</string>
+    <string name="library_open_chip">使用中</string>
     <string name="common_open">開啟</string>
     <string name="library_new_budget">新增預算</string>
     <string name="library_help">點一下開啟中的預算可編輯名稱、幣別與格式。長按其他預算可將其刪除。</string>
@@ -1395,7 +1394,7 @@
     <string name="bank_not_imported">%1$s，未匯入。</string>
     <string name="bank_check_file">檢查檔案</string>
     <string name="bank_checking_lines">正在與您的預算核對每一列…</string>
-    <string name="bank_sheet">表單</string>
+    <string name="bank_sheet">工作表</string>
     <string name="bank_account_in_file">檔案中的帳戶</string>
     <string name="bank_purchases_in_file">檔案中的消費金額</string>
     <string name="bank_purchases_negative">負數（一般銀行帳戶的寫法）</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">日期（YYYY-MM-DD）</string>
     <string name="bank_fix_amount">金額（資金流出請輸入負數）</string>
     <string name="bank_fix_import_prompt">請修正此匯入中需要處理的資料列。僅依據檔案本身提供的資訊修正，若有不清楚的地方請詢問我。</string>
-    <string name="bank_fixes_applied_of">已套用 %1$s / %2$s 項修正。</string>
     <string name="bank_fix_line_changed">資料行已變更</string>
     <string name="ynab_method">匯入方式</string>
     <string name="ynab_method_account">YNAB 帳號</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">將報表表格匯出至 Excel</string>
     <string name="assistant_save_text">儲存文字</string>
     <string name="assistant_share_report">分享報表</string>
-    <string name="assistant_share">占比</string>
+    <string name="assistant_share">分享</string>
     <string name="assistant_print">列印 / PDF</string>
     <string name="assistant_report_a_reply">回報回覆內容</string>
     <string name="assistant_send_report">送出回報</string>
@@ -1721,7 +1719,7 @@
     <string name="sms_no_senders">此手機上找不到任何簡訊。</string>
     <string name="sms_banks">銀行與服務</string>
     <string name="sms_hide_numbers">隱藏電話號碼</string>
-    <string name="sms_from">自 %1$s 起</string>
+    <string name="sms_from">來自 %1$s</string>
     <string name="sms_reading_keep">如果停止，已讀取的內容會保留在審核中，其餘訊息則保持等待。</string>
     <string name="sms_stop_reading">停止</string>
     <string name="sms_review_open">檢視</string>
@@ -2168,7 +2166,7 @@
     <string name="holdings_ask_assistant">請助理讀取</string>
     <string name="holdings_cost">成本 %1$s</string>
     <string name="holdings_cost_label">成本</string>
-    <string name="holdings_share_label">占比</string>
+    <string name="holdings_share_label">佔比</string>
     <string name="holdings_prices_from">價格日期</string>
     <string name="holdings_balance_help">帳戶餘額將更新為此市值。此後，扣除您轉入或轉出資金之外的變動，皆會記錄為「市場變動」。</string>
     <string name="holdings_save">儲存持有部位</string>
@@ -2275,7 +2273,7 @@
     <string name="reimburse_money_in">資金流入</string>
     <string name="reimburse_new_deposit">新增入帳</string>
     <string name="reimburse_already_recorded">已有紀錄</string>
-    <string name="reimburse_from">來源帳戶</string>
+    <string name="reimburse_from">來源</string>
     <string name="reimburse_from_hint">付款人</string>
     <string name="reimburse_optional">選填</string>
     <string name="reimburse_match">比對</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">淨資產 %1$s</string>
     <string name="widget_recent_none">尚無交易。</string>
     <string name="widget_to_account">給 %1$s</string>
-    <string name="widget_from_account">自 %1$s 起</string>
+    <string name="widget_from_account">來自 %1$s</string>
     <string name="widget_no_category">無類別</string>
     <string name="widget_payday">發薪日</string>
     <string name="widget_payday_none">排程您的發薪日即可開始倒數。</string>
@@ -3984,4 +3982,12 @@
     <string name="your_month_costs_cost_you_have_have">您每月的開銷為 %1$s，目前手邊有 %2$s。</string>
     <string name="change">變更</string>
     <string name="over_its_target_last_month">上個月超出目標</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="other">已套用 %2$s / %1$s 項修正。</item>
+    </plurals>
+    <string name="date_to">結束</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="other">共 %1$s 個類別中有 %2$s 個會變更。</item>
+    </plurals>
+    <string name="report_age_change">變化 %1$s</string>
 </resources>

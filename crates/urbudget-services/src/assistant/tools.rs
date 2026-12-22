@@ -2122,7 +2122,7 @@ fn read_attachment(args: &Value, ctx: &Context) -> Result<Outcome, String> {
         "rows": rows,
         "more": table.rows.iter().filter(|r| r.number >= start).count() > count,
     });
-    read(output, t!("Read {n} rows from \"{sheet}\" in {file}", n = rows.len(), sheet = table.sheet, file = file.name))
+    read(output, t!("Read {n|# row|# rows} from \"{sheet}\" in {file}", n = rows.len(), sheet = table.sheet, file = file.name))
 }
 
 // ---------- Proposals ----------
@@ -2413,7 +2413,7 @@ fn propose_transactions(args: &Value, ctx: &Context) -> Result<Outcome, String> 
     } else if n == 1 {
         t!("Add {payee} · {amount}", payee = transactions[0].payee, amount = money(transactions[0].amount.abs()))
     } else {
-        t!("Add {n} transactions to {account}", n, account = a.name)
+        t!("Add {n|# transaction|# transactions} to {account}", n, account = a.name)
     };
     propose(
         Change::Add { account: account.to_owned(), transactions, from_file },

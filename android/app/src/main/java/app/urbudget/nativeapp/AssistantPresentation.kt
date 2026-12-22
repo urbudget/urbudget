@@ -334,7 +334,7 @@ internal fun assistantMorePage(page: String?): String? = when (page) {
  * than it needs to be under the card's title: the time alone on [today]. None when [at] (RFC 3339)
  * doesn't read.
  */
-internal fun assistantMoment(at: String, zone: ZoneId = ZoneId.systemDefault(), time: DateTimeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT),
+internal fun assistantMoment(at: String, zone: ZoneId = ZoneId.systemDefault(), time: DateTimeFormatter = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(Money.interfaceLocale),
                              today: LocalDate = LocalDate.now(zone)): String? =
     runCatching { OffsetDateTime.parse(at).atZoneSameInstant(zone) }.getOrNull()?.let {
         val clock = Money.ltr(it.toLocalTime().format(time))

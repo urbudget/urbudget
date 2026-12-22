@@ -316,7 +316,7 @@ pub async fn lifecycle(
     let entry = library
         .lock()
         .sync_entry(id)?
-        .ok_or("That budget no longer exists.")?;
+        .ok_or_else(|| t!("That budget no longer exists."))?;
     let mut recovered = None;
     match kind {
         "trash" => {

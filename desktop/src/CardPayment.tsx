@@ -5,7 +5,7 @@ import { DateInput } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import { getPref } from "./prefs";
 import { id, today, type Account, type Budget, type Transaction } from "./types";
-import { t } from "./i18n";
+import { t, tc } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 import type { api } from "./bridge";
 
@@ -172,7 +172,7 @@ export function CardPaymentForm({
         )}
         <div className="form-grid">
           <label>
-            {t("From")}
+            {tc("source", "From")}
             <select value={source ? from : ""} onChange={(e) => setFrom(e.target.value)} disabled={!sources.length}>
               {/* One that can no longer pay it is never swapped for another: the person chooses. */}
               {!source && <option value="">{t("Choose an account.")}</option>}

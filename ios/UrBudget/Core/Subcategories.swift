@@ -148,7 +148,7 @@ struct SubcategoryIndex: Sendable {
     func displayName(_ s: Subcategory) -> String {
         let key = subcategoryNameKey(s.name)
         let same = (byParent[s.categoryId] ?? []).filter { subcategoryNameKey($0.name) == key }.count
-        return same > 1 ? String(localized: "\(s.name) (\(ordinal(s).formatted()))", comment: "Two subcategories of one category with the same name (added offline on two devices): its place among them, \"Coffee (2)\".") : s.name
+        return same > 1 ? String(localized: "\(s.name) (\(ordinal(s).formatted(.number.locale(.app))))", comment: "Two subcategories of one category with the same name (added offline on two devices): its place among them, \"Coffee (2)\".") : s.name
     }
 
     /// "Food & Drinks › Coffee", each name isolated for right-to-left text.

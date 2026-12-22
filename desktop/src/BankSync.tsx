@@ -525,7 +525,7 @@ export function BankSync({
             {imported
               ? tn(
                   imported,
-                  "Imported {count} transaction. They're waiting for your approval.",
+                  "Imported {count} transaction. It's waiting for your approval.",
                   "Imported {count} transactions. They're waiting for your approval.",
                 )
               : t("Nothing new to import.")}

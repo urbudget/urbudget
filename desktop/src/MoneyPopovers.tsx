@@ -2,7 +2,7 @@ import { useState, type RefObject } from "react";
 import { CategoryPicker, Popover, READY_TO_ASSIGN } from "./ui";
 import { editableAmount, errorText, evaluateAmount, money } from "./format";
 import type { Budget } from "./types";
-import { t } from "./i18n";
+import { t, tc } from "./i18n";
 import { PrivateAmountInput } from "./ui/privacy";
 
 /**
@@ -123,7 +123,7 @@ export function MoveMoneyPopover({
           />
         </label>
         <label>
-          {direction === "out" ? t("To") : t("From")}
+          {direction === "out" ? tc("destination", "To") : tc("source", "From")}
           <CategoryPicker
             budget={budget}
             value={other}

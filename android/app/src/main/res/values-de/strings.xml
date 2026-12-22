@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Zweimal im Jahr</string>
     <string name="repeat_yearly">Jährlich</string>
     <string name="repeat_every_other_year">Alle zwei Jahre</string>
-    <string name="category_split">Aufteilen</string>
+    <string name="category_split">Aufgeteilt</string>
     <string name="category_unassigned">Nicht zugewiesen</string>
     <string name="transfer_to_account">Umbuchung: %1$s</string>
     <string name="common_delete">Löschen</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Nicht aufgeschlüsselt</string>
     <string name="move_money">Geld verschieben</string>
     <string name="move_swap">Tauschen</string>
-    <string name="move_to_label">Bis</string>
+    <string name="move_to_label">Nach</string>
     <string name="move_action">Verschieben</string>
     <string name="move_choose_both">Wähle aus, woher das Geld kommt und wohin es geht.</string>
     <string name="move_choose_different">Wähle zwei verschiedene Quellen bzw. Ziele.</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">Gibt zurück</string>
     <string name="quick_assigns">Weist zu</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%1$s von %2$s Kategorien ändern sich.</string>
     <string name="quick_over_assigns">Das weist mehr zu, als du hast: „Nicht zugewiesen“ wäre %1$s.</string>
     <string name="quick_nothing_to_change">Nichts zu ändern für %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Verfügbar %3$s</string>
@@ -787,7 +786,7 @@
     <string name="report_positive_surplus_months">Monate mit Überschuss</string>
     <string name="report_x_of_y">%1$s von %2$s</string>
     <string name="report_best_month">Bestwert: %1$s</string>
-    <string name="report_surplus_help">Überweisungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern.</string>
+    <string name="report_surplus_help">Umbuchungen auf Anlagekonten ändern den Budgetüberschuss nicht. Kategorisierte Kreditraten können ihn verringern.</string>
     <string name="report_surplus_help_categories">Einkommen bleibt enthalten; Ausgaben zeigen die gewählten Kategorien.</string>
     <string name="report_chart_income_spending">Einkommen und Ausgaben monatlich nebeneinander, mit dem Budgetüberschuss als Linie</string>
     <string name="report_chart_surplus_rate">Budgetüberschuss pro Monat in Prozent des Einkommens</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">Datei fehlt</string>
     <string name="library_on_device">Auf diesem Gerät</string>
     <string name="library_kept_copy">Behaltene Kopie. Lange drücken, um sie wiederherzustellen.</string>
-    <string name="library_open_chip">Öffnen</string>
+    <string name="library_open_chip">Offen</string>
     <string name="common_open">Öffnen</string>
     <string name="library_new_budget">Neues Budget</string>
     <string name="library_help">Tippe auf das geöffnete Budget für Name, Währung und Formate. Drücke lange auf ein anderes, um es zu löschen.</string>
@@ -1395,7 +1394,7 @@
     <string name="bank_not_imported">%1$s, nicht importiert.</string>
     <string name="bank_check_file">Datei prüfen</string>
     <string name="bank_checking_lines">Zeilen werden mit deinem Budget abgeglichen…</string>
-    <string name="bank_sheet">Ansicht</string>
+    <string name="bank_sheet">Tabellenblatt</string>
     <string name="bank_account_in_file">Konto in der Datei</string>
     <string name="bank_purchases_in_file">Käufe in der Datei</string>
     <string name="bank_purchases_negative">Negativ, wie bei Bankkonten üblich</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">Datum (JJJJ-MM-TT)</string>
     <string name="bank_fix_amount">Betrag (negativ für Ausgaben)</string>
     <string name="bank_fix_import_prompt">Korrigiere die Zeilen dieses Imports, die Aufmerksamkeit brauchen. Nutze nur, was die Datei selbst belegt, und frag mich bei Unklarheiten.</string>
-    <string name="bank_fixes_applied_of">%1$s von %2$s Korrekturen angewendet.</string>
     <string name="bank_fix_line_changed">die Zeile hat sich geändert</string>
     <string name="ynab_method">Importmethode</string>
     <string name="ynab_method_account">YNAB-Konto</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">Berichtstabellen nach Excel exportieren</string>
     <string name="assistant_save_text">Text speichern</string>
     <string name="assistant_share_report">Bericht teilen</string>
-    <string name="assistant_share">Anteil</string>
+    <string name="assistant_share">Teilen</string>
     <string name="assistant_print">Drucken / PDF</string>
     <string name="assistant_report_a_reply">Antwort melden</string>
     <string name="assistant_send_report">Meldung senden</string>
@@ -1721,7 +1719,7 @@
     <string name="sms_no_senders">Keine SMS auf diesem Smartphone gefunden.</string>
     <string name="sms_banks">Banken und Dienste</string>
     <string name="sms_hide_numbers">Telefonnummern ausblenden</string>
-    <string name="sms_from">Ab %1$s</string>
+    <string name="sms_from">Von %1$s</string>
     <string name="sms_reading_keep">Wenn du stoppst, bleibt das bereits Gelesene in deiner Prüfung und der Rest wartet.</string>
     <string name="sms_stop_reading">Stopp</string>
     <string name="sms_review_open">Prüfen</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">Nettovermögen %1$s</string>
     <string name="widget_recent_none">Noch keine Buchungen.</string>
     <string name="widget_to_account">An %1$s</string>
-    <string name="widget_from_account">Ab %1$s</string>
+    <string name="widget_from_account">Von %1$s</string>
     <string name="widget_no_category">Keine Kategorie</string>
     <string name="widget_payday">Zahltag</string>
     <string name="widget_payday_none">Plane dein Gehalt, um darauf herunterzuzählen.</string>
@@ -2565,7 +2563,7 @@
         <item quantity="other">Alle %1$s Monate</item>
     </plurals>
     <plurals name="group_move_categories_to">
-        <item quantity="one">Ihre %1$s Kategorie verschieben nach</item>
+        <item quantity="one">Ihre Kategorie verschieben nach</item>
         <item quantity="other">Ihre %1$s Kategorien verschieben nach</item>
     </plurals>
     <plurals name="quick_visible_categories">
@@ -2629,7 +2627,7 @@
         <item quantity="other">%2$s · %1$s Buchungen · Ø %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">letzter %1$s Monat gegen den %1$s davor</item>
+        <item quantity="one">letzter Monat gegen den davor</item>
         <item quantity="other">letzte %1$s Monate gegen die %1$s davor</item>
     </plurals>
     <plurals name="report_of_days">
@@ -2641,7 +2639,7 @@
         <item quantity="other">aus %1$s Quellen</item>
     </plurals>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Saldoprognose der Budgetkonten für den nächsten %1$s Monat</item>
+        <item quantity="one">Saldoprognose der Budgetkonten für den nächsten Monat</item>
         <item quantity="other">Saldoprognose der Budgetkonten für die nächsten %1$s Monate</item>
     </plurals>
     <plurals name="report_in_budget_accounts">
@@ -2685,7 +2683,7 @@
         <item quantity="other">Zahlungsplan mit Änderungen · %1$s Zahlungen</item>
     </plurals>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Alle %1$s Zahlung anzeigen</item>
+        <item quantity="one">%1$s Zahlung anzeigen</item>
         <item quantity="other">Alle %1$s Zahlungen anzeigen</item>
     </plurals>
     <plurals name="span_years">
@@ -3089,7 +3087,7 @@
         <item quantity="other">%1$s Buchungen löschen</item>
     </plurals>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Kategorisiere die %1$s neue Buchung in %2$s.</item>
+        <item quantity="one">Kategorisiere die neue Buchung in %2$s.</item>
         <item quantity="other">Kategorisiere die %1$s neuen Buchungen in %2$s.</item>
     </plurals>
     <plurals name="assistant_categorize_first">
@@ -3486,7 +3484,7 @@
     <string name="payoff_unavailable_paid_off">Abbezahlt.</string>
     <string name="payoff_unavailable_incomplete">Ein Teil des Kreditverlaufs konnte nicht gelesen werden, daher können diese Zahlen abweichen.</string>
     <string name="payoff_repair_missing_charge">Die Zahlung vom %1$s wurde ohne Zinsen und Gebühren erfasst: ca. %2$s.</string>
-    <string name="payoff_repair_charge_overlap">Für die Rate vom %1$s wurden Gebühren mehrfach erfasst.</string>
+    <string name="payoff_repair_charge_overlap">Für die Rate vom %1$s wurden Belastungen mehrfach erfasst.</string>
     <string name="payoff_repair_unneeded_charge">Eine geschätzte Belastung für %1$s wird nicht mehr benötigt.</string>
     <string name="payoff_repair_competing_coverage">Mehr als eine Zahlung deckt die am %1$s fällige Umbuchung ab.</string>
     <string name="payoff_review_next_installment">Eine Zahlung könnte für die nächste Rate (fällig %1$s) sein. Bis zu deiner Auswahl zählt sie als Sondertilgung.</string>
@@ -3498,7 +3496,7 @@
     <string name="payoff_remove_estimate">Schätzung entfernen</string>
     <string name="payoff_keep_next">Auf die am %1$s fällige Rate anrechnen</string>
     <string name="payoff_count_principal">Als Sondertilgung anrechnen</string>
-    <string name="payoff_added_estimate">Die geschätzten Gebühren wurden hinzugefügt.</string>
+    <string name="payoff_added_estimate">Die geschätzten Belastungen wurden hinzugefügt.</string>
     <string name="payoff_removed_estimate">Die Schätzung wurde entfernt.</string>
     <string name="payoff_kept_next">Auf die am %1$s fällige Rate angerechnet.</string>
     <string name="payoff_counted_principal">Als Sondertilgung angerechnet.</string>
@@ -3524,7 +3522,7 @@
     <string name="payoff_pay_by_needed">Um bis %1$s abbezahlt zu sein, zahle %2$s pro Monat: %3$s mehr als jetzt.</string>
     <string name="payoff_use_as_plan">Als meinen Plan verwenden</string>
     <string name="payoff_set_up_like_this">Einen solchen Plan einrichten</string>
-    <string name="payoff_what_if_note">Nur eine Simulation: Hier ändert sich nichts an deinem Budget, bis du es als deinen Plan speicherst. Zinsen werden monatlich berechnet und jede Gebühr auf den Cent gerundet, daher können die Zahlen des Kreditgebers leicht abweichen.</string>
+    <string name="payoff_what_if_note">Nur eine Simulation: Hier ändert sich nichts an deinem Budget, bis du es als deinen Plan speicherst. Zinsen werden monatlich berechnet und jede Belastung auf den Cent gerundet, daher können die Zahlen des Kreditgebers leicht abweichen.</string>
     <string name="payoff_set_up_plan">Tilgungsplan einrichten</string>
     <string name="payoff_save_plan">Plan speichern</string>
     <string name="payoff_remove_plan">Plan entfernen</string>
@@ -3607,7 +3605,7 @@
     <string name="payoff_charge_amount">Belastungsbetrag (%1$s)</string>
     <string name="payoff_payment_category_hint">Kategorie der Zahlung</string>
     <string name="payoff_charge_category">Belastungskategorie</string>
-    <string name="payoff_reshape_replaces">Geschätzte Gebühren, die diese Zeilen ersetzen</string>
+    <string name="payoff_reshape_replaces">Geschätzte Belastungen, die durch diese Zeilen ersetzt werden</string>
     <string name="payoff_estimated_on">%1$s geschätzt am %2$s</string>
     <string name="payoff_reshape_owed">Jetzt offen: %1$s; nach dieser Änderung: %2$s.</string>
     <string name="payoff_reshaped_split">Zinsen und Gebühren aus der Zahlung herausgelöst.</string>
@@ -4213,4 +4211,14 @@
     <string name="your_month_costs_cost_you_have_have">Dein Monat kostet %1$s. Du hast %2$s.</string>
     <string name="change">Ändern</string>
     <string name="over_its_target_last_month">Letzten Monat über dem Ziel</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s von %1$s Korrektur angewendet.</item>
+        <item quantity="other">%2$s von %1$s Korrekturen angewendet.</item>
+    </plurals>
+    <string name="date_to">Bis</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s von %1$s Kategorie ändert sich.</item>
+        <item quantity="other">%2$s von %1$s Kategorien ändern sich.</item>
+    </plurals>
+    <string name="report_age_change">Veränderung %1$s</string>
 </resources>

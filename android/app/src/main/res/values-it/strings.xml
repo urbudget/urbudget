@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Due volte all\'anno</string>
     <string name="repeat_yearly">Annuale</string>
     <string name="repeat_every_other_year">Ogni due anni</string>
-    <string name="category_split">Dividi</string>
+    <string name="category_split">Divisa</string>
     <string name="category_unassigned">Non assegnato</string>
     <string name="transfer_to_account">Trasferimento: %1$s</string>
     <string name="common_delete">Elimina</string>
@@ -305,7 +305,7 @@
     <string name="dates_title">Date</string>
     <string name="date_any">Qualsiasi data</string>
     <string name="date_from">Da</string>
-    <string name="date_through">Fino al</string>
+    <string name="date_through">Fino a</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">Da %1$s</string>
     <string name="date_range_through">Fino a %1$s</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">Restituisce</string>
     <string name="quick_assigns">Assegna</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%1$s di %2$s categorie cambiano.</string>
     <string name="quick_over_assigns">Questo assegna più di quanto hai: Non assegnato diventerebbe %1$s.</string>
     <string name="quick_nothing_to_change">Nulla da modificare per %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Disponibile %3$s</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">File mancante</string>
     <string name="library_on_device">Su questo dispositivo</string>
     <string name="library_kept_copy">Copia conservata. Tieni premuto per recuperarla.</string>
-    <string name="library_open_chip">Apri</string>
+    <string name="library_open_chip">Aperto</string>
     <string name="common_open">Apri</string>
     <string name="library_new_budget">Nuovo budget</string>
     <string name="library_help">Tocca il budget aperto per nome, valuta e formati. Tieni premuto un altro budget per eliminarlo.</string>
@@ -1395,7 +1394,7 @@
     <string name="bank_not_imported">%1$s, non importato.</string>
     <string name="bank_check_file">Controlla il file</string>
     <string name="bank_checking_lines">Confronto delle righe con il tuo budget…</string>
-    <string name="bank_sheet">Scheda</string>
+    <string name="bank_sheet">Foglio</string>
     <string name="bank_account_in_file">Conto nel file</string>
     <string name="bank_purchases_in_file">Acquisti nel file</string>
     <string name="bank_purchases_negative">Negativi, come li scrivono i conti bancari</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">Data (AAAA-MM-GG)</string>
     <string name="bank_fix_amount">Importo (negativo per le uscite)</string>
     <string name="bank_fix_import_prompt">Correggi le righe di questa importazione che richiedono attenzione. Usa solo ciò che il file stesso supporta e chiedimi chiarimenti su qualsiasi punto non chiaro.</string>
-    <string name="bank_fixes_applied_of">Applicate %1$s di %2$s correzioni.</string>
     <string name="bank_fix_line_changed">la riga è cambiata</string>
     <string name="ynab_method">Metodo di importazione</string>
     <string name="ynab_method_account">Account YNAB</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">Esporta tabelle del report in Excel</string>
     <string name="assistant_save_text">Salva testo</string>
     <string name="assistant_share_report">Condividi report</string>
-    <string name="assistant_share">Quota</string>
+    <string name="assistant_share">Condividi</string>
     <string name="assistant_print">Stampa / PDF</string>
     <string name="assistant_report_a_reply">Segnala una risposta</string>
     <string name="assistant_send_report">Invia segnalazione</string>
@@ -2040,7 +2038,7 @@
     <string name="ibkr_period_3m">3M</string>
     <string name="ibkr_period_ytd">YTD</string>
     <string name="ibkr_period_1y">1A</string>
-    <string name="ibkr_period_all">Tutte</string>
+    <string name="ibkr_period_all">Tutto</string>
     <string name="ibkr_gain_1m">Guadagno su 1 mese</string>
     <string name="ibkr_gain_3m">Guadagno su 3 mesi</string>
     <string name="ibkr_gain_ytd">Guadagno quest\'anno</string>
@@ -2561,11 +2559,11 @@
         <item quantity="other">Categorie sforate</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Ogni %1$s mese</item>
+        <item quantity="one">Ogni mese</item>
         <item quantity="other">Ogni %1$s mesi</item>
     </plurals>
     <plurals name="group_move_categories_to">
-        <item quantity="one">Sposta la sua %1$s categoria in</item>
+        <item quantity="one">Sposta la sua categoria in</item>
         <item quantity="other">Sposta le sue %1$s categorie in</item>
     </plurals>
     <plurals name="quick_visible_categories">
@@ -2629,7 +2627,7 @@
         <item quantity="other">%2$s · %1$s transazioni · media %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">ultimo %1$s mese rispetto al %1$s precedente</item>
+        <item quantity="one">ultimo mese rispetto al precedente</item>
         <item quantity="other">ultimi %1$s mesi rispetto ai %1$s precedenti</item>
     </plurals>
     <plurals name="report_of_days">
@@ -2641,7 +2639,7 @@
         <item quantity="other">da %1$s fonti</item>
     </plurals>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Saldo previsto dei conti di budget per il prossimo %1$s mese</item>
+        <item quantity="one">Saldo previsto dei conti di budget per il prossimo mese</item>
         <item quantity="other">Saldo previsto dei conti di budget per i prossimi %1$s mesi</item>
     </plurals>
     <plurals name="report_in_budget_accounts">
@@ -4212,7 +4210,7 @@
     <string name="pick_the_one_you_ll_keep_doing_you_can_change_it">Scegli il metodo che continuerai a usare. Puoi cambiarlo in qualsiasi momento.</string>
     <string name="plan_exported">Piano esportato</string>
     <string name="put_it_in_category">Mettili in %1$s</string>
-    <string name="read_my_bank_s_texts">Leggo gli SMS della mia banca</string>
+    <string name="read_my_bank_s_texts">Leggi gli SMS della mia banca</string>
     <string name="register">Registro</string>
     <string name="register_exported">Registro esportato</string>
     <string name="remove_name">Rimuovi %1$s</string>
@@ -4259,4 +4257,14 @@
     <string name="your_month_costs_cost_you_have_have">Il tuo mese costa %1$s. Hai %2$s.</string>
     <string name="change">Cambia</string>
     <string name="over_its_target_last_month">Oltre l\'obiettivo il mese scorso</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s di %1$s correzione applicata.</item>
+        <item quantity="other">%2$s di %1$s correzioni applicate.</item>
+    </plurals>
+    <string name="date_to">Fino a</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">Modifica su %2$s di %1$s categoria.</item>
+        <item quantity="other">Modifica su %2$s di %1$s categorie.</item>
+    </plurals>
+    <string name="report_age_change">Variazione %1$s</string>
 </resources>

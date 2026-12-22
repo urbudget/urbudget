@@ -296,7 +296,7 @@ extension WidgetContext {
         case "short": return (t("\(money(bill.short)) short"), .wgWarning)
         case "funded": return (t("Money set aside"), .wgPositive)
         case "later": return (t("Next month"), .wgMuted)
-        default: return (bill.categoryName ?? t("Split"), .wgMuted)
+        default: return (bill.categoryName ?? t("category.split"), .wgMuted)
         }
     }
 }
@@ -810,7 +810,7 @@ struct RecentWidgetView: View {
         if let other = row.transferAccount {
             what = row.amount < 0 ? c.t("To \(other)") : c.t("From \(other)")
         } else if row.split {
-            what = c.t("Split")
+            what = c.t("category.split")
         } else {
             what = row.categoryName.map { c.path($0, row.subcategoryName) } ?? (row.amount > 0 ? c.t("Unassigned") : c.t("No category"))
         }

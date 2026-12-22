@@ -2012,7 +2012,7 @@ fun ageView(data: ReportData): AgeView {
             val prior = values.getOrNull(i - 1)
             val delta = if (prior != null) values[i]?.minus(prior) else null
             FigureRow(m, reportMonthName(m, short = true), values[i]?.toString() ?: "—",
-                delta?.let { Words[R.string.report_change] + " " + (if (it > 0) "+" else "") + it })
+                delta?.let { Words[R.string.report_age_change, Money.ltr("${if (it > 0) "+" else ""}$it")] })
         })
 }
 
@@ -3012,7 +3012,7 @@ object SubcategoryChoice {
 fun subcategoryRows(json: JSONObject, ctx: ReportBudget): List<SubcategoryRow> = json.list("rows").map { row ->
     val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
     val ordinal = row.optInt("ordinal", 0)
-    val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
+    val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) Words[R.string.subcategory_numbered, it, Money.count(ordinal.toLong())] else it }
     SubcategoryRow(id, name, row.optBoolean("archived"), ctx.money(row.optLong("amount")), row.optInt("transactionCount"), row.optLong("amount") < 0)
 }
 
@@ -3041,7 +3041,7 @@ fun activitySpending(answer: JSONObject): ActivitySpending {
     val rows = answer.list("rows").map { row ->
         val id = row.str("subcategoryId").takeIf { it.isNotEmpty() && !row.isNull("subcategoryId") }
         val ordinal = row.optInt("ordinal", 0)
-        val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) "$it ($ordinal)" else it }
+        val name = if (id == null) Words[R.string.reports_no_subcategory] else row.str("name").let { if (ordinal > 1) Words[R.string.subcategory_numbered, it, Money.count(ordinal.toLong())] else it }
         ActivitySpending.Row(id ?: SubcategoryChoice.PLAIN, name, row.optBoolean("archived"), row.optLong("amount"))
     }
     return ActivitySpending(total, rows, answer.optLong("excluded"), answer.optLong("own"))

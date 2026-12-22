@@ -304,8 +304,8 @@
     <string name="filters_amount_help">金额会同时比对流出与流入。</string>
     <string name="dates_title">日期</string>
     <string name="date_any">任何日期</string>
-    <string name="date_from">来源账户</string>
-    <string name="date_through">结束日期</string>
+    <string name="date_from">起始</string>
+    <string name="date_through">结束</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">自 %1$s 起</string>
     <string name="date_range_through">截至 %1$s</string>
@@ -337,7 +337,7 @@
     <string name="register_empty_detail">新增一笔消费、收入或转账，看看您的资金流动。</string>
     <string name="register_pane_title">未开启交易</string>
     <string name="register_pane_detail">点击列表中的项目即可在此查看或修改。</string>
-    <string name="sheet_pane">表单</string>
+    <string name="sheet_pane">面板</string>
     <string name="fold_side_title">此侧显示您开启的内容</string>
     <string name="fold_side_detail">类别、助手或新交易会在此开启，避开屏幕折叠处。</string>
     <string name="transaction_unsaved_title">要放弃变更吗？</string>
@@ -437,7 +437,7 @@
     <string name="future_short_by">%1$s 尚缺 %2$s。</string>
     <string name="future_move_back">从未来月份移回资金。</string>
     <string name="future_held_back">已为该月预留，因此不再计入本月的“未分配”。</string>
-    <string name="budget_empty_title">开始您的计画</string>
+    <string name="budget_empty_title">开始您的计划</string>
     <string name="budget_empty_detail">为账单、日常开销与储蓄目标创建类别。</string>
     <string name="category_add">添加分类</string>
     <string name="category_add_a">添加分类</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">未列出明细</string>
     <string name="move_money">移动资金</string>
     <string name="move_swap">对调</string>
-    <string name="move_to_label">至</string>
+    <string name="move_to_label">目标</string>
     <string name="move_action">移动</string>
     <string name="move_choose_both">请选择资金的来源与去处。</string>
     <string name="move_choose_different">请选择两个不同的项目。</string>
@@ -615,7 +615,7 @@
     <string name="expected_income_left">扣除目标后剩余 %1$s</string>
     <string name="expected_income_not_negative">预期收入必须为零或正数。</string>
     <string name="expected_income_field">预期月收入（%1$s）</string>
-    <string name="expected_income_help">预期收入用于协助比较目标与计画，不会增加“未分配”中的资金。</string>
+    <string name="expected_income_help">预期收入用于协助比较目标与计划，不会增加“未分配”中的资金。</string>
     <string name="month_note">月份笔记</string>
     <string name="last_month_lower">上个月</string>
     <string name="quick_underfunded">资金不足</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">退回金额</string>
     <string name="quick_assigns">预计分配</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">共 %2$s 个类别中有 %1$s 个将变更。</string>
     <string name="quick_over_assigns">这将分配超过现有资金：未分配金额将变为 %1$s。</string>
     <string name="quick_nothing_to_change">%1$s 没有可变更项目。</string>
     <string name="quick_row_detail">%1$s → %2$s · 可用余额 %3$s</string>
@@ -1129,11 +1128,11 @@
     <string name="library_file_missing">找不到文件</string>
     <string name="library_on_device">在此设备上</string>
     <string name="library_kept_copy">已保留副本。长按即可恢复。</string>
-    <string name="library_open_chip">打开</string>
+    <string name="library_open_chip">使用中</string>
     <string name="common_open">打开</string>
     <string name="library_new_budget">新建预算</string>
     <string name="library_help">点击当前打开的预算可编辑名称、币种与格式。长按其他预算可将其删除。</string>
-    <string name="library_start_new">开始新计画</string>
+    <string name="library_start_new">开始新计划</string>
     <string name="library_fresh_start">重新开始</string>
     <string name="library_fresh_start_detail">将余额、类别与目标带入新预算；原预算会保留在预算库中</string>
     <string name="library_fresh_name">%1$s · 重新开始</string>
@@ -1395,7 +1394,7 @@
     <string name="bank_not_imported">%1$s，未导入。</string>
     <string name="bank_check_file">检查文件</string>
     <string name="bank_checking_lines">正在与您的预算核对每一行…</string>
-    <string name="bank_sheet">表单</string>
+    <string name="bank_sheet">工作表</string>
     <string name="bank_account_in_file">文件中的账户</string>
     <string name="bank_purchases_in_file">文件中的消费金额</string>
     <string name="bank_purchases_negative">负数（一般银行账户的写法）</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">日期（YYYY-MM-DD）</string>
     <string name="bank_fix_amount">金额（资金流出请输入负数）</string>
     <string name="bank_fix_import_prompt">请修复此次导入中需要处理的数据行。仅依据文件本身提供的信息进行修复，若有不清楚之处请询问我。</string>
-    <string name="bank_fixes_applied_of">已应用 %1$s / %2$s 项修正。</string>
     <string name="bank_fix_line_changed">数据行已变更</string>
     <string name="ynab_method">导入方式</string>
     <string name="ynab_method_account">YNAB 账号</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">将报表表格导出至 Excel</string>
     <string name="assistant_save_text">保存文字</string>
     <string name="assistant_share_report">分享报表</string>
-    <string name="assistant_share">占比</string>
+    <string name="assistant_share">分享</string>
     <string name="assistant_print">打印 / PDF</string>
     <string name="assistant_report_a_reply">举报回复</string>
     <string name="assistant_send_report">发送报告</string>
@@ -1721,7 +1719,7 @@
     <string name="sms_no_senders">此手机上未找到任何短信。</string>
     <string name="sms_banks">银行与服务</string>
     <string name="sms_hide_numbers">隐藏电话号码</string>
-    <string name="sms_from">自 %1$s 起</string>
+    <string name="sms_from">来自 %1$s</string>
     <string name="sms_reading_keep">如果停止，已读取的内容会保留在审核中，其余短信则保持等待。</string>
     <string name="sms_stop_reading">停止</string>
     <string name="sms_review_open">查看</string>
@@ -2275,7 +2273,7 @@
     <string name="reimburse_money_in">资金流入</string>
     <string name="reimburse_new_deposit">新增入账</string>
     <string name="reimburse_already_recorded">已有记录</string>
-    <string name="reimburse_from">来源账户</string>
+    <string name="reimburse_from">来源</string>
     <string name="reimburse_from_hint">付款人</string>
     <string name="reimburse_optional">选填</string>
     <string name="reimburse_match">匹配</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">净资产 %1$s</string>
     <string name="widget_recent_none">暂无交易。</string>
     <string name="widget_to_account">给 %1$s</string>
-    <string name="widget_from_account">自 %1$s 起</string>
+    <string name="widget_from_account">来自 %1$s</string>
     <string name="widget_no_category">无类别</string>
     <string name="widget_payday">发薪日</string>
     <string name="widget_payday_none">计划您的发薪日即可开始倒数。</string>
@@ -3984,4 +3982,12 @@
     <string name="your_month_costs_cost_you_have_have">您每月的开支为 %1$s，目前手头有 %2$s。</string>
     <string name="change">更改</string>
     <string name="over_its_target_last_month">上个月超出目标</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="other">已应用 %2$s / %1$s 项修正。</item>
+    </plurals>
+    <string name="date_to">结束</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="other">共 %1$s 个分类中有 %2$s 个将变更。</item>
+    </plurals>
+    <string name="report_age_change">变化 %1$s</string>
 </resources>

@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Yılda iki kez</string>
     <string name="repeat_yearly">Yıllık</string>
     <string name="repeat_every_other_year">İki yılda bir</string>
-    <string name="category_split">Böl</string>
+    <string name="category_split">Bölünmüş</string>
     <string name="category_unassigned">Ayrılmamış</string>
     <string name="transfer_to_account">Transfer: %1$s</string>
     <string name="common_delete">Sil</string>
@@ -304,7 +304,7 @@
     <string name="filters_amount_help">Tutarlar hem çıkışlarla hem girişlerle eşleşir.</string>
     <string name="dates_title">Tarihler</string>
     <string name="date_any">Herhangi bir tarih</string>
-    <string name="date_from">Kaynak</string>
+    <string name="date_from">Başlangıç</string>
     <string name="date_through">Bitiş</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">%1$s itibarıyla</string>
@@ -337,7 +337,7 @@
     <string name="register_empty_detail">Paranızın hareketini görmek için bir harcama, gelir veya transfer ekleyin.</string>
     <string name="register_pane_title">Açık işlem yok</string>
     <string name="register_pane_detail">Burada görmek veya değiştirmek için listeden birine dokunun.</string>
-    <string name="sheet_pane">Sayfa</string>
+    <string name="sheet_pane">Panel</string>
     <string name="fold_side_title">Bu taraf açtığınız öğeler içindir</string>
     <string name="fold_side_detail">Bir kategori, asistan veya yeni bir işlem burada, kat yerinden uzakta açılır.</string>
     <string name="transaction_unsaved_title">Değişikliklerinizden vazgeçilsin mi?</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">Geri döner</string>
     <string name="quick_assigns">Ayırır</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">%2$s kategoriden %1$s tanesi değişiyor.</string>
     <string name="quick_over_assigns">Bu işlem sahip olduğunuzdan fazlasını ayırır: Ayrılmamış tutarı %1$s olur.</string>
     <string name="quick_nothing_to_change">%1$s için değiştirilecek bir şey yok.</string>
     <string name="quick_row_detail">%1$s → %2$s · Kullanılabilir %3$s</string>
@@ -787,7 +786,7 @@
     <string name="report_positive_surplus_months">Fazla veren aylar</string>
     <string name="report_x_of_y">%1$s / %2$s</string>
     <string name="report_best_month">en iyi: %1$s</string>
-    <string name="report_surplus_help">Yatırım hesaplarına aktarımlar bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
+    <string name="report_surplus_help">Yatırım hesaplarına yapılan transferler bütçe fazlasını değiştirmez. Kategorilere ayrılmış kredi ödemeleri bunu azaltabilir.</string>
     <string name="report_surplus_help_categories">Gelir dahil kalır; harcama seçilen kategorileri yansıtır.</string>
     <string name="report_chart_income_spending">Her ay yan yana gelir ve harcama, çizgi olarak bütçe fazlası</string>
     <string name="report_chart_surplus_rate">Gelirin yüzdesi olarak aylık bütçe fazlası</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">Dosya eksik</string>
     <string name="library_on_device">Bu cihazda</string>
     <string name="library_kept_copy">Korunan kopya. Kurtarmak için basılı tutun.</string>
-    <string name="library_open_chip">Aç</string>
+    <string name="library_open_chip">Açık</string>
     <string name="common_open">Aç</string>
     <string name="library_new_budget">Yeni bütçe</string>
     <string name="library_help">Adı, para birimi ve biçimleri için açık bütçeye dokunun. Silmek için diğerine basılı tutun.</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">Tarih (YYYY-AA-GG)</string>
     <string name="bank_fix_amount">Tutar (giden para için negatif)</string>
     <string name="bank_fix_import_prompt">Bu içe aktarmada ilgi bekleyen satırları düzelt. Yalnızca dosyanın kendisinin desteklediği bilgileri kullan ve net olmayan her şeyi bana sor.</string>
-    <string name="bank_fixes_applied_of">%1$s / %2$s düzeltme uygulandı.</string>
     <string name="bank_fix_line_changed">satır değişti</string>
     <string name="ynab_method">İçe aktarma yöntemi</string>
     <string name="ynab_method_account">YNAB hesabı</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">Rapor tablolarını Excel\'e dışa aktar</string>
     <string name="assistant_save_text">Metni kaydet</string>
     <string name="assistant_share_report">Raporu paylaş</string>
-    <string name="assistant_share">Pay</string>
+    <string name="assistant_share">Paylaş</string>
     <string name="assistant_print">Yazdır / PDF</string>
     <string name="assistant_report_a_reply">Bir yanıtı bildir</string>
     <string name="assistant_send_report">Raporu gönder</string>
@@ -1721,7 +1719,7 @@
     <string name="sms_no_senders">Bu telefonda mesaj bulunamadı.</string>
     <string name="sms_banks">Bankalar ve hizmetler</string>
     <string name="sms_hide_numbers">Telefon numaralarını gizle</string>
-    <string name="sms_from">%1$s itibarıyla</string>
+    <string name="sms_from">%1$s kaynağından</string>
     <string name="sms_reading_keep">Durdurursanız okunanlar incelemenizde kalır ve geri kalanı bekler.</string>
     <string name="sms_stop_reading">Durdur</string>
     <string name="sms_review_open">İncele</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">Net varlık %1$s</string>
     <string name="widget_recent_none">Henüz işlem yok.</string>
     <string name="widget_to_account">%1$s alıcısına</string>
-    <string name="widget_from_account">%1$s itibarıyla</string>
+    <string name="widget_from_account">%1$s kaynağından</string>
     <string name="widget_no_category">Kategori yok</string>
     <string name="widget_payday">Maaş günü</string>
     <string name="widget_payday_none">Geri sayım için maaşınızı planlayın.</string>
@@ -2561,7 +2559,7 @@
         <item quantity="other">Bütçe aşımı olan kategoriler</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">%1$s ayda bir</item>
+        <item quantity="one">Her ay</item>
         <item quantity="other">%1$s ayda bir</item>
     </plurals>
     <plurals name="group_move_categories_to">
@@ -4213,4 +4211,14 @@
     <string name="your_month_costs_cost_you_have_have">Bir ayınız %1$s tutuyor. Elinizde %2$s var.</string>
     <string name="change">Değiştir</string>
     <string name="over_its_target_last_month">Geçen ay hedefini aştı</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s / %1$s düzeltme uygulandı.</item>
+        <item quantity="other">%2$s / %1$s düzeltme uygulandı.</item>
+    </plurals>
+    <string name="date_to">Bitiş</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%1$s kategoriden %2$s tanesi değişiyor.</item>
+        <item quantity="other">%1$s kategoriden %2$s tanesi değişiyor.</item>
+    </plurals>
+    <string name="report_age_change">Değişim %1$s</string>
 </resources>

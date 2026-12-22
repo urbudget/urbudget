@@ -9,7 +9,7 @@ import { api, type BudgetListing } from "./bridge";
 import { errorText, formatDate, money, tone } from "./format";
 import { staleSync } from "./BankSync";
 import { keyLabel } from "./platform";
-import { getDirection, t, tn } from "./i18n";
+import { formatCount, getDirection, t, tn } from "./i18n";
 import type { Account, Budget, Summary } from "./types";
 import { SearchLauncher } from "./search/SearchHost";
 
@@ -208,7 +208,7 @@ function NavItem({
     >
       {icon}
       {!collapsed && <span>{children}</span>}
-      {!collapsed && count !== undefined && <small>{count.toLocaleString("en-GB")}</small>}
+      {!collapsed && count !== undefined && <small>{formatCount(count)}</small>}
     </button>
   );
 }

@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Dos veces al año</string>
     <string name="repeat_yearly">Anual</string>
     <string name="repeat_every_other_year">Cada dos años</string>
-    <string name="category_split">Dividir</string>
+    <string name="category_split">Dividida</string>
     <string name="category_unassigned">Sin asignar</string>
     <string name="transfer_to_account">Transferencia: %1$s</string>
     <string name="common_delete">Eliminar</string>
@@ -495,7 +495,7 @@
     <string name="move_not_itemised">Sin desglosar</string>
     <string name="move_money">Mover dinero</string>
     <string name="move_swap">Intercambiar</string>
-    <string name="move_to_label">Hasta</string>
+    <string name="move_to_label">A</string>
     <string name="move_action">Mover</string>
     <string name="move_choose_both">Elige de dónde sale el dinero y adónde va.</string>
     <string name="move_choose_different">Elige dos destinos distintos.</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">Devuelve</string>
     <string name="quick_assigns">Asigna</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">Cambian %1$s de %2$s categorías.</string>
     <string name="quick_over_assigns">Esto asigna más de lo que tienes: Sin asignar quedaría en %1$s.</string>
     <string name="quick_nothing_to_change">Nada que cambiar para %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Disponible %3$s</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">Falta el archivo</string>
     <string name="library_on_device">En este dispositivo</string>
     <string name="library_kept_copy">Copia conservada. Mantén pulsado para recuperarla.</string>
-    <string name="library_open_chip">Abrir</string>
+    <string name="library_open_chip">Abierto</string>
     <string name="common_open">Abrir</string>
     <string name="library_new_budget">Nuevo presupuesto</string>
     <string name="library_help">Toca el presupuesto abierto para ver su nombre, divisa y formatos. Mantén pulsado otro para eliminarlo.</string>
@@ -1395,7 +1394,7 @@
     <string name="bank_not_imported">%1$s, no importado.</string>
     <string name="bank_check_file">Revisar el archivo</string>
     <string name="bank_checking_lines">Comprobando las líneas con tu presupuesto…</string>
-    <string name="bank_sheet">Panel</string>
+    <string name="bank_sheet">Hoja</string>
     <string name="bank_account_in_file">Cuenta en el archivo</string>
     <string name="bank_purchases_in_file">Compras en el archivo</string>
     <string name="bank_purchases_negative">Negativas, como las escriben las cuentas bancarias</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">Fecha (AAAA-MM-DD)</string>
     <string name="bank_fix_amount">Importe (negativo para dinero saliente)</string>
     <string name="bank_fix_import_prompt">Corrige las líneas de esta importación que requieren atención. Usa solo lo que el propio archivo respalda y pregúntame por cualquier duda.</string>
-    <string name="bank_fixes_applied_of">Se aplicaron %1$s de %2$s correcciones.</string>
     <string name="bank_fix_line_changed">la línea cambió</string>
     <string name="ynab_method">Método de importación</string>
     <string name="ynab_method_account">Cuenta de YNAB</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">Exportar tablas del informe a Excel</string>
     <string name="assistant_save_text">Guardar texto</string>
     <string name="assistant_share_report">Compartir informe</string>
-    <string name="assistant_share">Porcentaje</string>
+    <string name="assistant_share">Compartir</string>
     <string name="assistant_print">Imprimir / PDF</string>
     <string name="assistant_report_a_reply">Reportar una respuesta</string>
     <string name="assistant_send_report">Enviar informe</string>
@@ -1721,7 +1719,7 @@
     <string name="sms_no_senders">No se encontraron mensajes en este teléfono.</string>
     <string name="sms_banks">Bancos y servicios</string>
     <string name="sms_hide_numbers">Ocultar números de teléfono</string>
-    <string name="sms_from">Desde %1$s</string>
+    <string name="sms_from">De %1$s</string>
     <string name="sms_reading_keep">Si detienes el proceso, lo ya leído se queda en tu revisión y el resto queda en espera.</string>
     <string name="sms_stop_reading">Detener</string>
     <string name="sms_review_open">Revisar</string>
@@ -2040,7 +2038,7 @@
     <string name="ibkr_period_3m">3M</string>
     <string name="ibkr_period_ytd">YTD</string>
     <string name="ibkr_period_1y">1A</string>
-    <string name="ibkr_period_all">Todas</string>
+    <string name="ibkr_period_all">Todo</string>
     <string name="ibkr_gain_1m">Ganancia en 1 mes</string>
     <string name="ibkr_gain_3m">Ganancia en 3 meses</string>
     <string name="ibkr_gain_ytd">Ganancia este año</string>
@@ -2275,7 +2273,7 @@
     <string name="reimburse_money_in">Dinero entrante</string>
     <string name="reimburse_new_deposit">Nuevo depósito</string>
     <string name="reimburse_already_recorded">Ya registrado</string>
-    <string name="reimburse_from">Desde</string>
+    <string name="reimburse_from">De</string>
     <string name="reimburse_from_hint">Quién te pagó de vuelta</string>
     <string name="reimburse_optional">Opcional</string>
     <string name="reimburse_match">Emparejar</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">Patrimonio neto %1$s</string>
     <string name="widget_recent_none">Aún no hay transacciones.</string>
     <string name="widget_to_account">Para %1$s</string>
-    <string name="widget_from_account">Desde %1$s</string>
+    <string name="widget_from_account">De %1$s</string>
     <string name="widget_no_category">Sin categoría</string>
     <string name="widget_payday">Día de cobro</string>
     <string name="widget_payday_none">Programa tu pago para ver la cuenta regresiva.</string>
@@ -2561,11 +2559,11 @@
         <item quantity="other">Categorías con sobregasto</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Cada %1$s mes</item>
+        <item quantity="one">Cada mes</item>
         <item quantity="other">Cada %1$s meses</item>
     </plurals>
     <plurals name="group_move_categories_to">
-        <item quantity="one">Mover su %1$s categoría a</item>
+        <item quantity="one">Mover su categoría a</item>
         <item quantity="other">Mover sus %1$s categorías a</item>
     </plurals>
     <plurals name="quick_visible_categories">
@@ -2629,7 +2627,7 @@
         <item quantity="other">%2$s · %1$s transacciones · prom. %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">último %1$s mes frente al %1$s anterior</item>
+        <item quantity="one">último mes frente al anterior</item>
         <item quantity="other">últimos %1$s meses frente a los %1$s anteriores</item>
     </plurals>
     <plurals name="report_of_days">
@@ -2641,7 +2639,7 @@
         <item quantity="other">de %1$s fuentes</item>
     </plurals>
     <plurals name="report_chart_forecast">
-        <item quantity="one">Saldo proyectado de las cuentas del presupuesto para el próximo %1$s mes</item>
+        <item quantity="one">Saldo proyectado de las cuentas del presupuesto para el próximo mes</item>
         <item quantity="other">Saldo proyectado de las cuentas del presupuesto para los próximos %1$s meses</item>
     </plurals>
     <plurals name="report_in_budget_accounts">
@@ -2685,7 +2683,7 @@
         <item quantity="other">Calendario de pagos con cambios · %1$s pagos</item>
     </plurals>
     <plurals name="loan_show_all_payments">
-        <item quantity="one">Mostrar el %1$s pago</item>
+        <item quantity="one">Mostrar %1$s pago</item>
         <item quantity="other">Mostrar los %1$s pagos</item>
     </plurals>
     <plurals name="span_years">
@@ -3089,7 +3087,7 @@
         <item quantity="other">Eliminar %1$s transacciones</item>
     </plurals>
     <plurals name="assistant_categorize_new">
-        <item quantity="one">Categoriza la %1$s nueva transacción en %2$s.</item>
+        <item quantity="one">Categoriza la nueva transacción en %2$s.</item>
         <item quantity="other">Categoriza las %1$s nuevas transacciones en %2$s.</item>
     </plurals>
     <plurals name="assistant_categorize_first">
@@ -3262,7 +3260,7 @@
     <string name="quick_changes_first">Cada opción muestra sus cambios antes de asignar nada.</string>
     <string name="quick_to_categories">%1$s a categorías</string>
     <string name="quick_back_to_unassigned">%1$s de vuelta a Sin asignar</string>
-    <string name="how_available_adds_up">Cómo se suma Disponible</string>
+    <string name="how_available_adds_up">Cómo se calcula Disponible</string>
     <string name="loan_owed_includes">Incluye %1$s de intereses y comisiones estimados.</string>
     <string name="ynab_replace_subcategories">Las subcategorías no se conservan: YNAB no tiene.</string>
     <string name="guide_reminder_when">Cada %1$s a las %2$s, en este teléfono.</string>
@@ -4259,4 +4257,14 @@
     <string name="your_month_costs_cost_you_have_have">Tu mes cuesta %1$s. Tienes %2$s.</string>
     <string name="change">Cambiar</string>
     <string name="over_its_target_last_month">Superó su objetivo el mes pasado</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">%2$s de %1$s corrección aplicada.</item>
+        <item quantity="other">%2$s de %1$s correcciones aplicadas.</item>
+    </plurals>
+    <string name="date_to">Hasta</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">%2$s de %1$s categoría con cambios.</item>
+        <item quantity="other">%2$s de %1$s categorías con cambios.</item>
+    </plurals>
+    <string name="report_age_change">Cambio %1$s</string>
 </resources>

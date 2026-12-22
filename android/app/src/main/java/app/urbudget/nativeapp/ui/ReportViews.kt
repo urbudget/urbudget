@@ -1342,7 +1342,7 @@ internal fun RangeSheet(range: MonthRange, earliest: String, onPick: (MonthRange
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             // From after To moves To with it; To's sheet starts at From (Request 65).
             Box(Modifier.weight(1f)) { MonthField(from, { from = it; to = customTo(it, to) }, stringResource(R.string.date_from)) }
-            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.move_to_label), customToLimits(from)) }
+            Box(Modifier.weight(1f)) { MonthField(to, { to = it }, stringResource(R.string.date_to), customToLimits(from)) }
         }
         HelpText(stringResource(R.string.reports_range_help))
     }

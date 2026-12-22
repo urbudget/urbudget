@@ -197,7 +197,7 @@ pub(super) fn held_key(cloud: &Cloud, account: &str, bootstrap: &Value) -> Optio
 /// before the server kept names has none until its next sync. Listing is all this does: a
 /// device keeps the key it was given, and only a reset takes that back.
 pub async fn devices(cloud: &Cloud, library: &Library) -> Result<Value> {
-    let account = cloud.selected_account().ok_or("Sign in to your UrBudget account first.")?;
+    let account = cloud.selected_account().ok_or_else(|| t!("Sign in to your UrBudget account first."))?;
     let mine = library.lock().account_state(&account)?["installationId"].as_str().unwrap_or_default().to_owned();
     let listed = Transport::new(cloud, String::new())?.json(Method::GET, "/installations", None).await?;
     let mut devices: Vec<Value> = listed["installations"]
@@ -1161,7 +1161,7 @@ async fn setup_once(
         };
         if verified_key(Some(key), &bootstrap).is_none() {
             return Err(match secret {
-                Secret::Passphrase(_) => "That isn't the sync passphrase for this account.".into(),
+                Secret::Passphrase(_) => t!("That isn't the sync passphrase for this account."),
                 Secret::Generate => already_set_up(),
                 Secret::Saved => passphrase_needed(),
                 Secret::Key(_) => key_changed(),
@@ -2038,7 +2038,7 @@ pub fn enable(
 ) -> Result<super::Status> {
     let account = cloud
         .selected_account()
-        .ok_or("Sign in to your UrBudget account first.")?;
+        .ok_or_else(|| t!("Sign in to your UrBudget account first."))?;
     let mut library = library.lock();
     let mut state = library.account_state(&account)?;
     if state["protocol"] != 2 {
@@ -2050,7 +2050,7 @@ pub fn enable(
         for id in ids {
             let entry = library
                 .sync_entry(id)?
-                .ok_or("That budget no longer exists.")?;
+                .ok_or_else(|| t!("That budget no longer exists."))?;
             if entry.account_id.is_some() {
                 if entry.account_id.as_deref() != Some(&account) {
                     return Err(t!("This budget belongs to another account."));
@@ -2453,7 +2453,7 @@ async fn process_budget(
     let entry = if jobs.iter().any(|j| j.payload["accountId"] == account &&
         j.local_budget_id.as_deref() == Some(&entry.id) && deletion_conflict_applies(j, &head)) {
         resume_newer_budget(db, library, entry, account, bootstrap, &head)?;
-        refreshed = library.lock().sync_entry(&entry.id)?.ok_or("That budget no longer exists.")?;
+        refreshed = library.lock().sync_entry(&entry.id)?.ok_or_else(|| t!("That budget no longer exists."))?;
         &refreshed
     } else { entry };
     let desired = identity(account, bootstrap, &head)?;
@@ -3441,7 +3441,7 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
     let mut entry = library
         .lock()
         .sync_entry(id)?
-        .ok_or("That budget no longer exists.")?;
+        .ok_or_else(|| t!("That budget no longer exists."))?;
     if entry.lifecycle != "active" {
         return Err(t!("Restore this budget or recover it as a copy before opening it."));
     }
@@ -3455,7 +3455,7 @@ async fn ensure_download(cloud: &Cloud, db: &Database, library: &Library, id: &s
             .ok_or_else(|| t!("Unlock sync on this device first."))?;
         reconcile_catalog(&transport, library, &account, &bootstrap, Some(&key)).await?;
         let access = ContentAccess::for_account(&library.lock().account_state(&account)?, &bootstrap, true);
-        entry = library.lock().sync_entry(id)?.ok_or("That budget no longer exists.")?;
+        entry = library.lock().sync_entry(id)?.ok_or_else(|| t!("That budget no longer exists."))?;
         if !entry.missing { return Err("The local file changed during download.".into()); }
         entry.availability = "remote".into();
         let mut report = super::sync::Report::new("ok", None);

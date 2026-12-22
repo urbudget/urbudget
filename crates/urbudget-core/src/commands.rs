@@ -888,7 +888,7 @@ impl CommandWrites {
                     .categories
                     .iter()
                     .find(|c| c.id == cat)
-                    .ok_or("Unknown category")?;
+                    .ok_or_else(|| t!("Unknown category"))?;
                 keys.push(if choice == "organizeCategory" {
                     "group"
                 } else {
@@ -914,7 +914,7 @@ impl CommandWrites {
                         .categories
                         .iter()
                         .find(|c| c.id == cat)
-                        .ok_or("Unknown category")?;
+                        .ok_or_else(|| t!("Unknown category"))?;
                     (
                         FieldOwner::Category(cat.into()),
                         crate::target_changes::KEY,

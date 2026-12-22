@@ -795,7 +795,7 @@ enum ReportMath {
         case .quarter:
             let quarter = (Dates.monthNumber(range.from) - 1) / 3 + 1
             let year = String(Dates.year(range.from))
-            return String(localized: "Q\(quarter) \(year)")
+            return String(localized: "Q\(quarter) \(year)", locale: .app)
         case .year: return String(Dates.year(range.from))
         case .months: return "\(monthName(range.from, short: true)) – \(monthName(range.to, short: true))"
         }

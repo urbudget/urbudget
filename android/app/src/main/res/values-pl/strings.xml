@@ -118,7 +118,7 @@
     <string name="repeat_twice_a_year">Dwa razy w roku</string>
     <string name="repeat_yearly">Co rok</string>
     <string name="repeat_every_other_year">Co dwa lata</string>
-    <string name="category_split">Podziel</string>
+    <string name="category_split">Podział</string>
     <string name="category_unassigned">Nieprzypisane</string>
     <string name="transfer_to_account">Przelew: %1$s</string>
     <string name="common_delete">Usuń</string>
@@ -304,7 +304,7 @@
     <string name="filters_amount_help">Kwoty pasują zarówno do wypływów, jak i wpływów.</string>
     <string name="dates_title">Daty</string>
     <string name="date_any">Dowolna data</string>
-    <string name="date_from">Z</string>
+    <string name="date_from">Od</string>
     <string name="date_through">Do</string>
     <string name="date_range">%1$s – %2$s</string>
     <string name="date_range_from">Od %1$s</string>
@@ -337,7 +337,7 @@
     <string name="register_empty_detail">Dodaj zakup, przychód lub przelew, aby zobaczyć swoje pieniądze w ruchu.</string>
     <string name="register_pane_title">Brak otwartej transakcji</string>
     <string name="register_pane_detail">Dotknij jedną na liście, aby ją tutaj zobaczyć lub zmienić.</string>
-    <string name="sheet_pane">Arkusz</string>
+    <string name="sheet_pane">Panel</string>
     <string name="fold_side_title">Ta strona jest na to, co otwierasz</string>
     <string name="fold_side_detail">Kategoria, asystent lub nowa transakcja otwierają się tutaj, z dala od zgięcia ekranu.</string>
     <string name="transaction_unsaved_title">Odrzucić zmiany?</string>
@@ -651,7 +651,6 @@
     <string name="quick_returns">Zwraca</string>
     <string name="quick_assigns">Przypisuje</string>
     <string name="change_from_to">%1$s → %2$s</string>
-    <string name="quick_categories_change">Zmieni się %1$s z %2$s kategorii.</string>
     <string name="quick_over_assigns">To przypisuje więcej, niż posiadasz: Nieprzypisane wyniosłoby %1$s.</string>
     <string name="quick_nothing_to_change">Brak zmian dla %1$s.</string>
     <string name="quick_row_detail">%1$s → %2$s · Dostępne %3$s</string>
@@ -787,7 +786,7 @@
     <string name="report_positive_surplus_months">Miesiące z dodatnią nadwyżką</string>
     <string name="report_x_of_y">%1$s z %2$s</string>
     <string name="report_best_month">najlepszy: %1$s</string>
-    <string name="report_surplus_help">Przelewy na rachunki inwestycyjne nie zmieniają nadwyżki budżetowej. Skategoryzowane spłaty kredytów mogą ją zmniejszyć.</string>
+    <string name="report_surplus_help">Przelewy na rachunki inwestycyjne nie zmieniają nadwyżki budżetowej. Skategoryzowane spłaty pożyczek mogą ją zmniejszyć.</string>
     <string name="report_surplus_help_categories">Przychód pozostaje uwzględniony; wydatki odzwierciedlają wybrane kategorie.</string>
     <string name="report_chart_income_spending">Przychód i wydatki obok siebie w każdym miesiącu z linią nadwyżki budżetowej</string>
     <string name="report_chart_surplus_rate">Nadwyżka budżetowa co miesiąc jako procent przychodu</string>
@@ -1129,7 +1128,7 @@
     <string name="library_file_missing">Brak pliku</string>
     <string name="library_on_device">Na tym urządzeniu</string>
     <string name="library_kept_copy">Zachowana kopia. Przytrzymaj, aby ją odzyskać.</string>
-    <string name="library_open_chip">Otwórz</string>
+    <string name="library_open_chip">Otwarte</string>
     <string name="common_open">Otwórz</string>
     <string name="library_new_budget">Nowy budżet</string>
     <string name="library_help">Dotknij otwarty budżet, aby zmienić jego nazwę, walutę i formaty. Przytrzymaj inny, aby go usunąć.</string>
@@ -1452,7 +1451,6 @@
     <string name="bank_fix_date">Data (RRRR-MM-DD)</string>
     <string name="bank_fix_amount">Kwota (ujemna dla wydatków)</string>
     <string name="bank_fix_import_prompt">Popraw wiersze tego importu wymagające uwagi. Korzystaj wyłącznie z informacji w pliku i zapytaj mnie o wszystko, co nie jest jasne.</string>
-    <string name="bank_fixes_applied_of">Zastosowano %1$s z %2$s poprawek.</string>
     <string name="bank_fix_line_changed">wiersz uległ zmianie</string>
     <string name="ynab_method">Metoda importu</string>
     <string name="ynab_method_account">Konto YNAB</string>
@@ -1577,7 +1575,7 @@
     <string name="assistant_export_report_tables">Eksportuj tabele raportu do Excela</string>
     <string name="assistant_save_text">Zapisz tekst</string>
     <string name="assistant_share_report">Udostępnij raport</string>
-    <string name="assistant_share">Udział</string>
+    <string name="assistant_share">Udostępnij</string>
     <string name="assistant_print">Drukuj / PDF</string>
     <string name="assistant_report_a_reply">Zgłoś odpowiedź</string>
     <string name="assistant_send_report">Wyślij zgłoszenie</string>
@@ -2040,7 +2038,7 @@
     <string name="ibkr_period_3m">3M</string>
     <string name="ibkr_period_ytd">YTD</string>
     <string name="ibkr_period_1y">1R</string>
-    <string name="ibkr_period_all">Wszystkie</string>
+    <string name="ibkr_period_all">Wszystko</string>
     <string name="ibkr_gain_1m">Zysk za 1 miesiąc</string>
     <string name="ibkr_gain_3m">Zysk za 3 miesiące</string>
     <string name="ibkr_gain_ytd">Zysk w tym roku</string>
@@ -2487,7 +2485,7 @@
     <string name="widget_net_worth_amount">Wartość netto %1$s</string>
     <string name="widget_recent_none">Brak transakcji.</string>
     <string name="widget_to_account">Do %1$s</string>
-    <string name="widget_from_account">Od %1$s</string>
+    <string name="widget_from_account">Z %1$s</string>
     <string name="widget_no_category">Brak kategorii</string>
     <string name="widget_payday">Dzień wypłaty</string>
     <string name="widget_payday_none">Zaplanuj swoją wypłatę, aby odliczać do niej dni.</string>
@@ -2581,7 +2579,7 @@
         <item quantity="other">Przekroczone kategorie</item>
     </plurals>
     <plurals name="cadence_option_every_months">
-        <item quantity="one">Co %1$s miesiąc</item>
+        <item quantity="one">Co miesiąc</item>
         <item quantity="few">Co %1$s miesiące</item>
         <item quantity="many">Co %1$s miesięcy</item>
         <item quantity="other">Co %1$s miesięcy</item>
@@ -2683,7 +2681,7 @@
         <item quantity="other">%2$s · %1$s transakcji · śr. %3$s</item>
     </plurals>
     <plurals name="report_trend_note">
-        <item quantity="one">ostatni %1$s miesiąc względem poprzedniego (%1$s)</item>
+        <item quantity="one">ostatni miesiąc względem poprzedniego</item>
         <item quantity="few">ostatnie %1$s miesiące względem poprzednich %1$s</item>
         <item quantity="many">ostatnie %1$s miesięcy względem poprzednich %1$s</item>
         <item quantity="other">ostatnie %1$s miesięcy względem poprzednich %1$s</item>
@@ -4155,7 +4153,7 @@
         <item quantity="other">Do %2$s · %3$s z %1$s żądań dzisiaj</item>
     </plurals>
     <plurals name="widget_set_bills_detail">
-        <item quantity="one">Zaplanowany rachunek z terminem w ciągu najbliższego %1$s dnia, na który w kategorii brakuje jeszcze środków</item>
+        <item quantity="one">Zaplanowany rachunek z terminem w ciągu najbliższego dnia, na który w kategorii brakuje jeszcze środków</item>
         <item quantity="few">Zaplanowany rachunek z terminem w ciągu najbliższych %1$s dni, na który w kategorii brakuje jeszcze środków</item>
         <item quantity="many">Zaplanowany rachunek z terminem w ciągu najbliższych %1$s dni, na który w kategorii brakuje jeszcze środków</item>
         <item quantity="other">Zaplanowany rachunek z terminem w ciągu najbliższych %1$s dni, na który w kategorii brakuje jeszcze środków</item>
@@ -4173,19 +4171,19 @@
         <item quantity="other">Brakuje środków na jeszcze %1$s rachunków</item>
     </plurals>
     <plurals name="widget_more_bills_detail">
-        <item quantity="one">Termin w ciągu najbliższego %1$s dnia.</item>
+        <item quantity="one">Termin w ciągu najbliższego dnia.</item>
         <item quantity="few">Termin w ciągu najbliższych %1$s dni.</item>
         <item quantity="many">Termin w ciągu najbliższych %1$s dni.</item>
         <item quantity="other">Termin w ciągu najbliższych %1$s dni.</item>
     </plurals>
     <plurals name="widget_all_clear_window">
-        <item quantity="one">Brak przekroczeń, a rachunki z terminem w ciągu najbliższego %1$s dnia są pokryte.</item>
+        <item quantity="one">Brak przekroczeń, a rachunki z terminem w ciągu najbliższego dnia są pokryte.</item>
         <item quantity="few">Brak przekroczeń, a rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
         <item quantity="many">Brak przekroczeń, a rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
         <item quantity="other">Brak przekroczeń, a rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
     </plurals>
     <plurals name="widget_all_clear_bills">
-        <item quantity="one">Rachunki z terminem w ciągu najbliższego %1$s dnia są pokryte.</item>
+        <item quantity="one">Rachunki z terminem w ciągu najbliższego dnia są pokryte.</item>
         <item quantity="few">Rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
         <item quantity="many">Rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
         <item quantity="other">Rachunki z terminem w ciągu najbliższych %1$s dni są pokryte.</item>
@@ -4671,4 +4669,18 @@
     <string name="your_month_costs_cost_you_have_have">Twój miesiąc kosztuje %1$s. Masz %2$s.</string>
     <string name="change">Zmień</string>
     <string name="over_its_target_last_month">W zeszłym miesiącu ponad cel</string>
+    <plurals name="bank_fixes_applied_of_count">
+        <item quantity="one">Zastosowano %2$s z %1$s poprawki.</item>
+        <item quantity="few">Zastosowano %2$s z %1$s poprawek.</item>
+        <item quantity="many">Zastosowano %2$s z %1$s poprawek.</item>
+        <item quantity="other">Zastosowano %2$s z %1$s poprawki.</item>
+    </plurals>
+    <string name="date_to">Do</string>
+    <plurals name="quick_categories_change_count">
+        <item quantity="one">Zmieni się %2$s z %1$s kategorii.</item>
+        <item quantity="few">Zmieni się %2$s z %1$s kategorii.</item>
+        <item quantity="many">Zmieni się %2$s z %1$s kategorii.</item>
+        <item quantity="other">Zmieni się %2$s z %1$s kategorii.</item>
+    </plurals>
+    <string name="report_age_change">Zmiana %1$s</string>
 </resources>

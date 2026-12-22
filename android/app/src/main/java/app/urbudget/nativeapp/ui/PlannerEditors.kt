@@ -372,7 +372,7 @@ private fun ColumnScope.ToolEditor(view: PlannerView, editor: PlanEditor, catego
         AmountStepper(stringResource(when (kind) { PlanEditing.Change -> R.string.new_target; PlanEditing.OneOff -> R.string.extra_in_that_month; else -> R.string.what_it_costs }), editor, view.currency,
             if (kind == PlanEditing.Change) target else 0)
         if (kind == PlanEditing.Change && !tight) QuickAmounts(editor, PlanAmounts.tenPercent(target))
-        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.date_from; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
+        MonthField(editor.from, { editor.from = it }, stringResource(when (kind) { PlanEditing.Change -> R.string.target_change_from_label; PlanEditing.OneOff -> R.string.period_month; else -> R.string.target_needed_by }),
             MonthLimits(earliest = YearMonth.parse(next)))
         // Something extra adds to a target that asks for an amount each month, in the month it's for.
         val adds = kind == PlanEditing.Change || base.addsUp(id, if (kind == PlanEditing.Save) next else editor.from)
