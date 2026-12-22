@@ -1,6 +1,6 @@
 // Explicitly local D1/R2/workerd setup shared by the independent-process suite.
 import { spawn } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
@@ -38,9 +38,10 @@ async function command(args) {
   if (code) throw new Error(`Local Wrangler command failed (${code}): ${output}`);
   return output;
 }
-export async function startLocal({ port = 8788, stamp = Date.now().toString() } = {}) {
-  const persist = resolve(web, ".wrangler", "sync-v2-qa", stamp);
-  await mkdir(persist, { recursive: true });
+export async function startLocal({ port = 8788, stamp = Date.now().toString(), repairMode, slow = false, compat = false, historical = false, legacyFixtures = historical } = {}) {
+  const root = resolve(web, ".wrangler", "sync-v2-qa");
+  await mkdir(root, { recursive: true });
+  const persist = await mkdtemp(resolve(root, "run-"));
   const base = ["--config", config, "--local", "--persist-to", persist];
   await command(["d1", "migrations", "apply", "urbudget-sync-v2-local", ...base]);
   const accountId = `usr_qa_${stamp}`, email = `sync-v2-${stamp}@example.test`, token = `local-only-${stamp}`;
@@ -49,14 +50,23 @@ INSERT INTO sessions(id,user_id,kind,created_at,last_seen_at,expires_at) VALUES 
 INSERT INTO subscriptions(id,user_id,customer_id,status,updated_at,event_at) VALUES ('comp:${stamp}','${accountId}','synthetic','active','2026-01-01','2026-01-01');`;
   const seed = resolve(persist, "seed.sql"); await writeFile(seed, sql);
   await command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--file", seed]);
-  const child = spawn(process.execPath, [cli, "dev", "--config", config, "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session", "false"], { cwd: web, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
+  const flags = repairMode ? ["--var", "SYNC_FAST_SAVES:0", "--var",
+    repairMode === "shadow" ? "SYNC_LIVE_SHADOW:1" : "SYNC_LIVE_ENABLED:0"] : slow ? ["--var", "SYNC_FAST_SAVES:0"] : [];
+  if (historical) flags.push("--var","SYNC_EFFECTS_ENABLED:0");
+  if (compat) flags.push("--var","SYNC_ACTIONS_ENABLED:0");
+  // Exercise the release Worker unless this run must seed protocol-1 ciphertext.
+  const entry = legacyFixtures ? ["test/legacy-worker.ts"] : [];
+  const child = spawn(process.execPath, [cli, "dev", ...entry, "--config", config, "--local", "--persist-to", persist, "--port", String(port), "--ip", "127.0.0.1", "--show-interactive-dev-session", "false", ...flags], { cwd: web, env, windowsHide: true, detached: process.platform !== "win32", stdio: ["ignore", "pipe", "pipe"] });
   let output = ""; child.stdout.on("data", data => { output += data; }); child.stderr.on("data", data => { output += data; });
   const url = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100; i++) {
     if (child.exitCode !== null) throw new Error(`Local Worker exited: ${output}`);
-    try { const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } }); if (response.ok) return { url, accountId, email, token, persist, child,
+    try { const response = await fetch(`${url}/api/v2/sync/bootstrap`, { headers: { Authorization: `Bearer ${token}` } }); if (response.ok && (!compat || (await response.json()).actions === false)) return { url, accountId, email, token, persist, child,
       execute: sql => command(["d1", "execute", "urbudget-sync-v2-local", ...base, "--command", sql]),
-      logs: () => output, stop: () => stopOwnedWorker(child, port) }; } catch {}
+      logs: () => output, stop: async () => {
+        await stopOwnedWorker(child, port);
+        if (!process.env.KEEP_SYNC_QA) await rm(persist, { recursive: true, force: true });
+      } }; } catch {}
     await delay(200);
   }
   await stopOwnedWorker(child, port); throw new Error(`Local Worker did not start: ${output}`);
